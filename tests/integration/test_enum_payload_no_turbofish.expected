@@ -1,1 +1,1 @@
-error: cannot infer type arguments for generic enum
+error[E-ENUM-005]: cannot infer type arguments for generic enum

@@ -1,1 +1,1 @@
-error: missing type argument for generic parameter `K`
+error[E-TYPE-025]: missing type argument for generic parameter `K`

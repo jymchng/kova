@@ -108,17 +108,28 @@ func parseFlags(args []string, fileArgExpected bool) ([]string, *opts) {
 			o.keepO = true
 		default:
 			if strings.HasPrefix(a, "-") {
-				fmt.Fprintf(os.Stderr, "unknown flag: %s\n", a)
+				fmt.Fprintln(os.Stderr, diagnostics.Line(diagnostics.ECliInput, "unknown flag: %s", a))
 				os.Exit(2)
 			}
 			files = append(files, a)
 		}
 	}
 	if fileArgExpected && len(files) == 0 {
-		fmt.Fprintln(os.Stderr, "error: no input file")
+		fmt.Fprintln(os.Stderr, diagnostics.Line(diagnostics.ECliInput, "no input file"))
 		os.Exit(2)
 	}
 	return files, o
+}
+
+// fail reports a compiler-driver failure that has no source span and exits.
+//
+// Driver failures (a missing input file, a failing linker) cannot go through
+// the diagnostic bag because there is no span to attach them to, but they are
+// still compiler errors, so they carry a registry code like every other one.
+// diagnostics.Line renders exactly the shape the bag renders.
+func fail(code diagnostics.Code, format string, args ...any) {
+	fmt.Fprintln(os.Stderr, diagnostics.Line(code, format, args...))
+	os.Exit(1)
 }
 
 // compileToIR runs the front-end and returns the path to a .ll file.
@@ -140,7 +151,7 @@ func compileToIR(files []string, o *opts) (string, *diagnostics.Bag) {
 	if len(files) == 1 {
 		fi, err := os.Stat(files[0])
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+			fail(diagnostics.ECliInputRead, "%v", err)
 			os.Exit(1)
 		}
 		if fi.IsDir() {
@@ -150,7 +161,7 @@ func compileToIR(files []string, o *opts) (string, *diagnostics.Bag) {
 				// Fallback: directory walk
 				modules, walkErr := modloader.LoadDirectory(files[0], bag)
 				if walkErr != nil {
-					fmt.Fprintf(os.Stderr, "error: %v\n", walkErr)
+					fail(diagnostics.ECliModuleLoad, "%v", walkErr)
 					os.Exit(1)
 				}
 				for _, lm := range modules {
@@ -164,7 +175,7 @@ func compileToIR(files []string, o *opts) (string, *diagnostics.Bag) {
 				loader := modloader.New(files[0], bag)
 				modules, loadErr := loader.Load(manifest.EntryFile)
 				if loadErr != nil {
-					fmt.Fprintf(os.Stderr, "error: %v\n", loadErr)
+					fail(diagnostics.ECliModuleLoad, "%v", loadErr)
 					os.Exit(1)
 				}
 				for _, lm := range modules {
@@ -178,7 +189,7 @@ func compileToIR(files []string, o *opts) (string, *diagnostics.Bag) {
 			loader := modloader.New(dir, bag)
 			modules, loadErr := loader.Load(files[0])
 			if loadErr != nil {
-				fmt.Fprintf(os.Stderr, "error: %v\n", loadErr)
+				fail(diagnostics.ECliModuleLoad, "%v", loadErr)
 				os.Exit(1)
 			}
 			for _, lm := range modules {
@@ -191,7 +202,7 @@ func compileToIR(files []string, o *opts) (string, *diagnostics.Bag) {
 		for _, path := range files {
 			sf, err := source.Read(path)
 			if err != nil {
-				fmt.Fprintf(os.Stderr, "error: %v\n", err)
+				fail(diagnostics.ECliInputRead, "%v", err)
 				os.Exit(1)
 			}
 			p := parser.New(sf, bag)
@@ -221,11 +232,11 @@ func compileToIR(files []string, o *opts) (string, *diagnostics.Bag) {
 	ir := emitter.Emit()
 	tmp, err := ioutil.TempFile("", "kova-*.ll")
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		fail(diagnostics.ECliOutput, "%v", err)
 		os.Exit(1)
 	}
 	if _, err := tmp.WriteString(ir); err != nil {
-		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		fail(diagnostics.ECliOutput, "%v", err)
 		os.Exit(1)
 	}
 	tmp.Close()
@@ -274,11 +285,11 @@ func cmdIR(args []string) {
 	}
 	data, err := ioutil.ReadFile(llPath)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		fail(diagnostics.ECliOutput, "%v", err)
 		os.Exit(1)
 	}
 	if err := ioutil.WriteFile(out, data, 0644); err != nil {
-		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		fail(diagnostics.ECliOutput, "%v", err)
 		os.Exit(1)
 	}
 	fmt.Fprintf(os.Stderr, "wrote LLVM IR to %s\n", out)
@@ -303,7 +314,7 @@ func cmdRun(args []string) {
 	}
 	tmp, err := ioutil.TempFile("", "kova-exe-*")
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		fail(diagnostics.ECliOutput, "%v", err)
 		os.Exit(1)
 	}
 	tmp.Close()
@@ -319,7 +330,7 @@ func cmdRun(args []string) {
 		if ee, ok := err.(*exec.ExitError); ok {
 			os.Exit(ee.ExitCode())
 		}
-		fmt.Fprintf(os.Stderr, "run error: %v\n", err)
+		fail(diagnostics.ECliRun, "%v", err)
 		os.Exit(1)
 	}
 	os.Remove(exePath)
@@ -341,20 +352,20 @@ func buildExe(files []string, out string, o *opts) {
 		// findRuntime already enumerated every path it tried; the gcc
 		// failure this replaces ("cc1: fatal error: runtime/kova.c: No
 		// such file or directory") named neither the paths nor the fix.
-		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		fail(diagnostics.ECliToolchain, "%v", err)
 		os.Exit(1)
 	}
 	// 1. Compile runtime C to .o
 	rtObj, err := compileRuntime(rtSrc)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		fail(diagnostics.ECliToolchain, "%v", err)
 		os.Exit(1)
 	}
 	defer os.Remove(rtObj)
 	// 2. Compile .ll to .o via llc or clang
 	objPath := strings.TrimSuffix(llPath, ".ll") + ".o"
 	if err := llcToObj(llPath, objPath, o); err != nil {
-		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		fail(diagnostics.ECliToolchain, "%v", err)
 		os.Exit(1)
 	}
 	if !o.keepO {
@@ -362,7 +373,7 @@ func buildExe(files []string, out string, o *opts) {
 	}
 	// 3. Link into native executable
 	if err := linkExe([]string{objPath, rtObj}, out); err != nil {
-		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		fail(diagnostics.ECliToolchain, "%v", err)
 		os.Exit(1)
 	}
 	if o.verbose {

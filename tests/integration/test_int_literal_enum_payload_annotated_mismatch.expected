@@ -1,1 +1,1 @@
-error: type mismatch in `E::A`: field 1 has type u8, but the argument has type i32
+error[E-ENUM-013]: type mismatch in `E::A`: field 1 has type u8, but the argument has type i32

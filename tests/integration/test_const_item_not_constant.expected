@@ -1,1 +1,1 @@
-error: constant N must be initialised with a constant expression
+error[E-CONST-004]: constant N must be initialised with a constant expression

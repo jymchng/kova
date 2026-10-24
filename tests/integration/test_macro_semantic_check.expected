@@ -1,1 +1,1 @@
-error: undefined name undefined_var
+error[E-TYPE-035]: undefined name undefined_var

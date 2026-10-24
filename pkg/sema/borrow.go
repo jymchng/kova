@@ -121,13 +121,13 @@ func (bc *borrowChecker) useVar(lv *LocalVar, span diagnostics.Span) bool {
         }
         switch state {
         case stateMoved:
-                bc.bag.Error(span, "use of moved value: `%s`", lv.Name)
+                bc.bag.Error(diagnostics.EBorrow011, span, "use of moved value: `%s`", lv.Name)
                 return false
         case stateBorrowedMut:
-                bc.bag.Error(span, "cannot use `%s` because it is mutably borrowed", lv.Name)
+                bc.bag.Error(diagnostics.EBorrow010, span, "cannot use `%s` because it is mutably borrowed", lv.Name)
                 return false
         case stateUninitialized:
-                bc.bag.Error(span, "use of possibly-uninitialized value: `%s`", lv.Name)
+                bc.bag.Error(diagnostics.EBorrow012, span, "use of possibly-uninitialized value: `%s`", lv.Name)
                 return false
         case stateAlive, stateBorrowedShared:
                 return true
@@ -148,11 +148,11 @@ func (bc *borrowChecker) moveVar(lv *LocalVar, span diagnostics.Span) {
         // Only non-Copy types are moved
         if !bc.isCopyType(lv.Type) {
                 if state == stateBorrowedMut {
-                        bc.bag.Error(span, "cannot move out of `%s` because it is mutably borrowed", lv.Name)
+                        bc.bag.Error(diagnostics.EBorrow009, span, "cannot move out of `%s` because it is mutably borrowed", lv.Name)
                         return
                 }
                 if state == stateBorrowedShared {
-                        bc.bag.Error(span, "cannot move out of `%s` because it is borrowed", lv.Name)
+                        bc.bag.Error(diagnostics.EBorrow008, span, "cannot move out of `%s` because it is borrowed", lv.Name)
                         return
                 }
                 bc.states[lv] = stateMoved
@@ -167,13 +167,13 @@ func (bc *borrowChecker) borrowShared(lv *LocalVar, span diagnostics.Span) bool 
         }
         switch state {
         case stateMoved:
-                bc.bag.Error(span, "cannot borrow `%s` as immutable because it was moved", lv.Name)
+                bc.bag.Error(diagnostics.EBorrow003, span, "cannot borrow `%s` as immutable because it was moved", lv.Name)
                 return false
         case stateBorrowedMut:
-                bc.bag.Error(span, "cannot borrow `%s` as immutable because it is also borrowed as mutable", lv.Name)
+                bc.bag.Error(diagnostics.EBorrow001, span, "cannot borrow `%s` as immutable because it is also borrowed as mutable", lv.Name)
                 return false
         case stateUninitialized:
-                bc.bag.Error(span, "cannot borrow `%s` as immutable because it is not initialized", lv.Name)
+                bc.bag.Error(diagnostics.EBorrow002, span, "cannot borrow `%s` as immutable because it is not initialized", lv.Name)
                 return false
         case stateAlive:
                 bc.states[lv] = stateBorrowedShared
@@ -192,16 +192,16 @@ func (bc *borrowChecker) borrowMut(lv *LocalVar, span diagnostics.Span) bool {
         }
         switch state {
         case stateMoved:
-                bc.bag.Error(span, "cannot borrow `%s` as mutable because it was moved", lv.Name)
+                bc.bag.Error(diagnostics.EBorrow006, span, "cannot borrow `%s` as mutable because it was moved", lv.Name)
                 return false
         case stateBorrowedMut:
-                bc.bag.Error(span, "cannot borrow `%s` as mutable more than once", lv.Name)
+                bc.bag.Error(diagnostics.EBorrow007, span, "cannot borrow `%s` as mutable more than once", lv.Name)
                 return false
         case stateBorrowedShared:
-                bc.bag.Error(span, "cannot borrow `%s` as mutable because it is also borrowed as immutable", lv.Name)
+                bc.bag.Error(diagnostics.EBorrow004, span, "cannot borrow `%s` as mutable because it is also borrowed as immutable", lv.Name)
                 return false
         case stateUninitialized:
-                bc.bag.Error(span, "cannot borrow `%s` as mutable because it is not initialized", lv.Name)
+                bc.bag.Error(diagnostics.EBorrow005, span, "cannot borrow `%s` as mutable because it is not initialized", lv.Name)
                 return false
         case stateAlive:
                 bc.states[lv] = stateBorrowedMut

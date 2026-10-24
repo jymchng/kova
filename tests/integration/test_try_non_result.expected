@@ -1,1 +1,1 @@
-error: ? operator requires a Result<T, E> value, got i32
+error[E-TYPE-002]: ? operator requires a Result<T, E> value, got i32

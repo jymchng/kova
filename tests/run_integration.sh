@@ -497,10 +497,38 @@ run_test() {
 
     expected=$(cat "$expected_file")
 
-    # Check if this is a negative test (expected output starts with "error:")
-    if [[ "$expected" == error:* ]]; then
+    # A fixture's first line selects its mode. Since P1-00 the two diagnostic
+    # modes carry the diagnostic's registry code:
+    #
+    #   error[E-TYPE-014]: msg     the compiler must reject the program with that
+    #                              code *and* a message containing `msg`
+    #   warning[W-MATCH-001]: msg  the program must type-check while emitting it
+    #   error: msg / warning: msg  the pre-P1-00 form. A fixture in this form no
+    #                              longer passes: the code is the part promised
+    #                              to be stable, so a test asserting only prose
+    #                              pins the wording instead, and is reported as
+    #                              CODE-MISSING below rather than silently
+    #                              passing on the message alone.
+    #
+    # The code is matched as a fixed string (grep -F) because `[` and `]` are
+    # regex metacharacters, while the message is still matched as a regex,
+    # which is what fixtures relying on `.*` expect.
+    local mode=output expected_code="" expected_text=""
+    local expected_first="${expected%%$'\n'*}"
+    case "$expected_first" in
+        error\[*\]:*|warning\[*\]:*)
+            mode="${expected_first%%\[*}"
+            expected_code="${expected_first#*[}"
+            expected_code="${expected_code%%]*}"
+            expected_text="${expected#*]: }"
+            ;;
+        error:*)   mode=error;   expected_text="${expected#error: }" ;;
+        warning:*) mode=warning; expected_text="${expected#warning: }" ;;
+    esac
+
+    if [ "$mode" = error ]; then
         # NEGATIVE TEST: expect compiler to produce an error
-        local expected_error="${expected#error: }"
+        local expected_error="$expected_text"
 
         # Run type-check — it must fail, i.e. report the expected diagnostic
         # *and* exit with a non-zero status. Checking the status as well as the
@@ -519,9 +547,26 @@ run_test() {
             echo "  Got: $check_output" | head -5
             FAIL=$((FAIL + 1))
             FAILED_TESTS+=("$test_name")
+        elif [ -z "$expected_code" ]; then
+            # Ordering matters: a killed compiler is reported as a hang even
+            # when the fixture is also uncoded, because a hang is a compiler
+            # defect and must never be masked by a fixture defect.
+            echo "FAIL: $test_name (negative: CODE-MISSING -- fixture asserts no diagnostic code)"
+            echo "  Expected error: $expected_error"
+            echo "  Fix: rewrite the .expected prefix as 'error[<CODE>]: <msg>'."
+            FAIL=$((FAIL + 1))
+            FAILED_TESTS+=("$test_name")
         elif [ $check_status -eq 0 ]; then
             echo "FAIL: $test_name (negative: expected non-zero exit status)"
             echo "  Expected error: $expected_error"
+            echo "  Got: $check_output" | head -5
+            FAIL=$((FAIL + 1))
+            FAILED_TESTS+=("$test_name")
+        elif ! echo "$check_output" | grep -qF "error[$expected_code]"; then
+            # The code is the assertion's identity: right prose under the wrong
+            # code is a different condition, so it fails.
+            echo "FAIL: $test_name (negative: expected code $expected_code)"
+            echo "  Expected error: $expected_code: $expected_error"
             echo "  Got: $check_output" | head -5
             FAIL=$((FAIL + 1))
             FAILED_TESTS+=("$test_name")
@@ -611,8 +656,8 @@ run_test() {
     # while the compiler still reports a specific warning diagnostic, for
     # example an unreachable match arm (dead code after a catch-all) or an arm
     # that repeats a variant already matched.
-    if [[ "$expected" == warning:* ]]; then
-        local expected_warning="${expected#warning: }"
+    if [ "$mode" = warning ]; then
+        local expected_warning="$expected_text"
 
         timed ./kova check "$test_file"
         check_output="$TIMED_OUTPUT"
@@ -636,7 +681,19 @@ run_test() {
             return
         fi
 
-        if echo "$check_output" | grep -q "$expected_warning"; then
+        if [ -z "$expected_code" ]; then
+            echo "FAIL: $test_name (warning: CODE-MISSING -- fixture asserts no diagnostic code)"
+            echo "  Expected warning: $expected_warning"
+            echo "  Fix: rewrite the .expected prefix as 'warning[<CODE>]: <msg>'."
+            FAIL=$((FAIL + 1))
+            FAILED_TESTS+=("$test_name")
+        elif ! echo "$check_output" | grep -qF "warning[$expected_code]"; then
+            echo "FAIL: $test_name (warning: expected code $expected_code)"
+            echo "  Expected warning: $expected_code: $expected_warning"
+            echo "  Got: $check_output" | head -5
+            FAIL=$((FAIL + 1))
+            FAILED_TESTS+=("$test_name")
+        elif echo "$check_output" | grep -q "$expected_warning"; then
             echo "PASS: $test_name (warning)"
             PASS=$((PASS + 1))
         else

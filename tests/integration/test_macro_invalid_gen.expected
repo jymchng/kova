@@ -1,1 +1,1 @@
-error: derive macro Broken generated invalid syntax
+error[E-META-004]: derive macro Broken generated invalid syntax

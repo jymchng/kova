@@ -1,1 +1,1 @@
-error: type mismatch in call to `take`: argument 1 has type \[i32; 2\], but the parameter has type \[i32; 3\]
+error[E-CALL-112]: type mismatch in call to `take`: argument 1 has type \[i32; 2\], but the parameter has type \[i32; 3\]

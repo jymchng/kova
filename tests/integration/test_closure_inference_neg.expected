@@ -1,1 +1,1 @@
-error: cannot compare i32 with &str
+error[E-TYPE-012]: cannot compare i32 with &str

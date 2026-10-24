@@ -1,1 +1,1 @@
-error: cannot apply '+' to &str and bool: string concatenation needs two strings
+error[E-TYPE-010]: cannot apply '+' to &str and bool: string concatenation needs two strings

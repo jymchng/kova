@@ -231,6 +231,108 @@ When none of them exists the compiler reports `cannot find the Kova C runtime
 ^kova run examples/multimod/main.kova
 ```
 
+### Diagnostic codes
+
+Every error and warning the compiler emits carries a **stable code** next to the
+severity word, before the message:
+
+```
+examples/conv.kova:7:14: error[E-TYPE-014]: cannot assign i64 to u8
+  |     let small: u8 = big
+  |                    ^
+```
+
+The code is the diagnostic's *identity*; the message beside it is prose and may
+be reworded without changing the code. Warnings use the identical form with a
+`W-` code:
+
+```
+warning[W-MATCH-001]: unreachable match arm: an earlier arm already matches every value
+```
+
+A failure that happens outside a compilation — a missing input file, a failing
+`llc`/`gcc`/`ar` — has no span to point at, so it prints the same
+`severity[CODE]: message` shape without a location:
+
+```
+error[E-CLI-001]: no input file
+```
+
+**Grammar.** A code is `E-<AREA>-<NAME>` for errors and `W-<AREA>-<NAME>` for
+warnings, matching
+
+```
+^[EW]-[A-Z0-9]+-[A-Z0-9]+(-[A-Z0-9]+)*$
+```
+
+`<AREA>` is a subsystem noun, `<NAME>` a mnemonic (`E-DIAG-UNREG`) or a
+zero-padded number (`E-TYPE-014`) — never both in one code. A mnemonic reads
+better for the handful of codes a user handles by hand; a number keeps the long
+tail collision-free. `grep -o 'error\[[^]]*\]'` on a build log lists every
+distinct condition without parsing prose.
+
+**Where codes are listed.** `pkg/diagnostics/codes.go` is the single registry:
+one typed `Code` constant per code, plus one `registryEntries` row per code
+recording its severity and a one-line user-facing summary. `diagnostics.All()`
+returns every entry ordered by code, and `diagnostics.Lookup` resolves one. The
+current areas and their entry counts:
+
+| Area | Codes | Covers |
+| :--- | ---: | :--- |
+| `E-CALL` | 119 | calls, arguments, overloads, arity, argument types |
+| `E-TYPE` | 42 | type checking, inference, assignment, generics arity |
+| `E-PARSE` | 27 | syntax and parser recovery |
+| `E-CONV` | 13 | `?`/`From` error conversion |
+| `E-ENUM` | 13 | enum declarations, payloads, constructors |
+| `E-META` | 13 | derive macros and `TokenStream` |
+| `E-BORROW` | 12 | borrow and move checking |
+| `E-LEX` | 11 | literal and token lexing |
+| `E-NAME` | 7 | name resolution and trait lookup |
+| `E-CLI` | 6 | command line, input/output files, toolchain, program exit |
+| `E-CONST` | 6 | `const`, `comptime`, associated constants |
+| `E-CTOR` | 5 | struct/enum constructor fields |
+| `E-MOD` | 5 | module graph and imports |
+| `E-DIAG` | 3 | the registry itself |
+| `E-MATCH` | 3 | match compilation |
+| `W-MATCH` | 2 | unreachable match arms |
+| `W-CALL` | 1 | `spawn` on a non-`Future` |
+| `W-DIAG` | 1 | an unregistered/unused registry entry |
+
+**Rules.** One code per condition a user can act on differently; the same code
+may be emitted from several call sites, because it identifies the condition and
+not the location. Codes are immutable: rewording a message never changes its
+code, existing numbers are never renumbered, and a retired code is reserved for
+ever — an old bug report must not come to mean something else. Codes are fixed
+compiler constants, never interpolated from paths, identifiers or environment
+values.
+
+**Adding a code.** Add the constant, the registry entry and the call site that
+emits it *in the same edit*; the three invariants are enforced by tests rather
+than by review:
+
+| Mistake | Caught by |
+| :--- | :--- |
+| literal that breaks the grammar | `E-DIAG-FMT` from `BuildRegistry` |
+| the same code claimed twice | `E-DIAG-DUP` from `BuildRegistry` |
+| `E-`/`W-` prefix disagrees with the registered severity | `E-DIAG-DUP` from `BuildRegistry` |
+| `Bag.Error`/`Bag.Warning` called with an unregistered code | `E-DIAG-UNREG`, reported instead of the message |
+| a registered code no call site emits | `W-DIAG-UNUSED` from the unused-code test |
+
+`pkg/diagnostics/codes_test.go` holds those tests; the unused-code test scans the
+compiler's own source with `go/ast` for identifiers naming a registered code, so
+a registry entry without a call site fails the build. Because the invariants are
+checked at package initialisation too, an invalid registry makes the compiler
+refuse to start rather than print an identity nothing can look up. Notes carry
+no code: a note annotates the diagnostic above it and is not a condition of its
+own.
+
+**Tests and fixtures.** Negative fixtures in `tests/integration` and
+`tests/acceptance` assert `error[<CODE>]: <message>`; `tests/run_integration.sh`
+requires the code prefix and fails a negative case with `CODE-MISSING` if it is
+absent, so a fixture cannot silently keep asserting prose. A new error gets a
+fixture that pins its code plus the message text; the message must remain
+byte-identical apart from the prefix.
+
 ---
 
 ## Language Features (v1)

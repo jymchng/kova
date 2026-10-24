@@ -1,1 +1,1 @@
-error: enum `Maybe` expects 1 type argument(s), got 2
+error[E-CALL-084]: enum `Maybe` expects 1 type argument(s), got 2

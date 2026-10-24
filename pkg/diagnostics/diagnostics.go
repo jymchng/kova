@@ -46,8 +46,14 @@ type Span struct {
 }
 
 // Diagnostic is a single compiler message.
+//
+// Code carries the diagnostic's identity (see Code); Message is the prose that
+// explains it. Every error and warning names a registered code, so a test can
+// assert the code and a user can cite it. Notes carry no code: a note is an
+// annotation on the diagnostic above it, not a condition of its own.
 type Diagnostic struct {
 	Severity Severity
+	Code     Code
 	Span     Span
 	Message  string
 	Notes    []string
@@ -64,14 +70,34 @@ func NewBag() *Bag { return &Bag{} }
 // Add records a diagnostic.
 func (b *Bag) Add(d Diagnostic) { b.diagnostics = append(b.diagnostics, d) }
 
-// Error reports an error at the given span.
-func (b *Bag) Error(span Span, format string, args ...any) {
-	b.Add(Diagnostic{Severity: SeverityError, Span: span, Message: fmt.Sprintf(format, args...)})
+// Error reports an error at the given span under the given code.
+//
+// The code is a required argument rather than an optional field so that a
+// code-less diagnostic is a compile error instead of a review comment. A code
+// that is not in the registry is itself a compiler bug, and is reported as
+// E-DIAG-UNREG rather than silently printed: an unregistered code would leave
+// the output claiming an identity that no test or document can look up.
+func (b *Bag) Error(code Code, span Span, format string, args ...any) {
+	b.add(SeverityError, code, span, fmt.Sprintf(format, args...))
 }
 
-// Warning reports a warning at the given span.
-func (b *Bag) Warning(span Span, format string, args ...any) {
-	b.Add(Diagnostic{Severity: SeverityWarning, Span: span, Message: fmt.Sprintf(format, args...)})
+// Warning reports a warning at the given span under the given code.
+func (b *Bag) Warning(code Code, span Span, format string, args ...any) {
+	b.add(SeverityWarning, code, span, fmt.Sprintf(format, args...))
+}
+
+// add records one diagnostic, checking the code against the registry first.
+func (b *Bag) add(sev Severity, code Code, span Span, msg string) {
+	if _, ok := Lookup(code); !ok {
+		b.Add(Diagnostic{
+			Severity: SeverityError,
+			Code:     EDiagUnreg,
+			Span:     span,
+			Message:  fmt.Sprintf("diagnostic %q was constructed with code %s, which is not in the registry", msg, string(code)),
+		})
+		return
+	}
+	b.Add(Diagnostic{Severity: sev, Code: code, Span: span, Message: msg})
 }
 
 // Note adds a note to the most recent diagnostic.
@@ -127,9 +153,13 @@ func (b *Bag) All() []Diagnostic { return b.diagnostics }
 // Render writes human-readable diagnostics to w.
 func (b *Bag) Render(w io.Writer, sourceFetcher func(string) (string, error)) {
 	for _, d := range b.diagnostics {
+		// The severity word carries the code: `error[E-CALL-001]: ...`. The
+		// code goes *before* the message so the identity is what a reader (and
+		// a grep) sees first, and so `grep -o 'error\[[^]]*\]'` extracts every
+		// distinct condition from a build log without parsing prose.
 		fmt.Fprintf(w, "%s:%d:%d: %s: %s\n",
 			d.Span.Start.File, d.Span.Start.Line, d.Span.Start.Column,
-			d.Severity, d.Message)
+			severityLabel(d), d.Message)
 		if sourceFetcher != nil {
 			if src, err := sourceFetcher(d.Span.Start.File); err == nil {
 				lines := strings.Split(src, "\n")
@@ -145,6 +175,15 @@ func (b *Bag) Render(w io.Writer, sourceFetcher func(string) (string, error)) {
 			fmt.Fprintf(w, "  note: %s\n", n)
 		}
 	}
+}
+
+// severityLabel renders the severity word with the code attached, e.g.
+// "error[E-CALL-001]". A note has no code, so it keeps the bare word.
+func severityLabel(d Diagnostic) string {
+	if d.Code == "" || d.Severity == SeverityNote {
+		return d.Severity.String()
+	}
+	return fmt.Sprintf("%s[%s]", d.Severity, string(d.Code))
 }
 
 // Extend appends all diagnostics from another bag.

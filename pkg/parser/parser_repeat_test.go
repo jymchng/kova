@@ -133,10 +133,10 @@ func TestErrorfDropsOnlyExactRepeats(t *testing.T) {
 		End:   diagnostics.Position{File: "<test>", Line: 1, Column: 6, Offset: 5},
 	}
 
-	p.errorf(first, "boom %d", 1)
-	p.errorf(first, "boom %d", 1)  // dropped: same span, same message
-	p.errorf(first, "boom %d", 2)  // kept: same span, different message
-	p.errorf(second, "boom %d", 1) // kept: different span, same message
+	p.errorf(diagnostics.EParse002, first, "boom %d", 1)
+	p.errorf(diagnostics.EParse002, first, "boom %d", 1)  // dropped: same span, same message
+	p.errorf(diagnostics.EParse002, first, "boom %d", 2)  // kept: same span, different message
+	p.errorf(diagnostics.EParse002, second, "boom %d", 1) // kept: different span, same message
 
 	if n := len(bag.Errors()); n != 3 {
 		t.Fatalf("got %d diagnostics, want 3 (only the exact repeat is dropped):\n%s", n, bagMessages(bag))
@@ -164,7 +164,7 @@ func TestErrorfGivesUpAfterEndlessRepeats(t *testing.T) {
 	}
 
 	for i := 0; i < maxRepeatedErrors+10; i++ {
-		p.errorf(span, "same message, same span")
+		p.errorf(diagnostics.EParse002, span, "same message, same span")
 	}
 
 	if !p.stalled {

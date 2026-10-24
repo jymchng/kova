@@ -1,1 +1,1 @@
-error: annotation 'Deprecated' field 'since' expects type i32, got &str
+error[E-META-001]: annotation 'Deprecated' field 'since' expects type i32, got &str

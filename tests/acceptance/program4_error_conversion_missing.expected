@@ -1,1 +1,1 @@
-error: and no `impl From<.::ParseErr> for .::AppErr` conversion is declared
+error[E-CONV-002]: and no `impl From<.::ParseErr> for .::AppErr` conversion is declared

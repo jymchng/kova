@@ -838,7 +838,7 @@ func ProcessAttributes(files []*ast.File, at *AnnotationTable, bag *diagnostics.
                         for _, attr := range getItemAttrs(item) {
                                 if !IsBuiltinAttr(attr.Name) {
                                         if errMsg := ValidateAttribute(attr, at); errMsg != "" {
-                                                bag.Error(attr.Span, "%s", errMsg)
+                                                bag.Error(diagnostics.EMeta001, attr.Span, "%s", errMsg)
                                         }
                                 }
                         }

@@ -104,7 +104,7 @@ func CollectProcessors(files []*ast.File, modulePaths []string, r *ProcessorRegi
                         }
                         annotName := processorAnnotationName(fn.Name)
                         if annotName == "" {
-                                bag.Error(apSpan,
+                                bag.Error(diagnostics.EMeta006, apSpan,
                                         "annotation processor name '%s' does not follow convention 'process_<Name>'",
                                         fn.Name)
                                 continue
@@ -165,7 +165,7 @@ func RunProcessors(files []*ast.File, modulePaths []string, pr *ProcessorRegistr
                                 }
                                 // Visibility check
                                 if !checkMacroVisible(p.Module, p.IsPub, callerModule) {
-                                        bag.Error(attr.Span,
+                                        bag.Error(diagnostics.EMeta005, attr.Span,
                                                 "annotation processor for '@%s' is not exported from module '%s'",
                                                 attr.Name, p.Module)
                                         continue
@@ -177,7 +177,7 @@ func RunProcessors(files []*ast.File, modulePaths []string, pr *ProcessorRegistr
                                 // Invoke the processor
                                 items, errMsg := invokeProcessor(p, pt, attr.Name, targetName, argsText, bag)
                                 if errMsg != "" {
-                                        bag.Error(attr.Span, "%s", errMsg)
+                                        bag.Error(diagnostics.EMeta001, attr.Span, "%s", errMsg)
                                         continue
                                 }
                                 additions = append(additions, items...)

@@ -1,1 +1,1 @@
-error: Vec.map closure parameter type i64 does not match element type i32
+error[E-CALL-064]: Vec.map closure parameter type i64 does not match element type i32

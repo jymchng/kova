@@ -16,7 +16,23 @@ Give every compiler diagnostic a stable, registered code and print it with the m
 
 ## 2. Status and Relationship to Existing Kova
 
-Proposed for Kova v1.x. **This is a prerequisite for the other forty PRDs**: their diagnostics sections assign codes such as `E-FAIL-CTX`, and their acceptance criteria require negative tests that assert those codes. Today the compiler emits no codes at all — 175 distinct code identifiers appear across the other forty PRDs, and not one appears in `pkg/diagnostics` or in any of the 446 integration fixtures.
+Implemented in Kova v1.x. Landed in the commit `feat(p1-00): stable diagnostic codes and error identifiers`. **This is a prerequisite for the other forty PRDs**: their diagnostics sections assign codes such as `E-FAIL-CTX`, and their acceptance criteria require negative tests that assert those codes. Before this commit the compiler emitted no codes at all — 175 distinct code identifiers appeared across the other forty PRDs, and not one appeared in `pkg/diagnostics` or in any of the 446 integration fixtures.
+
+What landed, in the terms of §9:
+
+- `pkg/diagnostics/codes.go`: a string-backed `Code` type, one typed constant per code, and the `registryEntries` table (`Code`, `Severity`, one-line `Summary`), validated at package initialisation into a lookup `map[Code]Entry` by `mustRegistry` (`pkg/diagnostics/validate.go`).
+- 289 codes assigned to every existing emission site — 323 coded emit sites across 31 production files in `pkg/lexer`, `pkg/parser`, `pkg/sema`, `pkg/meta`, `pkg/modloader` and `cmd/kova` — covering 285 errors and 4 warnings in the areas `CALL` (119), `TYPE` (42), `PARSE` (27), `CONV` (13), `ENUM` (13), `META` (13), `BORROW` (12), `LEX` (11), `NAME` (7), `CLI` (6), `CONST` (6), `CTOR` (5), `MOD` (5), `DIAG` (3), `MATCH` (3), plus `W-MATCH` (2), `W-CALL` (1) and `W-DIAG` (1).
+- `Diagnostic.Code`, rendered as `severity[CODE]: message` by `Bag.Render` and by `diagnostics.Line` for the spanless CLI failures; `Bag.Error`/`Bag.Warning` now take a `Code` as their first argument, so a code-less diagnostic is a compile error.
+- 172 fixtures migrated (168 negative, 4 warning) with the message text byte-identical; `tests/run_integration.sh` now requires the code prefix and reports `CODE-MISSING` otherwise.
+- `work/README.md` gained a `### Diagnostic codes` section: the format, the grammar, the area table, the immutability rules, and where the registry lives.
+
+**Deviations from this spec, recorded rather than left silent:**
+
+1. §13's example `error[E-TYPE-014]: cannot assign i64 to u8` is honoured literally: `E-TYPE-014` is the assignment-mismatch condition, confirmed by `./kova check` on `let small: u8 = big`.
+2. The illustrative `W-MATCH-003` in §7 and in the implementation prompt is not used: the two unreachable-arm conditions are `W-MATCH-001` (an earlier arm matches everything) and `W-MATCH-002` (a variant already matched), numbered by walk order rather than by the example.
+3. Notes carry no code. A note annotates the diagnostic above it and is not a condition of its own, so `Bag.Note` keeps its existing signature and `severityLabel` omits the bracket for notes. Every *error and warning* names a registered code, as §13 requires. `Bag.Add` keeps taking a raw `Diagnostic` because the bag uses it internally for notes and for the E-DIAG-UNREG fallback; no compiler stage calls it — `Bag.Error`/`Bag.Warning` are the only emission path outside `pkg/diagnostics`, and `TestErrorAndWarningRequireCode` fails if either stops taking a `Code` as its first argument.
+4. An `E-PARSE-001` entry was created during the mechanical pass, but no production site emitted it — the only reference was a parser unit test. The unused-code test caught it and the entry was removed instead of shipping a registry row whose summary was a placeholder. No code is reused for anything else; the number is simply absent, which the stability rule allows and renumbering would not.
+5. `pkg/diagnostics/codes.go`, `validate.go` and `codes_test.go` are `gofmt`-clean. The rest of the tree does not pass `gofmt` at the baseline commit (55 files, space-indented), and this commit does not reflow the files it touches: a formatting sweep across unrelated files would bury a 172-fixture migration in whitespace noise. That debt is unchanged, not added to.
 
 ## 3. Problem Statement
 

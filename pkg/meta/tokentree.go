@@ -511,11 +511,11 @@ type MacroContext struct {
 // The error is attached to the given source span (or the macro
 // call site if Span{} is passed) and surfaced to the user through
 // the normal diagnostics bag.
-func (c *MacroContext) EmitError(span diagnostics.Span, format string, args ...any) {
+func (c *MacroContext) EmitError(code diagnostics.Code, span diagnostics.Span, format string, args ...any) {
         if c == nil || c.Bag == nil {
                 return
         }
-        c.Bag.Error(span, format, args...)
+        c.Bag.Error(code, span, format, args...)
 }
 
 // DeriveMacroFn is the Go signature of a user-defined derive macro

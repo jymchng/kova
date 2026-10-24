@@ -1,1 +1,1 @@
-error: cannot apply '-' to &str and &str: a string supports concatenation with '+' and the comparison operators only
+error[E-TYPE-007]: cannot apply '-' to &str and &str: a string supports concatenation with '+' and the comparison operators only

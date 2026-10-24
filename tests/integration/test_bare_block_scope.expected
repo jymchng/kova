@@ -1,1 +1,1 @@
-error: undefined name x
+error[E-TYPE-035]: undefined name x

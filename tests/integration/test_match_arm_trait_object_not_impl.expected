@@ -1,1 +1,1 @@
-error: match arm result type .::Cube does not match the other arms' type .::Circle
+error[E-MATCH-001]: match arm result type .::Cube does not match the other arms' type .::Circle

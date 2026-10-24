@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/kova/kova-compiler/pkg/ast"
+	"github.com/kova/kova-compiler/pkg/diagnostics"
 )
 
 // Static impl-method overload resolution.
@@ -271,7 +272,7 @@ func (c *checker) tryResolveOverloadedStaticCall(v *ast.CallExpr, id *ast.Ident,
 		for i, m := range matches {
 			names[i] = implCandidateName(fullPath, m.params, implCandidateLabel(m.fn))
 		}
-		c.bag.Error(v.S,
+		c.bag.Error(diagnostics.ECall068, v.S,
 			"ambiguous call to %s: %d impl methods accept the argument types (%s); the arguments do not select one",
 			fullPath, len(matches), strings.Join(names, ", "))
 		return &UnitLit{SpanV: v.S}, true
@@ -292,7 +293,7 @@ func (c *checker) tryResolveOverloadedStaticCall(v *ast.CallExpr, id *ast.Ident,
 	for i, ci := range arityOK {
 		names[i] = implCandidateName(fullPath, ci.params, implCandidateLabel(ci.fn))
 	}
-	c.bag.Error(v.S,
+	c.bag.Error(diagnostics.ECall097, v.S,
 		"no impl method %s matches the argument types (%s); candidates are %s",
 		fullPath, strings.Join(argNames, ", "), strings.Join(names, ", "))
 	return &UnitLit{SpanV: v.S}, true

@@ -1,1 +1,1 @@
-warning: unreachable match arm: variant `A` is already matched by an earlier arm
+warning[W-MATCH-002]: unreachable match arm: variant `A` is already matched by an earlier arm

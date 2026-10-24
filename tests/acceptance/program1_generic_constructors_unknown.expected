@@ -1,1 +1,1 @@
-error: unknown type Bogus
+error[E-TYPE-039]: unknown type Bogus

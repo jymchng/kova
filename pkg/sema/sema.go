@@ -311,12 +311,12 @@ func processItemAttrMacros(item ast.Item, prog *Program, bag *diagnostics.Bag) [
 		// node. For v1 we only support FnDecl and StructDecl.
 		inputText := renderItemSource(current[0])
 		if inputText == "" {
-			bag.Error(attr.Span, "attr macro %s: cannot serialize item of type %T", lookupName, item)
+			bag.Error(diagnostics.EType006, attr.Span, "attr macro %s: cannot serialize item of type %T", lookupName, item)
 			continue
 		}
 		generated, errMsg := meta.InvokeUserAttrMacro(prog.UserMacros, prog.ProcMacros, lookupName, argsText, inputText, bag)
 		if errMsg != "" {
-			bag.Error(attr.Span, "%s", errMsg)
+			bag.Error(diagnostics.EType001, attr.Span, "%s", errMsg)
 			continue
 		}
 		if generated == nil {
@@ -641,7 +641,7 @@ func expandInlineModules(files []*ast.File, modulePaths []string, bag *diagnosti
 				// dotted path, and the second one's declarations would collide
 				// with the first's. Report it at the `mod` declaration instead.
 				if seen[full] {
-					bag.Error(md.S, "duplicate module %q: a module of that name is already declared", md.Name)
+					bag.Error(diagnostics.EType019, md.S, "duplicate module %q: a module of that name is already declared", md.Name)
 					continue
 				}
 				seen[full] = true

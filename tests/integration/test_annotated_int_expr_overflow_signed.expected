@@ -1,1 +1,1 @@
-error: integer expression evaluates to 200, which does not fit in i8
+error[E-TYPE-024]: integer expression evaluates to 200, which does not fit in i8

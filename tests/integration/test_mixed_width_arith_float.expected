@@ -1,1 +1,1 @@
-error: cannot apply '+' to i32 and f64: the operands have no common numeric type
+error[E-TYPE-008]: cannot apply '+' to i32 and f64: the operands have no common numeric type

@@ -1,1 +1,1 @@
-error: integer literal 18446744073709551615 does not fit in i32
+error[E-TYPE-001]: integer literal 18446744073709551615 does not fit in i32

@@ -1,1 +1,1 @@
-error: proc_macro loop_forever: macro recursion depth limit exceeded
+error[E-CALL-001]: proc_macro loop_forever: macro recursion depth limit exceeded

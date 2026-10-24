@@ -43,7 +43,7 @@ func (p *Parser) parseStmt() ast.Stmt {
 		if p.check(lexer.KwFor) {
 			return p.parseComptimeFor()
 		}
-		p.errorf(p.peek().Span, "expected 'let', 'if', or 'for' after 'comptime'")
+		p.errorf(diagnostics.EParse015, p.peek().Span, "expected 'let', 'if', or 'for' after 'comptime'")
 		return nil
 	case lexer.KwReturn:
 		tok := p.advance()
@@ -179,7 +179,7 @@ func (p *Parser) parseIfLike(_ lexer.TokenKind) *ast.IfStmt {
 		} else if p.check(lexer.OpLBrace) {
 			els = p.parseBlock()
 		} else {
-			p.errorf(p.peek().Span, "expected 'if' or '{' after 'else'")
+			p.errorf(diagnostics.EParse014, p.peek().Span, "expected 'if' or '{' after 'else'")
 		}
 	}
 	return &ast.IfStmt{Base: ast.Base{S: p.spanFrom(startTok)}, Cond: cond, Then: then, Else: els}
@@ -349,7 +349,7 @@ func (p *Parser) parsePatternAtom() ast.Pattern {
 			if p.check(lexer.OpDotDot) {
 				restTok := p.advance()
 				if tp.HasRest {
-					p.errorf(restTok.Span, "a tuple pattern may contain at most one `..` rest element")
+					p.errorf(diagnostics.EParse004, restTok.Span, "a tuple pattern may contain at most one `..` rest element")
 				} else {
 					tp.HasRest = true
 					tp.RestIndex = len(tp.Subs)
@@ -367,7 +367,7 @@ func (p *Parser) parsePatternAtom() ast.Pattern {
 		// A `..` outside a tuple/enum payload pattern has no elements to
 		// stand for. Name the supported spellings instead of falling into
 		// the generic "expected pattern, found ..".
-		p.errorf(startTok.Span, "`..` rest pattern is only allowed inside a tuple or enum-variant pattern, e.g. `(first, ..)`")
+		p.errorf(diagnostics.EParse002, startTok.Span, "`..` rest pattern is only allowed inside a tuple or enum-variant pattern, e.g. `(first, ..)`")
 		p.advance()
 		return &ast.WildPattern{Base: ast.Base{S: p.spanFrom(startTok)}}
 	case lexer.TokenIdent:
@@ -398,7 +398,7 @@ func (p *Parser) parsePatternAtom() ast.Pattern {
 				if p.check(lexer.OpDotDot) {
 					restTok := p.advance()
 					if ep.HasRest {
-						p.errorf(restTok.Span, "an enum payload pattern may contain at most one `..` rest element")
+						p.errorf(diagnostics.EParse005, restTok.Span, "an enum payload pattern may contain at most one `..` rest element")
 					} else {
 						ep.HasRest = true
 						ep.RestIndex = len(ep.Subs)
@@ -443,7 +443,7 @@ func (p *Parser) parsePatternAtom() ast.Pattern {
 		// dropping the type arguments.
 		if len(path) == 1 {
 			if len(rawTurbofishArgs) > 0 {
-				p.errorf(startTok.Span, "type arguments in a pattern must follow an enum variant, e.g. `Enum::Variant[T]`")
+				p.errorf(diagnostics.EParse024, startTok.Span, "type arguments in a pattern must follow an enum variant, e.g. `Enum::Variant[T]`")
 			}
 			return &ast.IdentPattern{Base: ast.Base{S: p.spanFrom(startTok)}, Name: path[0]}
 		}
@@ -451,7 +451,7 @@ func (p *Parser) parsePatternAtom() ast.Pattern {
 		return &ast.EnumPattern{Base: ast.Base{S: p.spanFrom(startTok)}, Path: path, IsUnit: true, HasParen: false,
 			TurbofishTypeArgs: turbofishArgs, TurbofishArgs: rawTurbofishArgs}
 	}
-	p.errorf(p.peek().Span, "expected pattern, found %s", p.peek().Kind)
+	p.errorf(diagnostics.EParse020, p.peek().Span, "expected pattern, found %s", p.peek().Kind)
 	p.advance()
 	return &ast.WildPattern{Base: ast.Base{S: p.spanFrom(startTok)}}
 }

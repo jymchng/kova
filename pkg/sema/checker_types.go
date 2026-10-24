@@ -40,7 +40,7 @@ func (c *checker) resolveType(t ast.Type) *Type {
 					Align: 8,
 				}
 			}
-			c.bag.Error(v.Span(), "unknown trait %s for dyn", traitName)
+			c.bag.Error(diagnostics.EType038, v.Span(), "unknown trait %s for dyn", traitName)
 			return c.prog.Types.Unit
 		}
 		if len(v.Path) == 1 {
@@ -361,7 +361,7 @@ func (c *checker) resolveNamed(name string, args []ast.Type) *Type {
 		// If there are generic args applied to a type param, that's an error
 		// (type params aren't parameterized themselves).
 		if len(args) > 0 {
-			c.bag.Error(diagnostics.Span{}, "type parameter %s does not take generic arguments", name)
+			c.bag.Error(diagnostics.EType034, diagnostics.Span{}, "type parameter %s does not take generic arguments", name)
 		}
 		return t
 	}
@@ -369,7 +369,7 @@ func (c *checker) resolveNamed(name string, args []ast.Type) *Type {
 		return c.namedWithArgs(nt, args)
 	}
 	// Unknown type - error but recover
-	c.bag.Error(diagnostics.Span{}, "unknown type %s (env depth=%d)", name, len(c.typeEnv))
+	c.bag.Error(diagnostics.EType039, diagnostics.Span{}, "unknown type %s (env depth=%d)", name, len(c.typeEnv))
 	return c.prog.Types.Unit
 }
 
@@ -478,7 +478,7 @@ func (c *checker) namedWithArgs(nt *NamedType, args []ast.Type) *Type {
 				}
 			} else if !gp.IsVariadic {
 				// Missing required type arg — error (unless variadic).
-				c.bag.Error(diagnostics.Span{},
+				c.bag.Error(diagnostics.EType025, diagnostics.Span{},
 					"missing type argument for generic parameter `%s` of %s",
 					gp.Name, nt.Name)
 				typeArgs = append(typeArgs, c.prog.Types.Unit)
@@ -563,7 +563,7 @@ func (c *checker) namedWithArgs(nt *NamedType, args []ast.Type) *Type {
 		// Report the first missing required param.
 		for _, gp := range nt.Generics {
 			if gp.Default == nil && !gp.IsVariadic && !gp.IsComptimeValue {
-				c.bag.Error(diagnostics.Span{},
+				c.bag.Error(diagnostics.EType025, diagnostics.Span{},
 					"missing type argument for generic parameter `%s` of %s",
 					gp.Name, nt.Name)
 				break
@@ -604,7 +604,7 @@ func (c *checker) expandAlias(nt *NamedType, args []ast.Type) *Type {
 		}
 		if !c.aliasCyclesReported[nt] {
 			c.aliasCyclesReported[nt] = true
-			c.bag.Error(nt.Span, "type alias `%s` is cyclic and cannot be expanded", nt.Name)
+			c.bag.Error(diagnostics.EType032, nt.Span, "type alias `%s` is cyclic and cannot be expanded", nt.Name)
 		}
 		return c.prog.Types.Unit
 	}
@@ -630,15 +630,15 @@ func (c *checker) expandAlias(nt *NamedType, args []ast.Type) *Type {
 					env[gp.Name] = c.namedType(gp.Default)
 				}
 			default:
-				c.bag.Error(nt.Span, "missing type argument for generic parameter `%s` of type alias `%s`", gp.Name, nt.Name)
+				c.bag.Error(diagnostics.EType026, nt.Span, "missing type argument for generic parameter `%s` of type alias `%s`", gp.Name, nt.Name)
 				env[gp.Name] = c.prog.Types.Unit
 			}
 		}
 		if len(args) > len(params) {
-			c.bag.Error(nt.Span, "type alias `%s` takes %d type argument(s), got %d", nt.Name, len(params), len(args))
+			c.bag.Error(diagnostics.EType033, nt.Span, "type alias `%s` takes %d type argument(s), got %d", nt.Name, len(params), len(args))
 		}
 	} else if len(args) > 0 {
-		c.bag.Error(nt.Span, "type alias `%s` does not take generic arguments", nt.Name)
+		c.bag.Error(diagnostics.EType031, nt.Span, "type alias `%s` does not take generic arguments", nt.Name)
 		return c.prog.Types.Unit
 	}
 

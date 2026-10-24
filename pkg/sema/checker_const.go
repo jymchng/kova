@@ -64,7 +64,7 @@ func (c *checker) constValue(con *Const) Expr {
 		return nil
 	}
 	if con.evaluating {
-		c.bag.Error(con.Span, "constant %s is defined in terms of itself", con.Name)
+		c.bag.Error(diagnostics.EConst002, con.Span, "constant %s is defined in terms of itself", con.Name)
 		return nil
 	}
 	con.evaluating = true
@@ -124,7 +124,7 @@ func (c *checker) checkConst(con *Const) {
 		declared = c.resolveType(cd.Type)
 	}
 	if cd.Value == nil {
-		c.bag.Error(cd.S, "constant %s has no initializer", cd.Name)
+		c.bag.Error(diagnostics.EConst001, cd.S, "constant %s has no initializer", cd.Name)
 		return
 	}
 	span := cd.Value.Span()
@@ -140,7 +140,7 @@ func (c *checker) checkConst(con *Const) {
 	folded := c.foldConstExpr(val)
 	if folded == nil {
 		if _, alreadyReported := val.(*UnitLit); !alreadyReported {
-			c.bag.Error(span, "constant %s must be initialised with a constant expression: a literal, another constant, or arithmetic or comparison on those", con.Name)
+			c.bag.Error(diagnostics.EConst004, span, "constant %s must be initialised with a constant expression: a literal, another constant, or arithmetic or comparison on those", con.Name)
 		}
 		return
 	}
@@ -200,7 +200,7 @@ func (c *checker) foldConstUnary(v *UnaryExpr) Expr {
 			}
 			m.Neg = !m.Neg
 			if !m.fitsIn(v.Ty) {
-				c.bag.Error(v.SpanV, "constant expression value %s does not fit in %s", m, v.Ty)
+				c.bag.Error(diagnostics.EConst005, v.SpanV, "constant expression value %s does not fit in %s", m, v.Ty)
 				return &UnitLit{SpanV: v.SpanV}
 			}
 			return intLitForMag(v.SpanV, v.Ty, m)
@@ -287,13 +287,13 @@ func (c *checker) foldConstIntBinary(v *BinaryExpr, l, r *IntLit) Expr {
 		res = lv * rv
 	case "/":
 		if rv == 0 {
-			c.bag.Error(v.SpanV, "division by zero in constant expression")
+			c.bag.Error(diagnostics.EConst006, v.SpanV, "division by zero in constant expression")
 			return &UnitLit{SpanV: v.SpanV}
 		}
 		res = lv / rv
 	case "%":
 		if rv == 0 {
-			c.bag.Error(v.SpanV, "division by zero in constant expression")
+			c.bag.Error(diagnostics.EConst006, v.SpanV, "division by zero in constant expression")
 			return &UnitLit{SpanV: v.SpanV}
 		}
 		res = lv % rv
@@ -305,7 +305,7 @@ func (c *checker) foldConstIntBinary(v *BinaryExpr, l, r *IntLit) Expr {
 		mag = litMag{M: uint64(-(res + 1)) + 1, Neg: true}
 	}
 	if !mag.fitsIn(v.Ty) {
-		c.bag.Error(v.SpanV, "constant expression value %s does not fit in %s", mag, v.Ty)
+		c.bag.Error(diagnostics.EConst005, v.SpanV, "constant expression value %s does not fit in %s", mag, v.Ty)
 		return &UnitLit{SpanV: v.SpanV}
 	}
 	return intLitForMag(v.SpanV, v.Ty, mag)
@@ -562,7 +562,7 @@ func (c *checker) constAccessible(con *Const, name string, span diagnostics.Span
 		c.constPrivateReported = make(map[constUseKey]bool)
 	}
 	c.constPrivateReported[key] = true
-	c.bag.Error(span, "constant %s is private and cannot be accessed from module %s",
+	c.bag.Error(diagnostics.EConst003, span, "constant %s is private and cannot be accessed from module %s",
 		name, c.cur.FullPath)
 	return false
 }

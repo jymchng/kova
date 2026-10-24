@@ -191,7 +191,7 @@ func deriveMacroName(fnName string) string {
 //   - MacroMaxGeneratedDecls: number of resulting items must not exceed this.
 func parseGeneratedSource(src, macroName, macroKind string, bag *diagnostics.Bag) ([]ast.Item, string) {
         if len(src) > MacroMaxGeneratedTokens {
-                bag.Error(diagnostics.Span{},
+                bag.Error(diagnostics.EMeta002, diagnostics.Span{},
                         "%s macro %s generated %d bytes of source (limit %d)",
                         macroKind, macroName, len(src), MacroMaxGeneratedTokens)
                 return nil, fmt.Sprintf("%s macro %s exceeded generated token limit", macroKind, macroName)
@@ -202,12 +202,12 @@ func parseGeneratedSource(src, macroName, macroKind string, bag *diagnostics.Bag
         f := p.ParseFile()
         if subBag.HasErrors() {
                 for _, d := range subBag.Errors() {
-                        bag.Error(diagnostics.Span{}, "%s macro %s generated invalid syntax: %s", macroKind, macroName, d.Message)
+                        bag.Error(diagnostics.EMeta004, diagnostics.Span{}, "%s macro %s generated invalid syntax: %s", macroKind, macroName, d.Message)
                 }
                 return nil, fmt.Sprintf("%s macro %s generated invalid syntax", macroKind, macroName)
         }
         if len(f.Items) > MacroMaxGeneratedDecls {
-                bag.Error(diagnostics.Span{},
+                bag.Error(diagnostics.EMeta003, diagnostics.Span{},
                         "%s macro %s generated %d declarations (limit %d)",
                         macroKind, macroName, len(f.Items), MacroMaxGeneratedDecls)
                 return nil, fmt.Sprintf("%s macro %s exceeded generated declaration limit", macroKind, macroName)
@@ -342,7 +342,7 @@ func InvokeUserFuncMacro(r *UserMacroRegistry, pt *ProcMacroTable, name string, 
         f := p.ParseFile()
         if subBag.HasErrors() {
                 for _, d := range subBag.Errors() {
-                        bag.Error(diagnostics.Span{}, "func macro %s generated invalid expression: %s", name, d.Message)
+                        bag.Error(diagnostics.EMeta009, diagnostics.Span{}, "func macro %s generated invalid expression: %s", name, d.Message)
                 }
                 return nil, fmt.Sprintf("func macro %s generated invalid expression", name)
         }

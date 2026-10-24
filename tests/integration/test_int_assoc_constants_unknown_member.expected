@@ -1,1 +1,1 @@
-error: type i64 has no associated constant FOO; the primitive integer types define MAX and MIN
+error[E-TYPE-029]: type i64 has no associated constant FOO; the primitive integer types define MAX and MIN

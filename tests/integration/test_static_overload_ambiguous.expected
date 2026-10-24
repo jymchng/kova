@@ -1,1 +1,1 @@
-error: ambiguous call to C::conv: 2 impl methods accept the argument types (C::conv(.::A) \[Conv\[A\]\], C::conv(.::A) \[Conv\[B\]\]); the arguments do not select one
+error[E-CALL-068]: ambiguous call to C::conv: 2 impl methods accept the argument types (C::conv(.::A) \[Conv\[A\]\], C::conv(.::A) \[Conv\[B\]\]); the arguments do not select one

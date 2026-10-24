@@ -61,8 +61,8 @@ func (s *Scope) NewSlot() int {
 
 // errorf is a convenience helper that reports an error at the given span
 // using the diagnostics bag of the current program.
-func errorf(prog *Program, span diagnostics.Span, format string, args ...any) {
+func errorf(prog *Program, code diagnostics.Code, span diagnostics.Span, format string, args ...any) {
 	if prog != nil && prog.Bag != nil {
-		prog.Bag.Error(span, format, args...)
+		prog.Bag.Error(code, span, format, args...)
 	}
 }

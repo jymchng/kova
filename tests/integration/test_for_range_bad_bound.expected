@@ -1,1 +1,1 @@
-error: for loop range bounds must be integers, but they have types i32 and &str
+error[E-TYPE-020]: for loop range bounds must be integers, but they have types i32 and &str

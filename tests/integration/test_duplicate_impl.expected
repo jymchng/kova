@@ -1,1 +1,1 @@
-error: conflicting implementations of trait `Drawable` for type `Circle`
+error[E-NAME-002]: conflicting implementations of trait `Drawable` for type `Circle`

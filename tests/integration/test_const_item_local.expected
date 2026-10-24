@@ -1,1 +1,1 @@
-error: `const` declarations are only allowed at item level; use `let` for a local binding
+error[E-PARSE-003]: `const` declarations are only allowed at item level; use `let` for a local binding

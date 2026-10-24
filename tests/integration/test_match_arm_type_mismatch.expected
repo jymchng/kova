@@ -1,1 +1,1 @@
-error: match arm result type &str does not match the other arms' type i32
+error[E-MATCH-001]: match arm result type &str does not match the other arms' type i32

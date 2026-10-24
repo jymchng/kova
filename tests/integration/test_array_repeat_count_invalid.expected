@@ -1,1 +1,1 @@
-error: array repeat count must be an integer literal constant, but got i32
+error[E-CALL-071]: array repeat count must be an integer literal constant, but got i32

@@ -1,1 +1,1 @@
-error: standard-library module 'std::nonexistent_module' not found
+error[E-MOD-005]: standard-library module 'std::nonexistent_module' not found

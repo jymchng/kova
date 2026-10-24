@@ -1,1 +1,1 @@
-error: expected variant name, found <
+error[E-PARSE-006]: expected variant name, found <

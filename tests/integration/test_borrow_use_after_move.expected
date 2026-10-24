@@ -1,1 +1,1 @@
-error: use of moved value: `p`
+error[E-BORROW-011]: use of moved value: `p`

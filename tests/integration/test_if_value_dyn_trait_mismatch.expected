@@ -1,1 +1,1 @@
-error: if/else branches have mismatched types
+error[E-TYPE-023]: if/else branches have mismatched types

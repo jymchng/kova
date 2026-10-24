@@ -1,1 +1,1 @@
-error: type mismatch in array literal: element 2 has type &str, but the array's element type is i32
+error[E-CALL-111]: type mismatch in array literal: element 2 has type &str, but the array's element type is i32

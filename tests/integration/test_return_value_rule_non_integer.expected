@@ -1,1 +1,1 @@
-error: cannot return bool from a function declared to return i32
+error[E-TYPE-015]: cannot return bool from a function declared to return i32

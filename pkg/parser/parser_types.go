@@ -2,6 +2,7 @@ package parser
 
 import (
         "github.com/kova/kova-compiler/pkg/ast"
+        "github.com/kova/kova-compiler/pkg/diagnostics"
         "github.com/kova/kova-compiler/pkg/lexer"
 )
 
@@ -220,7 +221,7 @@ func (p *Parser) parseTypePrec(_ int) ast.Type {
                 }
                 return nt
         }
-        p.errorf(p.peek().Span, "expected type, found %s", p.peek().Kind)
+        p.errorf(diagnostics.EParse021, p.peek().Span, "expected type, found %s", p.peek().Kind)
         p.advance() // skip the offending token to make progress
         return &ast.UnitType{Base: ast.Base{S: p.spanFrom(startTok)}}
 }

@@ -1,1 +1,1 @@
-error: conflicting implementations of trait `From<IoErr>` for type `AppErr`
+error[E-NAME-002]: conflicting implementations of trait `From<IoErr>` for type `AppErr`

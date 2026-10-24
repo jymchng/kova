@@ -1,1 +1,1 @@
-error: generic constructor `None` expects 1 type argument, got 2
+error[E-CTOR-004]: generic constructor `None` expects 1 type argument, got 2

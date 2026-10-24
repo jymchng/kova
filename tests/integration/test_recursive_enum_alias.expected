@@ -1,1 +1,1 @@
-error: recursive enum `Expr` has infinite size (cycle: Expr -> Expr::Neg -> Expr)
+error[E-TYPE-027]: recursive enum `Expr` has infinite size (cycle: Expr -> Expr::Neg -> Expr)

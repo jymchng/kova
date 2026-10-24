@@ -80,7 +80,7 @@ func ExpandDerivesWithUser(files []*ast.File, modulePaths []string, ur *UserMacr
                                         for _, arg := range attr.PosArgs {
                                                 traitName := simpleDeriveName(arg)
                                                 if traitName == "" {
-                                                        bag.Error(attr.Span,
+                                                        bag.Error(diagnostics.EMeta013, attr.Span,
                                                                 "unknown derive target (no user-defined or built-in derive matches)")
                                                         continue
                                                 }
@@ -88,7 +88,7 @@ func ExpandDerivesWithUser(files []*ast.File, modulePaths []string, ur *UserMacr
                                                 // supported on enums (built-ins are struct-only).
                                                 if ur != nil && ur.LookupDerive(traitName) != nil {
                                                         if !checkMacroVisible(ur.LookupDerive(traitName).Module, ur.LookupDerive(traitName).IsPub, callerModule) {
-                                                                bag.Error(attr.Span,
+                                                                bag.Error(diagnostics.EMeta007, attr.Span,
                                                                         "derive macro '%s' is not exported from module '%s' (declared without pub)",
                                                                         traitName, ur.LookupDerive(traitName).Module)
                                                                 continue
@@ -96,13 +96,13 @@ func ExpandDerivesWithUser(files []*ast.File, modulePaths []string, ur *UserMacr
                                                         di := BuildDeriveInputFromEnum(ed)
                                                         items, errMsg := InvokeUserDerive(ur, pt, traitName, di, bag)
                                                         if errMsg != "" {
-                                                                bag.Error(attr.Span, "%s", errMsg)
+                                                                bag.Error(diagnostics.EMeta001, attr.Span, "%s", errMsg)
                                                                 continue
                                                         }
                                                         additions = append(additions, items...)
                                                         count += len(items)
                                                 } else {
-                                                        bag.Error(attr.Span, "no derive implementation found for %s on enum", traitName)
+                                                        bag.Error(diagnostics.EMeta010, attr.Span, "no derive implementation found for %s on enum", traitName)
                                                 }
                                         }
                                 }
@@ -117,7 +117,7 @@ func ExpandDerivesWithUser(files []*ast.File, modulePaths []string, ur *UserMacr
                                 for _, arg := range attr.PosArgs {
                                         traitName := simpleDeriveName(arg)
                                         if traitName == "" {
-                                                bag.Error(attr.Span,
+                                                bag.Error(diagnostics.EMeta012, attr.Span,
                                                         "unknown derive target (expected an identifier)")
                                                 continue
                                         }
@@ -125,7 +125,7 @@ func ExpandDerivesWithUser(files []*ast.File, modulePaths []string, ur *UserMacr
                                         if ur != nil {
                                                 if md := ur.LookupDerive(traitName); md != nil {
                                                         if !checkMacroVisible(md.Module, md.IsPub, callerModule) {
-                                                                bag.Error(attr.Span,
+                                                                bag.Error(diagnostics.EMeta007, attr.Span,
                                                                         "derive macro '%s' is not exported from module '%s' (declared without pub)",
                                                                         traitName, md.Module)
                                                                 continue
@@ -133,7 +133,7 @@ func ExpandDerivesWithUser(files []*ast.File, modulePaths []string, ur *UserMacr
                                                         di := BuildDeriveInputFromStruct(sd)
                                                         items, errMsg := InvokeUserDerive(ur, pt, traitName, di, bag)
                                                         if errMsg != "" {
-                                                                bag.Error(attr.Span, "%s", errMsg)
+                                                                bag.Error(diagnostics.EMeta001, attr.Span, "%s", errMsg)
                                                                 continue
                                                         }
                                                         additions = append(additions, items...)
@@ -151,7 +151,7 @@ func ExpandDerivesWithUser(files []*ast.File, modulePaths []string, ur *UserMacr
                                                 continue
                                         }
                                         // 3. Unknown derive.
-                                        bag.Error(attr.Span,
+                                        bag.Error(diagnostics.EMeta011, attr.Span,
                                                 "unknown derive target '%s' (no user-defined or built-in derive matches)",
                                                 traitName)
                                 }
@@ -275,7 +275,7 @@ func generateDeriveImpl(sd *ast.StructDecl, traitName string, bag *diagnostics.B
         case "PartialEq":
                 impl.Methods = append(impl.Methods, genPartialEqMethod(sd))
         default:
-                bag.Error(span, "derive: trait %s not supported", traitName)
+                bag.Error(diagnostics.EMeta008, span, "derive: trait %s not supported", traitName)
                 return nil
         }
         return impl

@@ -1,1 +1,1 @@
-error: type argument mismatch in `Ok`
+error[E-CTOR-005]: type argument mismatch in `Ok`

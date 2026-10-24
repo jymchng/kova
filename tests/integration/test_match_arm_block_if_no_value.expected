@@ -1,1 +1,1 @@
-error: match arm yields no value
+error[E-MATCH-002]: match arm yields no value

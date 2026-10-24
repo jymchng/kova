@@ -1,1 +1,1 @@
-error: undefined name PRIV
+error[E-TYPE-035]: undefined name PRIV

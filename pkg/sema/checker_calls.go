@@ -45,7 +45,7 @@ func (c *checker) checkCall(v *ast.CallExpr) Expr {
 				// to the type's own visibility rules; the current model
 				// treats struct methods as accessible.
 				if f.Visibility == ast.VisPrivate && !f.IsMethod && c.cur != nil && c.cur.FullPath != f.ModulePath() {
-					c.bag.Error(v.S, "function %s is private and cannot be accessed from module %s",
+					c.bag.Error(diagnostics.ECall090, v.S, "function %s is private and cannot be accessed from module %s",
 						fullPath, c.cur.FullPath)
 					return &UnitLit{SpanV: v.S}
 				}
@@ -85,12 +85,12 @@ func (c *checker) checkCall(v *ast.CallExpr) Expr {
 			// The condition must be Bool. The optional message
 			// is a &str or String expression.
 			if len(v.Args) < 1 || len(v.Args) > 2 {
-				c.bag.Error(v.S, "assert expects 1 or 2 arguments (cond[, msg])")
+				c.bag.Error(diagnostics.ECall074, v.S, "assert expects 1 or 2 arguments (cond[, msg])")
 				return &UnitLit{SpanV: v.S}
 			}
 			condArg := c.checkExpr(v.Args[0])
 			if condArg.Type() != nil && !condArg.Type().IsBool() {
-				c.bag.Error(v.S, "assert condition must be bool, got %s", condArg.Type())
+				c.bag.Error(diagnostics.ECall073, v.S, "assert condition must be bool, got %s", condArg.Type())
 			}
 			var msgArg Expr
 			if len(v.Args) == 2 {
@@ -103,12 +103,12 @@ func (c *checker) checkCall(v *ast.CallExpr) Expr {
 			// is always active. When build configs are added, this can
 			// be conditionally compiled out.
 			if len(v.Args) < 1 || len(v.Args) > 2 {
-				c.bag.Error(v.S, "debug_assert expects 1 or 2 arguments (cond[, msg])")
+				c.bag.Error(diagnostics.ECall082, v.S, "debug_assert expects 1 or 2 arguments (cond[, msg])")
 				return &UnitLit{SpanV: v.S}
 			}
 			condArg := c.checkExpr(v.Args[0])
 			if condArg.Type() != nil && !condArg.Type().IsBool() {
-				c.bag.Error(v.S, "debug_assert condition must be bool, got %s", condArg.Type())
+				c.bag.Error(diagnostics.ECall081, v.S, "debug_assert condition must be bool, got %s", condArg.Type())
 			}
 			var msgArg Expr
 			if len(v.Args) == 2 {
@@ -117,7 +117,7 @@ func (c *checker) checkCall(v *ast.CallExpr) Expr {
 			return &BuiltinExpr{SpanV: v.S, Name: "debug_assert", Args: []Expr{condArg, msgArg}, Ty: c.prog.Types.Unit}
 		case "len":
 			if len(v.Args) != 1 {
-				c.bag.Error(v.S, "len() takes exactly one argument")
+				c.bag.Error(diagnostics.ECall092, v.S, "len() takes exactly one argument")
 			}
 			arg := c.checkExpr(v.Args[0])
 			return &BuiltinExpr{SpanV: v.S, Name: "len", Args: []Expr{arg}, Ty: c.prog.Types.USize}
@@ -125,13 +125,13 @@ func (c *checker) checkCall(v *ast.CallExpr) Expr {
 			// block_on(future: Future<T>) -> T
 			// Drives the future to completion synchronously and returns its result.
 			if len(v.Args) != 1 {
-				c.bag.Error(v.S, "block_on takes exactly one argument")
+				c.bag.Error(diagnostics.ECall076, v.S, "block_on takes exactly one argument")
 				return &UnitLit{SpanV: v.S}
 			}
 			arg := c.checkExpr(v.Args[0])
 			argTy := arg.Type()
 			if argTy == nil || !argTy.IsFuture() {
-				c.bag.Error(v.S, "block_on expects a Future<T>, got %s", argTy)
+				c.bag.Error(diagnostics.ECall075, v.S, "block_on expects a Future<T>, got %s", argTy)
 				return &BuiltinExpr{SpanV: v.S, Name: "block_on", Args: []Expr{arg}, Ty: c.prog.Types.Unit}
 			}
 			out := argTy.FutureOutput()
@@ -144,12 +144,12 @@ func (c *checker) checkCall(v *ast.CallExpr) Expr {
 			// Schedules the future on the runtime executor. v1: same as block_on
 			// (single-threaded, runs to completion immediately).
 			if len(v.Args) != 1 {
-				c.bag.Error(v.S, "spawn takes exactly one argument")
+				c.bag.Error(diagnostics.ECall100, v.S, "spawn takes exactly one argument")
 			}
 			arg := c.checkExpr(v.Args[0])
 			argTy := arg.Type()
 			if argTy != nil && !argTy.IsFuture() {
-				c.bag.Warning(v.S, "spawn expects a Future<T>, got %s (will still run)", argTy)
+				c.bag.Warning(diagnostics.WCall001, v.S, "spawn expects a Future<T>, got %s (will still run)", argTy)
 			}
 			return &BuiltinExpr{SpanV: v.S, Name: "spawn", Args: []Expr{arg}, Ty: c.prog.Types.Unit}
 		case "make_future":
@@ -159,7 +159,7 @@ func (c *checker) checkCall(v *ast.CallExpr) Expr {
 			// that awaits make_future(x) is a real await of a real Future<T>,
 			// so the surrounding async fn gets the state-machine treatment.
 			if len(v.Args) != 1 {
-				c.bag.Error(v.S, "make_future takes exactly one argument")
+				c.bag.Error(diagnostics.ECall093, v.S, "make_future takes exactly one argument")
 				return &UnitLit{SpanV: v.S}
 			}
 			arg := c.checkExpr(v.Args[0])
@@ -195,7 +195,7 @@ func (c *checker) checkCall(v *ast.CallExpr) Expr {
 		// Reads entire file. Returns empty string on error.
 		if name == "fs_read_file" {
 			if len(v.Args) != 1 {
-				c.bag.Error(v.S, "fs_read_file takes exactly 1 argument (path)")
+				c.bag.Error(diagnostics.ECall087, v.S, "fs_read_file takes exactly 1 argument (path)")
 				return &UnitLit{SpanV: v.S}
 			}
 			arg := c.checkExpr(v.Args[0])
@@ -250,7 +250,7 @@ func (c *checker) checkCall(v *ast.CallExpr) Expr {
 		// fs_read_to_string_result(path: &str) -> Result<String, i32>
 		if name == "fs_read_to_string_result" {
 			if len(v.Args) != 1 {
-				c.bag.Error(v.S, "fs_read_to_string_result takes exactly 1 argument (path)")
+				c.bag.Error(diagnostics.ECall088, v.S, "fs_read_to_string_result takes exactly 1 argument (path)")
 				return &UnitLit{SpanV: v.S}
 			}
 			arg := c.checkExpr(v.Args[0])
@@ -261,7 +261,7 @@ func (c *checker) checkCall(v *ast.CallExpr) Expr {
 		// Ok(n) on success (n = bytes written), Err(errno_code) on failure.
 		if name == "fs_write_string_result" {
 			if len(v.Args) != 2 {
-				c.bag.Error(v.S, "fs_write_string_result takes 2 arguments (path, data)")
+				c.bag.Error(diagnostics.ECall089, v.S, "fs_write_string_result takes 2 arguments (path, data)")
 				return &UnitLit{SpanV: v.S}
 			}
 			args := make([]Expr, 2)
@@ -273,7 +273,7 @@ func (c *checker) checkCall(v *ast.CallExpr) Expr {
 		// fs_append_string_result(path: &str, data: &str) -> Result<i32, i32>
 		if name == "fs_append_string_result" {
 			if len(v.Args) != 2 {
-				c.bag.Error(v.S, "fs_append_string_result takes 2 arguments (path, data)")
+				c.bag.Error(diagnostics.ECall086, v.S, "fs_append_string_result takes 2 arguments (path, data)")
 				return &UnitLit{SpanV: v.S}
 			}
 			args := make([]Expr, 2)
@@ -482,7 +482,7 @@ func (c *checker) checkCall(v *ast.CallExpr) Expr {
 				elem := c.resolveType(id.TurbofishTypeArgs[0])
 				return &BuiltinExpr{SpanV: v.S, Name: "vec_new", Args: nil, Ty: c.prog.Types.makeVec(elem)}
 			}
-			c.bag.Error(v.S, "Vec::new requires turbofish: Vec::new[T]()")
+			c.bag.Error(diagnostics.ECall066, v.S, "Vec::new requires turbofish: Vec::new[T]()")
 			return &UnitLit{SpanV: v.S}
 		}
 		// HashMap::new() -> HashMap<K,V> (requires turbofish)
@@ -492,7 +492,7 @@ func (c *checker) checkCall(v *ast.CallExpr) Expr {
 				val := c.resolveType(id.TurbofishTypeArgs[1])
 				return &BuiltinExpr{SpanV: v.S, Name: "hashmap_new", Args: nil, Ty: c.prog.Types.makeHashMap(key, val)}
 			}
-			c.bag.Error(v.S, "HashMap::new requires turbofish: HashMap::new[K,V]()")
+			c.bag.Error(diagnostics.ECall004, v.S, "HashMap::new requires turbofish: HashMap::new[K,V]()")
 			return &UnitLit{SpanV: v.S}
 		}
 		// Set::new() -> Set<T> (requires turbofish)
@@ -501,7 +501,7 @@ func (c *checker) checkCall(v *ast.CallExpr) Expr {
 				elem := c.resolveType(id.TurbofishTypeArgs[0])
 				return &BuiltinExpr{SpanV: v.S, Name: "set_new", Args: nil, Ty: c.prog.Types.makeSet(elem)}
 			}
-			c.bag.Error(v.S, "Set::new requires turbofish: Set::new[T]()")
+			c.bag.Error(diagnostics.ECall052, v.S, "Set::new requires turbofish: Set::new[T]()")
 			return &UnitLit{SpanV: v.S}
 		}
 		// User function - resolve the (possibly module-relative, possibly
@@ -598,7 +598,7 @@ func (c *checker) checkCall(v *ast.CallExpr) Expr {
 				argsForInfer := c.checkArgs(v.Args, fn.Decl)
 				typeArgs = c.inferTypeArgs(fn, argsForInfer)
 				if typeArgs == nil {
-					c.bag.Error(v.S, "could not infer type arguments for generic function %s; use turbofish: %s[type](args)", name, name)
+					c.bag.Error(diagnostics.ECall080, v.S, "could not infer type arguments for generic function %s; use turbofish: %s[type](args)", name, name)
 					return &UnitLit{SpanV: v.S}
 				}
 				// Bind named/positional args + defaults using the
@@ -642,7 +642,7 @@ func (c *checker) checkCall(v *ast.CallExpr) Expr {
 				return &CallExpr{SpanV: v.S, Callee: nil, CalleeExpr: callee, Args: args, Ty: retTy, IsFnTraitCall: sym.Var.Type.Kind == TypeTraitObj}
 			}
 		}
-		c.bag.Error(v.S, "unknown function %s", name)
+		c.bag.Error(diagnostics.ECall114, v.S, "unknown function %s", name)
 		return &UnitLit{SpanV: v.S}
 	}
 	// Indirect call (function pointer or closure)
@@ -899,7 +899,7 @@ func (c *checker) checkArgValue(callee string, arg Expr, pt *Type, pos int) {
 		if c.compositeArgCompatible(at, pt) {
 			return
 		}
-		c.bag.Error(arg.Span(), "type mismatch in call to `%s`: argument %d has type %s, but the parameter has type %s",
+		c.bag.Error(diagnostics.ECall112, arg.Span(), "type mismatch in call to `%s`: argument %d has type %s, but the parameter has type %s",
 			callee, pos, at, pt)
 		return
 	}
@@ -913,7 +913,7 @@ func (c *checker) checkArgValue(callee string, arg Expr, pt *Type, pos int) {
 	case c.intLitDoesNotFit(arg, pt):
 		return
 	}
-	c.bag.Error(arg.Span(), "type mismatch in call to `%s`: argument %d has type %s, but the parameter has type %s",
+	c.bag.Error(diagnostics.ECall112, arg.Span(), "type mismatch in call to `%s`: argument %d has type %s, but the parameter has type %s",
 		callee, pos, at, pt)
 }
 
@@ -1146,7 +1146,7 @@ func (c *checker) checkMethodCall(v *ast.MethodCallExpr) Expr {
 				}
 			}
 		}
-		c.bag.Error(v.S, "trait %s has no method %s", trait.Name, v.Method)
+		c.bag.Error(diagnostics.ECall105, v.S, "trait %s has no method %s", trait.Name, v.Method)
 		return &MethodCallExpr{SpanV: v.S, Recv: recv, Ty: c.prog.Types.Unit}
 	}
 	// Look up method on receiver's type
@@ -1281,13 +1281,13 @@ func (c *checker) checkMethodCall(v *ast.MethodCallExpr) Expr {
 		case "unwrap_or":
 			// opt.unwrap_or(default: T) -> T
 			if len(v.Args) != 1 {
-				c.bag.Error(v.S, "Option.unwrap_or expects 1 argument (default value)")
+				c.bag.Error(diagnostics.ECall019, v.S, "Option.unwrap_or expects 1 argument (default value)")
 				return &MethodCallExpr{SpanV: v.S, Recv: recv, Ty: recv.Type().Elem}
 			}
 			args := c.checkArgs(v.Args, nil)
 			// Validate that the default matches T.
 			if args[0].Type() != nil && !c.typesCompatible(args[0].Type(), recv.Type().Elem) {
-				c.bag.Error(v.S, "Option.unwrap_or default type %s does not match element type %s",
+				c.bag.Error(diagnostics.ECall018, v.S, "Option.unwrap_or default type %s does not match element type %s",
 					args[0].Type(), recv.Type().Elem)
 			}
 			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: args,
@@ -1296,16 +1296,16 @@ func (c *checker) checkMethodCall(v *ast.MethodCallExpr) Expr {
 			// opt.unwrap_or_else(fn() -> T) -> T
 			// The closure must take no params and return T.
 			if len(v.Args) != 1 {
-				c.bag.Error(v.S, "Option.unwrap_or_else expects 1 argument (a closure)")
+				c.bag.Error(diagnostics.ECall022, v.S, "Option.unwrap_or_else expects 1 argument (a closure)")
 				return &MethodCallExpr{SpanV: v.S, Recv: recv, Ty: recv.Type().Elem}
 			}
 			expected := []*Type{} // no params
 			arg := c.checkExprWithExpected(v.Args[0], expected)
 			argTy := arg.Type()
 			if argTy == nil || (argTy.Kind != TypeFn && argTy.Kind != TypeClosure) || len(argTy.Params) != 0 {
-				c.bag.Error(v.S, "Option.unwrap_or_else closure must take no parameters")
+				c.bag.Error(diagnostics.ECall020, v.S, "Option.unwrap_or_else closure must take no parameters")
 			} else if !c.typesCompatible(argTy.Ret, recv.Type().Elem) {
-				c.bag.Error(v.S, "Option.unwrap_or_else closure return type %s does not match element type %s",
+				c.bag.Error(diagnostics.ECall021, v.S, "Option.unwrap_or_else closure return type %s does not match element type %s",
 					argTy.Ret, recv.Type().Elem)
 			}
 			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: []Expr{arg},
@@ -1313,7 +1313,7 @@ func (c *checker) checkMethodCall(v *ast.MethodCallExpr) Expr {
 		case "expect":
 			// opt.expect(msg: &str) -> T: panics with msg if None.
 			if len(v.Args) != 1 {
-				c.bag.Error(v.S, "Option.expect expects 1 argument (a message string)")
+				c.bag.Error(diagnostics.ECall011, v.S, "Option.expect expects 1 argument (a message string)")
 				return &MethodCallExpr{SpanV: v.S, Recv: recv, Ty: recv.Type().Elem}
 			}
 			args := c.checkArgs(v.Args, nil)
@@ -1322,7 +1322,7 @@ func (c *checker) checkMethodCall(v *ast.MethodCallExpr) Expr {
 		case "map":
 			// opt.map(fn(T) -> U) -> Option<U>
 			if len(v.Args) != 1 {
-				c.bag.Error(v.S, "Option.map expects 1 closure argument")
+				c.bag.Error(diagnostics.ECall014, v.S, "Option.map expects 1 closure argument")
 				return &MethodCallExpr{SpanV: v.S, Recv: recv, Ty: c.prog.Types.makeOption(c.prog.Types.Unit)}
 			}
 			elemTy := recv.Type().Elem
@@ -1330,11 +1330,11 @@ func (c *checker) checkMethodCall(v *ast.MethodCallExpr) Expr {
 			arg := c.checkExprWithExpected(v.Args[0], expected)
 			argTy := arg.Type()
 			if argTy == nil || (argTy.Kind != TypeFn && argTy.Kind != TypeClosure) || len(argTy.Params) != 1 {
-				c.bag.Error(v.S, "Option.map closure must take exactly one parameter")
+				c.bag.Error(diagnostics.ECall012, v.S, "Option.map closure must take exactly one parameter")
 				return &MethodCallExpr{SpanV: v.S, Recv: recv, Ty: c.prog.Types.makeOption(c.prog.Types.Unit)}
 			}
 			if !c.typesCompatible(argTy.Params[0], elemTy) {
-				c.bag.Error(v.S, "Option.map closure parameter type %s does not match element type %s",
+				c.bag.Error(diagnostics.ECall013, v.S, "Option.map closure parameter type %s does not match element type %s",
 					argTy.Params[0], elemTy)
 			}
 			outTy := argTy.Ret
@@ -1346,7 +1346,7 @@ func (c *checker) checkMethodCall(v *ast.MethodCallExpr) Expr {
 		case "and_then":
 			// opt.and_then(fn(T) -> Option<U>) -> Option<U>
 			if len(v.Args) != 1 {
-				c.bag.Error(v.S, "Option.and_then expects 1 closure argument")
+				c.bag.Error(diagnostics.ECall010, v.S, "Option.and_then expects 1 closure argument")
 				return &MethodCallExpr{SpanV: v.S, Recv: recv, Ty: c.prog.Types.makeOption(c.prog.Types.Unit)}
 			}
 			elemTy := recv.Type().Elem
@@ -1354,15 +1354,15 @@ func (c *checker) checkMethodCall(v *ast.MethodCallExpr) Expr {
 			arg := c.checkExprWithExpected(v.Args[0], expected)
 			argTy := arg.Type()
 			if argTy == nil || (argTy.Kind != TypeFn && argTy.Kind != TypeClosure) || len(argTy.Params) != 1 {
-				c.bag.Error(v.S, "Option.and_then closure must take exactly one parameter")
+				c.bag.Error(diagnostics.ECall008, v.S, "Option.and_then closure must take exactly one parameter")
 				return &MethodCallExpr{SpanV: v.S, Recv: recv, Ty: c.prog.Types.makeOption(c.prog.Types.Unit)}
 			}
 			if !c.typesCompatible(argTy.Params[0], elemTy) {
-				c.bag.Error(v.S, "Option.and_then closure parameter type %s does not match element type %s",
+				c.bag.Error(diagnostics.ECall009, v.S, "Option.and_then closure parameter type %s does not match element type %s",
 					argTy.Params[0], elemTy)
 			}
 			if argTy.Ret == nil || !argTy.Ret.IsOption() {
-				c.bag.Error(v.S, "Option.and_then closure must return Option<U>")
+				c.bag.Error(diagnostics.ECall007, v.S, "Option.and_then closure must return Option<U>")
 				return &MethodCallExpr{SpanV: v.S, Recv: recv, Ty: c.prog.Types.makeOption(c.prog.Types.Unit)}
 			}
 			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: []Expr{arg},
@@ -1370,16 +1370,16 @@ func (c *checker) checkMethodCall(v *ast.MethodCallExpr) Expr {
 		case "or_else":
 			// opt.or_else(fn() -> Option<T>) -> Option<T>
 			if len(v.Args) != 1 {
-				c.bag.Error(v.S, "Option.or_else expects 1 closure argument")
+				c.bag.Error(diagnostics.ECall017, v.S, "Option.or_else expects 1 closure argument")
 				return &MethodCallExpr{SpanV: v.S, Recv: recv, Ty: recv.Type()}
 			}
 			expected := []*Type{}
 			arg := c.checkExprWithExpected(v.Args[0], expected)
 			argTy := arg.Type()
 			if argTy == nil || (argTy.Kind != TypeFn && argTy.Kind != TypeClosure) || len(argTy.Params) != 0 {
-				c.bag.Error(v.S, "Option.or_else closure must take no parameters")
+				c.bag.Error(diagnostics.ECall015, v.S, "Option.or_else closure must take no parameters")
 			} else if !c.typesCompatible(argTy.Ret, recv.Type()) {
-				c.bag.Error(v.S, "Option.or_else closure return type %s does not match Option type %s",
+				c.bag.Error(diagnostics.ECall016, v.S, "Option.or_else closure return type %s does not match Option type %s",
 					argTy.Ret, recv.Type())
 			}
 			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: []Expr{arg},
@@ -1398,12 +1398,12 @@ func (c *checker) checkMethodCall(v *ast.MethodCallExpr) Expr {
 		case "unwrap_or":
 			// res.unwrap_or(default: T) -> T
 			if len(v.Args) != 1 {
-				c.bag.Error(v.S, "Result.unwrap_or expects 1 argument (default value)")
+				c.bag.Error(diagnostics.ECall047, v.S, "Result.unwrap_or expects 1 argument (default value)")
 				return &MethodCallExpr{SpanV: v.S, Recv: recv, Ty: recv.Type().Elem}
 			}
 			args := c.checkArgs(v.Args, nil)
 			if args[0].Type() != nil && !c.typesCompatible(args[0].Type(), recv.Type().Elem) {
-				c.bag.Error(v.S, "Result.unwrap_or default type %s does not match Ok type %s",
+				c.bag.Error(diagnostics.ECall046, v.S, "Result.unwrap_or default type %s does not match Ok type %s",
 					args[0].Type(), recv.Type().Elem)
 			}
 			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: args,
@@ -1411,7 +1411,7 @@ func (c *checker) checkMethodCall(v *ast.MethodCallExpr) Expr {
 		case "unwrap_or_else":
 			// res.unwrap_or_else(fn(E) -> T) -> T
 			if len(v.Args) != 1 {
-				c.bag.Error(v.S, "Result.unwrap_or_else expects 1 argument (a closure)")
+				c.bag.Error(diagnostics.ECall051, v.S, "Result.unwrap_or_else expects 1 argument (a closure)")
 				return &MethodCallExpr{SpanV: v.S, Recv: recv, Ty: recv.Type().Elem}
 			}
 			errTy := recv.Type().Output
@@ -1419,12 +1419,12 @@ func (c *checker) checkMethodCall(v *ast.MethodCallExpr) Expr {
 			arg := c.checkExprWithExpected(v.Args[0], expected)
 			argTy := arg.Type()
 			if argTy == nil || (argTy.Kind != TypeFn && argTy.Kind != TypeClosure) || len(argTy.Params) != 1 {
-				c.bag.Error(v.S, "Result.unwrap_or_else closure must take exactly one parameter (the error)")
+				c.bag.Error(diagnostics.ECall048, v.S, "Result.unwrap_or_else closure must take exactly one parameter (the error)")
 			} else if !c.typesCompatible(argTy.Params[0], errTy) {
-				c.bag.Error(v.S, "Result.unwrap_or_else closure parameter type %s does not match Err type %s",
+				c.bag.Error(diagnostics.ECall049, v.S, "Result.unwrap_or_else closure parameter type %s does not match Err type %s",
 					argTy.Params[0], errTy)
 			} else if !c.typesCompatible(argTy.Ret, recv.Type().Elem) {
-				c.bag.Error(v.S, "Result.unwrap_or_else closure return type %s does not match Ok type %s",
+				c.bag.Error(diagnostics.ECall050, v.S, "Result.unwrap_or_else closure return type %s does not match Ok type %s",
 					argTy.Ret, recv.Type().Elem)
 			}
 			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: []Expr{arg},
@@ -1432,7 +1432,7 @@ func (c *checker) checkMethodCall(v *ast.MethodCallExpr) Expr {
 		case "expect":
 			// res.expect(msg: &str) -> T: panics with msg if Err.
 			if len(v.Args) != 1 {
-				c.bag.Error(v.S, "Result.expect expects 1 argument (a message string)")
+				c.bag.Error(diagnostics.ECall028, v.S, "Result.expect expects 1 argument (a message string)")
 				return &MethodCallExpr{SpanV: v.S, Recv: recv, Ty: recv.Type().Elem}
 			}
 			args := c.checkArgs(v.Args, nil)
@@ -1449,7 +1449,7 @@ func (c *checker) checkMethodCall(v *ast.MethodCallExpr) Expr {
 		case "map":
 			// res.map(fn(T) -> U) -> Result<U, E>
 			if len(v.Args) != 1 {
-				c.bag.Error(v.S, "Result.map expects 1 closure argument")
+				c.bag.Error(diagnostics.ECall037, v.S, "Result.map expects 1 closure argument")
 				return &MethodCallExpr{SpanV: v.S, Recv: recv, Ty: c.prog.Types.makeResult(c.prog.Types.Unit, recv.Type().Output)}
 			}
 			okTy := recv.Type().Elem
@@ -1458,11 +1458,11 @@ func (c *checker) checkMethodCall(v *ast.MethodCallExpr) Expr {
 			arg := c.checkExprWithExpected(v.Args[0], expected)
 			argTy := arg.Type()
 			if argTy == nil || (argTy.Kind != TypeFn && argTy.Kind != TypeClosure) || len(argTy.Params) != 1 {
-				c.bag.Error(v.S, "Result.map closure must take exactly one parameter")
+				c.bag.Error(diagnostics.ECall035, v.S, "Result.map closure must take exactly one parameter")
 				return &MethodCallExpr{SpanV: v.S, Recv: recv, Ty: c.prog.Types.makeResult(c.prog.Types.Unit, errTy)}
 			}
 			if !c.typesCompatible(argTy.Params[0], okTy) {
-				c.bag.Error(v.S, "Result.map closure parameter type %s does not match Ok type %s",
+				c.bag.Error(diagnostics.ECall036, v.S, "Result.map closure parameter type %s does not match Ok type %s",
 					argTy.Params[0], okTy)
 			}
 			outTy := argTy.Ret
@@ -1474,7 +1474,7 @@ func (c *checker) checkMethodCall(v *ast.MethodCallExpr) Expr {
 		case "map_err":
 			// res.map_err(fn(E) -> F) -> Result<T, F>
 			if len(v.Args) != 1 {
-				c.bag.Error(v.S, "Result.map_err expects 1 closure argument")
+				c.bag.Error(diagnostics.ECall040, v.S, "Result.map_err expects 1 closure argument")
 				return &MethodCallExpr{SpanV: v.S, Recv: recv, Ty: c.prog.Types.makeResult(recv.Type().Elem, c.prog.Types.Unit)}
 			}
 			okTy := recv.Type().Elem
@@ -1483,11 +1483,11 @@ func (c *checker) checkMethodCall(v *ast.MethodCallExpr) Expr {
 			arg := c.checkExprWithExpected(v.Args[0], expected)
 			argTy := arg.Type()
 			if argTy == nil || (argTy.Kind != TypeFn && argTy.Kind != TypeClosure) || len(argTy.Params) != 1 {
-				c.bag.Error(v.S, "Result.map_err closure must take exactly one parameter")
+				c.bag.Error(diagnostics.ECall038, v.S, "Result.map_err closure must take exactly one parameter")
 				return &MethodCallExpr{SpanV: v.S, Recv: recv, Ty: c.prog.Types.makeResult(okTy, c.prog.Types.Unit)}
 			}
 			if !c.typesCompatible(argTy.Params[0], errTy) {
-				c.bag.Error(v.S, "Result.map_err closure parameter type %s does not match Err type %s",
+				c.bag.Error(diagnostics.ECall039, v.S, "Result.map_err closure parameter type %s does not match Err type %s",
 					argTy.Params[0], errTy)
 			}
 			outErrTy := argTy.Ret
@@ -1499,7 +1499,7 @@ func (c *checker) checkMethodCall(v *ast.MethodCallExpr) Expr {
 		case "and_then":
 			// res.and_then(fn(T) -> Result<U, E>) -> Result<U, E>
 			if len(v.Args) != 1 {
-				c.bag.Error(v.S, "Result.and_then expects 1 closure argument")
+				c.bag.Error(diagnostics.ECall027, v.S, "Result.and_then expects 1 closure argument")
 				return &MethodCallExpr{SpanV: v.S, Recv: recv, Ty: c.prog.Types.makeResult(c.prog.Types.Unit, recv.Type().Output)}
 			}
 			okTy := recv.Type().Elem
@@ -1508,20 +1508,20 @@ func (c *checker) checkMethodCall(v *ast.MethodCallExpr) Expr {
 			arg := c.checkExprWithExpected(v.Args[0], expected)
 			argTy := arg.Type()
 			if argTy == nil || (argTy.Kind != TypeFn && argTy.Kind != TypeClosure) || len(argTy.Params) != 1 {
-				c.bag.Error(v.S, "Result.and_then closure must take exactly one parameter")
+				c.bag.Error(diagnostics.ECall025, v.S, "Result.and_then closure must take exactly one parameter")
 				return &MethodCallExpr{SpanV: v.S, Recv: recv, Ty: c.prog.Types.makeResult(c.prog.Types.Unit, errTy)}
 			}
 			if !c.typesCompatible(argTy.Params[0], okTy) {
-				c.bag.Error(v.S, "Result.and_then closure parameter type %s does not match Ok type %s",
+				c.bag.Error(diagnostics.ECall026, v.S, "Result.and_then closure parameter type %s does not match Ok type %s",
 					argTy.Params[0], okTy)
 			}
 			if argTy.Ret == nil || !argTy.Ret.IsResult() {
-				c.bag.Error(v.S, "Result.and_then closure must return Result<U, E>")
+				c.bag.Error(diagnostics.ECall024, v.S, "Result.and_then closure must return Result<U, E>")
 				return &MethodCallExpr{SpanV: v.S, Recv: recv, Ty: c.prog.Types.makeResult(c.prog.Types.Unit, errTy)}
 			}
 			// The closure returns Result<U, E2>. E2 must be compatible with E.
 			if !c.typesCompatible(argTy.Ret.Output, errTy) {
-				c.bag.Error(v.S, "Result.and_then closure error type %s does not match receiver error type %s",
+				c.bag.Error(diagnostics.ECall023, v.S, "Result.and_then closure error type %s does not match receiver error type %s",
 					argTy.Ret.Output, errTy)
 			}
 			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: []Expr{arg},
@@ -1529,7 +1529,7 @@ func (c *checker) checkMethodCall(v *ast.MethodCallExpr) Expr {
 		case "or_else":
 			// res.or_else(fn(E) -> Result<T, F>) -> Result<T, F>
 			if len(v.Args) != 1 {
-				c.bag.Error(v.S, "Result.or_else expects 1 closure argument")
+				c.bag.Error(diagnostics.ECall045, v.S, "Result.or_else expects 1 closure argument")
 				return &MethodCallExpr{SpanV: v.S, Recv: recv, Ty: recv.Type()}
 			}
 			okTy := recv.Type().Elem
@@ -1538,18 +1538,18 @@ func (c *checker) checkMethodCall(v *ast.MethodCallExpr) Expr {
 			arg := c.checkExprWithExpected(v.Args[0], expected)
 			argTy := arg.Type()
 			if argTy == nil || (argTy.Kind != TypeFn && argTy.Kind != TypeClosure) || len(argTy.Params) != 1 {
-				c.bag.Error(v.S, "Result.or_else closure must take exactly one parameter")
+				c.bag.Error(diagnostics.ECall042, v.S, "Result.or_else closure must take exactly one parameter")
 			} else if !c.typesCompatible(argTy.Params[0], errTy) {
-				c.bag.Error(v.S, "Result.or_else closure parameter type %s does not match Err type %s",
+				c.bag.Error(diagnostics.ECall044, v.S, "Result.or_else closure parameter type %s does not match Err type %s",
 					argTy.Params[0], errTy)
 			}
 			if argTy.Ret == nil || !argTy.Ret.IsResult() {
-				c.bag.Error(v.S, "Result.or_else closure must return Result<T, F>")
+				c.bag.Error(diagnostics.ECall041, v.S, "Result.or_else closure must return Result<T, F>")
 				return &MethodCallExpr{SpanV: v.S, Recv: recv, Ty: recv.Type()}
 			}
 			// The closure returns Result<T2, F>. T2 must be compatible with T.
 			if !c.typesCompatible(argTy.Ret.Elem, okTy) {
-				c.bag.Error(v.S, "Result.or_else closure ok type %s does not match receiver ok type %s",
+				c.bag.Error(diagnostics.ECall043, v.S, "Result.or_else closure ok type %s does not match receiver ok type %s",
 					argTy.Ret.Elem, okTy)
 			}
 			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: []Expr{arg},
@@ -1557,7 +1557,7 @@ func (c *checker) checkMethodCall(v *ast.MethodCallExpr) Expr {
 		case "inspect":
 			// res.inspect(fn(T) -> ()) -> Result<T, E>: calls fn on Ok, preserves original.
 			if len(v.Args) != 1 {
-				c.bag.Error(v.S, "Result.inspect expects 1 closure argument")
+				c.bag.Error(diagnostics.ECall031, v.S, "Result.inspect expects 1 closure argument")
 				return &MethodCallExpr{SpanV: v.S, Recv: recv, Ty: recv.Type()}
 			}
 			okTy := recv.Type().Elem
@@ -1565,9 +1565,9 @@ func (c *checker) checkMethodCall(v *ast.MethodCallExpr) Expr {
 			arg := c.checkExprWithExpected(v.Args[0], expected)
 			argTy := arg.Type()
 			if argTy == nil || (argTy.Kind != TypeFn && argTy.Kind != TypeClosure) || len(argTy.Params) != 1 {
-				c.bag.Error(v.S, "Result.inspect closure must take exactly one parameter")
+				c.bag.Error(diagnostics.ECall029, v.S, "Result.inspect closure must take exactly one parameter")
 			} else if !c.typesCompatible(argTy.Params[0], okTy) {
-				c.bag.Error(v.S, "Result.inspect closure parameter type %s does not match Ok type %s",
+				c.bag.Error(diagnostics.ECall030, v.S, "Result.inspect closure parameter type %s does not match Ok type %s",
 					argTy.Params[0], okTy)
 			}
 			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: []Expr{arg},
@@ -1575,7 +1575,7 @@ func (c *checker) checkMethodCall(v *ast.MethodCallExpr) Expr {
 		case "inspect_err":
 			// res.inspect_err(fn(E) -> ()) -> Result<T, E>: calls fn on Err, preserves original.
 			if len(v.Args) != 1 {
-				c.bag.Error(v.S, "Result.inspect_err expects 1 closure argument")
+				c.bag.Error(diagnostics.ECall034, v.S, "Result.inspect_err expects 1 closure argument")
 				return &MethodCallExpr{SpanV: v.S, Recv: recv, Ty: recv.Type()}
 			}
 			errTy := recv.Type().Output
@@ -1583,9 +1583,9 @@ func (c *checker) checkMethodCall(v *ast.MethodCallExpr) Expr {
 			arg := c.checkExprWithExpected(v.Args[0], expected)
 			argTy := arg.Type()
 			if argTy == nil || (argTy.Kind != TypeFn && argTy.Kind != TypeClosure) || len(argTy.Params) != 1 {
-				c.bag.Error(v.S, "Result.inspect_err closure must take exactly one parameter")
+				c.bag.Error(diagnostics.ECall032, v.S, "Result.inspect_err closure must take exactly one parameter")
 			} else if !c.typesCompatible(argTy.Params[0], errTy) {
-				c.bag.Error(v.S, "Result.inspect_err closure parameter type %s does not match Err type %s",
+				c.bag.Error(diagnostics.ECall033, v.S, "Result.inspect_err closure parameter type %s does not match Err type %s",
 					argTy.Params[0], errTy)
 			}
 			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: []Expr{arg},
@@ -1626,7 +1626,7 @@ func (c *checker) checkMethodCall(v *ast.MethodCallExpr) Expr {
 			// type is omitted, it is inferred from the Vec's
 			// element type (e.g. Vec<i32>.map(|x| x * 2) infers x: i32).
 			if len(v.Args) != 1 {
-				c.bag.Error(v.S, "Vec.map expects exactly one closure argument")
+				c.bag.Error(diagnostics.ECall065, v.S, "Vec.map expects exactly one closure argument")
 				return &MethodCallExpr{SpanV: v.S, Recv: recv, Ty: c.prog.Types.Unit}
 			}
 			elemTy := recv.Type().Elem
@@ -1634,14 +1634,14 @@ func (c *checker) checkMethodCall(v *ast.MethodCallExpr) Expr {
 			arg := c.checkExprWithExpected(v.Args[0], expected)
 			argTy := arg.Type()
 			if argTy == nil || (argTy.Kind != TypeFn && argTy.Kind != TypeClosure) || len(argTy.Params) != 1 {
-				c.bag.Error(v.S, "Vec.map closure must take exactly one parameter (the element)")
+				c.bag.Error(diagnostics.ECall063, v.S, "Vec.map closure must take exactly one parameter (the element)")
 				return &MethodCallExpr{SpanV: v.S, Recv: recv, Ty: c.prog.Types.makeVec(c.prog.Types.Unit)}
 			}
 			// Validate / coerce the closure parameter type matches elemTy.
 			// (For TypeClosure the param types are already concrete; for
 			// TypeFn they are too. We just check compat.)
 			if !c.typesCompatible(argTy.Params[0], elemTy) {
-				c.bag.Error(v.S, "Vec.map closure parameter type %s does not match element type %s",
+				c.bag.Error(diagnostics.ECall064, v.S, "Vec.map closure parameter type %s does not match element type %s",
 					argTy.Params[0], elemTy)
 			}
 			outElemTy := argTy.Ret
@@ -1655,7 +1655,7 @@ func (c *checker) checkMethodCall(v *ast.MethodCallExpr) Expr {
 			// vec.filter(|x: T| bool) -> Vec<T>
 			// Contextual inference: x's type comes from Vec's elemTy.
 			if len(v.Args) != 1 {
-				c.bag.Error(v.S, "Vec.filter expects exactly one closure argument")
+				c.bag.Error(diagnostics.ECall057, v.S, "Vec.filter expects exactly one closure argument")
 				return &MethodCallExpr{SpanV: v.S, Recv: recv, Ty: c.prog.Types.Unit}
 			}
 			elemTy := recv.Type().Elem
@@ -1663,15 +1663,15 @@ func (c *checker) checkMethodCall(v *ast.MethodCallExpr) Expr {
 			arg := c.checkExprWithExpected(v.Args[0], expected)
 			argTy := arg.Type()
 			if argTy == nil || (argTy.Kind != TypeFn && argTy.Kind != TypeClosure) || len(argTy.Params) != 1 {
-				c.bag.Error(v.S, "Vec.filter closure must take exactly one parameter (the element)")
+				c.bag.Error(diagnostics.ECall055, v.S, "Vec.filter closure must take exactly one parameter (the element)")
 				return &MethodCallExpr{SpanV: v.S, Recv: recv, Ty: c.prog.Types.makeVec(c.prog.Types.Unit)}
 			}
 			if !c.typesCompatible(argTy.Params[0], elemTy) {
-				c.bag.Error(v.S, "Vec.filter closure parameter type %s does not match element type %s",
+				c.bag.Error(diagnostics.ECall056, v.S, "Vec.filter closure parameter type %s does not match element type %s",
 					argTy.Params[0], elemTy)
 			}
 			if argTy.Ret == nil || argTy.Ret.Kind != TypeBool {
-				c.bag.Error(v.S, "Vec.filter closure must return bool, got %s", argTy.Ret)
+				c.bag.Error(diagnostics.ECall054, v.S, "Vec.filter closure must return bool, got %s", argTy.Ret)
 			}
 			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: []Expr{arg},
 				Ty:        c.prog.Types.makeVec(elemTy),
@@ -1681,7 +1681,7 @@ func (c *checker) checkMethodCall(v *ast.MethodCallExpr) Expr {
 			// Contextual inference: acc's type comes from init's type,
 			// x's type comes from Vec's elemTy.
 			if len(v.Args) != 2 {
-				c.bag.Error(v.S, "Vec.fold expects an initial value and a closure")
+				c.bag.Error(diagnostics.ECall062, v.S, "Vec.fold expects an initial value and a closure")
 				return &MethodCallExpr{SpanV: v.S, Recv: recv, Ty: c.prog.Types.Unit}
 			}
 			initArg := c.checkExpr(v.Args[0])
@@ -1691,16 +1691,16 @@ func (c *checker) checkMethodCall(v *ast.MethodCallExpr) Expr {
 			closureArg := c.checkExprWithExpected(v.Args[1], expected)
 			closureTy := closureArg.Type()
 			if closureTy == nil || (closureTy.Kind != TypeFn && closureTy.Kind != TypeClosure) || len(closureTy.Params) != 2 {
-				c.bag.Error(v.S, "Vec.fold closure must take (acc, x) parameters")
+				c.bag.Error(diagnostics.ECall058, v.S, "Vec.fold closure must take (acc, x) parameters")
 				return &MethodCallExpr{SpanV: v.S, Recv: recv, Ty: c.prog.Types.Unit}
 			}
 			// closure param 0 = acc type (matches init), param 1 = elem type.
 			if !c.typesCompatible(closureTy.Params[0], initTy) {
-				c.bag.Error(v.S, "Vec.fold closure's accumulator type %s does not match initial value type %s",
+				c.bag.Error(diagnostics.ECall059, v.S, "Vec.fold closure's accumulator type %s does not match initial value type %s",
 					closureTy.Params[0], initTy)
 			}
 			if !c.typesCompatible(closureTy.Params[1], elemTy) {
-				c.bag.Error(v.S, "Vec.fold closure's element parameter type %s does not match element type %s",
+				c.bag.Error(diagnostics.ECall060, v.S, "Vec.fold closure's element parameter type %s does not match element type %s",
 					closureTy.Params[1], elemTy)
 			}
 			retTy := closureTy.Ret
@@ -1708,7 +1708,7 @@ func (c *checker) checkMethodCall(v *ast.MethodCallExpr) Expr {
 				retTy = initTy
 			}
 			if !c.typesCompatible(retTy, initTy) {
-				c.bag.Error(v.S, "Vec.fold closure's return type %s does not match accumulator type %s",
+				c.bag.Error(diagnostics.ECall061, v.S, "Vec.fold closure's return type %s does not match accumulator type %s",
 					retTy, initTy)
 			}
 			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: []Expr{initArg, closureArg},
@@ -1766,14 +1766,14 @@ func (c *checker) checkMethodCall(v *ast.MethodCallExpr) Expr {
 		args := c.checkArgs(v.Args, nil)
 		return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: args, Ty: c.prog.Types.Unit, IsBuiltin: true, BuiltinName: v.Method}
 	}
-	c.bag.Error(v.S, "unknown method %s on type %s", v.Method, recv.Type())
+	c.bag.Error(diagnostics.ECall116, v.S, "unknown method %s on type %s", v.Method, recv.Type())
 	return &MethodCallExpr{SpanV: v.S, Recv: recv, Ty: c.prog.Types.Unit}
 }
 
 func (c *checker) checkField(v *ast.FieldExpr) Expr {
 	recv := c.checkExpr(v.Recv)
 	if recv.Type() == nil {
-		c.bag.Error(v.S, "type %s has no field %s", recv.Type(), v.Field)
+		c.bag.Error(diagnostics.ECall109, v.S, "type %s has no field %s", recv.Type(), v.Field)
 		return &UnitLit{SpanV: v.S}
 	}
 	// Auto-deref: if the receiver is a reference (&T or &mut T), look at
@@ -1797,9 +1797,9 @@ func (c *checker) checkField(v *ast.FieldExpr) Expr {
 				return &FieldExpr{SpanV: v.S, Recv: recv, Field: &f, Ty: f.Type}
 			}
 		}
-		c.bag.Error(v.S, "no field %s on type %s", v.Field, recvTy.Named.Name)
+		c.bag.Error(diagnostics.ECall096, v.S, "no field %s on type %s", v.Field, recvTy.Named.Name)
 	} else {
-		c.bag.Error(v.S, "type %s has no field %s", recvTy, v.Field)
+		c.bag.Error(diagnostics.ECall109, v.S, "type %s has no field %s", recvTy, v.Field)
 	}
 	return &UnitLit{SpanV: v.S}
 }
@@ -1832,7 +1832,7 @@ func (c *checker) checkIndex(v *ast.IndexExpr) Expr {
 	// getelementptr operand, which llc rejected); anything else has no meaning
 	// and must be diagnosed here instead of being lowered.
 	if it := idx.Type(); it != nil && !it.IsInteger() {
-		c.bag.Error(v.S, "index must be an integer, but got %s", it)
+		c.bag.Error(diagnostics.ECall091, v.S, "index must be an integer, but got %s", it)
 		return &IndexExpr{SpanV: v.S, Recv: recv, Idx: idx, Ty: c.prog.Types.Unit}
 	}
 	switch recv.Type().Kind {
@@ -1849,7 +1849,7 @@ func (c *checker) checkIndex(v *ast.IndexExpr) Expr {
 		// emits the bounds check), never a read past the string's buffer.
 		return &IndexExpr{SpanV: v.S, Recv: recv, Idx: idx, Ty: c.prog.Types.Char}
 	}
-	c.bag.Error(v.S, "cannot index type %s", recv.Type())
+	c.bag.Error(diagnostics.ECall077, v.S, "cannot index type %s", recv.Type())
 	return &IndexExpr{SpanV: v.S, Recv: recv, Idx: idx, Ty: c.prog.Types.Unit}
 }
 
@@ -1881,15 +1881,15 @@ func (c *checker) arrayRepeatCount(cnt ast.Expr, ce Expr) (int, bool) {
 		if got == nil {
 			got = c.prog.Types.Unit
 		}
-		c.bag.Error(cnt.Span(), "array repeat count must be an integer literal constant, but got %s", got)
+		c.bag.Error(diagnostics.ECall071, cnt.Span(), "array repeat count must be an integer literal constant, but got %s", got)
 		return 0, false
 	}
 	if mag.Neg {
-		c.bag.Error(cnt.Span(), "array repeat count must not be negative")
+		c.bag.Error(diagnostics.ECall072, cnt.Span(), "array repeat count must not be negative")
 		return 0, false
 	}
 	if mag.M > maxArrayRepeatCount {
-		c.bag.Error(cnt.Span(), "array repeat count %s is too large (maximum %d)", mag, maxArrayRepeatCount)
+		c.bag.Error(diagnostics.ECall070, cnt.Span(), "array repeat count %s is too large (maximum %d)", mag, maxArrayRepeatCount)
 		return 0, false
 	}
 	return int(mag.M), true
@@ -1940,7 +1940,7 @@ func (c *checker) checkArrayLit(v *ast.ArrayLit, expected *Type) Expr {
 		// checker_repeat_copy.go for the rule and why a per-slot deep copy was
 		// not chosen.
 		if n > 1 && repeatElementOwnsHeap(elemTy) {
-			c.bag.Error(v.RepeatVal.Span(), "cannot repeat a non-Copy element %d times: the element type %s owns heap storage, so every slot would share it; write the elements out explicitly (e.g. `[a, b, c]`) or use a count of 1", n, elemTy)
+			c.bag.Error(diagnostics.ECall078, v.RepeatVal.Span(), "cannot repeat a non-Copy element %d times: the element type %s owns heap storage, so every slot would share it; write the elements out explicitly (e.g. `[a, b, c]`) or use a count of 1", n, elemTy)
 		}
 		ty := c.prog.Types.makeArray(elemTy, n)
 		return &ArrayLit{SpanV: v.S, RepeatVal: val, RepeatCnt: cnt, Ty: ty}
@@ -2034,7 +2034,7 @@ func (c *checker) checkArrayLit(v *ast.ArrayLit, expected *Type) Expr {
 			elems[i] = co
 			continue
 		}
-		c.bag.Error(el.Span(), "type mismatch in array literal: element %d has type %s, but the array's element type is %s", i+1, et, elemTy)
+		c.bag.Error(diagnostics.ECall111, el.Span(), "type mismatch in array literal: element %d has type %s, but the array's element type is %s", i+1, et, elemTy)
 	}
 	// Every element must be representable by the element type. A literal that
 	// is not is reported here, so `let a: [i32; 2] = [1, 9000000000]` gets the
@@ -2111,7 +2111,7 @@ func (c *checker) checkPatternTypeArgs(v *ast.EnumPattern, nt *NamedType) {
 		astTypes = v.TurbofishTypeArgs
 	}
 	if len(nt.Generics) > 0 && len(astTypes) != len(nt.Generics) {
-		c.bag.Error(v.S, "enum `%s` expects %d type argument(s), got %d", nt.Name, len(nt.Generics), len(astTypes))
+		c.bag.Error(diagnostics.ECall084, v.S, "enum `%s` expects %d type argument(s), got %d", nt.Name, len(nt.Generics), len(astTypes))
 		return
 	}
 	for _, t := range astTypes {
@@ -2159,7 +2159,7 @@ func (c *checker) checkPattern(p ast.Pattern, ty *Type) Pattern {
 		case "Ok":
 			// Ok(x) matches Result<T, E> with is_ok=1, binding x: T
 			if ty == nil || !ty.IsResult() {
-				c.bag.Error(v.S, "Ok pattern requires a Result<T, E> scrutinee, got %s", ty)
+				c.bag.Error(diagnostics.ECall006, v.S, "Ok pattern requires a Result<T, E> scrutinee, got %s", ty)
 				return &WildPat{Rejected: true}
 			}
 			var subs []Pattern
@@ -2174,7 +2174,7 @@ func (c *checker) checkPattern(p ast.Pattern, ty *Type) Pattern {
 		case "Err":
 			// Err(e) matches Result<T, E> with is_ok=0, binding e: E
 			if ty == nil || !ty.IsResult() {
-				c.bag.Error(v.S, "Err pattern requires a Result<T, E> scrutinee, got %s", ty)
+				c.bag.Error(diagnostics.ECall003, v.S, "Err pattern requires a Result<T, E> scrutinee, got %s", ty)
 				return &WildPat{Rejected: true}
 			}
 			var subs []Pattern
@@ -2189,7 +2189,7 @@ func (c *checker) checkPattern(p ast.Pattern, ty *Type) Pattern {
 		case "Some":
 			// Some(x) matches Option<T> with is_some=1, binding x: T
 			if ty == nil || !ty.IsOption() {
-				c.bag.Error(v.S, "Some pattern requires an Option<T> scrutinee, got %s", ty)
+				c.bag.Error(diagnostics.ECall053, v.S, "Some pattern requires an Option<T> scrutinee, got %s", ty)
 				return &WildPat{Rejected: true}
 			}
 			var subs []Pattern
@@ -2204,7 +2204,7 @@ func (c *checker) checkPattern(p ast.Pattern, ty *Type) Pattern {
 		case "None":
 			// None matches Option<T> with is_some=0
 			if ty == nil || !ty.IsOption() {
-				c.bag.Error(v.S, "None pattern requires an Option<T> scrutinee, got %s", ty)
+				c.bag.Error(diagnostics.ECall005, v.S, "None pattern requires an Option<T> scrutinee, got %s", ty)
 				return &WildPat{Rejected: true}
 			}
 			return &BuiltinVariantPat{Variant: "None"}
@@ -2216,7 +2216,7 @@ func (c *checker) checkPattern(p ast.Pattern, ty *Type) Pattern {
 		info, ok := c.resolveEnumScrutinee(v.S, v.Path, ty)
 		if !ok {
 			if ty == nil || ty.Kind == TypeEnum {
-				c.bag.Error(v.S, "unknown enum variant %s", joinPath(v.Path))
+				c.bag.Error(diagnostics.ECall113, v.S, "unknown enum variant %s", joinPath(v.Path))
 			}
 			return &WildPat{Rejected: true}
 		}
@@ -2227,12 +2227,12 @@ func (c *checker) checkPattern(p ast.Pattern, ty *Type) Pattern {
 		c.checkPatternTypeArgs(v, info.nt)
 		vi := variantIndexByName(info.nt, name)
 		if vi < 0 || vi >= len(info.variants) {
-			c.bag.Error(v.S, "enum %s has no variant %s", info.nt.Name, name)
+			c.bag.Error(diagnostics.ECall083, v.S, "enum %s has no variant %s", info.nt.Name, name)
 			return &WildPat{Rejected: true}
 		}
 		variant := info.variants[vi]
 		if !restArityOK(len(v.Subs), len(variant.Fields), v.HasRest) {
-			c.bag.Error(v.S, "enum variant %s::%s binds %d field(s), but the pattern has %d",
+			c.bag.Error(diagnostics.ECall085, v.S, "enum variant %s::%s binds %d field(s), but the pattern has %d",
 				info.nt.Name, variant.Name, len(variant.Fields), len(v.Subs))
 			return &WildPat{Rejected: true}
 		}
@@ -2258,12 +2258,12 @@ func (c *checker) checkPattern(p ast.Pattern, ty *Type) Pattern {
 			// nothing for the omitted fields, which is the same "accepted but
 			// meaningless" shape as the missing tuple rest.
 			if !v.HasRest && len(v.Fields) != len(nt.Fields) {
-				c.bag.Error(v.S, "struct pattern %s binds %d field(s), but %s has %d (use `..` to ignore the rest)",
+				c.bag.Error(diagnostics.ECall102, v.S, "struct pattern %s binds %d field(s), but %s has %d (use `..` to ignore the rest)",
 					name, len(v.Fields), name, len(nt.Fields))
 				return &WildPat{Rejected: true}
 			}
 			if v.HasRest && len(v.Fields) > len(nt.Fields) {
-				c.bag.Error(v.S, "struct pattern %s binds %d field(s), but %s has only %d",
+				c.bag.Error(diagnostics.ECall103, v.S, "struct pattern %s binds %d field(s), but %s has only %d",
 					name, len(v.Fields), name, len(nt.Fields))
 				return &WildPat{Rejected: true}
 			}
@@ -2297,7 +2297,7 @@ func (c *checker) checkPattern(p ast.Pattern, ty *Type) Pattern {
 			}
 			return &StructPat{Named: nt, Fields: fields, HasRest: v.HasRest}
 		}
-		c.bag.Error(v.S, "unknown type %s", name)
+		c.bag.Error(diagnostics.ECall118, v.S, "unknown type %s", name)
 		return &WildPat{Rejected: true}
 	case *ast.OrPattern:
 		var subs []Pattern
@@ -2383,16 +2383,16 @@ func (c *checker) checkTuplePattern(v *ast.TuplePattern, ty *Type) Pattern {
 		ty = ty.Elem
 	}
 	if ty.Kind != TypeTuple {
-		c.bag.Error(v.S, "tuple pattern requires a tuple scrutinee, got %s", ty)
+		c.bag.Error(diagnostics.ECall108, v.S, "tuple pattern requires a tuple scrutinee, got %s", ty)
 		return &WildPat{Rejected: true}
 	}
 	nFields := len(ty.Fields)
 	if !restArityOK(len(v.Subs), nFields, v.HasRest) {
 		if v.HasRest {
-			c.bag.Error(v.S, "tuple pattern binds %d element(s), but the scrutinee is a %d-tuple (the `..` stands for the remaining element(s))",
+			c.bag.Error(diagnostics.ECall106, v.S, "tuple pattern binds %d element(s), but the scrutinee is a %d-tuple (the `..` stands for the remaining element(s))",
 				len(v.Subs)-1, nFields)
 		} else {
-			c.bag.Error(v.S, "tuple pattern binds %d element(s), but the scrutinee is a %d-tuple (use `..` to ignore the tail)",
+			c.bag.Error(diagnostics.ECall107, v.S, "tuple pattern binds %d element(s), but the scrutinee is a %d-tuple (use `..` to ignore the tail)",
 				len(v.Subs), nFields)
 		}
 		return &WildPat{Rejected: true}
@@ -2422,7 +2422,7 @@ func (c *checker) unsupportedPattern(p ast.Pattern) Pattern {
 		sp = p.Span()
 		form = patternFormName(p)
 	}
-	c.bag.Error(sp, "unsupported pattern form %s", form)
+	c.bag.Error(diagnostics.ECall119, sp, "unsupported pattern form %s", form)
 	return &WildPat{Rejected: true}
 }
 
@@ -2458,7 +2458,7 @@ func (c *checker) checkComprehension(v *ast.ComprehensionExpr) Expr {
 		}
 	}
 	if elemTy == nil {
-		c.bag.Error(v.S, "comprehension requires an iterable type (array, Vec, or string)")
+		c.bag.Error(diagnostics.ECall079, v.S, "comprehension requires an iterable type (array, Vec, or string)")
 		return &UnitLit{SpanV: v.S}
 	}
 	// Bind the pattern variable
@@ -2553,7 +2553,7 @@ func (c *checker) explicitTypeArgsOrNil(nt *NamedType, v *ast.StructLit, name st
 		astTypes = v.TurbofishTypeArgs
 	}
 	if len(astTypes) != len(nt.Generics) {
-		c.bag.Error(v.S, "struct `%s` expects %d type argument(s), got %d", name, len(nt.Generics), len(astTypes))
+		c.bag.Error(diagnostics.ECall101, v.S, "struct `%s` expects %d type argument(s), got %d", name, len(nt.Generics), len(astTypes))
 		return nil
 	}
 	errsBefore := len(c.bag.Errors())
@@ -2581,19 +2581,19 @@ func (c *checker) checkStructLit(v *ast.StructLit) Expr {
 		// work exactly as it does for the explicit `Wrapper[T] { .. }` spelling.
 		nt = c.selfOwnerNamed()
 		if nt == nil {
-			c.bag.Error(v.S, "`Self { .. }` is only valid inside an impl block")
+			c.bag.Error(diagnostics.ECall067, v.S, "`Self { .. }` is only valid inside an impl block")
 			return &UnitLit{SpanV: v.S}
 		}
 		name = nt.Name
 	} else {
 		nt = c.lookupNamedType(v.Path)
 		if nt == nil {
-			c.bag.Error(v.S, "unknown type %s", name)
+			c.bag.Error(diagnostics.ECall118, v.S, "unknown type %s", name)
 			return &UnitLit{SpanV: v.S}
 		}
 	}
 	if nt.Kind != NamedStruct {
-		c.bag.Error(v.S, "%s is not a struct", name)
+		c.bag.Error(diagnostics.ECall002, v.S, "%s is not a struct", name)
 		return &UnitLit{SpanV: v.S}
 	}
 	// If the struct is generic, infer type args from the type env or
@@ -2687,7 +2687,7 @@ func (c *checker) checkStructLit(v *ast.StructLit) Expr {
 			}
 		}
 		if fld == nil {
-			c.bag.Error(f.Span, "no field %s on %s", f.Name, name)
+			c.bag.Error(diagnostics.ECall095, f.Span, "no field %s on %s", f.Name, name)
 			continue
 		}
 		// If the struct was monomorphized, find the corresponding field
@@ -2752,7 +2752,7 @@ func (c *checker) checkStructFieldValue(structName string, span diagnostics.Span
 		// checkIntLitFits already reported this literal against this field
 		// type; the generic message would only repeat it.
 	default:
-		c.bag.Error(span, "type mismatch in `%s`: field `%s` has type %s, but the value has type %s",
+		c.bag.Error(diagnostics.ECall110, span, "type mismatch in `%s`: field `%s` has type %s, but the value has type %s",
 			structName, fld.Name, ft, at)
 	}
 	return val
@@ -2769,7 +2769,7 @@ func (c *checker) checkMacro(v *ast.MacroCallExpr) Expr {
 		argsText := renderMacroArgs(v.Args)
 		expanded, errMsg := meta.InvokeUserFuncMacro(c.prog.UserMacros, c.prog.ProcMacros, v.Name, argsText, c.bag)
 		if errMsg != "" {
-			c.bag.Error(v.S, "%s", errMsg)
+			c.bag.Error(diagnostics.ECall001, v.S, "%s", errMsg)
 			return &UnitLit{SpanV: v.S}
 		}
 		if expanded != nil {
@@ -2780,7 +2780,7 @@ func (c *checker) checkMacro(v *ast.MacroCallExpr) Expr {
 	if c.prog.ProcMacros != nil && c.prog.ProcMacros.Lookup(v.Name) != nil {
 		expanded, errMsg := meta.ExpandProcMacro(c.prog.ProcMacros, v.Name, v.Args, c.bag)
 		if errMsg != "" {
-			c.bag.Error(v.S, "%s", errMsg)
+			c.bag.Error(diagnostics.ECall001, v.S, "%s", errMsg)
 			return &UnitLit{SpanV: v.S}
 		}
 		if expanded != nil {
@@ -2792,7 +2792,7 @@ func (c *checker) checkMacro(v *ast.MacroCallExpr) Expr {
 		if md := c.prog.Macros.Lookup(v.Name); md != nil {
 			expanded, errMsg := meta.ExpandMacro(md, v.Args)
 			if errMsg != "" {
-				c.bag.Error(v.S, "%s", errMsg)
+				c.bag.Error(diagnostics.ECall001, v.S, "%s", errMsg)
 				return &UnitLit{SpanV: v.S}
 			}
 			// Recursively check the expanded expression
@@ -2831,6 +2831,6 @@ func (c *checker) checkMacro(v *ast.MacroCallExpr) Expr {
 			}
 		}
 	}
-	c.bag.Error(v.S, "unknown macro %s", v.Name)
+	c.bag.Error(diagnostics.ECall115, v.S, "unknown macro %s", v.Name)
 	return &UnitLit{SpanV: v.S}
 }

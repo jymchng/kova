@@ -1,1 +1,1 @@
-error: unknown trait Nope for dyn
+error[E-TYPE-038]: unknown trait Nope for dyn

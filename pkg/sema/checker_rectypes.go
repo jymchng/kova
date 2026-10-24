@@ -272,7 +272,7 @@ func (c *checker) reportInlineCycle(path []rectypeFrame, at int, st rectypeStep,
 	if span.Start.Line == 0 {
 		span = stSpanFallback(path)
 	}
-	c.bag.Error(span,
+	c.bag.Error(diagnostics.EType027, span,
 		"recursive %s `%s` has infinite size (cycle: %s): %s stores `%s` inline; "+
 			"indirect it through a reference/pointer (`&%s`) or a heap container such as `Vec<%s>`",
 		back.kind, back.name, chain.String(), stored, back.name, back.name, back.name)

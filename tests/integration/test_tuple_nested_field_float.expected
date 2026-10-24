@@ -1,1 +1,1 @@
-error: expected field or method name, found FLOAT
+error[E-PARSE-006]: expected field or method name, found FLOAT

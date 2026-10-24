@@ -1,1 +1,1 @@
-error: cannot assign u32 to u8
+error[E-TYPE-014]: cannot assign u32 to u8

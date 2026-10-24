@@ -2,6 +2,7 @@ package sema
 
 import (
 	"github.com/kova/kova-compiler/pkg/ast"
+	"github.com/kova/kova-compiler/pkg/diagnostics"
 )
 
 // Explicit generic enum constructors.
@@ -83,12 +84,12 @@ func (c *checker) checkBuiltinCtor(v *ast.CallExpr, id *ast.Ident) (Expr, bool) 
 	if len(v.Args) != info.payloads {
 		if len(v.Args) == 0 {
 			// Nothing at all to infer from: this is genuinely ambiguous.
-			c.bag.Error(v.S,
+			c.bag.Error(diagnostics.ECtor002, v.S,
 				"cannot infer type arguments for `%s()`: the constructor has no payload argument to infer from; "+
 					"write the turbofish form `%s[%s](value)`",
 				info.name, info.name, ctorPlaceholders(info))
 		} else {
-			c.bag.Error(v.S, "`%s` takes %d payload argument(s), got %d",
+			c.bag.Error(diagnostics.ECtor001, v.S, "`%s` takes %d payload argument(s), got %d",
 				info.name, info.payloads, len(v.Args))
 		}
 		return &UnitLit{SpanV: v.S}, true
@@ -130,7 +131,7 @@ func (c *checker) checkBuiltinCtor(v *ast.CallExpr, id *ast.Ident) (Expr, bool) 
 func (c *checker) checkExplicitCtor(v *ast.CallExpr, id *ast.Ident, info ctorInfo, arg Expr) Expr {
 	explicit := id.TurbofishTypeArgs
 	if len(explicit) != info.arity {
-		c.bag.Error(v.S, "generic constructor `%s` expects %d type argument(s), got %d; write `%s[%s]` or omit the type arguments and let inference determine them",
+		c.bag.Error(diagnostics.ECtor003, v.S, "generic constructor `%s` expects %d type argument(s), got %d; write `%s[%s]` or omit the type arguments and let inference determine them",
 			info.name, info.arity, len(explicit), info.name, ctorPlaceholders(info))
 		return &UnitLit{SpanV: v.S}
 	}
@@ -174,7 +175,7 @@ func (c *checker) checkExplicitCtor(v *ast.CallExpr, id *ast.Ident, info ctorInf
 		case c.innerCoercible(at, slot):
 			arg = c.tryCoerce(arg, slot)
 		default:
-			c.bag.Error(v.Args[0].Span(),
+			c.bag.Error(diagnostics.ECtor005, v.Args[0].Span(),
 				"type argument mismatch in `%s`: the constructor was given the type %s for its payload, but the payload expression has type %s",
 				info.name, slot, at)
 		}
@@ -193,7 +194,7 @@ func (c *checker) checkNoneTypeArg(v *ast.Ident) Expr {
 	info, _ := ctorFor("None")
 	explicit := v.TurbofishTypeArgs
 	if len(explicit) != info.arity {
-		c.bag.Error(v.S, "generic constructor `None` expects %d type argument, got %d", info.arity, len(explicit))
+		c.bag.Error(diagnostics.ECtor004, v.S, "generic constructor `None` expects %d type argument, got %d", info.arity, len(explicit))
 		return &UnitLit{SpanV: v.S}
 	}
 	errsBefore := len(c.bag.Errors())

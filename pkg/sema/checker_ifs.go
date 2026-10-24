@@ -76,7 +76,7 @@ func ifValueExpected(expected *Type) bool {
 func (c *checker) buildIf(span diagnostics.Span, cond ast.Expr, thenB *ast.Block, elseS ast.Stmt, expected *Type) *IfExpr {
 	condH := c.checkExpr(cond)
 	if ct := condH.Type(); ct != nil && !ct.IsBool() {
-		c.bag.Error(condSpan(cond, span), "if condition must be bool, got %s", ct)
+		c.bag.Error(diagnostics.EType021, condSpan(cond, span), "if condition must be bool, got %s", ct)
 	}
 	// The if is itself a value (buildIf is only reached when it is: an
 	// `*ast.IfExpr` in expression position, a trailing if that delivers its
@@ -142,7 +142,7 @@ func (c *checker) coerceIfBranch(b *Block, res armResult, ty *Type, span diagnos
 		// value: only an error in value position, where the missing value is
 		// observable.
 		if res.valueType == nil && ty.Kind != TypeUnit && ty.Kind != TypeNever {
-			c.bag.Error(branchSpan(b, span),
+			c.bag.Error(diagnostics.EType022, branchSpan(b, span),
 				"if/else %s branch yields no value, but the other branch yields %s", which, ty)
 		}
 		return
@@ -150,7 +150,7 @@ func (c *checker) coerceIfBranch(b *Block, res armResult, ty *Type, span diagnos
 	b.Expr = c.tryCoerce(b.Expr, ty)
 	src := b.Expr.Type()
 	if !c.matchArmTypeOK(src, ty) {
-		c.bag.Error(branchSpan(b, span), "if/else branches have mismatched types: %s vs %s", src, ty)
+		c.bag.Error(diagnostics.EType023, branchSpan(b, span), "if/else branches have mismatched types: %s vs %s", src, ty)
 		return
 	}
 	// The branch now has the if's result type. A branch whose value differs only

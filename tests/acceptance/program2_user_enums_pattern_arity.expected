@@ -1,1 +1,1 @@
-error: enum variant Message::Quit binds 0 field(s), but the pattern has 1
+error[E-CALL-085]: enum variant Message::Quit binds 0 field(s), but the pattern has 1

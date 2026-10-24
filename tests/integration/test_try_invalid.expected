@@ -1,1 +1,1 @@
-error: ? operator used in a function that does not return Result<_, _>
+error[E-TYPE-003]: ? operator used in a function that does not return Result<_, _>

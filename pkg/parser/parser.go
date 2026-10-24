@@ -81,7 +81,7 @@ func (p *Parser) ParseFile() *ast.File {
                 // the process ran out of memory - the pre-existing hang on
                 // `fn use() -> i32 { .. }` and on `enum E<T> { .. }`.
                 if p.pos == start && !p.atEnd() {
-                        p.errorf(p.peek().Span, "unexpected %s at top level", tokenDescription(p.peek()))
+                        p.errorf(diagnostics.EParse025, p.peek().Span, "unexpected %s at top level", tokenDescription(p.peek()))
                         p.advance()
                 }
         }
@@ -188,7 +188,7 @@ func (p *Parser) accept(k lexer.TokenKind) bool {
 func (p *Parser) expect(k lexer.TokenKind, what string) lexer.Token {
         t := p.peek()
         if t.Kind != k {
-                p.errorf(t.Span, "expected %s, found %s", what, tokenDescription(t))
+                p.errorf(diagnostics.EParse006, t.Span, "expected %s, found %s", what, tokenDescription(t))
                 // Do not consume; let caller resynchronize.
                 return t
         }
@@ -206,7 +206,7 @@ func (p *Parser) expect(k lexer.TokenKind, what string) lexer.Token {
 func (p *Parser) expectName(what string) (lexer.Token, bool) {
         t := p.peek()
         if t.Kind != lexer.TokenIdent {
-                p.errorf(t.Span, "expected %s, found %s", what, tokenDescription(t))
+                p.errorf(diagnostics.EParse006, t.Span, "expected %s, found %s", what, tokenDescription(t))
                 return t, false
         }
         return p.advance(), true
@@ -232,7 +232,7 @@ func (p *Parser) expectName(what string) (lexer.Token, bool) {
 //     also why dropping duplicates must not weaken termination: maxRepeatedErrors
 //     gives up on a parser that keeps reporting without progress, and atEnd
 //     reports that give-up state to every recovery loop exactly like the budget.
-func (p *Parser) errorf(span diagnostics.Span, format string, args ...any) {
+func (p *Parser) errorf(code diagnostics.Code, span diagnostics.Span, format string, args ...any) {
         if p.halted() {
                 return
         }
@@ -248,12 +248,13 @@ func (p *Parser) errorf(span diagnostics.Span, format string, args ...any) {
         p.seenErrors[key] = struct{}{}
         p.errCount++
         if p.errCount == maxParseErrors {
-                p.bag.Error(span, "too many syntax errors (%d); stopping", maxParseErrors)
+                p.bag.Error(diagnostics.EParse023, span, "too many syntax errors (%d); stopping", maxParseErrors)
                 return
         }
         // "%s" keeps a message that itself contains a '%' from being read as a
-        // format string by the diagnostics bag.
-        p.bag.Error(span, "%s", msg)
+        // format string by the diagnostics bag. The code is the caller's: it
+        // names the condition, and errorf only decides whether to report it.
+        p.bag.Error(code, span, "%s", msg)
 }
 
 // errorKey identifies a diagnostic for errorf's duplicate check: the same
@@ -266,8 +267,8 @@ func errorKey(span diagnostics.Span, msg string) string {
                 span.End.Line, span.End.Column, msg)
 }
 
-func (p *Parser) warnf(span diagnostics.Span, format string, args ...any) {
-        p.bag.Warning(span, format, args...)
+func (p *Parser) warnf(code diagnostics.Code, span diagnostics.Span, format string, args ...any) {
+        p.bag.Warning(code, span, format, args...)
 }
 
 func (p *Parser) spanFrom(start lexer.Token) diagnostics.Span {

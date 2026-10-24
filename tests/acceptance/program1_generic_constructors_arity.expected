@@ -1,1 +1,1 @@
-error: generic constructor `Ok` expects 2 type argument(s), got 1
+error[E-CTOR-003]: generic constructor `Ok` expects 2 type argument(s), got 1

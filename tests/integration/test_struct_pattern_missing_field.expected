@@ -1,1 +1,1 @@
-error: struct pattern P binds 1 field(s), but P has 2 (use `..` to ignore the rest)
+error[E-CALL-102]: struct pattern P binds 1 field(s), but P has 2 (use `..` to ignore the rest)

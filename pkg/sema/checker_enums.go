@@ -331,7 +331,7 @@ func (c *checker) monomorphizeEnum(nt *NamedType, env map[string]*Type, typeArgs
 	if c.enumMonoDepth >= maxEnumMonoDepth {
 		if c.rectypeErrors == 0 && !c.enumMonoDepthReported {
 			c.enumMonoDepthReported = true
-			c.bag.Error(nt.Span,
+			c.bag.Error(diagnostics.EEnum004, nt.Span,
 				"cannot compute the layout of enum `%s`: its variants contain it without indirection, so it has infinite size",
 				nt.Name)
 			c.rectypeErrors++
@@ -406,19 +406,19 @@ func (c *checker) enumInstanceType(span diagnostics.Span, turbofish []ast.Type, 
 	c.ensureEnumFieldsResolved(nt)
 	if len(nt.Generics) == 0 {
 		if len(turbofish) > 0 {
-			c.bag.Error(span, "enum `%s` is not generic and takes no type arguments", nt.Name)
+			c.bag.Error(diagnostics.EEnum007, span, "enum `%s` is not generic and takes no type arguments", nt.Name)
 			return nil
 		}
 		return c.namedType(nt)
 	}
 	if len(turbofish) == 0 {
-		c.bag.Error(span,
+		c.bag.Error(diagnostics.EEnum005, span,
 			"cannot infer type arguments for generic enum `%s`; use the turbofish form `%s[types]`",
 			what, what)
 		return nil
 	}
 	if len(turbofish) != len(nt.Generics) {
-		c.bag.Error(span, "generic enum `%s` expects %d type argument(s), got %d",
+		c.bag.Error(diagnostics.EEnum010, span, "generic enum `%s` expects %d type argument(s), got %d",
 			nt.Name, len(nt.Generics), len(turbofish))
 		return nil
 	}
@@ -460,13 +460,13 @@ func (c *checker) checkEnumVariantCtor(v *ast.CallExpr, id *ast.Ident) (Expr, bo
 		}
 		idx = variantIndexByName(nt, name)
 		if idx < 0 {
-			c.bag.Error(v.S, "enum `%s` has no variant `%s`", nt.Name, name)
+			c.bag.Error(diagnostics.EEnum006, v.S, "enum `%s` has no variant `%s`", nt.Name, name)
 			return &UnitLit{SpanV: v.S}, true
 		}
 	} else {
 		found, i, ok, ambiguous := c.findEnumForVariant(name)
 		if ambiguous {
-			c.bag.Error(v.S, "ambiguous enum variant `%s`: it is declared by more than one enum; qualify it as `Enum::%s(...)`", name, name)
+			c.bag.Error(diagnostics.EEnum001, v.S, "ambiguous enum variant `%s`: it is declared by more than one enum; qualify it as `Enum::%s(...)`", name, name)
 			return &UnitLit{SpanV: v.S}, true
 		}
 		if !ok {
@@ -480,13 +480,13 @@ func (c *checker) checkEnumVariantCtor(v *ast.CallExpr, id *ast.Ident) (Expr, bo
 		return &UnitLit{SpanV: v.S}, true
 	}
 	if idx >= len(enumTy.Variants) {
-		c.bag.Error(v.S, "enum `%s` has no variant `%s`", nt.Name, name)
+		c.bag.Error(diagnostics.EEnum006, v.S, "enum `%s` has no variant `%s`", nt.Name, name)
 		return &UnitLit{SpanV: v.S}, true
 	}
 	variant := enumTy.Variants[idx]
 
 	if len(v.Args) != len(variant.Fields) {
-		c.bag.Error(v.S, "enum variant `%s::%s` takes %d field argument(s), got %d",
+		c.bag.Error(diagnostics.EEnum008, v.S, "enum variant `%s::%s` takes %d field argument(s), got %d",
 			nt.Name, variant.Name, len(variant.Fields), len(v.Args))
 		return &UnitLit{SpanV: v.S}, true
 	}
@@ -522,7 +522,7 @@ func (c *checker) checkEnumVariantCtor(v *ast.CallExpr, id *ast.Ident) (Expr, bo
 			// checkIntLitFits already reported this literal against this
 			// field type; the generic message would only repeat it.
 		default:
-			c.bag.Error(a.Span(), "type mismatch in `%s::%s`: field %d has type %s, but the argument has type %s",
+			c.bag.Error(diagnostics.EEnum013, a.Span(), "type mismatch in `%s::%s`: field %d has type %s, but the argument has type %s",
 				nt.Name, variant.Name, i+1, ft, at)
 		}
 	}
@@ -574,7 +574,7 @@ func (c *checker) checkEnumVariantValue(v *ast.Ident) (Expr, bool) {
 	} else {
 		found, i, ok, ambiguous := c.findEnumForVariant(name)
 		if ambiguous {
-			c.bag.Error(v.S, "ambiguous enum variant `%s`: it is declared by more than one enum; qualify it as `Enum::%s`", name, name)
+			c.bag.Error(diagnostics.EEnum002, v.S, "ambiguous enum variant `%s`: it is declared by more than one enum; qualify it as `Enum::%s`", name, name)
 			return &UnitLit{SpanV: v.S}, true
 		}
 		if !ok {
@@ -592,7 +592,7 @@ func (c *checker) checkEnumVariantValue(v *ast.Ident) (Expr, bool) {
 	}
 	variant := enumTy.Variants[idx]
 	if len(variant.Fields) > 0 {
-		c.bag.Error(v.S, "enum variant `%s::%s` takes %d field argument(s); write `%s::%s(...)`",
+		c.bag.Error(diagnostics.EEnum009, v.S, "enum variant `%s::%s` takes %d field argument(s); write `%s::%s(...)`",
 			nt.Name, variant.Name, len(variant.Fields), nt.Name, variant.Name)
 		return &UnitLit{SpanV: v.S}, true
 	}
@@ -621,7 +621,7 @@ func (c *checker) resolveEnumScrutinee(span diagnostics.Span, patPath []string, 
 	}
 	if ty != nil && ty.Kind == TypeEnum && ty.Named != nil {
 		if wantEnum != "" && wantEnum != ty.Named.Name && pathTail(ty.Named.Path) != wantEnum {
-			c.bag.Error(span, "pattern `%s` does not match scrutinee of type %s", joinPath(patPath), ty)
+			c.bag.Error(diagnostics.EEnum011, span, "pattern `%s` does not match scrutinee of type %s", joinPath(patPath), ty)
 			return enumScrutineeInfo{}, false
 		}
 		return enumScrutineeInfo{nt: ty.Named, variants: c.patternEnumVariants(ty.Named, ty)}, true
@@ -633,14 +633,14 @@ func (c *checker) resolveEnumScrutinee(span diagnostics.Span, patPath []string, 
 		}
 	}
 	if ty != nil && ty.Kind != TypeEnum && ty.Kind != TypeUnit && wantEnum != "" {
-		c.bag.Error(span, "pattern `%s` is an enum variant, but the scrutinee has type %s", joinPath(patPath), ty)
+		c.bag.Error(diagnostics.EEnum012, span, "pattern `%s` is an enum variant, but the scrutinee has type %s", joinPath(patPath), ty)
 		return enumScrutineeInfo{}, false
 	}
 	nt := c.lookupEnumType(wantEnum)
 	if nt == nil {
 		found, _, ok, ambiguous := c.findEnumForVariant(name)
 		if ambiguous {
-			c.bag.Error(span, "ambiguous enum variant `%s`; qualify it as `Enum::%s`", name, name)
+			c.bag.Error(diagnostics.EEnum003, span, "ambiguous enum variant `%s`; qualify it as `Enum::%s`", name, name)
 			return enumScrutineeInfo{}, false
 		}
 		if !ok {

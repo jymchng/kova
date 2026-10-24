@@ -1,1 +1,1 @@
-error: unknown integer type suffix "zz" in literal 42zz
+error[E-TYPE-037]: unknown integer type suffix "zz" in literal 42zz

@@ -290,8 +290,8 @@ func (l *Lexer) emit(kind TokenKind, start, end int, val string) {
         l.tokens = append(l.tokens, Token{Kind: kind, Span: l.span(start, end), Value: val})
 }
 
-func (l *Lexer) errorf(start, end int, format string, args ...any) {
-        l.bag.Error(l.span(start, end), format, args...)
+func (l *Lexer) errorf(code diagnostics.Code, start, end int, format string, args ...any) {
+        l.bag.Error(code, l.span(start, end), format, args...)
 }
 
 // Lex produces the full token stream, terminating with TokenEOF.
@@ -338,7 +338,7 @@ func (l *Lexer) Lex() []Token {
                                 }
                         }
                         if depth > 0 {
-                                l.errorf(start, l.pos, "unterminated block comment")
+                                l.errorf(diagnostics.ELex007, start, l.pos, "unterminated block comment")
                         }
                         continue
                 }
@@ -568,7 +568,7 @@ func (l *Lexer) lexString(start int, raw, interp bool) {
                         return
                 }
                 if c == '\n' {
-                        l.errorf(start, l.pos, "unterminated string literal")
+                        l.errorf(diagnostics.ELex011, start, l.pos, "unterminated string literal")
                         return
                 }
                 if raw {
@@ -579,7 +579,7 @@ func (l *Lexer) lexString(start int, raw, interp bool) {
                 if c == '\\' {
                         l.pos++
                         if l.pos >= len(l.content) {
-                                l.errorf(start, l.pos, "unterminated escape in string")
+                                l.errorf(diagnostics.ELex009, start, l.pos, "unterminated escape in string")
                                 return
                         }
                         esc := l.content[l.pos]
@@ -607,7 +607,7 @@ func (l *Lexer) lexString(start int, raw, interp bool) {
                                                 break
                                         }
                                 }
-                                l.errorf(l.pos, l.pos+1, "invalid \\x escape")
+                                l.errorf(diagnostics.ELex003, l.pos, l.pos+1, "invalid \\x escape")
                         case 'u':
                                 if l.pos+1 < len(l.content) && l.content[l.pos+1] == '{' {
                                         end := l.pos + 2
@@ -615,19 +615,19 @@ func (l *Lexer) lexString(start int, raw, interp bool) {
                                                 end++
                                         }
                                         if end >= len(l.content) {
-                                                l.errorf(l.pos, l.pos, "unterminated \\u escape")
+                                                l.errorf(diagnostics.ELex006, l.pos, l.pos, "unterminated \\u escape")
                                         } else {
                                                 hex := l.content[l.pos+2 : end]
                                                 r, ok := parseHexRunes(hex)
                                                 if !ok {
-                                                        l.errorf(l.pos, end, "invalid \\u escape: %s", hex)
+                                                        l.errorf(diagnostics.ELex002, l.pos, end, "invalid \\u escape: %s", hex)
                                                 } else {
                                                         sb.WriteRune(r)
                                                 }
                                                 l.pos = end
                                         }
                                 } else {
-                                        l.errorf(l.pos, l.pos, "\\u escape requires { ... }")
+                                        l.errorf(diagnostics.ELex001, l.pos, l.pos, "\\u escape requires { ... }")
                                 }
                         default:
                                 sb.WriteByte(esc)
@@ -638,7 +638,7 @@ func (l *Lexer) lexString(start int, raw, interp bool) {
                 sb.WriteByte(c)
                 l.pos++
         }
-        l.errorf(start, l.pos, "unterminated string literal")
+        l.errorf(diagnostics.ELex011, start, l.pos, "unterminated string literal")
 }
 
 // peekByte returns the byte n positions after l.pos, or 0 at end of input.
@@ -714,14 +714,14 @@ func (l *Lexer) lexRune(start int) {
         // l.pos points at opening '
         l.pos++
         if l.pos >= len(l.content) {
-                l.errorf(start, l.pos, "unterminated rune literal")
+                l.errorf(diagnostics.ELex010, start, l.pos, "unterminated rune literal")
                 return
         }
         var r rune
         if l.content[l.pos] == '\\' {
                 l.pos++
                 if l.pos >= len(l.content) {
-                        l.errorf(start, l.pos, "unterminated escape in rune")
+                        l.errorf(diagnostics.ELex008, start, l.pos, "unterminated escape in rune")
                         return
                 }
                 switch l.content[l.pos] {
@@ -748,19 +748,19 @@ func (l *Lexer) lexRune(start int) {
                 s := l.pos
                 _, size := utf8.DecodeRuneInString(l.content[l.pos:])
                 if size == 0 {
-                        l.errorf(start, l.pos, "invalid rune literal")
+                        l.errorf(diagnostics.ELex004, start, l.pos, "invalid rune literal")
                         return
                 }
                 runes := []rune(l.content[s : s+size])
                 if len(runes) != 1 {
-                        l.errorf(start, l.pos, "invalid rune literal")
+                        l.errorf(diagnostics.ELex004, start, l.pos, "invalid rune literal")
                         return
                 }
                 r = runes[0]
                 l.pos += size
         }
         if l.pos >= len(l.content) || l.content[l.pos] != '\'' {
-                l.errorf(start, l.pos, "unterminated rune literal")
+                l.errorf(diagnostics.ELex010, start, l.pos, "unterminated rune literal")
                 return
         }
         l.pos++
@@ -905,7 +905,7 @@ func (l *Lexer) lexOp(start int) {
         case '~':
                 l.emit(OpTilde, start, l.pos, "")
         default:
-                l.errorf(start, l.pos, "unexpected character %q", c)
+                l.errorf(diagnostics.ELex005, start, l.pos, "unexpected character %q", c)
         }
         _ = twoOrThree
 }

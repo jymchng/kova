@@ -1,1 +1,1 @@
-error: argument `age` was provided more than once
+error[E-CALL-069]: argument `age` was provided more than once

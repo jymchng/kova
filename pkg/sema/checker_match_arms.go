@@ -431,7 +431,7 @@ func (c *checker) checkMatchArms(span diagnostics.Span, scrutTy *Type, aarms []a
 			// The arm falls through with `()`. Only an error in expression
 			// position, where the missing value would be observed.
 			if valueUsed && unified.Kind != TypeUnit && unified.Kind != TypeNever {
-				c.bag.Error(armLocation(arms[i], span),
+				c.bag.Error(diagnostics.EMatch002, armLocation(arms[i], span),
 					"match arm yields no value, but the other arms yield %s", unified)
 			}
 			continue
@@ -442,7 +442,7 @@ func (c *checker) checkMatchArms(span diagnostics.Span, scrutTy *Type, aarms []a
 			src = res.valueType
 		}
 		if !c.matchArmTypeOK(src, unified) {
-			c.bag.Error(armLocation(arms[i], span),
+			c.bag.Error(diagnostics.EMatch001, armLocation(arms[i], span),
 				"match arm result type %s does not match the other arms' type %s", src, unified)
 			continue
 		}

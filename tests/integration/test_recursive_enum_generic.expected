@@ -1,1 +1,1 @@
-error: recursive enum `List` has infinite size (cycle: List -> List::Cons -> List)
+error[E-TYPE-027]: recursive enum `List` has infinite size (cycle: List -> List::Cons -> List)

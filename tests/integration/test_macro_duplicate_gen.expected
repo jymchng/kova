@@ -1,1 +1,1 @@
-error: duplicate type Foo
+error[E-NAME-003]: duplicate type Foo

@@ -381,11 +381,11 @@ func (c *checker) checkMatchExhaustive(span diagnostics.Span, scrutTy *Type, arm
 			continue
 		}
 		if catchAll {
-			c.bag.Warning(armSpan, "unreachable match arm: an earlier arm already matches every value")
+			c.bag.Warning(diagnostics.WMatch001, armSpan, "unreachable match arm: an earlier arm already matches every value")
 			continue
 		}
 		if dup, ok := fullyCoveredVariant(cov, fullyCovered); ok {
-			c.bag.Warning(armSpan, "unreachable match arm: variant `%s` is already matched by an earlier arm", dup)
+			c.bag.Warning(diagnostics.WMatch002, armSpan, "unreachable match arm: variant `%s` is already matched by an earlier arm", dup)
 			continue
 		}
 		for _, name := range cov.variants {
@@ -415,7 +415,7 @@ func (c *checker) checkMatchExhaustive(span diagnostics.Span, scrutTy *Type, arm
 	if len(missing) == 0 {
 		return true
 	}
-	c.bag.Error(span,
+	c.bag.Error(diagnostics.EMatch003, span,
 		"non-exhaustive match on %s: %s; add the missing arm(s) or a wildcard (`_`) arm",
 		dom.name, missingVariantsText(missing))
 	return false

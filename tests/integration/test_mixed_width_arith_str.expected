@@ -1,1 +1,1 @@
-error: cannot apply '-' to i32 and &str: the operands have no common numeric type
+error[E-TYPE-009]: cannot apply '-' to i32 and &str: the operands have no common numeric type

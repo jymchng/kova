@@ -1,1 +1,1 @@
-error: unknown function nonexistent_function
+error[E-CALL-114]: unknown function nonexistent_function

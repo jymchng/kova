@@ -1,1 +1,1 @@
-error: integer literal 300 does not fit in u8
+error[E-TYPE-001]: integer literal 300 does not fit in u8

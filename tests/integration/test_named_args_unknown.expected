@@ -1,1 +1,1 @@
-error: unknown named argument `typo`
+error[E-CALL-117]: unknown named argument `typo`

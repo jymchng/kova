@@ -1,1 +1,1 @@
-error: cannot infer type arguments for `Ok()`
+error[E-CTOR-002]: cannot infer type arguments for `Ok()`

@@ -1,1 +1,1 @@
-error: proc_macro maybe_panic: panic: compile-time panic from proc_macro
+error[E-CALL-001]: proc_macro maybe_panic: panic: compile-time panic from proc_macro

@@ -1,1 +1,1 @@
-error: cannot return &str from a closure declared to return i32
+error[E-TYPE-015]: cannot return &str from a closure declared to return i32

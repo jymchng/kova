@@ -136,7 +136,7 @@ func (c *checker) registerFromImpl(im *Impl) {
 	mod := c.cur
 	// `From` takes exactly one type parameter: the type being converted from.
 	if len(traitRef.Args) != 1 {
-		c.bag.Error(traitRef.Span(),
+		c.bag.Error(diagnostics.EConv009, traitRef.Span(),
 			"the `From` trait takes exactly 1 type argument, but this impl provides %d",
 			len(traitRef.Args))
 		return
@@ -150,7 +150,7 @@ func (c *checker) registerFromImpl(im *Impl) {
 	if len(im.Owner.Generics) > 0 || len(im.Decl.Generics) > 0 {
 		fn := c.findImplMethod(im, fromMethodName)
 		if fn == nil {
-			c.bag.Error(traitRef.Span(),
+			c.bag.Error(diagnostics.EConv007, traitRef.Span(),
 				"`impl %s` must define a method `fn from(v: %s) -> %s` for the `?` operator to use it",
 				astTypePretty(im.Decl.Trait), astTypePretty(traitRef.Args[0]), astTypePretty(im.Decl.Type))
 			return
@@ -168,7 +168,7 @@ func (c *checker) registerFromImpl(im *Impl) {
 
 	fn := c.findImplMethod(im, fromMethodName)
 	if fn == nil {
-		c.bag.Error(traitRef.Span(),
+		c.bag.Error(diagnostics.EConv008, traitRef.Span(),
 			"`impl From<%s> for %s` must define a method `fn from(v: %s) -> %s`",
 			srcTy, dstTy, srcTy, dstTy)
 		return
@@ -179,19 +179,19 @@ func (c *checker) registerFromImpl(im *Impl) {
 	// The conversion must be a plain synchronous function: `?` calls it
 	// directly, so anything else cannot be selected.
 	if fn.IsAsync {
-		c.bag.Error(fn.Span, "`from` must not be an async function: the `?` operator calls it synchronously")
+		c.bag.Error(diagnostics.EConv003, fn.Span, "`from` must not be an async function: the `?` operator calls it synchronously")
 		return
 	}
 	params := nonSelfParams(fn.Decl)
 	if len(params) != 1 {
-		c.bag.Error(fn.Span,
+		c.bag.Error(diagnostics.EConv005, fn.Span,
 			"`from` must take exactly one parameter, but this impl's `from` takes %d",
 			len(params))
 		return
 	}
 	paramTy := c.resolveType(params[0].Type)
 	if !typesIdentical(paramTy, srcTy) {
-		c.bag.Error(params[0].Span,
+		c.bag.Error(diagnostics.EConv006, params[0].Span,
 			"`from` takes %s, but this impl declares `From<%s>`",
 			paramTy, srcTy)
 		return
@@ -201,7 +201,7 @@ func (c *checker) registerFromImpl(im *Impl) {
 		retTy = fn.RetType
 	}
 	if !typesIdentical(retTy, dstTy) {
-		c.bag.Error(fn.Span,
+		c.bag.Error(diagnostics.EConv004, fn.Span,
 			"`from` must return the implementing type %s, but it returns %s",
 			dstTy, retTy)
 		return
@@ -238,7 +238,7 @@ func (c *checker) registerGenericFromImpl(mod *Module, im *Impl, traitRef *ast.N
 	}
 	params := nonSelfParams(fn.Decl)
 	if len(params) != 1 {
-		c.bag.Error(fn.Span,
+		c.bag.Error(diagnostics.EConv005, fn.Span,
 			"`from` must take exactly one parameter, but this impl's `from` takes %d",
 			len(params))
 		return
@@ -274,7 +274,7 @@ func (c *checker) registerGenericFromImpl(mod *Module, im *Impl, traitRef *ast.N
 		return
 	}
 	if !typesIdentical(paramPat, srcPat) {
-		c.bag.Error(params[0].Span,
+		c.bag.Error(diagnostics.EConv006, params[0].Span,
 			"`from` takes %s, but this impl declares `From<%s>`",
 			astTypePretty(params[0].Type), astTypePretty(traitRef.Args[0]))
 		return
@@ -361,13 +361,13 @@ func (c *checker) instantiateGenericFrom(gi *genericFromImpl, src, dst *Type) (c
 	spec := c.monomorphize(gi.Fn, typeArgs)
 	c.curFn = savedFn
 	if spec == nil {
-		c.reportGenericFromFailure(gi,
+		c.reportGenericFromFailure(gi, diagnostics.EConv010,
 			"the generic conversion `impl %s` cannot be instantiated for the source type %s",
 			astTypePretty(gi.Impl.Decl.Trait), src)
 		return nil, true, dstInst
 	}
 	if len(spec.Params) != 1 || !typesIdentical(spec.Params[0].Type, src) {
-		c.reportGenericFromFailure(gi,
+		c.reportGenericFromFailure(gi, diagnostics.EConv011,
 			"`from` must take %s, but this impl's `from` takes %s",
 			src, firstParamType(spec))
 		return nil, true, dstInst
@@ -377,13 +377,13 @@ func (c *checker) instantiateGenericFrom(gi *genericFromImpl, src, dst *Type) (c
 		retTy = spec.RetType
 	}
 	if !typesIdentical(retTy, dst) {
-		c.reportGenericFromFailure(gi,
+		c.reportGenericFromFailure(gi, diagnostics.EConv012,
 			"`from` must return the implementing type %s, but it returns %s",
 			dst, retTy)
 		return nil, true, dstInst
 	}
 	if spec.LLVMName == "" {
-		c.reportGenericFromFailure(gi,
+		c.reportGenericFromFailure(gi, diagnostics.EConv013,
 			"the generic conversion `impl %s` could not be given a callable symbol",
 			astTypePretty(gi.Impl.Decl.Trait))
 		return nil, true, dstInst
@@ -458,7 +458,7 @@ func bindGenericPattern(pat, arg *Type, bind map[string]*Type) bool {
 // reportGenericFromFailure emits one diagnostic per generic conversion, so a
 // declaration error found while instantiating a conversion is reported once
 // even when several `?` operators need it.
-func (c *checker) reportGenericFromFailure(gi *genericFromImpl, format string, args ...any) {
+func (c *checker) reportGenericFromFailure(gi *genericFromImpl, code diagnostics.Code, format string, args ...any) {
 	if gi == nil || gi.Impl == nil {
 		return
 	}
@@ -469,7 +469,7 @@ func (c *checker) reportGenericFromFailure(gi *genericFromImpl, format string, a
 		return
 	}
 	c.genericFromReported[gi.Impl] = true
-	c.bag.Error(gi.Span, format, args...)
+	c.bag.Error(code, gi.Span, format, args...)
 }
 
 // firstParamType renders a specialised function's first parameter type for a
@@ -552,7 +552,7 @@ func (c *checker) selectFromConversion(src, dst *Type, at diagnostics.Span) *Fro
 		if rejected {
 			return nil
 		}
-		c.bag.Error(at,
+		c.bag.Error(diagnostics.EConv002, at,
 			"? operator error type %s does not match the enclosing function's error type %s and no `impl From<%s> for %s` conversion is declared",
 			src, dst, src, dst)
 		if hintCount == 1 && hintDst != nil {
@@ -564,7 +564,7 @@ func (c *checker) selectFromConversion(src, dst *Type, at diagnostics.Span) *Fro
 	case 1:
 		return matches[0]
 	default:
-		c.bag.Error(at,
+		c.bag.Error(diagnostics.EConv001, at,
 			"? operator error conversion from %s to %s is ambiguous: %d `impl From` conversions match",
 			src, dst, len(matches))
 		return nil

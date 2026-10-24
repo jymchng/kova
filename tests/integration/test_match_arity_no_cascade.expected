@@ -1,1 +1,1 @@
-error: enum variant Shape::Circle binds 1 field(s), but the pattern has 2
+error[E-CALL-085]: enum variant Shape::Circle binds 1 field(s), but the pattern has 2

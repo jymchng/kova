@@ -1,1 +1,1 @@
-error: pattern `Shape::Circle` is an enum variant, but the scrutinee has type i32
+error[E-ENUM-012]: pattern `Shape::Circle` is an enum variant, but the scrutinee has type i32

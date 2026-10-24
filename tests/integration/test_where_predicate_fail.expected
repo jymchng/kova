@@ -1,1 +1,1 @@
-error: where predicate in create_buffer evaluated to false
+error[E-TYPE-042]: where predicate in create_buffer evaluated to false

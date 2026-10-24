@@ -111,7 +111,7 @@ func (p *Parser) parseItemInner() ast.Item {
 		case lexer.KwLet:
 			return p.parseComptimeLet(attrs)
 		default:
-			p.errorf(p.peek().Span, "expected 'fn', 'const', or 'let' after 'comptime'")
+			p.errorf(diagnostics.EParse013, p.peek().Span, "expected 'fn', 'const', or 'let' after 'comptime'")
 			p.synchronize()
 			return nil
 		}
@@ -119,7 +119,7 @@ func (p *Parser) parseItemInner() ast.Item {
 		// async fn
 		p.advance()
 		if !p.check(lexer.KwFn) {
-			p.errorf(p.peek().Span, "expected 'fn' after 'async'")
+			p.errorf(diagnostics.EParse010, p.peek().Span, "expected 'fn' after 'async'")
 			p.synchronize()
 			return nil
 		}
@@ -137,7 +137,7 @@ func (p *Parser) parseItemInner() ast.Item {
 			p.advance()
 		}
 		if !p.check(lexer.KwFn) {
-			p.errorf(p.peek().Span, "expected 'fn' after 'extern'")
+			p.errorf(diagnostics.EParse011, p.peek().Span, "expected 'fn' after 'extern'")
 			p.synchronize()
 			return nil
 		}
@@ -148,7 +148,7 @@ func (p *Parser) parseItemInner() ast.Item {
 		fn.IsExtern = true
 		return fn
 	default:
-		p.errorf(p.peek().Span, "unexpected token %s at top level", p.peek().Kind)
+		p.errorf(diagnostics.EParse027, p.peek().Span, "unexpected token %s at top level", p.peek().Kind)
 		p.synchronize()
 		return nil
 	}
@@ -244,7 +244,7 @@ func (p *Parser) parseFn(attrs []ast.Attribute, vis ast.Visibility) *ast.FnDecl 
 		fn.S = p.spanFrom(startTok)
 		return fn
 	}
-	p.errorf(p.peek().Span, "expected function body or ';'")
+	p.errorf(diagnostics.EParse018, p.peek().Span, "expected function body or ';'")
 	return fn
 }
 
@@ -616,7 +616,7 @@ func (p *Parser) parseTrait(attrs []ast.Attribute, vis ast.Visibility) *ast.Trai
 		case lexer.KwType:
 			member = p.parseTypeAlias(mAttrs, mVis)
 		default:
-			p.errorf(p.peek().Span, "expected fn/const/type in trait body")
+			p.errorf(diagnostics.EParse017, p.peek().Span, "expected fn/const/type in trait body")
 			p.skipItem()
 			continue
 		}
@@ -669,7 +669,7 @@ func (p *Parser) parseImpl(attrs []ast.Attribute, vis ast.Visibility) *ast.ImplD
 			}
 		}
 		if !p.check(lexer.KwFn) {
-			p.errorf(p.peek().Span, "expected 'fn' in impl body")
+			p.errorf(diagnostics.EParse012, p.peek().Span, "expected 'fn' in impl body")
 			p.skipItem()
 			continue
 		}
@@ -723,7 +723,7 @@ func (p *Parser) parseConst(attrs []ast.Attribute, vis ast.Visibility) *ast.Cons
 // the declaration is consumed for recovery.
 func (p *Parser) parseConstStmt() ast.Stmt {
 	startTok := p.advance() // 'const'
-	p.errorf(startTok.Span, "`const` declarations are only allowed at item level; use `let` for a local binding")
+	p.errorf(diagnostics.EParse003, startTok.Span, "`const` declarations are only allowed at item level; use `let` for a local binding")
 	cd := &ast.ConstDecl{}
 	cd.S = p.spanFrom(startTok)
 	if nameTok, ok := p.expectName("constant name"); ok {
@@ -833,7 +833,7 @@ func (p *Parser) parseModuleBody() []ast.Item {
 			items = append(items, item)
 		}
 		if p.pos == start && !p.atEnd() {
-			p.errorf(p.peek().Span, "unexpected %s in module body", tokenDescription(p.peek()))
+			p.errorf(diagnostics.EParse026, p.peek().Span, "unexpected %s in module body", tokenDescription(p.peek()))
 			p.advance()
 		}
 	}
@@ -878,7 +878,7 @@ func (p *Parser) parseMacroDef() *ast.MacroDef {
 			} else if p.accept(lexer.OpPlus) {
 				minCount = 1
 			} else {
-				p.errorf(p.peek().Span, "expected '*' or '+' after repetition pattern")
+				p.errorf(diagnostics.EParse009, p.peek().Span, "expected '*' or '+' after repetition pattern")
 			}
 			md.Params = append(md.Params, ast.MacroParam{
 				Name:         innerName,

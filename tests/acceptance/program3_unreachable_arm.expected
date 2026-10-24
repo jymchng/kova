@@ -1,1 +1,1 @@
-warning: unreachable match arm: an earlier arm already matches every value
+warning[W-MATCH-001]: unreachable match arm: an earlier arm already matches every value

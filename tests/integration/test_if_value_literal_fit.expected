@@ -1,1 +1,1 @@
-error: integer literal 9000000000 does not fit in i32
+error[E-TYPE-001]: integer literal 9000000000 does not fit in i32

@@ -1,1 +1,1 @@
-error: standard-library module 'std::nope' not found: no std/nope.kova or std/nope/mod.kova found
+error[E-MOD-005]: standard-library module 'std::nope' not found: no std/nope.kova or std/nope/mod.kova found

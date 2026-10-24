@@ -797,7 +797,7 @@ func (p *Parser) parsePrimary() ast.Expr {
                                 }
                                 // Required repetition marker: '*' or '+'
                                 if !(p.accept(lexer.OpStar) || p.accept(lexer.OpPlus)) {
-                                        p.errorf(p.peek().Span, "expected '*' or '+' after repetition body")
+                                        p.errorf(diagnostics.EParse008, p.peek().Span, "expected '*' or '+' after repetition body")
                                 }
                                 return &ast.MacroRepeatExpr{
                                         Base:      ast.Base{S: p.spanFrom(startTok)},
@@ -828,7 +828,7 @@ func (p *Parser) parsePrimary() ast.Expr {
                 args, raw := p.parseMacroArgs()
                 return &ast.MacroCallExpr{Base: ast.Base{S: p.spanFrom(startTok)}, Name: nameTok.Value, Args: args, Raw: raw}
         }
-        p.errorf(p.peek().Span, "expected expression, found %s", p.peek().Kind)
+        p.errorf(diagnostics.EParse016, p.peek().Span, "expected expression, found %s", p.peek().Kind)
         p.advance()
         return &ast.UnitLit{Base: ast.Base{S: p.spanFrom(startTok)}}
 }
@@ -845,7 +845,7 @@ func (p *Parser) parseMacroArgs() ([]ast.Expr, string) {
         case lexer.OpLBrace:
                 close = lexer.OpRBrace
         default:
-                p.errorf(p.peek().Span, "expected '(', '[', or '{' to start macro arguments")
+                p.errorf(diagnostics.EParse007, p.peek().Span, "expected '(', '[', or '{' to start macro arguments")
                 return nil, ""
         }
         startTok := p.advance()
@@ -931,7 +931,7 @@ func (p *Parser) parseLit() ast.Expr {
 			// u64, 18446744073709551615). Reporting it here keeps the value
 			// from being silently clamped to the maximum the way a discarded
 			// error made it.
-			p.errorf(tok.Span, "integer literal %s is out of range for u64", raw)
+			p.errorf(diagnostics.EParse022, tok.Span, "integer literal %s is out of range for u64", raw)
 		}
 		lit := &ast.IntLit{Base: ast.Base{S: tok.Span}, Raw: raw, UVal: v}
 		if v <= math.MaxInt64 {
@@ -966,7 +966,7 @@ func (p *Parser) parseLit() ast.Expr {
                 p.advance()
                 return &ast.Ident{Base: ast.Base{S: tok.Span}, Path: []string{"null"}}
         }
-        p.errorf(tok.Span, "expected literal")
+        p.errorf(diagnostics.EParse019, tok.Span, "expected literal")
         p.advance()
         return &ast.UnitLit{Base: ast.Base{S: tok.Span}}
 }
@@ -1028,7 +1028,7 @@ func (p *Parser) parseInterpString(tok lexer.Token) ast.Expr {
                                 j++
                         }
                         if j >= len(raw) {
-                                p.errorf(tok.Span, "unterminated interpolation in f-string")
+                                p.errorf(diagnostics.EParse028, tok.Span, "unterminated interpolation in f-string")
                                 break
                         }
                         exprText := raw[i+1 : j]

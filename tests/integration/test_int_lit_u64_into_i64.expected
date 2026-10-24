@@ -1,1 +1,1 @@
-error: integer literal 9223372036854775808 does not fit in i64
+error[E-TYPE-001]: integer literal 9223372036854775808 does not fit in i64

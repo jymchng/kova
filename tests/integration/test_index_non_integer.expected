@@ -1,1 +1,1 @@
-error: index must be an integer, but got &str
+error[E-CALL-091]: index must be an integer, but got &str

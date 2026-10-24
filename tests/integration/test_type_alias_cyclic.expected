@@ -1,1 +1,1 @@
-error: type alias `A` is cyclic and cannot be expanded
+error[E-TYPE-032]: type alias `A` is cyclic and cannot be expanded

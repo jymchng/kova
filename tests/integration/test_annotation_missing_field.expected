@@ -1,1 +1,1 @@
-error: annotation 'Deprecated' is missing required field 'reason'
+error[E-META-001]: annotation 'Deprecated' is missing required field 'reason'

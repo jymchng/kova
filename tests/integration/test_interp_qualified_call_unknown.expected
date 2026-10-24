@@ -1,1 +1,1 @@
-error: unknown function eof
+error[E-CALL-114]: unknown function eof

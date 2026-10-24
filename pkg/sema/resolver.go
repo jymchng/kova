@@ -154,7 +154,7 @@ func (r *resolver) resolveFn(m *Module, fn *ast.FnDecl) {
 
 func (r *resolver) resolveStruct(m *Module, sd *ast.StructDecl) {
         if _, exists := r.prog.Symbols.Types[mangleName(m, sd.Name)]; exists {
-                r.prog.Bag.Error(sd.S, "duplicate type %s", sd.Name)
+                r.prog.Bag.Error(diagnostics.EName003, sd.S, "duplicate type %s", sd.Name)
                 return
         }
         // Validate generic-param ordering: required params must precede
@@ -166,7 +166,7 @@ func (r *resolver) resolveStruct(m *Module, sd *ast.StructDecl) {
                         continue
                 }
                 if seenDefault {
-                        r.prog.Bag.Error(gp.Span,
+                        r.prog.Bag.Error(diagnostics.EName004, gp.Span,
                                 "generic parameter `%s` has no default, but follows a parameter with a default; required parameters must precede defaulted parameters",
                                 gp.Name)
                 }
@@ -207,7 +207,7 @@ func (r *resolver) resolveStruct(m *Module, sd *ast.StructDecl) {
 
 func (r *resolver) resolveEnum(m *Module, ed *ast.EnumDecl) {
         if _, exists := r.prog.Symbols.Types[mangleName(m, ed.Name)]; exists {
-                r.prog.Bag.Error(ed.S, "duplicate type %s", ed.Name)
+                r.prog.Bag.Error(diagnostics.EName003, ed.S, "duplicate type %s", ed.Name)
                 return
         }
         nt := &NamedType{
@@ -241,7 +241,7 @@ func (r *resolver) resolveEnum(m *Module, ed *ast.EnumDecl) {
 
 func (r *resolver) resolveTrait(m *Module, td *ast.TraitDecl) {
         if _, exists := r.prog.Symbols.Types[mangleName(m, td.Name)]; exists {
-                r.prog.Bag.Error(td.S, "duplicate type %s", td.Name)
+                r.prog.Bag.Error(diagnostics.EName003, td.S, "duplicate type %s", td.Name)
                 return
         }
         nt := &NamedType{
@@ -301,7 +301,7 @@ func (r *resolver) resolveUses(m *Module) {
                         }
                 }
                 if sourceModule == nil {
-                        r.prog.Bag.Error(u.Span, "unresolved module path: %s", strings.Join(parts[:len(parts)-1], "::"))
+                        r.prog.Bag.Error(diagnostics.EName007, u.Span, "unresolved module path: %s", strings.Join(parts[:len(parts)-1], "::"))
                         continue
                 }
 
@@ -417,7 +417,7 @@ func (r *resolver) resolveImpl(m *Module, id *ast.ImplDecl) {
                 if prev := findConflictingImpl(m.Impls, id); prev != nil {
                         traitName := astTypePretty(id.Trait)
                         ownerName := astTypePretty(id.Type)
-                        r.prog.Bag.Error(id.S,
+                        r.prog.Bag.Error(diagnostics.EName002, id.S,
                                 "conflicting implementations of trait `%s` for type `%s`",
                                 traitName, ownerName)
                         r.prog.Bag.Note(prev.Span,
@@ -491,20 +491,20 @@ func (r *resolver) linkImplTraits() {
 			if sym != nil {
 				// The name resolves, but not to a trait: `impl Circle for Foo`
 				// where `Circle` is a struct.
-				r.prog.Bag.Error(ref.Span(),
+				r.prog.Bag.Error(diagnostics.EName001, ref.Span(),
 					"`%s` is not a trait, so `impl %s%s` cannot be checked",
 					strings.Join(ref.Path, "::"), astTypePretty(im.Decl.Trait), owner)
 				continue
 			}
 			if isFromTraitRef(ref) {
-				r.prog.Bag.Error(ref.Span(),
+				r.prog.Bag.Error(diagnostics.EName005, ref.Span(),
 					"the `From` trait is not declared, so `impl %s%s` cannot be used as an error conversion",
 					astTypePretty(im.Decl.Trait), owner)
 				r.prog.Bag.Note(ref.Span(),
 					"declare `trait From[T] { fn from(v: T) -> Self; }` (or import the module that declares `From`) and this `impl` will be used by the `?` operator")
 				continue
 			}
-			r.prog.Bag.Error(ref.Span(),
+			r.prog.Bag.Error(diagnostics.EName006, ref.Span(),
 				"unknown trait `%s`: no trait named `%s` is declared in this program",
 				strings.Join(ref.Path, "::"), ref.Path[len(ref.Path)-1])
 		}
@@ -615,7 +615,7 @@ func (r *resolver) resolveStatic(m *Module, sd *ast.StaticDecl) {
 
 func (r *resolver) resolveTypeAlias(m *Module, td *ast.TypeAliasDecl) {
         if _, exists := r.prog.Symbols.Types[mangleName(m, td.Name)]; exists {
-                r.prog.Bag.Error(td.S, "duplicate type %s", td.Name)
+                r.prog.Bag.Error(diagnostics.EName003, td.S, "duplicate type %s", td.Name)
                 return
         }
         nt := &NamedType{

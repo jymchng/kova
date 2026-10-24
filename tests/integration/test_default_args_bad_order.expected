@@ -1,1 +1,1 @@
-error: parameter `multiplier` has no default, but follows a parameter with a default
+error[E-CALL-098]: parameter `multiplier` has no default, but follows a parameter with a default

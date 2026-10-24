@@ -76,7 +76,7 @@ func (c *checker) bindCallArgs(rawArgs []ast.CallArg, params []ast.Param, callSp
                         continue
                 }
                 if seenNamed {
-                        c.bag.Error(a.Span, "positional argument follows named argument in call to %s", calleeName)
+                        c.bag.Error(diagnostics.ECall099, a.Span, "positional argument follows named argument in call to %s", calleeName)
                 }
         }
         // 2. Detect duplicate named args.
@@ -86,7 +86,7 @@ func (c *checker) bindCallArgs(rawArgs []ast.CallArg, params []ast.Param, callSp
                         continue
                 }
                 if seen[a.Name] {
-                        c.bag.Error(a.Span, "argument `%s` was provided more than once in call to %s", a.Name, calleeName)
+                        c.bag.Error(diagnostics.ECall069, a.Span, "argument `%s` was provided more than once in call to %s", a.Name, calleeName)
                 }
                 seen[a.Name] = true
         }
@@ -113,7 +113,7 @@ func (c *checker) bindCallArgs(rawArgs []ast.CallArg, params []ast.Param, callSp
                         continue
                 }
                 if posIdx >= len(params) {
-                        c.bag.Error(a.Span, "too many arguments to %s (expected %d, got more)", calleeName, len(params))
+                        c.bag.Error(diagnostics.ECall104, a.Span, "too many arguments to %s (expected %d, got more)", calleeName, len(params))
                         break
                 }
                 // Resolve the parameter's declared type *before* lowering the
@@ -164,7 +164,7 @@ func (c *checker) bindCallArgs(rawArgs []ast.CallArg, params []ast.Param, callSp
                 }
                 idx, ok := paramIdx[a.Name]
                 if !ok {
-                        c.bag.Error(a.Span, "unknown named argument `%s` in call to %s", a.Name, calleeName)
+                        c.bag.Error(diagnostics.ECall117, a.Span, "unknown named argument `%s` in call to %s", a.Name, calleeName)
                         continue
                 }
                 if bound[idx] {
@@ -205,7 +205,7 @@ func (c *checker) bindCallArgs(rawArgs []ast.CallArg, params []ast.Param, callSp
                         continue
                 }
                 if p.Default == nil {
-                        c.bag.Error(callSpan, "missing required argument `%s` in call to %s", p.Name, calleeName)
+                        c.bag.Error(diagnostics.ECall094, callSpan, "missing required argument `%s` in call to %s", p.Name, calleeName)
                         continue
                 }
                 // Build a substitution map: param name -> bound AST expr.
@@ -337,7 +337,7 @@ func (c *checker) validateParamDefaults(fn *Function, decl *ast.FnDecl) {
                         continue
                 }
                 if seenDefault {
-                        c.bag.Error(p.Span, "parameter `%s` has no default, but follows a parameter with a default; required parameters must precede defaulted parameters", p.Name)
+                        c.bag.Error(diagnostics.ECall098, p.Span, "parameter `%s` has no default, but follows a parameter with a default; required parameters must precede defaulted parameters", p.Name)
                 }
         }
 }

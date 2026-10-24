@@ -1,1 +1,1 @@
-error: generic parameter `V` has no default, but follows a parameter with a default
+error[E-NAME-004]: generic parameter `V` has no default, but follows a parameter with a default

@@ -279,14 +279,14 @@ func (c *checker) checkStmt(s ast.Stmt) Stmt {
 		cond := c.checkExpr(v.Cond)
 		// Coerce cond to bool
 		if cond.Type() != nil && !cond.Type().IsBool() {
-			c.bag.Error(v.Cond.Span(), "if condition must be bool, got %s", cond.Type())
+			c.bag.Error(diagnostics.EType021, v.Cond.Span(), "if condition must be bool, got %s", cond.Type())
 		}
 		return &IfStmt{SpanV: v.S, Cond: cond, Then: then, Else: els}
 	case *ast.ComptimeIfStmt:
 		// Evaluate the condition at compile time.
 		result := c.evalComptimePredicate(v.Cond)
 		if result < 0 {
-			c.bag.Error(v.S, "comptime if condition could not be evaluated at compile time")
+			c.bag.Error(diagnostics.EType018, v.S, "comptime if condition could not be evaluated at compile time")
 			result = 0 // treat as false
 		}
 		var thenBlock *Block
@@ -304,11 +304,11 @@ func (c *checker) checkStmt(s ast.Stmt) Stmt {
 		lo := c.resolveComptimeInt(v.Lo)
 		hi := c.resolveComptimeInt(v.Hi)
 		if lo < 0 || hi < 0 {
-			c.bag.Error(v.S, "comptime for loop bounds could not be evaluated at compile time")
+			c.bag.Error(diagnostics.EType016, v.S, "comptime for loop bounds could not be evaluated at compile time")
 			return nil
 		}
 		if hi-lo > 1024 {
-			c.bag.Error(v.S, "comptime for loop exceeds 1024 iterations (limit)")
+			c.bag.Error(diagnostics.EType017, v.S, "comptime for loop exceeds 1024 iterations (limit)")
 			return nil
 		}
 		// Unroll: for each iteration, push the loop variable as a
@@ -471,7 +471,7 @@ func (c *checker) checkDeclaredValue(e Expr, target *Type, span diagnostics.Span
 			return e
 		}
 		if !isCharI32Identity(e.Type(), target) {
-			c.bag.Error(span, "cannot assign %s to %s", e.Type(), target)
+			c.bag.Error(diagnostics.EType014, span, "cannot assign %s to %s", e.Type(), target)
 		}
 	}
 	return e
@@ -667,7 +667,7 @@ func (c *checker) checkDeclaredReturn(val Expr, rt *Type, span diagnostics.Span,
 	if _, ok := boundaryValueConversion(vt, rt); ok {
 		return
 	}
-	c.bag.Error(span, "cannot return %s from a %s declared to return %s", vt, what, rt)
+	c.bag.Error(diagnostics.EType015, span, "cannot return %s from a %s declared to return %s", vt, what, rt)
 }
 
 // boundaryValueConversion reports whether a *value* of type src may be returned
@@ -894,7 +894,7 @@ func (c *checker) checkIntLitFits(e Expr, target *Type) {
 				return
 			}
 		}
-		c.bag.Error(span, "%s", msg)
+		c.bag.Error(diagnostics.EType001, span, "%s", msg)
 	})
 }
 
@@ -1234,7 +1234,7 @@ func (c *checker) checkExpr(e ast.Expr) Expr {
 				// An unknown suffix is a mistake in the literal, not a
 				// reason to keep the default: falling back silently typed
 				// `42zz` as an unsuffixed i32.
-				c.bag.Error(v.S, "unknown integer type suffix %q in literal %s", suf, v.Raw)
+				c.bag.Error(diagnostics.EType037, v.S, "unknown integer type suffix %q in literal %s", suf, v.Raw)
 			}
 		} else {
 			// The magnitude, not the (possibly narrowed) int64 value: a
@@ -1291,7 +1291,7 @@ func (c *checker) checkExpr(e ast.Expr) Expr {
 	case *ast.DerefExpr:
 		inner := c.checkExpr(v.Inner)
 		if inner.Type() == nil || inner.Type().Kind != TypeRef {
-			c.bag.Error(v.S, "cannot dereference %s", inner.Type())
+			c.bag.Error(diagnostics.EType013, v.S, "cannot dereference %s", inner.Type())
 			return &DerefExpr{SpanV: v.S, Inner: inner, Ty: c.prog.Types.Unit}
 		}
 		return &DerefExpr{SpanV: v.S, Inner: inner, Ty: inner.Type().Elem}
@@ -1353,7 +1353,7 @@ func (c *checker) checkExpr(e ast.Expr) Expr {
 		inner := c.checkExpr(v.Inner)
 		innerTy := inner.Type()
 		if innerTy == nil || !innerTy.IsResult() {
-			c.bag.Error(v.S, "? operator requires a Result<T, E> value, got %s", innerTy)
+			c.bag.Error(diagnostics.EType002, v.S, "? operator requires a Result<T, E> value, got %s", innerTy)
 			return &UnitLit{SpanV: v.S}
 		}
 		okTy := innerTy.Elem
@@ -1372,7 +1372,7 @@ func (c *checker) checkExpr(e ast.Expr) Expr {
 			fnResult = c.curFn.RetType
 		}
 		if fnResult == nil || !fnResult.IsResult() {
-			c.bag.Error(v.S, "? operator used in a function that does not return Result<_, _>")
+			c.bag.Error(diagnostics.EType003, v.S, "? operator used in a function that does not return Result<_, _>")
 			return &TryExpr{SpanV: v.S, Inner: inner, Ty: okTy, ErrType: errTy, FnResultType: fnResult}
 		}
 		// Check that the function's E2 is compatible with the inner's E.
@@ -1409,14 +1409,14 @@ func (c *checker) checkExpr(e ast.Expr) Expr {
 			}
 			// The index is what is wrong here: the receiver really is a
 			// tuple, so the message names the index.
-			c.bag.Error(v.S, "tuple index out of range")
+			c.bag.Error(diagnostics.EType028, v.S, "tuple index out of range")
 			return &UnitLit{SpanV: v.S}
 		}
 		// The *receiver* is what is wrong: it is not a tuple at all (an i32,
 		// a string, a struct, ...). Reporting this as an out-of-range index
 		// blamed the one part that was fine.
 		if recvTy != nil {
-			c.bag.Error(v.S, "type %s is not a tuple, so it has no field %d", recvTy, v.Idx)
+			c.bag.Error(diagnostics.EType030, v.S, "type %s is not a tuple, so it has no field %d", recvTy, v.Idx)
 		}
 		return &UnitLit{SpanV: v.S}
 	case *ast.ComprehensionExpr:
@@ -1445,10 +1445,10 @@ func (c *checker) checkExpr(e ast.Expr) Expr {
 		// checkForRange) or of a `comptime for`. Reaching here means the
 		// range was used as an ordinary value, so name the supported form
 		// instead of the internal `unsupported expression` message.
-		c.bag.Error(v.S, "a range expression (`..`) is only supported as the iterable of a `for` loop, e.g. `for i in 0..n`")
+		c.bag.Error(diagnostics.EType005, v.S, "a range expression (`..`) is only supported as the iterable of a `for` loop, e.g. `for i in 0..n`")
 		return &UnitLit{SpanV: v.S}
 	}
-	c.bag.Error(e.Span(), "unsupported expression %T", e)
+	c.bag.Error(diagnostics.EType040, e.Span(), "unsupported expression %T", e)
 	return &UnitLit{SpanV: e.Span()}
 }
 
@@ -1476,7 +1476,7 @@ func (c *checker) checkForRange(v *ast.ForStmt, re *ast.RangeExpr) Stmt {
 			elemTy = lt
 		}
 	default:
-		c.bag.Error(re.S, "for loop range bounds must be integers, but they have types %s and %s", lt, ht)
+		c.bag.Error(diagnostics.EType020, re.S, "for loop range bounds must be integers, but they have types %s and %s", lt, ht)
 		elemTy = c.prog.Types.I32
 	}
 	// Lower the bounds at the loop variable's type so the backend can emit a
@@ -1494,7 +1494,7 @@ func (c *checker) checkForRange(v *ast.ForStmt, re *ast.RangeExpr) Stmt {
 		c.scope.Define(ip.Name, &Symbol{Kind: SymLocal, Name: ip.Name, Typ: elemTy, Var: lv, Span: ip.S})
 	} else if v.Pattern != nil {
 		if _, ok := v.Pattern.(*ast.WildPattern); !ok {
-			c.bag.Error(v.Pattern.Span(), "a for loop over a range binds a single loop variable, e.g. `for i in 0..n`")
+			c.bag.Error(diagnostics.EType004, v.Pattern.Span(), "a for loop over a range binds a single loop variable, e.g. `for i in 0..n`")
 		}
 	}
 	body := c.checkBlock(v.Body)
@@ -1655,11 +1655,11 @@ func (c *checker) checkIdent(v *ast.Ident) Expr {
 			if cty, mag, ok := c.builtinIntAssocConst(v.Path[0], v.Path[1]); ok {
 				return intLitForMag(v.S, cty, mag)
 			}
-			c.bag.Error(v.S, "type %s has no associated constant %s; the primitive integer types define MAX and MIN", v.Path[0], v.Path[1])
+			c.bag.Error(diagnostics.EType029, v.S, "type %s has no associated constant %s; the primitive integer types define MAX and MIN", v.Path[0], v.Path[1])
 			return &UnitLit{SpanV: v.S}
 		}
 	}
-	c.bag.Error(v.S, "undefined name %s", name)
+	c.bag.Error(diagnostics.EType035, v.S, "undefined name %s", name)
 	return &UnitLit{SpanV: v.S}
 }
 
@@ -1738,7 +1738,7 @@ func (c *checker) reportNoCommonOperandType(span diagnostics.Span, op string, lt
 	if !isNumericOperand(lt) && !isNumericOperand(rt) {
 		return
 	}
-	c.bag.Error(span, "cannot apply '%s' to %s and %s: the operands have no common numeric type", op, lt, rt)
+	c.bag.Error(diagnostics.EType008, span, "cannot apply '%s' to %s and %s: the operands have no common numeric type", op, lt, rt)
 }
 
 // isStringType reports whether t is one of Kova's two string types (`&str`,
@@ -1785,30 +1785,30 @@ func (c *checker) checkStringBinary(v *ast.BinaryExpr, l, r Expr, lt, rt *Type) 
 	// typed it, so the error does not cascade into unrelated diagnostics.
 	if !bothStrings && (isNumericOperand(lt) || isNumericOperand(rt)) {
 		if v.Op == "==" || v.Op == "!=" || v.Op == "<" || v.Op == ">" || v.Op == "<=" || v.Op == ">=" {
-			c.bag.Error(v.S, "cannot compare %s with %s", lt, rt)
+			c.bag.Error(diagnostics.EType012, v.S, "cannot compare %s with %s", lt, rt)
 			return &BinaryExpr{SpanV: v.S, Op: v.Op, L: l, R: r, Ty: c.prog.Types.Bool}
 		}
 		hint := "(a string supports '+' concatenation and the comparison operators only)"
 		if v.Op == "+" {
 			hint = "(a string concatenates with another string using '+')"
 		}
-		c.bag.Error(v.S, "cannot apply '%s' to %s and %s: the operands have no common numeric type %s",
+		c.bag.Error(diagnostics.EType009, v.S, "cannot apply '%s' to %s and %s: the operands have no common numeric type %s",
 			v.Op, lt, rt, hint)
 		return &BinaryExpr{SpanV: v.S, Op: v.Op, L: l, R: r, Ty: lt, OperandTy: lt}
 	}
 	switch v.Op {
 	case "+":
 		if !bothStrings {
-			c.bag.Error(v.S, "cannot apply '+' to %s and %s: string concatenation needs two strings", lt, rt)
+			c.bag.Error(diagnostics.EType010, v.S, "cannot apply '+' to %s and %s: string concatenation needs two strings", lt, rt)
 		}
 		return &BinaryExpr{SpanV: v.S, Op: v.Op, L: l, R: r, Ty: c.prog.Types.String}
 	case "==", "!=", "<", ">", "<=", ">=":
 		if !bothStrings {
-			c.bag.Error(v.S, "cannot compare %s with %s", lt, rt)
+			c.bag.Error(diagnostics.EType012, v.S, "cannot compare %s with %s", lt, rt)
 		}
 		return &BinaryExpr{SpanV: v.S, Op: v.Op, L: l, R: r, Ty: c.prog.Types.Bool}
 	}
-	c.bag.Error(v.S, "cannot apply '%s' to %s and %s: a string supports concatenation with '+' and the comparison operators only", v.Op, lt, rt)
+	c.bag.Error(diagnostics.EType007, v.S, "cannot apply '%s' to %s and %s: a string supports concatenation with '+' and the comparison operators only", v.Op, lt, rt)
 	return &BinaryExpr{SpanV: v.S, Op: v.Op, L: l, R: r, Ty: c.prog.Types.String}
 }
 
@@ -2049,7 +2049,7 @@ func (c *checker) checkBinary(v *ast.BinaryExpr, expected *Type) Expr {
 	if val, ok := annotatedConstIntValue(v, expected); ok {
 		if c.constIntOperandDepth == 0 || !c.constIntIntermediates {
 			if !bigIntFitsType(val, expected) {
-				c.bag.Error(v.S, "integer expression evaluates to %s, which does not fit in %s", val.String(), expected)
+				c.bag.Error(diagnostics.EType024, v.S, "integer expression evaluates to %s, which does not fit in %s", val.String(), expected)
 			}
 		}
 		modularNeg := modularNegationSafe(v, expected)
@@ -2119,7 +2119,7 @@ func (c *checker) checkBinary(v *ast.BinaryExpr, expected *Type) Expr {
 	switch v.Op {
 	case "==", "!=", "<", ">", "<=", ">=":
 		if !c.comparable(lt, rt) {
-			c.bag.Error(v.S, "cannot compare %s with %s", lt, rt)
+			c.bag.Error(diagnostics.EType012, v.S, "cannot compare %s with %s", lt, rt)
 		}
 		// The comparison itself is boolean, but its operands still have to be
 		// computed in a common type: `small: i32 < big: i64` used to truncate
@@ -2152,7 +2152,7 @@ func (c *checker) checkBinary(v *ast.BinaryExpr, expected *Type) Expr {
 		}
 		return &BinaryExpr{SpanV: v.S, Op: v.Op, L: l, R: r, Ty: ty, OperandTy: ty}
 	}
-	c.bag.Error(v.S, "unknown binary op %s", v.Op)
+	c.bag.Error(diagnostics.EType036, v.S, "unknown binary op %s", v.Op)
 	return &BinaryExpr{SpanV: v.S, Op: v.Op, L: l, R: r, Ty: lt}
 }
 

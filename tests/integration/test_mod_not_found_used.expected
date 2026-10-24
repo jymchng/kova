@@ -1,1 +1,1 @@
-error: module 'gone' not found: no gone.kova or gone/mod.kova found
+error[E-MOD-004]: module 'gone' not found: no gone.kova or gone/mod.kova found

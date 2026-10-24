@@ -1,1 +1,1 @@
-error: `Self { .. }` is only valid inside an impl block
+error[E-CALL-067]: `Self { .. }` is only valid inside an impl block

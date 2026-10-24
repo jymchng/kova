@@ -11,7 +11,7 @@ func newBagWithErrors(t *testing.T, n int) *Bag {
         t.Helper()
         b := NewBag()
         for i := 0; i < n; i++ {
-                b.Error(Span{}, "error %d", i)
+                b.Error(EDiagUnreg, Span{}, "error %d", i)
         }
         return b
 }
@@ -52,11 +52,11 @@ func TestBagErrorWarningNote(t *testing.T) {
         if b.HasErrors() {
                 t.Fatal("empty bag should have no errors")
         }
-        b.Error(Span{}, "error msg")
+        b.Error(EDiagUnreg, Span{}, "error msg")
         if !b.HasErrors() {
                 t.Fatal("bag should have errors after Error()")
         }
-        b.Warning(Span{}, "warn msg")
+        b.Warning(WDiagUnused, Span{}, "warn msg")
         b.Note(Span{}, "note msg")
         all := b.All()
         if len(all) != 3 {
@@ -66,9 +66,9 @@ func TestBagErrorWarningNote(t *testing.T) {
 
 func TestBagErrors(t *testing.T) {
         b := NewBag()
-        b.Error(Span{}, "err1")
-        b.Warning(Span{}, "warn1")
-        b.Error(Span{}, "err2")
+        b.Error(EDiagUnreg, Span{}, "err1")
+        b.Warning(WDiagUnused, Span{}, "warn1")
+        b.Error(EDiagUnreg, Span{}, "err2")
         b.Note(Span{}, "note1")
         errs := b.Errors()
         if len(errs) != 2 {
@@ -82,7 +82,7 @@ func TestBagHasErrorsEmpty(t *testing.T) {
                 t.Fatal("empty bag should not have errors")
         }
         // Warning-only bag still has no errors
-        b.Warning(Span{}, "w")
+        b.Warning(WDiagUnused, Span{}, "w")
         if b.HasErrors() {
                 t.Fatal("warning-only bag should not have errors")
         }
@@ -95,9 +95,9 @@ func TestBagHasErrorsEmpty(t *testing.T) {
 
 func TestBagExtend(t *testing.T) {
         b1 := NewBag()
-        b1.Error(Span{}, "err1")
+        b1.Error(EDiagUnreg, Span{}, "err1")
         b2 := NewBag()
-        b2.Warning(Span{}, "warn1")
+        b2.Warning(WDiagUnused, Span{}, "warn1")
         b1.Extend(b2)
         if len(b1.All()) != 2 {
                 t.Fatalf("expected 2 diagnostics after Extend, got %d", len(b1.All()))
@@ -111,10 +111,10 @@ func TestBagExtend(t *testing.T) {
 
 func TestBagDiscardAfter(t *testing.T) {
         b := NewBag()
-        b.Error(Span{}, "kept")
+        b.Error(EDiagUnreg, Span{}, "kept")
         snap := len(b.All())
-        b.Error(Span{}, "discarded1")
-        b.Error(Span{}, "discarded2")
+        b.Error(EDiagUnreg, Span{}, "discarded1")
+        b.Error(EDiagUnreg, Span{}, "discarded2")
         b.DiscardAfter(snap)
         if len(b.All()) != snap {
                 t.Fatalf("expected %d diagnostics after DiscardAfter, got %d", snap, len(b.All()))
@@ -142,7 +142,7 @@ func TestBagDiscardAfterNoop(t *testing.T) {
 
 func TestBagRender(t *testing.T) {
         b := NewBag()
-        b.Error(Span{
+        b.Error(EDiagUnreg, Span{
                 Start: Position{File: "foo.kova", Line: 2, Column: 6},
                 End:   Position{File: "foo.kova", Line: 2, Column: 10},
         }, "expected ';' but got '}'")
@@ -186,7 +186,7 @@ func TestBagRenderWithNotes(t *testing.T) {
 func TestBagRenderNoSourceFetcher(t *testing.T) {
         // Render with nil source fetcher should still produce file:line:col
         b := NewBag()
-        b.Error(Span{Start: Position{File: "x.kova", Line: 2, Column: 3}}, "err")
+        b.Error(EDiagUnreg, Span{Start: Position{File: "x.kova", Line: 2, Column: 3}}, "err")
         var buf bytes.Buffer
         b.Render(&buf, nil)
         if !strings.Contains(buf.String(), "x.kova:2:3") {

@@ -1,1 +1,1 @@
-error: integer expression evaluates to -100, which does not fit in u8
+error[E-TYPE-024]: integer expression evaluates to -100, which does not fit in u8

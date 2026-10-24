@@ -1,1 +1,1 @@
-error: unknown derive target 'NonExistent' (no user-defined or built-in derive matches)
+error[E-META-011]: unknown derive target 'NonExistent' (no user-defined or built-in derive matches)

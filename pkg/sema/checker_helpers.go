@@ -466,10 +466,10 @@ func (c *checker) checkWherePredicates(whereClauses []ast.WhereClause, fnName st
                 // comparison operands.
                 result := c.evalComptimePredicate(wc.Predicate)
                 if result < 0 {
-                        c.bag.Error(wc.Span,
+                        c.bag.Error(diagnostics.EType041, wc.Span,
                                 "where predicate in %s could not be evaluated at compile time", fnName)
                 } else if result == 0 {
-                        c.bag.Error(wc.Span,
+                        c.bag.Error(diagnostics.EType042, wc.Span,
                                 "where predicate in %s evaluated to false", fnName)
                 }
                 // result == 1 means true — OK.
@@ -549,7 +549,7 @@ func (c *checker) checkInferOnlyParams(genericParams []ast.GenericParam, turbofi
                 allowedCount++
         }
         if explicitCount > allowedCount {
-                c.bag.Error(diagnostics.Span{},
+                c.bag.Error(diagnostics.EType011, diagnostics.Span{},
                         "cannot explicitly supply argument for infer-only parameter in %s", fnName)
         }
 }

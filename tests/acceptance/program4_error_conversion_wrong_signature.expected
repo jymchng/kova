@@ -1,1 +1,1 @@
-error: `from` takes i32, but this impl declares `From<.::ParseErr>`
+error[E-CONV-006]: `from` takes i32, but this impl declares `From<.::ParseErr>`
