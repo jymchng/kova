@@ -1,0 +1,18 @@
+// test_enum_struct_variant_xmod/main.kova - construction and destructuring of
+// an *imported* struct variant, in both directions of field order.
+mod shape use Shape
+use shape::mk_rect
+
+fn area(s: Shape) -> i32 {
+    match s {
+        Shape::Rect { w, h } => w * h,
+        Shape::Circle(r) => r * r,
+    }
+}
+
+fn main() {
+    println(area(Shape::Rect { w: 3, h: 4 }))
+    println(area(Shape::Rect { h: 5, w: 2 }))
+    println(area(mk_rect(2, 5)))
+    println(area(Shape::Circle(6)))
+}

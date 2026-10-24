@@ -1,0 +1,12 @@
+// test_enum_struct_variant_duplicate_field.kova (negative) - initialising the
+// same field twice would silently drop the first initialiser (the payload slot
+// is written once), so it is rejected.
+enum Shape {
+    Rect { w: i32, h: i32 },
+    Empty,
+}
+
+fn main() {
+    let s = Shape::Rect { w: 1, w: 2, h: 3 }
+    println(0)
+}

@@ -1,0 +1,12 @@
+// test_enum_struct_variant_missing_field.kova (negative) - the payload is a
+// fixed-size slot per declared field, so an omitted field would leave that slot
+// uninitialised inside the enum value.
+enum Shape {
+    Rect { w: i32, h: i32 },
+    Empty,
+}
+
+fn main() {
+    let s = Shape::Rect { w: 1 }
+    println(0)
+}

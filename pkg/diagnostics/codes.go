@@ -243,6 +243,9 @@ const (
 	EEnum011       Code = "E-ENUM-011"
 	EEnum012       Code = "E-ENUM-012"
 	EEnum013       Code = "E-ENUM-013"
+	EEnum014       Code = "E-ENUM-014"
+	EEnum015       Code = "E-ENUM-015"
+	EEnum016       Code = "E-ENUM-016"
 	ELex001        Code = "E-LEX-001"
 	ELex002        Code = "E-LEX-002"
 	ELex003        Code = "E-LEX-003"
@@ -530,6 +533,9 @@ var registryEntries = []Entry{
 	{Code: EEnum011, Severity: SeverityError, Summary: "pattern `<text>` does not match scrutinee of type <text>"},
 	{Code: EEnum012, Severity: SeverityError, Summary: "pattern `<text>` is an enum variant, but the scrutinee has type <text>"},
 	{Code: EEnum013, Severity: SeverityError, Summary: "type mismatch in `<text>::<text>`: field <number> has type <text>, but the argument has type <text>"},
+	{Code: EEnum014, Severity: SeverityError, Summary: "enum variant `<text>::<text>` has no field `<text>`"},
+	{Code: EEnum015, Severity: SeverityError, Summary: "field `<text>` is given more than once in `<text>`"},
+	{Code: EEnum016, Severity: SeverityError, Summary: "missing field `<text>` in `<text>`"},
 	{Code: ELex001, Severity: SeverityError, Summary: "\\\\u escape requires { ... }"},
 	{Code: ELex002, Severity: SeverityError, Summary: "invalid \\\\u escape: <text>"},
 	{Code: ELex003, Severity: SeverityError, Summary: "invalid \\\\x escape"},

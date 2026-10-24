@@ -1,0 +1,21 @@
+// test_enum_struct_variant_generic.kova - a generic enum whose variant has a
+// named payload. The variant's field types are the *instantiated* ones, so
+// `Pair[i32]::P { a, b }` binds `a: i32`, and the turbofish on the literal
+// names the enum's type arguments exactly as it does for the positional form.
+enum Pair[T] {
+    P { a: T, b: T },
+    Q,
+}
+
+fn sum(p: Pair[i32]) -> i32 {
+    match p {
+        Pair::P { a, b } => a + b,
+        Pair::Q => 0,
+    }
+}
+
+fn main() {
+    println(sum(Pair[i32]::P { a: 3, b: 4 }))
+    println(sum(Pair[i32]::P { b: 40, a: 2 }))
+    println(sum(Pair[i32]::Q))
+}

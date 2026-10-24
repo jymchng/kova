@@ -1,0 +1,12 @@
+// test_enum_struct_variant_unknown_field.kova (negative) - a struct-variant
+// literal may only initialise fields the variant declares. PRD p1-04 section 12
+// names this `E-ENUM-FIELD`.
+enum Shape {
+    Rect { w: i32, h: i32 },
+    Empty,
+}
+
+fn main() {
+    let s = Shape::Rect { w: 1, h: 2, d: 3 }
+    println(0)
+}

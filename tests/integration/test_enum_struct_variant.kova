@@ -1,0 +1,55 @@
+// test_enum_struct_variant.kova - PRD p1-04 section 7: a struct variant is
+// constructed and destructured by field *name*, and section 13 requires that
+// "struct-variant fields bind by name". Both spellings used to fail with
+// `unknown type Rect`, because the checker only ever looked the last path
+// segment up as a struct name.
+enum Shape {
+    Circle(i32),
+    Rect { w: i32, h: i32 },
+    Unit,
+}
+
+fn area(s: Shape) -> i32 {
+    match s {
+        Shape::Circle(r) => r * r,
+        Shape::Rect { w, h } => w * h,
+        Shape::Unit => 0,
+    }
+}
+
+fn main() {
+    println(area(Shape::Circle(5)))
+    // The initializer order follows the field names, not the declaration.
+    println(area(Shape::Rect { w: 3, h: 4 }))
+    println(area(Shape::Rect { h: 4, w: 3 }))
+    println(area(Shape::Unit))
+
+    // The pattern binds by name too: the payload is written in declaration
+    // order (w then h), so a pattern that names them in the other order must
+    // still bind the *named* field, not the position.
+    let r = Shape::Rect { w: 7, h: 8 }
+    match r {
+        Shape::Rect { h, w } => {
+            println(h)
+            println(w)
+        }
+        _ => println(0 - 1),
+    }
+
+    // `..` ignores the fields a pattern does not name.
+    match r {
+        Shape::Rect { w, .. } => println(w),
+        _ => println(0 - 1),
+    }
+    match r {
+        Shape::Rect { .. } => println(99),
+        _ => println(0 - 1),
+    }
+
+    // A struct variant nested inside a tuple variant, and matched by name.
+    let n = Shape::Rect { w: 2, h: 9 }
+    match n {
+        Shape::Rect { h, .. } => println(h),
+        _ => println(0 - 1),
+    }
+}

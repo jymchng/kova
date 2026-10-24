@@ -2274,6 +2274,12 @@ func (c *checker) checkPattern(p ast.Pattern, ty *Type) Pattern {
 		return &EnumPat{Named: info.nt, Variant: vi, Subs: subs, IsUnit: v.IsUnit,
 			HasRest: v.HasRest, RestIndex: v.RestIndex}
 	case *ast.StructPattern:
+		// `Shape::Rect { w, h }` is a struct-variant pattern: the path names
+		// an enum and one of its variants, and the payload is bound by field
+		// name (lowered to EnumPat, reordered into declaration order).
+		if ent, eidx := c.structVariantOfPath(v.Path); ent != nil {
+			return c.checkStructVariantPattern(v, ent, ty, eidx)
+		}
 		name := v.Path[len(v.Path)-1]
 		if nt := c.lookupNamedType(v.Path); nt != nil {
 			// A struct pattern must name every field, or say `..` to stand for
@@ -2591,6 +2597,12 @@ func (c *checker) explicitTypeArgsOrNil(nt *NamedType, v *ast.StructLit, name st
 }
 
 func (c *checker) checkStructLit(v *ast.StructLit) Expr {
+	// `Shape::Rect { w: 3.0, h: 4.0 }` is a struct-variant literal, not a
+	// struct literal: the path names an enum and one of its variants. It
+	// lowers to the same EnumLit the positional form builds.
+	if ent, eidx := c.structVariantOfPath(v.Path); ent != nil {
+		return c.checkStructVariantLit(v, ent, eidx)
+	}
 	name := v.Path[len(v.Path)-1]
 	var nt *NamedType
 	if name == "Self" {

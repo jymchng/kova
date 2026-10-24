@@ -1,0 +1,1 @@
+error[E-ENUM-015]: field `w` is initialized more than once in `Shape::Rect`

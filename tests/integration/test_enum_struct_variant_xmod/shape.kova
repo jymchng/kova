@@ -1,0 +1,12 @@
+// test_enum_struct_variant_xmod/shape.kova - an enum with a named-payload
+// variant exported by a library module. The literal and the match both live in
+// the importing module (main.kova), so the checker has to resolve the imported
+// enum's variant *field names* before it can re-order either of them.
+pub enum Shape {
+    Rect { w: i32, h: i32 },
+    Circle(i32),
+}
+
+pub fn mk_rect(w: i32, h: i32) -> Shape {
+    return Shape::Rect { w: w, h: h };
+}

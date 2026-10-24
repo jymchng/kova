@@ -1,0 +1,19 @@
+// test_enum_struct_variant_pattern_missing_field.kova (negative) - a pattern
+// that names some but not all of a struct variant's fields must say `..` to
+// ignore the rest, the same rule struct and tuple patterns follow.
+enum Shape {
+    Rect { w: i32, h: i32 },
+    Empty,
+}
+
+fn width(s: Shape) -> i32 {
+    let x = match s {
+        Shape::Rect { w } => w,
+        Shape::Empty => 0,
+    }
+    return x
+}
+
+fn main() {
+    println(width(Shape::Rect { w: 2, h: 3 }))
+}
