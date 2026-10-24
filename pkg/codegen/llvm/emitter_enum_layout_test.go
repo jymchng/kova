@@ -50,6 +50,11 @@ func intField(name string, kind sema.TypeKind) sema.Field {
 	return sema.Field{Name: name, Type: prim(kind)}
 }
 
+// intField2Variant builds a one-field variant whose field has the given kind.
+func intField2Variant(name string, kind sema.TypeKind) sema.Variant {
+	return sema.Variant{Name: name, Fields: []sema.Field{intField("v", kind)}}
+}
+
 // TestEnumFieldOffsetsAreNaturallyAligned pins the offset of every field of a
 // variant: each field starts at the next offset that is a multiple of its own
 // alignment, so `{ b: i8, n: i32, d: f64 }` is not the packed 0/1/5 but 0/4/8.
@@ -152,6 +157,24 @@ func TestEnumPayloadSizeIsTheMaxOverVariants(t *testing.T) {
 		{"the max wins, not the last", []sema.Variant{
 			{Name: "S", Fields: []sema.Field{strField("s")}},
 			{Name: "N", Fields: []sema.Field{intField("n", sema.TypeI32)}},
+		}, 24},
+		// The largest variant must be found wherever it is declared. These two
+		// cases exist because a mutation test showed the earlier list could not
+		// tell "max over all variants" from "the first variant": every case had
+		// the widest payload first, or was a single-variant enum, so replacing
+		// the loop with `t.Variants[0]` slipped past this test (it was caught
+		// only by the IR tests). Without these, sizing the buffer from the first
+		// variant - which silently corrupts every wider variant at run time -
+		// would have looked covered.
+		{"the widest variant in the middle", []sema.Variant{
+			{Name: "N", Fields: []sema.Field{intField("n", sema.TypeI32)}},
+			{Name: "S", Fields: []sema.Field{strField("s")}},
+			intField2Variant("B", sema.TypeI8),
+		}, 24},
+		{"the widest variant last", []sema.Variant{
+			intField2Variant("B", sema.TypeI8),
+			{Name: "N", Fields: []sema.Field{intField("n", sema.TypeI32)}},
+			{Name: "S", Fields: []sema.Field{strField("s")}},
 		}, 24},
 	}
 	for _, c := range cases {
