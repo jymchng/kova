@@ -5,7 +5,7 @@
 - **Priority:** P1-06 (tier 1 of 4 — Foundation)
 - **Tier rationale:** Blocking substrate. Every later PRD lowers onto these; a change here invalidates later work.
 - **Why this position:** Result-returning APIs appear in nearly every later stdlib and application feature. `?`-style conversion ergonomics must exist before those APIs proliferate, or the stdlib has to be rewritten a second time.
-- **Must be implemented after:** P1-04
+- **Must be implemented after:** P1-00, P1-04
 - **Unblocks:** P3-08, P3-09, P4-07
 - **Sequencing rule:** do not start this PRD until every PRD listed under "Must be implemented after" has landed and its acceptance criteria are green in CI.
 

@@ -5,7 +5,7 @@
 - **Priority:** P4-03 (tier 4 of 4 — Advanced and experimental)
 - **Tier rationale:** Runtime, ABI or semantic rework. High risk and long horizon; sequenced by dependency, not by appeal.
 - **Why this position:** Deep sema change touching every condition and loop. Much safer once expression lowering, `if let` and exhaustiveness are settled, so it comes after P2 rather than before.
-- **Must be implemented after:** P1-05, P2-06, P2-08
+- **Must be implemented after:** P1-00, P1-05, P2-06, P2-08
 - **Unblocks:** P4-04
 - **Sequencing rule:** do not start this PRD until every PRD listed under "Must be implemented after" has landed and its acceptance criteria are green in CI.
 

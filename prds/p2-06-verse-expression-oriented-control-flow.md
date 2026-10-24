@@ -5,7 +5,7 @@
 - **Priority:** P2-06 (tier 2 of 4 — Fast ergonomics)
 - **Tier rationale:** High value, low risk. Small parser/sema surface with few dependencies, done while the front end is stable.
 - **Why this position:** Blocks-as-expressions remove the special-case codegen that `if let`, comprehensions, and the later failure/effect PRDs would otherwise each need. Cheapest while the CFG builder is still small.
-- **Must be implemented after:** P1-04
+- **Must be implemented after:** P1-00, P1-04
 - **Unblocks:** P2-08, P2-10, P4-03, P4-05
 - **Sequencing rule:** do not start this PRD until every PRD listed under "Must be implemented after" has landed and its acceptance criteria are green in CI.
 

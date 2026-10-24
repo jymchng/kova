@@ -5,7 +5,7 @@
 - **Priority:** P4-07 (tier 4 of 4 — Advanced and experimental)
 - **Tier rationale:** Runtime, ABI or semantic rework. High risk and long horizon; sequenced by dependency, not by appeal.
 - **Why this position:** Requires derive for serialization, a stable GC object-graph format and error reporting for decode failures; it is the last prerequisite of the compatibility work.
-- **Must be implemented after:** P1-06, P1-08, P1-09, P3-03
+- **Must be implemented after:** P1-00, P1-06, P1-08, P1-09, P3-03
 - **Unblocks:** P4-08, P4-10
 - **Sequencing rule:** do not start this PRD until every PRD listed under "Must be implemented after" has landed and its acceptance criteria are green in CI.
 

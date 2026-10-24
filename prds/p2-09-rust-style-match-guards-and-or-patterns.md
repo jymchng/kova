@@ -5,7 +5,7 @@
 - **Priority:** P2-09 (tier 2 of 4 — Fast ergonomics)
 - **Tier rationale:** High value, low risk. Small parser/sema surface with few dependencies, done while the front end is stable.
 - **Why this position:** Extends the matcher built in P1-05 while that code is still fresh; small incremental cost and it closes the most common ergonomic gap in `match`.
-- **Must be implemented after:** P1-04, P1-05
+- **Must be implemented after:** P1-00, P1-04, P1-05
 - **Unblocks:** no other PRD in this set (leaf feature)
 - **Sequencing rule:** do not start this PRD until every PRD listed under "Must be implemented after" has landed and its acceptance criteria are green in CI.
 

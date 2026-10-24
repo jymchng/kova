@@ -5,7 +5,7 @@
 - **Priority:** P1-07 (tier 1 of 4 — Foundation)
 - **Tier rationale:** Blocking substrate. Every later PRD lowers onto these; a change here invalidates later work.
 - **Why this position:** Closures are a lowering prerequisite for decorators, generators, async tasks, live variables and open-world dispatch. They must exist, with defined capture semantics, before any of those PRDs can be parsed.
-- **Must be implemented after:** P1-02, P1-03
+- **Must be implemented after:** P1-00, P1-02, P1-03
 - **Unblocks:** P3-04, P3-10, P3-11, P4-01, P4-05
 - **Sequencing rule:** do not start this PRD until every PRD listed under "Must be implemented after" has landed and its acceptance criteria are green in CI.
 

@@ -5,8 +5,8 @@
 - **Priority:** P4-01 (tier 4 of 4 — Advanced and experimental)
 - **Tier rationale:** Runtime, ABI or semantic rework. High risk and long horizon; sequenced by dependency, not by appeal.
 - **Why this position:** Large runtime and codegen investment that needs closures, traits and GC to exist. It is the entry point to the whole concurrency half of the list.
-- **Must be implemented after:** P1-02, P1-07, P1-08, P1-09, P3-11
-- **Unblocks:** P4-02, P4-04
+- **Must be implemented after:** P1-00, P1-02, P1-07, P1-08, P1-09, P3-11
+- **Unblocks:** P4-02, P4-04, P4-05
 - **Sequencing rule:** do not start this PRD until every PRD listed under "Must be implemented after" has landed and its acceptance criteria are green in CI.
 
 

@@ -5,8 +5,8 @@
 - **Priority:** P1-05 (tier 1 of 4 — Foundation)
 - **Tier rationale:** Blocking substrate. Every later PRD lowers onto these; a change here invalidates later work.
 - **Why this position:** Exhaustiveness is what makes payload enums safe to refactor. Shipping enums without it leaves silent runtime holes, and every later PRD that adds variants (errors, effects, evolution) depends on the checker.
-- **Must be implemented after:** P1-04
-- **Unblocks:** P2-07, P2-09, P4-08
+- **Must be implemented after:** P1-00, P1-04
+- **Unblocks:** P2-07, P2-09, P4-03, P4-08
 - **Sequencing rule:** do not start this PRD until every PRD listed under "Must be implemented after" has landed and its acceptance criteria are green in CI.
 
 

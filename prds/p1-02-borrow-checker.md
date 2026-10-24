@@ -5,7 +5,7 @@
 - **Priority:** P1-02 (tier 1 of 4 — Foundation)
 - **Tier rationale:** Blocking substrate. Every later PRD lowers onto these; a change here invalidates later work.
 - **Why this position:** Ownership and borrow rules define the semantics that closures, async tasks, GC pinning and value semantics must respect. Changing the borrow model after those features exist invalidates all of them, so it is the second foundation stone.
-- **Must be implemented after:** nothing — this is an entry point of the plan
+- **Must be implemented after:** P1-00
 - **Unblocks:** P1-07, P3-04, P4-01, P4-09
 - **Sequencing rule:** do not start this PRD until every PRD listed under "Must be implemented after" has landed and its acceptance criteria are green in CI.
 

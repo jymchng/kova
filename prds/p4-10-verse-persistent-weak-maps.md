@@ -5,7 +5,7 @@
 - **Priority:** P4-10 (tier 4 of 4 — Advanced and experimental)
 - **Tier rationale:** Runtime, ABI or semantic rework. High risk and long horizon; sequenced by dependency, not by appeal.
 - **Why this position:** Module-scoped weak tables layered on the GC and the persistence format, so it is the final item: both substrates must be frozen first.
-- **Must be implemented after:** P1-09, P4-07
+- **Must be implemented after:** P1-00, P1-09, P4-07
 - **Unblocks:** no other PRD in this set (leaf feature)
 - **Sequencing rule:** do not start this PRD until every PRD listed under "Must be implemented after" has landed and its acceptance criteria are green in CI.
 

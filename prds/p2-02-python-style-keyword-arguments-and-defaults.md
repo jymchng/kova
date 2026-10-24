@@ -5,7 +5,7 @@
 - **Priority:** P2-02 (tier 2 of 4 — Fast ergonomics)
 - **Tier rationale:** High value, low risk. Small parser/sema surface with few dependencies, done while the front end is stable.
 - **Why this position:** Pure call-site and argument-lowering work with no type-system dependency. It removes boilerplate from the stdlib APIs that later PRDs use, so it should precede them.
-- **Must be implemented after:** nothing — this is an entry point of the plan
+- **Must be implemented after:** P1-00
 - **Unblocks:** no other PRD in this set (leaf feature)
 - **Sequencing rule:** do not start this PRD until every PRD listed under "Must be implemented after" has landed and its acceptance criteria are green in CI.
 

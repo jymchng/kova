@@ -5,7 +5,7 @@
 - **Priority:** P3-09 (tier 3 of 4 — Type-system depth)
 - **Tier rationale:** Needs the P1 type system. Medium risk, mostly additive, unlocks the remaining ergonomics.
 - **Why this position:** Needs a trait protocol with an associated guard type plus deterministic drop ordering, so P1-06, P1-08 and P3-02 must be stable before it can be specified precisely.
-- **Must be implemented after:** P1-06, P1-08, P3-02, P3-08
+- **Must be implemented after:** P1-00, P1-06, P1-08, P3-02, P3-08
 - **Unblocks:** no other PRD in this set (leaf feature)
 - **Sequencing rule:** do not start this PRD until every PRD listed under "Must be implemented after" has landed and its acceptance criteria are green in CI.
 

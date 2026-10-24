@@ -5,7 +5,7 @@
 - **Priority:** P3-11 (tier 3 of 4 — Type-system depth)
 - **Tier rationale:** Needs the P1 type system. Medium risk, mostly additive, unlocks the remaining ergonomics.
 - **Why this position:** State-machine lowering over GC-managed frames, requiring closures, GC and the Iterator trait. Highest-risk item in this tier, so it is scheduled last within P3.
-- **Must be implemented after:** P1-07, P1-09, P3-02
+- **Must be implemented after:** P1-00, P1-07, P1-09, P3-02
 - **Unblocks:** P4-01
 - **Sequencing rule:** do not start this PRD until every PRD listed under "Must be implemented after" has landed and its acceptance criteria are green in CI.
 

@@ -5,7 +5,7 @@
 - **Priority:** P4-02 (tier 4 of 4 — Advanced and experimental)
 - **Tier rationale:** Runtime, ABI or semantic rework. High risk and long horizon; sequenced by dependency, not by appeal.
 - **Why this position:** Builds directly on async tasks and specifies scopes, cancellation and joining; it cannot be specified before the task representation exists.
-- **Must be implemented after:** P4-01
+- **Must be implemented after:** P1-00, P4-01
 - **Unblocks:** no other PRD in this set (leaf feature)
 - **Sequencing rule:** do not start this PRD until every PRD listed under "Must be implemented after" has landed and its acceptance criteria are green in CI.
 

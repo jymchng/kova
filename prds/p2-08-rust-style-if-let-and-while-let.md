@@ -5,8 +5,8 @@
 - **Priority:** P2-08 (tier 2 of 4 — Fast ergonomics)
 - **Tier rationale:** High value, low risk. Small parser/sema surface with few dependencies, done while the front end is stable.
 - **Why this position:** Sugar over `match`; almost free once blocks are expressions and exhaustiveness exists, and it makes the parser's `if` handling final.
-- **Must be implemented after:** P1-04, P2-06
-- **Unblocks:** no other PRD in this set (leaf feature)
+- **Must be implemented after:** P1-00, P1-04, P2-06
+- **Unblocks:** P4-03
 - **Sequencing rule:** do not start this PRD until every PRD listed under "Must be implemented after" has landed and its acceptance criteria are green in CI.
 
 

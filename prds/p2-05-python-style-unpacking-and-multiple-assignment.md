@@ -5,8 +5,8 @@
 - **Priority:** P2-05 (tier 2 of 4 — Fast ergonomics)
 - **Tier rationale:** High value, low risk. Small parser/sema surface with few dependencies, done while the front end is stable.
 - **Why this position:** Destructuring shares pattern-lowering machinery with structural pattern matching. Implementing it first means the pattern matcher is written once instead of twice.
-- **Must be implemented after:** P1-04
-- **Unblocks:** P2-07
+- **Must be implemented after:** P1-00, P1-04
+- **Unblocks:** P2-07, P2-10
 - **Sequencing rule:** do not start this PRD until every PRD listed under "Must be implemented after" has landed and its acceptance criteria are green in CI.
 
 

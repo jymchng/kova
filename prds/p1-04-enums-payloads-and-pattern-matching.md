@@ -5,8 +5,8 @@
 - **Priority:** P1-04 (tier 1 of 4 — Foundation)
 - **Tier rationale:** Blocking substrate. Every later PRD lowers onto these; a change here invalidates later work.
 - **Why this position:** Sum types are the data-modelling primitive behind Option/Result, error conversion, `if let`, structural pattern matching and code-evolution guarantees. Nothing user-facing about data modelling works without them.
-- **Must be implemented after:** P1-03
-- **Unblocks:** P1-05, P1-06, P2-07, P2-08, P2-09
+- **Must be implemented after:** P1-00, P1-03
+- **Unblocks:** P1-05, P1-06, P2-05, P2-06, P2-07, P2-08, P2-09, P3-03
 - **Sequencing rule:** do not start this PRD until every PRD listed under "Must be implemented after" has landed and its acceptance criteria are green in CI.
 
 

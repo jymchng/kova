@@ -9,8 +9,28 @@ a PRD may not land before the features it lowers onto exist in the compiler.
   P3  Type system depth  - needs P1 type system, medium risk
   P4  Advanced           - runtime/ABI rework, high risk, long horizon
 
-Renames work/prds/<slug>.md -> work/prds/p<tier>-<rank>-<slug>.md and inserts a
-stable "Priority and Implementation Order" section into every file.
+Renames prds/<slug>.md -> prds/p<tier>-<rank>-<slug>.md and inserts a
+stable "Priority and Implementation Order" section into every file, then
+regenerates prds/PRD-INDEX.md. Both paths are relative to the repository root
+(prds/ is a sibling of this script's scripts/ directory).
+
+The dependency graph
+--------------------
+Each PRD carries two lists in its generated section:
+
+  Must be implemented after   the PRDs this one is gated on  (in-edges)
+  Unblocks                    the PRDs gated on this one     (out-edges)
+
+They are the *same* edge set seen from opposite ends: "A unblocks B" holds if
+and only if B lists A under "Must be implemented after". Both lists are written
+out in full in every PRD so a reader never has to reconstruct the graph by
+grep, but maintaining them by hand made them drift: thirteen of the 110 edges
+were named only on the dependent side. `validate_graph()` now recomputes the
+inverse and refuses to write any file unless the two sides agree exactly, so a
+future edit that touches one list without the other fails loudly instead of
+silently publishing a half-truth. The same check rejects self-edges, unknown
+slugs, cycles, and any dependency ranked at or after its dependent (which would
+make the numeric prefix stop being a valid implementation order).
 """
 
 from __future__ import annotations
@@ -23,6 +43,17 @@ PRD_DIR = Path(__file__).resolve().parent.parent / "prds"
 # slug: (tier, rank, rationale, depends_on, unblocks)
 PRIORITY: dict[str, tuple[int, int, str, tuple[str, ...], tuple[str, ...]]] = {
     # ---------------------------------------------------------------- P1 ----
+    "diagnostic-error-codes": (
+        1, 0,
+        "Every other PRD specifies its errors by code and requires negative tests "
+        "that assert that code, but the compiler emits none today: 175 distinct "
+        "code identifiers appear across the other forty PRDs and zero appear in "
+        "pkg/diagnostics or in any of the 446 integration fixtures. Stable "
+        "identifiers must exist before any other diagnostic-bearing feature is "
+        "tested.",
+        (),
+        (),  # filled in below: this PRD unblocks every other one
+    ),
     "cross-module-crate-system": (
         1, 1,
         "Every other PRD lands as code that spans modules. The module graph, "
@@ -30,7 +61,11 @@ PRIORITY: dict[str, tuple[int, int, str, tuple[str, ...], tuple[str, ...]]] = {
         "before feature work is layered on top of them, otherwise every later PRD "
         "needs to be re-validated against a moving module model.",
         (),
-        ("rust-style-path-and-use-ergonomics", "verse-code-evolution-and-compatibility"),
+        (
+            "generics-and-monomorphization",
+            "rust-style-path-and-use-ergonomics",
+            "verse-code-evolution-and-compatibility",
+        ),
     ),
     "borrow-checker": (
         1, 2,
@@ -53,11 +88,14 @@ PRIORITY: dict[str, tuple[int, int, str, tuple[str, ...], tuple[str, ...]]] = {
         "entire type-system half of the list.",
         ("cross-module-crate-system",),
         (
+            "first-class-closures",
             "enums-payloads-and-pattern-matching",
             "traits-and-dynamic-dispatch",
             "rust-style-where-clauses",
             "rust-style-const-generics",
             "rust-style-associated-types",
+            "rust-style-turbofish-and-type-ascription",
+            "verse-archetypes-and-value-semantics",
         ),
     ),
     "enums-payloads-and-pattern-matching": (
@@ -72,6 +110,9 @@ PRIORITY: dict[str, tuple[int, int, str, tuple[str, ...], tuple[str, ...]]] = {
             "rust-style-if-let-and-while-let",
             "rust-style-match-guards-and-or-patterns",
             "python-style-structural-pattern-matching",
+            "python-style-unpacking-and-multiple-assignment",
+            "verse-expression-oriented-control-flow",
+            "rust-style-attributes-and-derive",
         ),
     ),
     "match-exhaustiveness": (
@@ -83,6 +124,7 @@ PRIORITY: dict[str, tuple[int, int, str, tuple[str, ...], tuple[str, ...]]] = {
         (
             "rust-style-match-guards-and-or-patterns",
             "python-style-structural-pattern-matching",
+            "verse-failure-as-control-flow-and-decides",
             "verse-code-evolution-and-compatibility",
         ),
     ),
@@ -125,6 +167,8 @@ PRIORITY: dict[str, tuple[int, int, str, tuple[str, ...], tuple[str, ...]]] = {
             "python-style-context-managers",
             "verse-open-world-and-closed-world-functions",
             "verse-persistable-types",
+            "async-await-architecture",
+            "verse-archetypes-and-value-semantics",
         ),
     ),
     "mark-and-sweep-garbage-collection": (
@@ -179,7 +223,10 @@ PRIORITY: dict[str, tuple[int, int, str, tuple[str, ...], tuple[str, ...]]] = {
         "matching. Implementing it first means the pattern matcher is written once "
         "instead of twice.",
         ("enums-payloads-and-pattern-matching",),
-        ("python-style-structural-pattern-matching",),
+        (
+            "python-style-structural-pattern-matching",
+            "python-style-comprehensions",
+        ),
     ),
     "verse-expression-oriented-control-flow": (
         2, 6,
@@ -210,7 +257,7 @@ PRIORITY: dict[str, tuple[int, int, str, tuple[str, ...], tuple[str, ...]]] = {
         "Sugar over `match`; almost free once blocks are expressions and "
         "exhaustiveness exists, and it makes the parser's `if` handling final.",
         ("verse-expression-oriented-control-flow", "enums-payloads-and-pattern-matching"),
-        (),
+        ("verse-failure-as-control-flow-and-decides",),
     ),
     "rust-style-match-guards-and-or-patterns": (
         2, 9,
@@ -342,7 +389,11 @@ PRIORITY: dict[str, tuple[int, int, str, tuple[str, ...], tuple[str, ...]]] = {
             "borrow-checker",
             "python-style-generators-and-lazy-iteration",
         ),
-        ("verse-structured-concurrency", "verse-effect-specifiers-and-inference"),
+        (
+            "verse-structured-concurrency",
+            "verse-effect-specifiers-and-inference",
+            "verse-live-variables",
+        ),
     ),
     "verse-structured-concurrency": (
         4, 2,
@@ -433,6 +484,21 @@ PRIORITY: dict[str, tuple[int, int, str, tuple[str, ...], tuple[str, ...]]] = {
     ),
 }
 
+# The diagnostic-code PRD is a prerequisite for every other PRD: each one names
+# codes in its diagnostics section and asserts them in its negative tests. Apply
+# that edge here instead of repeating it in 40 tuples, which keeps the data
+# readable and the graph symmetric by construction.
+_PREREQ = "diagnostic-error-codes"
+for _slug, (_t, _r, _rationale, _deps, _unb) in list(PRIORITY.items()):
+    if _slug == _PREREQ:
+        continue
+    PRIORITY[_slug] = (_t, _r, _rationale, tuple(_deps) + (_PREREQ,), tuple(_unb))
+_p_t, _p_r, _p_rationale, _p_deps, _ = PRIORITY[_PREREQ]
+PRIORITY[_PREREQ] = (
+    _p_t, _p_r, _p_rationale, _p_deps,
+    tuple(s for s in PRIORITY if s != _PREREQ),
+)
+
 TIER_NAMES = {
     1: "Foundation",
     2: "Fast ergonomics",
@@ -480,7 +546,86 @@ def build_section(slug: str, tier: int, rank: int,
     return "\n".join(lines)
 
 
+def validate_graph() -> list[str]:
+    """Return every way the dependency graph fails to be a valid order.
+
+    The graph is written twice in the data (once as "Must be implemented after",
+    once as "Unblocks"), so it can be written wrong in four ways: the two halves
+    disagree, an edge names a PRD that is not in the plan or names itself, the
+    graph has a cycle, or an edge points at a PRD that is not ranked strictly
+    earlier. Any of those makes the numeric filename prefix a lie, so the caller
+    refuses to write files when the list is non-empty.
+    """
+    problems: list[str] = []
+    rank = {slug: (t, r) for slug, (t, r, *_rest) in PRIORITY.items()}
+    depends = {slug: set(deps) for slug, (*_h, deps, _u) in PRIORITY.items()}
+    unblocks = {slug: set(unb) for slug, (*_h, _d, unb) in PRIORITY.items()}
+
+    def fmt(slug: str) -> str:
+        t, r = rank[slug]
+        return f"P{t}-{r:02d} {slug}"
+
+    for slug in PRIORITY:
+        for dep in sorted(depends[slug]):
+            if dep not in PRIORITY:
+                problems.append(f"{slug}: depends on unknown PRD {dep!r}")
+                continue
+            if dep == slug:
+                problems.append(f"{fmt(slug)}: depends on itself")
+            elif rank[dep] >= rank[slug]:
+                problems.append(
+                    f"{fmt(slug)}: depends on {fmt(dep)}, which is not ranked "
+                    "strictly before it"
+                )
+            if slug not in unblocks[dep]:
+                problems.append(
+                    f"{fmt(slug)} depends on {fmt(dep)}, but {fmt(dep)} does not "
+                    f"list {fmt(slug)} under \"Unblocks\""
+                )
+        for target in sorted(unblocks[slug]):
+            if target not in PRIORITY:
+                problems.append(f"{slug}: unblocks unknown PRD {target!r}")
+            elif slug not in depends[target]:
+                problems.append(
+                    f"{fmt(slug)} lists {fmt(target)} under \"Unblocks\", but "
+                    f"{fmt(target)} does not depend on it"
+                )
+
+    # Depth-first search over "depends on": a back-edge to a node still on the
+    # stack is a cycle, which would make the plan unimplementable as written.
+    done: set[str] = set()
+    stack: list[str] = []
+    on_stack: set[str] = set()
+
+    def walk(slug: str) -> None:
+        stack.append(slug)
+        on_stack.add(slug)
+        for dep in sorted(depends[slug]):
+            if dep not in PRIORITY or dep in done:
+                continue
+            if dep in on_stack:
+                cycle = stack[stack.index(dep):] + [dep]
+                problems.append("dependency cycle: " + " -> ".join(map(fmt, cycle)))
+            else:
+                walk(dep)
+        stack.pop()
+        on_stack.discard(slug)
+        done.add(slug)
+
+    for slug in sorted(PRIORITY, key=lambda s: rank[s]):
+        if slug not in done:
+            walk(slug)
+    return problems
+
+
 def main() -> int:
+    problems = validate_graph()
+    if problems:
+        print(f"error: invalid dependency graph ({len(problems)} problem(s))", file=sys.stderr)
+        for problem in problems:
+            print(f"  - {problem}", file=sys.stderr)
+        return 1
+
     if not PRD_DIR.is_dir():
         print(f"error: {PRD_DIR} not found", file=sys.stderr)
         return 1
@@ -490,11 +635,14 @@ def main() -> int:
     import re
 
     prefixed = re.compile(r"^p[1-9]-\d{2}-")
-    existing = sorted(
-        prefixed.sub("", p.stem)
-        for p in PRD_DIR.glob("*.md")
-        if p.name != "PRD-INDEX.md"
-    )
+    # Only PRD documents count. The directory also holds PRD-INDEX.md and the
+    # implementation prompt, which are not PRDs and must not be treated as
+    # slugs the plan forgot to list.
+    prd_files = [
+        p for p in PRD_DIR.glob("*.md")
+        if p.read_text(encoding="utf-8").lstrip().startswith("# PRD:")
+    ]
+    existing = sorted(prefixed.sub("", p.stem) for p in prd_files)
     missing = [s for s in PRIORITY if s not in existing]
     extra = [s for s in existing if s not in PRIORITY]
     if missing or extra:
@@ -555,14 +703,31 @@ def write_index(ordered, label, filename) -> None:
     out = [
         "# Kova PRD Index — Implementation Order",
         "",
-        "40 PRDs, ordered by the sequence in which they should be implemented. The "
-        "numeric filename prefix *is* the priority: `p1-01-…` is first, `p4-10-…` is "
+        "41 PRDs, ordered by the sequence in which they should be implemented. The "
+        "numeric filename prefix *is* the priority: `p1-00-…` is first, `p4-10-…` is "
         "last.",
         "",
         "Priority is a dependency ordering, not an importance ranking. A PRD is "
         "early because later features lower onto it, not because it is more "
         "exciting. Each PRD repeats its own constraint set in the "
         "\"Priority and Implementation Order\" section.",
+        "",
+        "## How to read the dependency columns",
+        "",
+        "Each PRD lists two columns, and they are the same edges seen from "
+        "opposite ends: \"A unblocks B\" holds if and only if B names A under "
+        "\"Must be implemented after\". Both lists are written out in full rather "
+        "than shortened to direct gates, so no reader has to reconstruct the "
+        "graph by grep, and neither list is transitive.",
+        "",
+        "That invariant is enforced, not just documented: "
+        "`scripts/apply_prd_priority.py` recomputes the inverse of every "
+        "\"Must be implemented after\" entry and refuses to regenerate any file "
+        "if the matching \"Unblocks\" entry is absent, if an edge names an "
+        "unknown PRD or names itself, if the graph contains a cycle, or if an "
+        "edge points at a PRD that is not ranked strictly earlier. The tables "
+        "below show the gating direction only; the reverse direction lives in "
+        "each PRD's \"Unblocks\" line.",
         "",
         "| Tier | Name | Meaning |",
         "| ---- | ---- | ------- |",
@@ -590,10 +755,11 @@ def write_index(ordered, label, filename) -> None:
         "",
         "## Reading the plan as milestones",
         "",
-        "- **M1 (P1-01 … P1-09).** Module system, ownership, generics, sum types, "
+        "- **M1 (P1-00 … P1-09).** Stable diagnostic codes and the registry that "
+        "enforces them, then the module system, ownership, generics, sum types, "
         "exhaustiveness, error conversion, closures, traits, GC. After M1 the "
         "compiler can express the data and abstraction model every other PRD "
-        "assumes.",
+        "assumes, and every later negative test asserts a code rather than prose.",
         "- **M2 (P2-01 … P2-10).** Syntax ergonomics: paths, keyword arguments, "
         "f-strings, slicing, unpacking, destructuring, block expressions, `if let`, "
         "match guards, comprehensions. After M2 ordinary application code reads "
@@ -612,7 +778,7 @@ def write_index(ordered, label, filename) -> None:
         "2. Splitting a PRD across tiers is allowed, provided the split is recorded "
         "as two files so the numeric prefix stays a total order.",
         "3. A newly discovered PRD is inserted with a rank suffix at the correct "
-        "dependency depth (for example `p2-09b-…`) rather than renumbering 40 files.",
+        "dependency depth (for example `p2-09b-…`) rather than renumbering 41 files.",
         "",
     ]
     (PRD_DIR / "PRD-INDEX.md").write_text("\n".join(out), encoding="utf-8")

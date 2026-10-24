@@ -5,8 +5,8 @@
 - **Priority:** P1-01 (tier 1 of 4 — Foundation)
 - **Tier rationale:** Blocking substrate. Every later PRD lowers onto these; a change here invalidates later work.
 - **Why this position:** Every other PRD lands as code that spans modules. The module graph, visibility rules, import resolution and crate boundaries must be stable before feature work is layered on top of them, otherwise every later PRD needs to be re-validated against a moving module model.
-- **Must be implemented after:** nothing — this is an entry point of the plan
-- **Unblocks:** P2-01, P4-08
+- **Must be implemented after:** P1-00
+- **Unblocks:** P1-03, P2-01, P4-08
 - **Sequencing rule:** do not start this PRD until every PRD listed under "Must be implemented after" has landed and its acceptance criteria are green in CI.
 
 

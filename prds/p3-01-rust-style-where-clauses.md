@@ -5,7 +5,7 @@
 - **Priority:** P3-01 (tier 3 of 4 — Type-system depth)
 - **Tier rationale:** Needs the P1 type system. Medium risk, mostly additive, unlocks the remaining ergonomics.
 - **Why this position:** Surface syntax over the bound checker that P1-08 already provides; cheap to add and it makes the generic APIs used by later PRDs readable.
-- **Must be implemented after:** P1-03, P1-08
+- **Must be implemented after:** P1-00, P1-03, P1-08
 - **Unblocks:** P3-02
 - **Sequencing rule:** do not start this PRD until every PRD listed under "Must be implemented after" has landed and its acceptance criteria are green in CI.
 

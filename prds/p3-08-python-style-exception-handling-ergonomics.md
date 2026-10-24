@@ -5,7 +5,7 @@
 - **Priority:** P3-08 (tier 3 of 4 — Type-system depth)
 - **Tier rationale:** Needs the P1 type system. Medium risk, mostly additive, unlocks the remaining ergonomics.
 - **Why this position:** Wraps the P1 error model in try/except-style ergonomics without changing semantics; needs error conversion to be final first.
-- **Must be implemented after:** P1-06
+- **Must be implemented after:** P1-00, P1-06
 - **Unblocks:** P3-09
 - **Sequencing rule:** do not start this PRD until every PRD listed under "Must be implemented after" has landed and its acceptance criteria are green in CI.
 

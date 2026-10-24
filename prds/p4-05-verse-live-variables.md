@@ -5,7 +5,7 @@
 - **Priority:** P4-05 (tier 4 of 4 — Advanced and experimental)
 - **Tier rationale:** Runtime, ABI or semantic rework. High risk and long horizon; sequenced by dependency, not by appeal.
 - **Why this position:** Observes writes to variables inside the final block, closure and async lowering, and it must agree with the effect annotations that P4-04 infers (a live binding is itself an observable effect).
-- **Must be implemented after:** P1-07, P2-06, P4-01, P4-04
+- **Must be implemented after:** P1-00, P1-07, P2-06, P4-01, P4-04
 - **Unblocks:** no other PRD in this set (leaf feature)
 - **Sequencing rule:** do not start this PRD until every PRD listed under "Must be implemented after" has landed and its acceptance criteria are green in CI.
 

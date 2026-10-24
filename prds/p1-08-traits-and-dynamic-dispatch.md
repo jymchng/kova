@@ -5,8 +5,8 @@
 - **Priority:** P1-08 (tier 1 of 4 — Foundation)
 - **Tier rationale:** Blocking substrate. Every later PRD lowers onto these; a change here invalidates later work.
 - **Why this position:** Trait bounds and vtables gate associated types, where clauses, derive, context managers, generators, persistable types and open-world functions. It is the last foundation piece before ergonomics work.
-- **Must be implemented after:** P1-03
-- **Unblocks:** P3-01, P3-02, P3-03, P3-09, P4-06, P4-07
+- **Must be implemented after:** P1-00, P1-03
+- **Unblocks:** P3-01, P3-02, P3-03, P3-09, P4-01, P4-06, P4-07, P4-09
 - **Sequencing rule:** do not start this PRD until every PRD listed under "Must be implemented after" has landed and its acceptance criteria are green in CI.
 
 

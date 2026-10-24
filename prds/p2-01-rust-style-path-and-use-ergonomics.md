@@ -5,7 +5,7 @@
 - **Priority:** P2-01 (tier 2 of 4 — Fast ergonomics)
 - **Tier rationale:** High value, low risk. Small parser/sema surface with few dependencies, done while the front end is stable.
 - **Why this position:** Cheap parser and resolver work that sits directly on the P1 module system. It shortens every example and test written for the remaining 38 PRDs, so it pays for itself almost immediately.
-- **Must be implemented after:** P1-01
+- **Must be implemented after:** P1-00, P1-01
 - **Unblocks:** no other PRD in this set (leaf feature)
 - **Sequencing rule:** do not start this PRD until every PRD listed under "Must be implemented after" has landed and its acceptance criteria are green in CI.
 

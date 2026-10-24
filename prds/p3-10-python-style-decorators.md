@@ -5,7 +5,7 @@
 - **Priority:** P3-10 (tier 3 of 4 — Type-system depth)
 - **Tier rationale:** Needs the P1 type system. Medium risk, mostly additive, unlocks the remaining ergonomics.
 - **Why this position:** Requires attribute syntax and first-class closure values to both exist, which places it after the attribute and closure PRDs.
-- **Must be implemented after:** P1-07, P3-03
+- **Must be implemented after:** P1-00, P1-07, P3-03
 - **Unblocks:** no other PRD in this set (leaf feature)
 - **Sequencing rule:** do not start this PRD until every PRD listed under "Must be implemented after" has landed and its acceptance criteria are green in CI.
 

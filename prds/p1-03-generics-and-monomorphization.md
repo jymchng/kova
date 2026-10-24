@@ -5,8 +5,8 @@
 - **Priority:** P1-03 (tier 1 of 4 — Foundation)
 - **Tier rationale:** Blocking substrate. Every later PRD lowers onto these; a change here invalidates later work.
 - **Why this position:** Payload enums, trait bounds, const generics, associated types and closure values all lower through monomorphization. It is the substrate for the entire type-system half of the list.
-- **Must be implemented after:** P1-01
-- **Unblocks:** P1-04, P1-08, P3-01, P3-02, P3-07
+- **Must be implemented after:** P1-00, P1-01
+- **Unblocks:** P1-04, P1-07, P1-08, P3-01, P3-02, P3-05, P3-07, P4-09
 - **Sequencing rule:** do not start this PRD until every PRD listed under "Must be implemented after" has landed and its acceptance criteria are green in CI.
 
 

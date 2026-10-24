@@ -5,7 +5,7 @@
 - **Priority:** P4-08 (tier 4 of 4 — Advanced and experimental)
 - **Tier rationale:** Runtime, ABI or semantic rework. High risk and long horizon; sequenced by dependency, not by appeal.
 - **Why this position:** Defines compatibility guarantees across serialized data, match exhaustiveness and module boundaries; it can only be specified once all three exist.
-- **Must be implemented after:** P1-01, P1-05, P4-06, P4-07
+- **Must be implemented after:** P1-00, P1-01, P1-05, P4-06, P4-07
 - **Unblocks:** no other PRD in this set (leaf feature)
 - **Sequencing rule:** do not start this PRD until every PRD listed under "Must be implemented after" has landed and its acceptance criteria are green in CI.
 

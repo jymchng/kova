@@ -5,7 +5,7 @@
 - **Priority:** P3-05 (tier 3 of 4 — Type-system depth)
 - **Tier rationale:** Needs the P1 type system. Medium risk, mostly additive, unlocks the remaining ergonomics.
 - **Why this position:** Diagnostics-driven ergonomics for generic call sites, best specified after the P1/P2 generic tests reveal where inference actually fails.
-- **Must be implemented after:** P1-03
+- **Must be implemented after:** P1-00, P1-03
 - **Unblocks:** no other PRD in this set (leaf feature)
 - **Sequencing rule:** do not start this PRD until every PRD listed under "Must be implemented after" has landed and its acceptance criteria are green in CI.
 

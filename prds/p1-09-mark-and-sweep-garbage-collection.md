@@ -5,7 +5,7 @@
 - **Priority:** P1-09 (tier 1 of 4 — Foundation)
 - **Tier rationale:** Blocking substrate. Every later PRD lowers onto these; a change here invalidates later work.
 - **Why this position:** Already implemented and verified (conservative stack-root scanning plus `setjmp` register-flush roots; tests test_gc_collect_live, test_gc_stress, test_gc_retain_vec, test_gc_retain_closure). It stays in P1 because it is the memory substrate for generators, async tasks, weak maps and persistable graphs, and must be regression-locked before they land.
-- **Must be implemented after:** nothing — this is an entry point of the plan
+- **Must be implemented after:** P1-00
 - **Unblocks:** P3-11, P4-01, P4-07, P4-10
 - **Sequencing rule:** do not start this PRD until every PRD listed under "Must be implemented after" has landed and its acceptance criteria are green in CI.
 

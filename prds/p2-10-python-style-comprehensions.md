@@ -5,7 +5,7 @@
 - **Priority:** P2-10 (tier 2 of 4 — Fast ergonomics)
 - **Tier rationale:** High value, low risk. Small parser/sema surface with few dependencies, done while the front end is stable.
 - **Why this position:** Eager comprehension lowering reuses ranges, block expressions and destructuring. Lazy/generator-backed variants are deliberately out of scope here: they follow the generator PRD (P3-11) rather than preceding it.
-- **Must be implemented after:** P2-04, P2-05, P2-06
+- **Must be implemented after:** P1-00, P2-04, P2-05, P2-06
 - **Unblocks:** no other PRD in this set (leaf feature)
 - **Sequencing rule:** do not start this PRD until every PRD listed under "Must be implemented after" has landed and its acceptance criteria are green in CI.
 

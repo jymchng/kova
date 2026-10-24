@@ -5,7 +5,7 @@
 - **Priority:** P4-04 (tier 4 of 4 — Advanced and experimental)
 - **Tier rationale:** Runtime, ABI or semantic rework. High risk and long horizon; sequenced by dependency, not by appeal.
 - **Why this position:** Effect inference must observe the final set of effects, including failure and async. Specifying it earlier would mean specifying it twice.
-- **Must be implemented after:** P4-01, P4-03
+- **Must be implemented after:** P1-00, P4-01, P4-03
 - **Unblocks:** P4-05
 - **Sequencing rule:** do not start this PRD until every PRD listed under "Must be implemented after" has landed and its acceptance criteria are green in CI.
 

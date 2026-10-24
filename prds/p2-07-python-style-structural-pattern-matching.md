@@ -5,7 +5,7 @@
 - **Priority:** P2-07 (tier 2 of 4 — Fast ergonomics)
 - **Tier rationale:** High value, low risk. Small parser/sema surface with few dependencies, done while the front end is stable.
 - **Why this position:** Natural follow-on to payload enums, exhaustiveness and destructuring: it reuses the matcher and the unpack lowering already built in P1 and P2.
-- **Must be implemented after:** P1-04, P1-05, P2-05
+- **Must be implemented after:** P1-00, P1-04, P1-05, P2-05
 - **Unblocks:** no other PRD in this set (leaf feature)
 - **Sequencing rule:** do not start this PRD until every PRD listed under "Must be implemented after" has landed and its acceptance criteria are green in CI.
 

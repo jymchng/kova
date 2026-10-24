@@ -5,7 +5,7 @@
 - **Priority:** P3-04 (tier 3 of 4 — Type-system depth)
 - **Tier rationale:** Needs the P1 type system. Medium risk, mostly additive, unlocks the remaining ergonomics.
 - **Why this position:** Refines closure lowering after closures have real users. This is a codegen and borrowck refinement, not new surface area, so it follows P1-07 feedback.
-- **Must be implemented after:** P1-02, P1-07
+- **Must be implemented after:** P1-00, P1-02, P1-07
 - **Unblocks:** no other PRD in this set (leaf feature)
 - **Sequencing rule:** do not start this PRD until every PRD listed under "Must be implemented after" has landed and its acceptance criteria are green in CI.
 
