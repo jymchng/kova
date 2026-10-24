@@ -2200,6 +2200,90 @@ three: matching in the importing module type-checks and binds `i32` payloads, a
 match that omits `Shape::Point` is rejected, and no spurious
 `binds 0 field(s)` arity error appears for a generic imported enum.
 
+### Struct variants and the enum value layout
+
+A variant may carry **named** fields, and both halves of that spelling — the
+literal and the pattern — bind by *field name*, in any order:
+
+```kova
+enum Shape {
+    Circle(f64),
+    Rect { w: f64, h: f64 },
+    Unit,
+}
+
+fn area(s: Shape) -> f64 {
+    match s {
+        Shape::Circle(r) => 3.14159 * r * r,
+        Shape::Rect { w, h } => w * h,     // binds w and h by name
+        Shape::Unit => 0.0,
+    }
+}
+
+let a = Shape::Rect { w: 3.0, h: 4.0 }
+let b = Shape::Rect { h: 4.0, w: 3.0 }     // order does not matter
+```
+
+The payload is stored positionally — the tag, then the variant's fields in
+*declaration* order — so the checker re-orders a literal's initialisers and a
+pattern's bindings into declaration order and lowers both onto the same nodes the
+tuple spelling builds. The layout and the emitter are unchanged by the spelling.
+A named pattern may use `..` (`Shape::Rect { w, .. }`) exactly like a struct or
+tuple pattern. A field the variant does not declare, a field given twice, and a
+field never initialised or bound are separate compile-time errors:
+
+| Program | Diagnostic |
+| --- | --- |
+| `Shape::Rect { w: 1, h: 2, d: 3 }` | `error[E-ENUM-014]: enum variant `Shape::Rect` has no field `d`` |
+| `Shape::Rect { w: 1, w: 2, h: 3 }` | `error[E-ENUM-015]: field `w` is initialized more than once in `Shape::Rect`` |
+| `Shape::Rect { w: 1 }` | `error[E-ENUM-016]: missing field `h` in `Shape::Rect`` |
+| `match s { Shape::Rect { w } => … }` | `error[E-ENUM-016]: missing field `h` in `Shape::Rect`; bind every field or write `..` to ignore the rest` |
+
+Covered by `tests/integration/test_enum_struct_variant` (the PRD's own
+`Shape`/`area` example, executed, including both initialiser orders and `{ h, w }`
+binding), `…_generic` (`Pair[i32]::P { a, b }`), `…_nested`, `…_xmod` (an imported
+struct variant) and the four negative cases above; `pkg/sema/checker_enum_struct_variants_test.go`
+pins the reordering and the diagnostics directly.
+
+**Value layout.** An enum value is one tag word followed by a payload buffer:
+
+```
+{ i32 tag, [M x i64] payload }
+```
+
+* `M` is the **max** over all variants of that variant's aligned field layout,
+  rounded up to a multiple of 8 bytes, minimum one word. Every variant of an
+  enum therefore has the same size, which is what lets a match write any variant
+  into the buffer it was handed; an enum whose variants are all small gets a
+  smaller buffer (`enum Small { A(i8), B(i32, i32), C }` is `[1 x i64]`, i.e. 8
+  bytes).
+* The buffer is an array of `i64`, never of `i8`, so the payload starts 8-byte
+  aligned inside the struct.
+* Field offsets inside a variant respect each field's natural alignment, so a
+  variant that mixes widths has padding holes rather than a packed layout. The
+  stress case `Rect { b: i8, n: i32, d: f64, s: String }` places the fields at
+  byte offsets **0, 4, 8, 16** (40 bytes → `[5 x i64]`); a packed layout would
+  give 0, 1, 5, 13 and misalign the `f64`.
+* The tag is **always one `i32` word**, whatever the number of variants. That is a
+  deliberate deviation from PRD p1-04 section 17's "use the smallest tag that
+  fits": a `u8` tag would be enough for up to 256 variants, but narrowing it
+  changes every tag store, tag comparison and tag switch at once — an ABI change
+  (section 19) worth at most 3 bytes per value next to an 8-byte-aligned payload
+  buffer of at least 8 bytes. The deviation is pinned by
+  `TestEnumTagIsAlwaysAnI32Word`, so narrowing the tag cannot happen by accident.
+
+The layout is computed by `enumPayloadBytes`, `enumPayloadArrayType` and
+`enumFieldOffsets` in `pkg/codegen/llvm/emitter_enums.go`, which construction
+(`emitter_expressions.go`) and destructuring (`emitter_match.go`) both go
+through, so the two sides cannot disagree. `pkg/codegen/llvm/emitter_enum_layout_test.go`
+pins the arithmetic (offsets `0/4/8/16`, buffer `[5 x i64]`, max-over-variants,
+word rounding, the unresolved-field recovery shape, and that a self-referential
+field still yields a finite size), `pkg/e2e/e2e_enum_layout_test.go` pins the
+emitted IR (the `{ i32, [5 x i64] }` spelling, the exact set of payload offsets
+`{0, 4, 8, 16}`, the i32 tag read/store/compare, and that a small enum does not
+inherit a large payload), and `tests/integration/test_enum_payload_layout_mixed`
+reads every field of the width-mixing variant back at run time.
+
 ### Inline recursion: a type may not store itself by value
 
 A struct or enum that stores itself *by value* has no finite layout: `Expr`

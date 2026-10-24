@@ -1,0 +1,48 @@
+// test_enum_payload_layout_mixed.kova - PRD p1-04 section 14's layout coverage,
+// checked at run time: a variant whose fields have 1-, 4-, 8- and 24-byte widths
+// is stored at naturally aligned payload offsets (i8 at 0, i32 at 4, f64 at 8,
+// String at 16 = 40 bytes = 5 words) and read back from the same offsets. The
+// payload buffer is the max over all variants, so the 1-byte variant below
+// shares the 40-byte buffer without corrupting anything.
+enum Mixed {
+    Tiny(i8),
+    Rec { b: i8, n: i32, d: f64, s: String },
+    Empty,
+}
+
+fn main() {
+    let m = Mixed::Rec { b: 7, n: 1234, d: 2.5, s: "hi" }
+    match m {
+        Mixed::Rec { b, n, d, s } => {
+            println(b)
+            println(n)
+            println(d)
+            println(s)
+        }
+        _ => println(0 - 1),
+    }
+
+    // A narrower variant writes only the first slot of the same buffer, and a
+    // later wide value must be read back intact (no stale narrower payload).
+    let t = Mixed::Tiny(9)
+    match t {
+        Mixed::Tiny(v) => println(v),
+        _ => println(0 - 1),
+    }
+    let again = Mixed::Rec { s: "ok", d: 1.5, n: 6, b: 5 }
+    match again {
+        Mixed::Rec { s, d, n, b } => {
+            println(s)
+            println(d)
+            println(n)
+            println(b)
+        }
+        _ => println(0 - 1),
+    }
+
+    // The empty variant still occupies the same value size.
+    match Mixed::Empty {
+        Mixed::Empty => println(0),
+        _ => println(0 - 1),
+    }
+}

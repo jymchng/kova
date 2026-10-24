@@ -17,6 +17,15 @@ import (
 // it with a gep offset that respects the field's natural alignment is also
 // naturally aligned.
 //
+// The tag is always one i32 word, whatever the variant count. PRD p1-04
+// section 17 asks for "the smallest tag that fits"; that is not implemented,
+// deliberately, and the deviation is pinned by
+// pkg/codegen/llvm/emitter_enum_layout_test.go's TestEnumTagIsAlwaysAnI32Word
+// and documented in README.md ("Struct variants and the enum value layout").
+// A narrower tag would save at most 3 bytes per value next to a payload buffer
+// that is 8-byte aligned and at least 8 bytes, while changing every tag store,
+// comparison and switch at once - an ABI change under section 19.
+//
 // The helpers below are shared by enum construction (emitter_expressions.go)
 // and enum destructuring in match arms (emitter_match.go), so the two sides
 // can never disagree about the layout.
