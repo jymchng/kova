@@ -1,0 +1,8 @@
+enum payload guard: ok
+wildcard guard chain: ok
+Option payload guard: ok
+nested payload guard: ok
+statement form guard: ok
+statement form guard chain: ok
+nested match in guard: ok
+All match guard tests passed!

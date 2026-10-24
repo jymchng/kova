@@ -1,0 +1,13 @@
+// test_func_macro.kova - @func_macro generates an expression at the
+// call site using the structured TokenStream builder API.
+@func_macro
+fn make_int(s: &str) -> TokenStream {
+    let ts = TokenStream::new()
+    ts.push_int_literal(42)
+    return ts
+}
+
+fn main() {
+    let n = make_int!("ignored")
+    println(f"n = {n}")
+}

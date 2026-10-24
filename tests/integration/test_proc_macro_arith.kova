@@ -1,0 +1,18 @@
+// test_proc_macro_arith.kova - @proc_macro with integer arithmetic
+@proc_macro
+fn squared(n: i32) -> i32 {
+    return n * n;
+}
+
+@proc_macro
+fn factorial(n: i32) -> i32 {
+    if n <= 1 {
+        return 1;
+    }
+    return n * factorial!(n - 1);
+}
+
+fn main() {
+    println(f"5^2 = {squared!(5)}");
+    println(f"5! = {factorial!(5)}");
+}

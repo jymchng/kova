@@ -1,0 +1,23 @@
+// user_derive_xmod/macros.kova - library that exports a custom derive macro
+// implemented with the structured TokenStream builder API.
+@derive_macro
+pub fn derive_Greet(input: DeriveInput) -> TokenStream {
+    let ts = TokenStream::new()
+    ts.push_keyword("impl")
+    ts.push_ident(input.name)
+    let body = TokenStream::new()
+    body.push_keyword("fn")
+    body.push_ident("greet")
+    body.push_punct("(")
+    body.push_ident("self")
+    body.push_punct(")")
+    body.push_punct("->")
+    body.push_ident("str")
+    let fbody = TokenStream::new()
+    fbody.push_keyword("return")
+    fbody.push_string_literal(input.name + " from xmod")
+    fbody.push_punct(";")
+    body.push_group(Braces, fbody)
+    ts.push_group(Braces, body)
+    return ts
+}

@@ -1,0 +1,19 @@
+// test_recursive_enum_alias.kova (negative) - a `type A = B` alias is
+// transparent to the inline-recursion walk. Before the walk followed aliases
+// the `Neg(ExprAlias)` payload was invisible (an alias name is neither a struct
+// nor an enum in the index), so this program type-checked even though `Expr`
+// stores itself by value.
+//
+// It must now be rejected with the same infinite-size diagnostic, and the
+// diagnostic must point at the payload that spells the alias.
+type ExprAlias = Expr
+
+enum Expr {
+    Lit(i32),
+    Neg(ExprAlias),
+}
+
+fn main() {
+    let e = Expr::Neg(Expr::Lit(1));
+    println(1);
+}

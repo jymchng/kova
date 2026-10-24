@@ -1,0 +1,7 @@
+'Hello, Kova!' is ASCII: true
+control chars ASCII: true
+'café' is ASCII: false
+'こんにちは' is ASCII: false
+'😀' is ASCII: false
+empty is ASCII: true
+End-to-end ASCII validation: PASS

@@ -1,0 +1,10 @@
+// A return value that is structurally incompatible with the declared return
+// type must still be rejected, even though integer width mismatches are fine.
+
+fn f() -> i32 {
+    return "hi"
+}
+
+fn main() {
+    println(f())
+}

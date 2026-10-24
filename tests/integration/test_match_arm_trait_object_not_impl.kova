@@ -1,0 +1,15 @@
+// test_match_arm_trait_object_not_impl.kova - NEGATIVE test. A trait object
+// declared result type only unifies arms that really coerce to it: `Cube` does
+// not implement `Shape`, so the second arm still has to match the first.
+trait Shape { fn area(self) -> i32; }
+struct Circle { r: i32 }
+struct Cube { c: i32 }
+impl Shape for Circle { fn area(self) -> i32 { return self.r * self.r * 3; } }
+
+fn f(n: i32) -> dyn Shape {
+    return match n { 0 => Circle { r: 2 }, _ => Cube { c: 3 } }
+}
+
+fn main() {
+    println(f(0).area())
+}

@@ -1,0 +1,4 @@
+imported shape: circle=36 rect=10 point=0
+re-matched: circle=42 rect=17 point=0
+imported generic: just=21 nothing=-1
+imported nested: one=3 two=30 fallback=-1 plain=18

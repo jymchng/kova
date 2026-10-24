@@ -1,0 +1,8 @@
+// test_string_basic.kova - Growable String type
+fn main() {
+    let s = String::new();
+    s.push_str("Hello");
+    s.push_str(", ");
+    s.push_str("World!");
+    println(f"len = {s.len()}");
+}

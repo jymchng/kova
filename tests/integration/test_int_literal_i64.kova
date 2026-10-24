@@ -1,0 +1,42 @@
+// test_int_literal_i64.kova - positive test.
+//
+// An unsuffixed integer literal that does not fit in i32 must keep its full
+// 64-bit value. The literal used to be typed i32 unconditionally, so the
+// backend emitted the raw constant in an i32 slot, LLVM wrapped it modulo
+// 2^32, and `let big: i64 = 9000000000` printed 410065408.
+//
+// pkg/sema/checker_intlit_test.go pins the typing rule; this fixture pins the
+// printed values end to end.
+fn main() {
+    // 0x218711A00: the low 32 bits (410065408) were what used to be printed.
+    let big: i64 = 9000000000
+    println(big)
+
+    // i64::MAX - the largest value a literal can carry.
+    let max: i64 = 9223372036854775807
+    println(max)
+
+    // Just past i32::MAX.
+    let edge: i64 = 2147483648
+    println(edge)
+
+    // Prefixed spellings are a literal too: the trailing F digits of a hex
+    // literal must not be mistaken for a type suffix (which used to leave the
+    // literal typed i32 and print -1 here).
+    let hex: i64 = 0x100000000
+    println(hex)
+
+    // A hex literal whose last digit is a letter: the old suffix scan read the
+    // trailing Fs as a type suffix, so this printed -1 as well.
+    let hexmax: i64 = 0x7FFFFFFFFFFFFFFF
+    println(hexmax)
+
+    // Arithmetic on a large literal is still 64-bit.
+    let sum = big + 1
+    println(sum)
+
+    // Narrow literals are untouched by the rule.
+    let small: i32 = 42
+    println(small)
+    println(-9000000000)
+}

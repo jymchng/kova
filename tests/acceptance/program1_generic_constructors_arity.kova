@@ -1,0 +1,8 @@
+// program1_generic_constructors_arity.kova (negative)
+//
+// `Ok` is a two-parameter generic constructor, so giving one type argument
+// must be rejected rather than silently filled in with the unit type.
+fn main() {
+    let x: Result<i32, String> = Ok[i32](42)
+    println(x.is_ok())
+}

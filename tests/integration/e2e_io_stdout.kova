@@ -1,0 +1,21 @@
+// e2e_io_stdout.kova - End-to-end program A: Standard output via std::io.
+//
+// Verifies that io::print, io::println, and io::write_bytes produce
+// the exact expected output bytes, including that print does not add a
+// newline.
+
+use std::io
+
+fn main() {
+    // print writes without a newline.
+    io::print("Hello")
+    io::print(", ")
+    io::println("Kova!")
+    // println adds a newline.
+    io::println("line 2")
+    // write_bytes writes raw bytes (including the \n in this string).
+    let n = io::write_bytes("raw bytes\n")
+    io::println(f"wrote {n} bytes")
+    // Multi-line string.
+    io::println("multi\nline\nstring")
+}

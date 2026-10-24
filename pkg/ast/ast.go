@@ -1,0 +1,1087 @@
+// Package ast defines Kova's abstract syntax tree.
+//
+// The AST is a faithful, surface-level representation of the source code.
+// It is intentionally untyped: type information is attached later by the
+// semantic analyzer into a separate HIR. Each node carries a diagnostics
+// span so error messages can always point back to the original source.
+package ast
+
+import (
+        "github.com/kova/kova-compiler/pkg/diagnostics"
+)
+
+// Node is the common interface implemented by every AST node.
+type Node interface {
+        Span() diagnostics.Span
+}
+
+// ---- Base ----
+
+// Base provides embedded span storage for all node types.
+type Base struct {
+        S diagnostics.Span
+}
+
+func (b *Base) Span() diagnostics.Span { return b.S }
+
+// ---- Top-level ----
+
+// File is the root of a parsed source file.
+type File struct {
+        Base
+        Path       string
+        Items      []Item
+        ModuleDocs string // optional /// doc comment
+}
+
+// Item is any top-level declaration.
+type Item interface {
+        Node
+        isItem()
+}
+
+// ---- Visibility & modifiers ----
+
+type Visibility int
+
+const (
+        VisPrivate Visibility = iota
+        VisPub
+)
+
+// ---- Attributes ----
+
+// Attribute is one @Name(args) or @Namespace.Name(args) annotation
+// applied to a declaration.
+type Attribute struct {
+        Span      diagnostics.Span
+        Name      string     // e.g. "Deprecated" or "derive" or "inline"
+        Namespace string     // e.g. "Web" for @Web.Route (empty if no namespace)
+        Args      []KeyValue  // for @Name(k: v, k2: v2)
+        PosArgs   []Expr      // positional args for @derive(Debug, Clone)
+        Parsed    bool        // true if Args were parsed (i.e. ( appeared)
+        // IsBuiltin marks attributes recognized by the compiler (inline, derive, etc.)
+        IsBuiltin bool
+        // IsAnnotation marks attributes that reference a user-defined @annotation struct
+        IsAnnotation bool
+}
+
+// KeyValue is a single key/value pair inside an attribute argument list.
+type KeyValue struct {
+        Span  diagnostics.Span
+        Key   string
+        Value Expr
+}
+
+// ---- Function ----
+
+// FnDecl declares a function.
+type FnDecl struct {
+        Base
+        Visibility Visibility
+        IsAsync    bool
+        IsComptime bool
+        IsExtern   bool
+        Attrs      []Attribute
+        Name       string
+        Generics   []GenericParam
+        Params     []Param
+        RetType    Type
+        Body       *Block // nil for extern / trait method sig
+        WhereClauses []WhereClause
+}
+
+func (*FnDecl) isItem() {}
+
+// GenericParam is a single generic parameter like `T: Clone + Hash`.
+// It can represent either a type parameter (the common case) or a
+// compile-time value parameter (when IsComptimeValue is true and
+// ValueType is set).
+//
+// For a type parameter (e.g. `[T: Display]`):
+//   - Name: "T"
+//   - Bounds: [Display]
+//   - Default: optional default Type (e.g. `T = String`)
+//   - IsComptimeValue: false
+//   - ValueType: nil
+//   - DefaultExpr: nil
+//
+// For a compile-time value parameter (e.g. `[comptime N: usize = 256]`):
+//   - Name: "N"
+//   - Bounds: [] (comptime value params don't have trait bounds)
+//   - Default: nil (type defaults don't apply to value params)
+//   - IsComptimeValue: true
+//   - ValueType: usize (the declared type of the compile-time value)
+//   - DefaultExpr: 256 (a compile-time expression, or nil if no default)
+type GenericParam struct {
+        Span     diagnostics.Span
+        Name     string
+        Bounds   []Type // trait bounds (for type params)
+        Default  Type   // optional default type (for type params)
+
+        // IsComptimeValue marks this as a compile-time VALUE parameter
+        // (e.g. `[comptime N: usize]`). When true, ValueType must be
+        // set and Default/Bounds are ignored.
+        IsComptimeValue bool
+        // ValueType is the declared type of a comptime value parameter
+        // (e.g. `usize` in `[comptime N: usize]`). Only meaningful
+        // when IsComptimeValue == true.
+        ValueType Type
+        // DefaultExpr is the default value expression for a comptime
+        // value parameter (e.g. `256` in `[comptime N: usize = 256]`).
+        // Only meaningful when IsComptimeValue == true.
+        DefaultExpr Expr
+        // InferOnly marks this as an infer-only parameter: it can be
+        // inferred from context but cannot be explicitly supplied by
+        // the caller. Syntax: `[infer T]` or `[infer T: Display]`.
+        InferOnly bool
+        // IsVariadic marks this as a variadic type parameter: it
+        // absorbs zero or more type arguments. Syntax: `[...T]`.
+        // At most one variadic parameter is allowed per declaration,
+        // and it must be the last parameter.
+        IsVariadic bool
+}
+
+// Param is a function parameter.
+type Param struct {
+        Span      diagnostics.Span
+        Name      string
+        Type      Type
+        Default   Expr  // for default values (rare)
+        IsSelf    bool   // `self` receiver
+        IsRefSelf bool   // `&self` / `&mut self`
+        IsMutSelf bool   // `&mut self`
+}
+
+// WhereClause is a `where T: Clone` constraint or a `where N > 0`
+// compile-time predicate. For trait constraints: Target is the type,
+// Bounds is the trait list. For predicates: Predicate is a bool
+// expression that must evaluate to true at compile time.
+type WhereClause struct {
+        Span      diagnostics.Span
+        Target    Type   // for trait constraints
+        Bounds    []Type // for trait constraints
+        Predicate Expr   // for compile-time predicates (e.g. `N > 0`)
+        IsPredicate bool  // true if this is a predicate, false if trait constraint
+}
+
+// ---- Struct ----
+
+type StructDecl struct {
+        Base
+        Visibility     Visibility
+        IsAttribute    bool // declared with @attribute struct
+        Attrs          []Attribute
+        Name           string
+        Generics       []GenericParam
+        Fields         []FieldDecl
+        WhereClauses   []WhereClause
+}
+
+func (*StructDecl) isItem() {}
+
+type FieldDecl struct {
+        Span    diagnostics.Span
+        Name    string
+        Type    Type
+        Default Expr
+        Attrs   []Attribute
+        IsPub   bool
+}
+
+// ---- Enum ----
+
+type EnumDecl struct {
+        Base
+        Visibility   Visibility
+        Attrs        []Attribute
+        Name         string
+        Generics     []GenericParam
+        Variants     []EnumVariant
+        WhereClauses []WhereClause
+}
+
+func (*EnumDecl) isItem() {}
+
+type EnumVariant struct {
+        Span       diagnostics.Span
+        Name       string
+        Fields     []FieldDecl // for tuple/struct variants
+        IsTuple    bool         // `Name(T, U)`
+        IsUnit     bool         // `Name`
+        Discrim    Expr         // explicit discriminant if any
+}
+
+// ---- Trait ----
+
+type TraitDecl struct {
+        Base
+        Visibility Visibility
+        Attrs      []Attribute
+        Name       string
+        Generics   []GenericParam
+        Supertraits []Type
+        Members    []TraitMember
+        WhereClauses []WhereClause
+}
+
+func (*TraitDecl) isItem() {}
+
+type TraitMember struct {
+        Node
+        // Either FnDecl (method signature), ConstDecl, or TypeDecl.
+}
+
+// ---- Impl ----
+
+type ImplDecl struct {
+        Base
+        Visibility Visibility
+        Attrs      []Attribute
+        Trait      Type   // nil for inherent impl
+        Type       Type
+        Generics   []GenericParam
+        Methods    []*FnDecl
+        WhereClauses []WhereClause
+}
+
+func (*ImplDecl) isItem() {}
+
+// ---- Module & Use ----
+
+type ModDecl struct {
+        Base
+        Visibility Visibility
+        Attrs      []Attribute
+        Name       string
+        // Inline is true for `mod foo { ... }` and false for `mod foo;`.
+        // An inline module has no file to resolve, so the loader must not look
+        // for foo.kova; its Items are the body of the module `foo`.
+        Inline bool
+        // Items holds the body of an inline module: a list of *items*, not
+        // statements. It is empty for a file module.
+        Items []Item
+}
+
+func (*ModDecl) isItem() {}
+
+type UseDecl struct {
+        Base
+        Visibility Visibility
+        Attrs      []Attribute
+        Paths      []UsePath
+}
+
+func (*UseDecl) isItem() {}
+
+type UsePath struct {
+        Span  diagnostics.Span
+        Parts []string
+        Alias string // for `as Foo`
+        Glob  bool   // `*`
+        Group []UsePath // for `use a::{b, c}`
+}
+
+// ---- Const / Static / Type alias ----
+
+type ConstDecl struct {
+        Base
+        Visibility Visibility
+        IsComptime bool
+        Attrs      []Attribute
+        Name       string
+        Type       Type
+        Value      Expr
+}
+
+func (*ConstDecl) isItem() {}
+
+type StaticDecl struct {
+        Base
+        Visibility Visibility
+        IsMut       bool
+        Attrs       []Attribute
+        Name        string
+        Type        Type
+        Value       Expr
+}
+
+func (*StaticDecl) isItem() {}
+
+type TypeAliasDecl struct {
+        Base
+        Visibility Visibility
+        Attrs      []Attribute
+        Name       string
+        Generics   []GenericParam
+        Type       Type
+}
+
+func (*TypeAliasDecl) isItem() {}
+
+// ---- Type expressions ----
+
+type Type interface {
+        Node
+        isType()
+}
+
+type NamedType struct {
+        Base
+        Path      []string // e.g. ["std", "vec", "Vec"]
+        Args      []Type   // generic args
+}
+
+func (*NamedType) isType() {}
+
+type PrimitiveType struct {
+        Base
+        Name  string // "i32", "f64", "bool", "str", "unit"...
+}
+
+func (*PrimitiveType) isType() {}
+
+type RefType struct {
+        Base
+        Inner    Type
+        IsMut    bool
+        Lifetime string
+}
+
+func (*RefType) isType() {}
+
+type PtrType struct {
+        Base
+        Inner Type
+        IsMut bool
+}
+
+func (*PtrType) isType() {}
+
+type ArrayType struct {
+        Base
+        Elem  Type
+        Len   Expr // length expression
+}
+
+func (*ArrayType) isType() {}
+
+type SliceType struct {
+        Base
+        Elem Type
+}
+
+func (*SliceType) isType() {}
+
+type TupleType struct {
+        Base
+        Members []Type
+}
+
+func (*TupleType) isType() {}
+
+type FnType struct {
+        Base
+        Params   []Type
+        Ret      Type
+        IsAsync  bool
+}
+
+func (*FnType) isType() {}
+
+// FnTraitType represents one of the built-in callable trait types:
+// Fn(params...) -> Ret, FnMut(params...) -> Ret, or FnOnce(params...) -> Ret.
+// These are not declared by the user — the compiler recognizes the names
+// Fn / FnMut / FnOnce in type position and lowers them to a trait object
+// that any callable (function pointer or closure) can be coerced into.
+type FnTraitType struct {
+        Base
+        Kind   string // "Fn", "FnMut", or "FnOnce"
+        Params []Type
+        Ret    Type
+}
+
+func (*FnTraitType) isType() {}
+
+type GenericTypeParam struct {
+        Base
+        Name string
+}
+
+func (*GenericTypeParam) isType() {}
+
+type SelfType struct {
+        Base
+}
+
+func (*SelfType) isType() {}
+
+type UnitType struct {
+        Base
+}
+
+func (*UnitType) isType() {}
+
+// ComptimeTypeArg is a compile-time value expression used as a type
+// argument (e.g. `16` in `FixedBuffer[u8, 16]`). It wraps an Expr
+// that must evaluate to a compile-time integer. It satisfies the
+// ast.Type interface so it can appear in NamedType.Args alongside
+// regular type arguments.
+type ComptimeTypeArg struct {
+        Base
+        Expr Expr
+}
+
+func (*ComptimeTypeArg) isType() {}
+
+type Stmt interface {
+        Node
+        isStmt()
+}
+
+type Block struct {
+        Base
+        Stmts []Stmt
+}
+
+func (*Block) isStmt() {}
+
+type LetStmt struct {
+        Base
+        IsMut      bool
+        IsComptime bool
+        Pattern    Pattern
+        Type       Type   // optional type annotation
+        Init       Expr
+}
+
+func (*LetStmt) isStmt() {}
+func (*LetStmt) isItem() {}
+
+type ExprStmt struct {
+        Base
+        X    Expr
+        Semi bool
+}
+
+func (*ExprStmt) isStmt() {}
+
+type ReturnStmt struct {
+        Base
+        Value Expr // nil for bare return
+}
+
+func (*ReturnStmt) isStmt() {}
+
+type BreakStmt struct {
+        Base
+        Value Expr
+        Label string
+}
+
+func (*BreakStmt) isStmt() {}
+
+type ContinueStmt struct {
+        Base
+        Label string
+}
+
+func (*ContinueStmt) isStmt() {}
+
+type AssignStmt struct {
+        Base
+        Target Expr
+        Op     string // "=", "+=", etc.
+        Value  Expr
+}
+
+func (*AssignStmt) isStmt() {}
+
+type WhileStmt struct {
+        Base
+        Cond Expr
+        Body *Block
+        Label string
+}
+
+func (*WhileStmt) isStmt() {}
+
+type LoopStmt struct {
+        Base
+        Body  *Block
+        Label string
+}
+
+func (*LoopStmt) isStmt() {}
+
+type ForStmt struct {
+        Base
+        Pattern Pattern
+        Iter    Expr
+        Body    *Block
+        Label   string
+}
+
+func (*ForStmt) isStmt() {}
+
+type IfStmt struct {
+        Base
+        Cond Expr
+        Then *Block
+        Else Stmt // either *Block or *IfStmt
+}
+
+func (*IfStmt) isStmt() {}
+
+// ComptimeIfStmt is a compile-time conditional: `comptime if cond { ... }`.
+// The condition is evaluated at compile time. If true, the Then block is
+// emitted. If false, the Else block (if present) is emitted. The
+// non-selected branch is NOT type-checked or emitted.
+type ComptimeIfStmt struct {
+        Base
+        Cond Expr
+        Then *Block
+        Else Stmt // either *Block or nil
+}
+
+func (*ComptimeIfStmt) isStmt() {}
+
+// ComptimeForStmt is a compile-time loop: `comptime for i in 0..N { ... }`.
+// The loop is unrolled at compile time. Each iteration's body is emitted
+// with the loop variable substituted by its concrete value.
+type ComptimeForStmt struct {
+        Base
+        VarName string
+        Lo      Expr
+        Hi      Expr
+        Body    *Block
+}
+
+func (*ComptimeForStmt) isStmt() {}
+
+type MatchStmt struct {
+        Base
+        Scrutinee Expr
+        Arms      []MatchArm
+}
+
+func (*MatchStmt) isStmt() {}
+
+type MatchArm struct {
+        Span    diagnostics.Span
+        Pattern Pattern
+        Guard   Expr
+        Body    *Block
+}
+
+// ---- Patterns ----
+
+type Pattern interface {
+        Node
+        isPattern()
+}
+
+type IdentPattern struct {
+        Base
+        Name    string
+        IsMut   bool
+        IsRef   bool
+        IsWild  bool
+}
+
+func (*IdentPattern) isPattern() {}
+
+type LitPattern struct {
+        Base
+        Value Expr // integer / string / bool literal
+}
+
+func (*LitPattern) isPattern() {}
+
+type TuplePattern struct {
+        Base
+        Subs []Pattern
+        // HasRest is true when the pattern contains a `..` rest element, e.g.
+        // `(first, ..)` or `(.., last)`. RestIndex is the position among Subs
+        // at which the rest sits (the number of Subs written before it), so a
+        // sub at index i < RestIndex binds field i and a sub at index
+        // i > RestIndex binds the field (len(Subs)-1-i) from the end.
+        HasRest   bool
+        RestIndex int
+}
+
+func (*TuplePattern) isPattern() {}
+
+type StructPattern struct {
+        Base
+        Path  []string
+        Fields []StructPatternField
+        HasRest bool
+}
+
+func (*StructPattern) isPattern() {}
+
+type StructPatternField struct {
+        Span    diagnostics.Span
+        Name    string
+        Sub     Pattern
+        IsShorthand bool
+}
+
+type EnumPattern struct {
+        Base
+        Path     []string
+        Subs     []Pattern
+        HasParen bool
+        IsUnit   bool // unit variant without parens
+        // TurbofishTypeArgs holds explicit type arguments written on a path
+        // segment of a pattern, e.g. `Shape::Circle[i32](r)` or
+        // `Maybe[i32]::Just(x)`. The scrutinee's type already determines the
+        // variant's field types, so these are only validated, not required.
+        TurbofishTypeArgs []Type
+        // TurbofishArgs holds the raw turbofish arguments (type or comptime
+        // value), as on Ident.
+        TurbofishArgs []TurbofishArg
+        // HasRest / RestIndex mirror TuplePattern: an enum payload pattern such
+        // as `Shape::Rect(w, ..)` may ignore the tail of the payload.
+        HasRest   bool
+        RestIndex int
+}
+
+func (*EnumPattern) isPattern() {}
+
+type WildPattern struct {
+        Base
+}
+
+func (*WildPattern) isPattern() {}
+
+type OrPattern struct {
+        Base
+        Alts []Pattern
+}
+
+func (*OrPattern) isPattern() {}
+
+type RangePattern struct {
+        Base
+        Lo, Hi Expr
+        Inclusive bool
+}
+
+func (*RangePattern) isPattern() {}
+
+// ---- Expressions ----
+
+type Expr interface {
+        Node
+        isExpr()
+}
+
+type Ident struct {
+        Base
+        Path []string // for a::b::c
+        // TurbofishTypeArgs holds explicit type arguments for generic calls:
+        // Stack::make[i32](args) -> TurbofishTypeArgs = [i32]
+        TurbofishTypeArgs []Type
+        // TurbofishArgs holds the raw turbofish args as expressions, preserving
+        // whether each was a type or a value. This is used by the comptime
+        // parameter system to distinguish type args (T) from value args (N = 3).
+        // Each entry is either an ast.Type (wrapped) or an ast.Expr.
+        // The checker uses TurbofishTypeArgs for back-compat; TurbofishArgs
+        // is checked first when present.
+        TurbofishArgs []TurbofishArg
+}
+
+// TurbofishArg is one argument in a turbofish `[T, 3, U]` list.
+// It is either a type (IsType == true, Type is set) or a comptime
+// value (IsType == false, Expr is set).
+type TurbofishArg struct {
+        Span  diagnostics.Span
+        IsType bool
+        Type  Type
+        Expr  Expr
+}
+
+func (*Ident) isExpr() {}
+
+type IntLit struct {
+	Base
+	Raw string
+	// Value is the literal's magnitude as a signed 64-bit integer. It is the
+	// exact value for every literal up to i64::MAX; for a larger magnitude it
+	// holds the low 64 bits reinterpreted and Big is set, so the exact value
+	// must be taken from UVal (see Mag).
+	Value int64
+	// UVal is the literal's exact magnitude, valid up to u64::MAX. It is set
+	// by the parser for every literal it accepts, including the ones that do
+	// not fit in int64 (`18446744073709551615u64`), which Value cannot carry.
+	UVal uint64
+	// Big reports that the magnitude does not fit in int64 (UVal > i64::MAX).
+	// Only an unsigned 64-bit target can represent such a literal, so Value
+	// must not be read as its value when Big is set.
+	Big bool
+}
+
+func (*IntLit) isExpr() {}
+
+// Mag returns the literal's exact magnitude. It is valid up to u64::MAX, which
+// is the range the parser accepts (`18446744073709551616` is rejected there).
+// Literals built programmatically with only Value set (the meta package's
+// expansions and the tests) fall back to Value, so Mag is always defined.
+func (l *IntLit) Mag() uint64 {
+	if l.Big {
+		return l.UVal
+	}
+	if l.UVal != 0 || l.Value == 0 {
+		return l.UVal
+	}
+	if l.Value < 0 {
+		return uint64(-l.Value)
+	}
+	return uint64(l.Value)
+}
+
+type FloatLit struct {
+        Base
+        Raw   string
+        Value float64
+}
+
+func (*FloatLit) isExpr() {}
+
+type StringLit struct {
+        Base
+        Value string
+}
+
+func (*StringLit) isExpr() {}
+
+// InterpString is an f"..." interpolated string. Parts is an alternating
+// list of literal text and embedded expressions; the parser produces one
+// element per piece in source order.
+type InterpString struct {
+        Base
+        Parts []InterpPart
+}
+
+type InterpPart struct {
+        Span diagnostics.Span
+        IsExpr bool
+        Text   string // when !IsExpr
+        Expr   Expr   // when IsExpr
+        Format string // optional format spec, e.g. "{x:02x}"
+}
+
+func (*InterpString) isExpr() {}
+
+type BoolLit struct {
+        Base
+        Value bool
+}
+
+func (*BoolLit) isExpr() {}
+
+type CharLit struct {
+        Base
+        Value rune
+}
+
+func (*CharLit) isExpr() {}
+
+type UnitLit struct {
+        Base
+}
+
+func (*UnitLit) isExpr() {}
+
+type ArrayLit struct {
+        Base
+        Elems []Expr
+        // Repeated form [val; count]
+        RepeatVal Expr
+        RepeatCnt Expr
+}
+
+func (*ArrayLit) isExpr() {}
+
+type TupleLit struct {
+        Base
+        Elems []Expr
+}
+
+func (*TupleLit) isExpr() {}
+
+type BinaryExpr struct {
+        Base
+        Op    string
+        L, R  Expr
+}
+
+func (*BinaryExpr) isExpr() {}
+
+type UnaryExpr struct {
+        Base
+        Op string
+        X  Expr
+}
+
+func (*UnaryExpr) isExpr() {}
+
+type RefExpr struct {
+        Base
+        Inner Expr
+        IsMut bool
+}
+
+func (*RefExpr) isExpr() {}
+
+type DerefExpr struct {
+        Base
+        Inner Expr
+}
+
+func (*DerefExpr) isExpr() {}
+
+type CallExpr struct {
+        Base
+        Callee Expr
+        Args   []Expr
+        // RawArgs preserves the original call-argument structure: each
+        // entry is either positional or named (with a non-empty Name).
+        // The semantic analyzer binds RawArgs to the callee's parameter
+        // list — filling in defaults and reordering as needed — and
+        // populates Args with the canonical positional order for the
+        // backend. When RawArgs is empty, Args is the source of truth
+        // (back-compat for code paths that bypass the binder).
+        RawArgs []CallArg
+}
+
+func (*CallExpr) isExpr() {}
+
+// CallArg represents a single argument at a call site. It is either
+// positional (Name == "") or named (Name == "param_name"). The Span
+// captures the original source location for diagnostics; for named
+// args, the span covers the `name: expr` pair.
+type CallArg struct {
+        Span diagnostics.Span
+        Name string // empty for positional args
+        Expr Expr
+}
+
+type MethodCallExpr struct {
+        Base
+        Recv     Expr
+        Method   string
+        Args     []Expr
+        // RawArgs preserves the original call-argument structure for
+        // method calls, exactly as on CallExpr. The semantic analyzer
+        // binds RawArgs to the method's parameter list (excluding the
+        // receiver) and populates Args with the canonical positional
+        // order.
+        RawArgs     []CallArg
+        GenericArgs []Type
+}
+
+func (*MethodCallExpr) isExpr() {}
+
+type FieldExpr struct {
+        Base
+        Recv  Expr
+        Field string
+}
+
+func (*FieldExpr) isExpr() {}
+
+type IndexExpr struct {
+        Base
+        Recv Expr
+        Idx  Expr
+}
+
+func (*IndexExpr) isExpr() {}
+
+type IfExpr struct {
+        Base
+        Cond Expr
+        Then *Block
+        Else *Block
+}
+
+func (*IfExpr) isExpr() {}
+
+type MatchExpr struct {
+        Base
+        Scrutinee Expr
+        Arms      []MatchArm
+}
+
+func (*MatchExpr) isExpr() {}
+
+type BlockExpr struct {
+        Base
+        Block *Block
+}
+
+func (*BlockExpr) isExpr() {}
+
+type ClosureExpr struct {
+        Base
+        Params  []Param
+        Ret     Type
+        Body    Expr // either *Block or single expr
+        IsMove  bool // `move |x| ...` — takes ownership of captures
+        IsAsync bool // `async |x| ...` — async closure (v1: not fully supported)
+}
+
+func (*ClosureExpr) isExpr() {}
+
+type AwaitExpr struct {
+        Base
+        Inner Expr
+}
+
+func (*AwaitExpr) isExpr() {}
+
+// TryExpr represents the `?` operator applied to an expression. At
+// type-check time, the inner expression must have type Result<T, E>.
+// If it is Ok, the ? yields T. If it is Err, the enclosing function
+// returns the Err value early. The enclosing function's return type
+// must be Result<U, E2> where E2 is compatible with E (after Result
+// coercion), or must be E itself (for fallible functions returning
+// the bare error type — not yet supported).
+type TryExpr struct {
+        Base
+        Inner Expr
+}
+
+func (*TryExpr) isExpr() {}
+
+type MoveExpr struct {
+        Base
+        Inner Expr
+}
+
+func (*MoveExpr) isExpr() {}
+
+type CastExpr struct {
+        Base
+        X    Expr
+        Type Type
+}
+
+func (*CastExpr) isExpr() {}
+
+type AssignExpr struct {
+        Base
+        Target Expr
+        Op     string
+        Value  Expr
+}
+
+func (*AssignExpr) isExpr() {}
+
+type RangeExpr struct {
+        Base
+        Lo, Hi Expr
+        Inclusive bool
+}
+
+func (*RangeExpr) isExpr() {}
+
+type TupleFieldExpr struct {
+        Base
+        Recv Expr
+        Idx  int // 0-based tuple field index
+}
+
+func (*TupleFieldExpr) isExpr() {}
+
+// StructLit is a struct literal: Path { field: value, ... }
+type StructLit struct {
+        Base
+        Path   []string
+        Fields []StructLitField
+        // TurbofishTypeArgs holds the explicit type arguments of a generic struct
+        // literal written with a turbofish, e.g. `Box2[i32] { v: 1 }`.
+        TurbofishTypeArgs []Type
+        // TurbofishArgs holds the raw turbofish arguments (each is either a type
+        // or a comptime value), preserving what TurbofishTypeArgs flattens away.
+        TurbofishArgs []TurbofishArg
+}
+
+// StructLitField is one initializer in a struct literal.
+type StructLitField struct {
+        Span  diagnostics.Span
+        Name  string
+        Value Expr
+}
+
+func (*StructLit) isExpr() {}
+
+// MacroDef defines a declarative macro: `macro name($a:expr) { body }`.
+type MacroDef struct {
+        Base
+        Name       string
+        Params     []MacroParam // fragment parameters
+        Body       []Expr       // template body (sequence of expressions)
+}
+
+// MacroParam is a single parameter in a macro definition.
+type MacroParam struct {
+        Name      string // e.g. "$a"
+        Fragment  string // e.g. "expr", "ident", "ty", "tt"
+        // IsRepetition marks this parameter as a repetition capture:
+        // $($name:frag),*  or  $($name:frag);*  or  $($name:frag)+ .
+        // When true, Values will hold the list of matched fragments at
+        // expansion time (populated by ExpandMacro).
+        IsRepetition bool
+        Separator    string // separator between repetitions (",", ";", "+", etc.)
+        // MinCount is the minimum number of repetitions required.
+        // 0 for `*` (zero or more), 1 for `+` (one or more).
+        MinCount int
+}
+
+func (*MacroDef) isItem() {}
+
+type MacroCallExpr struct {
+        Base
+        Name  string // e.g. "vec", "format"
+        Args  []Expr // tokens, parsed later
+        Raw   string
+}
+
+func (*MacroCallExpr) isExpr() {}
+
+// MacroRepeatExpr is a repetition inside a macro body: $($var ...)sep*
+// It expands by repeating the inner template once per captured value
+// of $var, joining the results with the separator.
+type MacroRepeatExpr struct {
+        Base
+        Var       string  // the $name being repeated (without leading $)
+        Separator string  // optional separator between expansions
+        // Body is the template that gets repeated. The $name inside Body
+        // gets substituted with each captured value in turn.
+        Body Expr
+}
+
+func (*MacroRepeatExpr) isExpr() {}
+
+type PanicExpr struct {
+        Base
+        Msg Expr
+}
+
+func (*PanicExpr) isExpr() {}
+
+// ComprehensionExpr represents [expr for x in iter if cond] syntax.
+// Produces a Vec<T> where T is the type of Expr.
+type ComprehensionExpr struct {
+        Base
+        Expr     Expr       // the value expression
+        Pattern  Pattern    // the binding pattern (e.g. `x`)
+        Iter     Expr       // the iterable expression
+        Filter   Expr       // optional filter condition (nil if no `if`)
+}
+
+func (*ComprehensionExpr) isExpr() {}

@@ -1,0 +1,6 @@
+// test_assert_fail.kova - failed assertion panics at runtime.
+fn main() {
+    let x = -5
+    assert(x > 0, "x must be positive")
+    println("after assert")
+}

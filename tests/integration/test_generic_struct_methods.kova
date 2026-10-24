@@ -1,0 +1,35 @@
+// test_generic_struct_methods.kova - generic struct with methods
+struct Stack[T] {
+    first: T,
+    count: i32,
+}
+
+impl Stack[T] {
+    fn new() -> Stack[T] {
+        return Stack { first: 0, count: 0 };
+    }
+
+    fn with_first(val: T) -> Stack[T] {
+        return Stack { first: val, count: 1 };
+    }
+
+    fn get_first(self) -> T {
+        return self.first;
+    }
+
+    fn get_count(self) -> i32 {
+        return self.count;
+    }
+}
+
+fn main() {
+    let s = Stack::new[i32]();
+    let c = s.get_count();
+    println(f"count = {c}");
+
+    let s2 = Stack::with_first(42);
+    let x = s2.get_first();
+    let c2 = s2.get_count();
+    println(f"first = {x}");
+    println(f"count2 = {c2}");
+}

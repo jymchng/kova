@@ -1,0 +1,26 @@
+// Part of test_inline_mod_shadow - Positive test: a call to a function of an
+// *inline* module declared inside a submodule file resolves to that inline
+// module's function, even when the enclosing module declares a function of the
+// same name at its own root.
+//
+// `mod wrap { .. }` written in a.kova is the module `a::wrap`, so its `shout` is
+// registered as `a::wrap::shout`. The body of a.kova itself -- the module `a` --
+// writes the call as `wrap::shout`, a spelling relative to the module it is
+// written in. The old lookup only tried the path as written and then fell back
+// to its *last segment*, which in a.kova is a.kova's own `shout`: `wrap::shout()`
+// called `a::shout`, which called itself. The program type-checked and then died
+// of a stack overflow at run time (exit status 255) instead of printing 131.
+//
+// The same mis-resolution applied to a qualified `const` and to a compile-time
+// array length, so both are covered here too: `a::total()` reads `wrap::N` from
+// the nested module and `a::arr_len()` sizes `[i32; wrap::N]` with it.
+mod a;
+
+fn main() -> i32 {
+    println(a::shout());       // 31 + 100, not a self-call
+    println(a::wrap::shout()); // 31
+    println(a::wrap::N);       // 7
+    println(a::total());       // 7
+    println(a::arr_len());     // 7
+    return 0;
+}

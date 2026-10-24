@@ -1,0 +1,15 @@
+// test_comptime_for.kova - compile-time loop unrolling. The loop is
+// unrolled at compile time; each iteration's body is emitted with the
+// loop variable substituted by its concrete value.
+fn sum_range[comptime N: i32]() -> i32 {
+    let total = 0
+    comptime for i in 0..N {
+        total = total + i
+    }
+    return total
+}
+
+fn main() {
+    let s = sum_range[5]()
+    println(f"sum = {s}")
+}

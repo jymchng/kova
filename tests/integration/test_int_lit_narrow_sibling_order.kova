@@ -1,0 +1,47 @@
+// test_int_lit_narrow_sibling_order.kova - Positive test: the inferred type of a
+// binary expression with one unsuffixed integer literal beside a non-literal
+// operand does not depend on the order the operands are written in.
+//
+// Before this, `let c = x + 1` with `x: u16` was typed u16 (the left operand's
+// type wins the operandType fallback, which is what the emitter used to do by
+// accident) while the mirrored `let c = 1 + x` was typed i32, because
+// operandType(i32, u16) is nil and the expression was then typed as its left
+// operand - the literal's i32 default. `let d: u16 = c` therefore accepted only
+// the first spelling and `let d: i32 = c` only the second, so the same sum had
+// two different types depending on where the literal was written.
+//
+// The literal now takes the sibling operand's type in both orders (see
+// binaryLitOperand in pkg/sema/checker_exprs.go), so each pair below prints the
+// same value and the annotated follow-ups pin the inferred type: `let d: u16`
+// is accepted for both spellings of the u16 pair, which it could not be if
+// either one had inferred i32.
+fn main() -> i32 {
+    let x: u8 = 3
+    println(1 + x)      // 4
+    println(x + 1)      // 4
+
+    let y: u16 = 1000
+    println(23 + y)     // 1023
+    println(y + 23)     // 1023
+    let d: u16 = 23 + y
+    let e: u16 = y + 23
+    println(d)          // 1023
+    println(e)          // 1023
+
+    let s: i16 = -5
+    println(2 + s)      // -3
+    println(s + 2)      // -3
+    let f: i16 = 2 + s
+    println(f)          // -3
+
+    let n: usize = 10
+    println(1 + n)      // 11
+    println(n - 1)      // 9
+
+    // A sibling that is itself a *suffixed* literal supplies its type too, so
+    // both spellings compute in u8 rather than the bare literal's i32 default.
+    let g: u8 = 1 + 2u8
+    println(g)          // 3
+
+    return 0
+}

@@ -1,0 +1,32 @@
+// e2e_io_rlr_large.kova - large input, no skipping/duplication/truncation.
+//
+// The fixture holds 10000 lines of "abc" followed by a single 20000-byte
+// line. Only the summary is printed: exactly 10001 lines must be seen, with a
+// total of 30000 + 20000 bytes and a longest line of 20000 bytes.
+
+use std::io
+
+fn main() {
+    let lines = 0
+    let bytes: i64 = 0
+    let maxlen: i64 = 0
+    loop {
+        let r = io::read_line_result()
+        if r.is_err() {
+            io::println("status=err")
+            break
+        }
+        let opt = r.unwrap()
+        if opt.is_none() {
+            io::println(f"status=eof lines={lines} bytes={bytes} maxlen={maxlen}")
+            break
+        }
+        let line = opt.unwrap()
+        lines = lines + 1
+        let L: i64 = byte_len(line)
+        bytes = bytes + L
+        if L > maxlen {
+            maxlen = L
+        }
+    }
+}

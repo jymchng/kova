@@ -1,0 +1,40 @@
+// test_token_stream_compose.kova - demonstrates TokenStream
+// composition via push_stream (appending one TokenStream's tokens
+// to another) and push_group (nested delimited groups).
+//
+// The macro builds a TokenStream by composing multiple child streams
+// and nesting groups. The generated code calls a helper that returns
+// a string built from the input name.
+@derive_macro
+fn derive_Label(input: DeriveInput) -> TokenStream {
+    let ts = TokenStream::new()
+    ts.push_keyword("impl")
+    ts.push_ident(input.name)
+    // Compose the body by pushing multiple tokens into a child stream.
+    let body = TokenStream::new()
+    body.push_keyword("fn")
+    body.push_ident("label")
+    body.push_punct("(")
+    body.push_ident("self")
+    body.push_punct(")")
+    body.push_punct("->")
+    body.push_ident("str")
+    // The function body is itself a nested group.
+    let fbody = TokenStream::new()
+    fbody.push_keyword("return")
+    fbody.push_string_literal("label:" + input.name)
+    fbody.push_punct(";")
+    body.push_group(Braces, fbody)
+    ts.push_group(Braces, body)
+    return ts
+}
+
+@derive(Label)
+struct Widget {
+    id: i32,
+}
+
+fn main() {
+    let w = Widget { id: 1 }
+    println(w.label())
+}

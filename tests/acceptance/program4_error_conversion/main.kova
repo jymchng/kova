@@ -1,0 +1,68 @@
+// tests/acceptance/program4_error_conversion/main.kova
+//
+// Acceptance Program 4 - user-defined error conversion.
+//
+// `parse` fails with a ParseErr, but `double` is declared to return
+// Result<i32, AppErr>. The program declares
+//
+//     impl From<ParseErr> for AppErr { fn from(v: ParseErr) -> Self { ... } }
+//
+// so each `?` on `parse(...)` must run that declared conversion and hand the
+// *converted* AppErr (code + 1000) to the caller of `double` - the caller must
+// never see the original ParseErr, and the Ok path must keep returning the
+// payload unchanged.
+//
+// Companion cases:
+//   program4_error_conversion_multi            several targets, one source
+//   program4_error_conversion_missing          no conversion declared
+//   program4_error_conversion_wrong_signature  malformed `from` in the impl
+
+use std::io
+
+struct AppErr {
+    code: i32,
+}
+
+struct ParseErr {
+    code: i32,
+}
+
+trait From[T] {
+    fn from(v: T) -> Self;
+}
+
+impl From<ParseErr> for AppErr {
+    fn from(v: ParseErr) -> Self {
+        return AppErr { code: v.code + 1000 }
+    }
+}
+
+fn parse(spec: i32) -> Result<i32, ParseErr> {
+    if spec > 0 {
+        return Ok(spec * 2)
+    }
+    return Err(ParseErr { code: 0 - spec })
+}
+
+// Both `?` sites are conversions: the error type of `parse` differs from the
+// error type `double` is declared with.
+fn double(spec: i32) -> Result<i32, AppErr> {
+    let first: i32 = parse(spec)?
+    let second: i32 = parse(first)?
+    return Ok(second)
+}
+
+fn main() {
+    match double(3) {
+        Ok(v) => io::println(f"double ok {v}"),
+        Err(e) => io::println(f"double err {e.code}"),
+    }
+    match double(0) {
+        Ok(v) => io::println(f"double ok {v}"),
+        Err(e) => io::println(f"double err {e.code}"),
+    }
+    match double(0 - 4) {
+        Ok(v) => io::println(f"double ok {v}"),
+        Err(e) => io::println(f"double err {e.code}"),
+    }
+}

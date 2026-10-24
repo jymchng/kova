@@ -1,0 +1,40 @@
+// A float element of a narrower width widens to the wider float element, exactly
+// like the arithmetic operators. The element type of a float array literal is the
+// lossless numeric join of its elements (`CommonNumericType`: f32 -> f64), so an
+// f32 element beside an f64 element is converted when the value is stored into
+// the element slot (`Emitter.coerce` emits `fpext`), and the pair prints as
+// written.
+//
+// The element type used to be read off the first element that had one, so
+// `[1.5f32, 2.5]` was reported as "type mismatch in array literal: element 2 has
+// type f64, but the array's element type is f32" even though the arithmetic
+// spelling `1.5f32 + 2.5` was accepted and promoted to f64. An integer beside a
+// float is still rejected: the two have no common numeric type.
+//
+// The reversed order, the two-f32 and two-f64 pairs, a mixed pair inside a
+// longer array, an f32 *value* (not a literal) and an array annotated `[f64; 2]`
+// are all pinned here; `pkg/sema/checker_arraylit_test.go`
+// (TestArrayLitFloatElementWidening) asserts the element type of each.
+
+fn main() {
+    let a = [1.5f32, 2.5]
+    println(a[0])
+    println(a[1])
+
+    let reversed = [2.5, 1.5f32]
+    println(reversed[0])
+    println(reversed[1])
+
+    let longer = [1.5f32, 2.5, 0.5f32]
+    println(longer[2])
+
+    let x: f32 = 1.5f32
+    let from_value = [x, 2.5]
+    println(from_value[0])
+
+    let annotated: [f64; 2] = [1.5f32, 2.5]
+    println(annotated[1])
+
+    let narrow = [1.5f32, 2.5f32]
+    println(narrow[1])
+}

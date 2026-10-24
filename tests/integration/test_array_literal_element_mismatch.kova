@@ -1,0 +1,14 @@
+// A mixed-type array literal is reported at the offending element instead of
+// reaching the backend. An element's type comes from the element itself, so the
+// array's element type was simply the first element's and the `&str` element was
+// stored into an `i32` slot: this program used to pass `kova check` (rc=0) and
+// then fail in llc with
+//   '%sval2.6' defined with type '{ ptr, i64 }' but expected 'i32'
+// The same hole accepted `[1, 2.5]` (printed the wrong value),
+// `[true, 1]` and `[A { x: 1 }, B { y: 2 }]` (read a field of the wrong
+// variant).
+
+fn main() {
+    let a = [1, "x"]
+    println(a[0])
+}

@@ -1,0 +1,73 @@
+// test_std_string_methods.kova - Idiomatic String method API tests
+// Tests the native method-style API: text.startswith(), text.contains(), etc.
+fn main() {
+    let text = "Hello, Kova!"
+
+    // startswith
+    assert(text.startswith("Hello"))
+    assert(!text.startswith("World"))
+    assert(text.startswith(""))
+
+    // endswith
+    assert(text.endswith("!"))
+    assert(!text.endswith("Hello"))
+    assert(text.endswith(""))
+
+    // contains
+    assert(text.contains("Kova"))
+    assert(!text.contains("Python"))
+    assert(text.contains(""))
+
+    // find
+    let pos = text.find("Kova")
+    assert(pos == 7)
+
+    let notfound = text.find("Python")
+    assert(notfound == -1)
+
+    // to_lower / to_upper
+    let lower = text.to_lower()
+    assert(lower.startswith("hello"))
+
+    let upper = text.to_upper()
+    assert(upper.startswith("HELLO"))
+
+    // trim
+    let padded = "  hello world  "
+    let trimmed = padded.trim()
+    assert(trimmed.startswith("hello"))
+    assert(trimmed.endswith("world"))
+
+    let ts = "  hello".trim_start()
+    assert(ts.startswith("hello"))
+
+    let te = "hello  ".trim_end()
+    assert(te.endswith("hello"))
+
+    // replace
+    let replaced = text.replace("Kova", "World")
+    assert(replaced.contains("World"))
+    assert(!replaced.contains("Kova"))
+
+    // repeat
+    let repeated = "ab".repeat(3)
+    assert(repeated.contains("ababab"))
+
+    // len and is_empty
+    assert(text.len() == 12)
+    assert(!text.is_empty())
+    assert("".is_empty())
+
+    // split
+    let csv = "a,b,c"
+    let parts = csv.split(",")
+    assert(parts.len() == 3)
+
+    // eq
+    let a = "hello"
+    let b = "hello"
+    assert(a.eq(b))
+    assert(!a.eq("world"))
+
+    println("All String method tests passed!")
+}

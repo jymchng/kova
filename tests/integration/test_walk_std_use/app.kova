@@ -1,0 +1,15 @@
+// Part of test_walk_std_use. This file has no special name on purpose: the
+// crate deliberately has no main.kova/lib.kova, so the harness (and a user
+// pointing kova at the directory) reaches it through the flat directory walk
+// rather than through an entry file.
+mod x;
+use x::shout;
+use x::usable;
+
+fn main() -> i32 {
+    shout("walk mode can use std::io");
+    if usable("ok") {
+        println("and std::string");
+    }
+    return 0;
+}

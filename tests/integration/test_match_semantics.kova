@@ -1,0 +1,107 @@
+fn make_nested() -> Option<Result<i32, String>> {
+    return Some(Ok(42))
+}
+
+fn make_ro() -> Result<Option<i32>, String> {
+    return Ok(Some(10))
+}
+
+fn process_item(item: Result<i32, String>) -> i32 {
+    return match item {
+        Ok(x) => x,
+        Err(_) => 0,
+    }
+}
+
+fn main() {
+    // ---- Result match ----
+    let ok: Result<i32, String> = Ok(42)
+    let v1 = match ok {
+        Ok(x) => x,
+        Err(_) => 0,
+    }
+    assert(v1 == 42)
+
+    let err: Result<i32, String> = Err("bad")
+    let v2 = match err {
+        Ok(_) => 0,
+        Err(e) => 99,
+    }
+    assert(v2 == 99)
+    println("result match: ok")
+
+    // ---- Option match ----
+    let some: Option<i32> = Some(10)
+    let v3 = match some {
+        Some(x) => x,
+        None => 0,
+    }
+    assert(v3 == 10)
+
+    let none: Option<i32> = None
+    let v4 = match none {
+        Some(x) => x,
+        None => 42,
+    }
+    assert(v4 == 42)
+    println("option match: ok")
+
+    // ---- Match statement ----
+    let r: Result<i32, String> = Ok(7)
+    match r {
+        Ok(x) => {
+            println(f"ok stmt: {x}")
+        },
+        Err(_) => {
+            println("err stmt")
+        },
+    }
+
+    // ---- Match with wildcard ----
+    let r2: Result<i32, String> = Err("oops")
+    match r2 {
+        Ok(_) => {
+            println("ok wildcard (unexpected)")
+        },
+        _ => {
+            println("err via wildcard")
+        },
+    }
+
+    // ---- Match in function ----
+    let r4 = process_item(Ok(1))
+    assert(r4 == 1)
+    let r5 = process_item(Err("skip"))
+    assert(r5 == 0)
+    println("match in function: ok")
+
+    // ---- Nested match ----
+    let nested = make_nested()
+    let v5 = match nested {
+        Some(r) => {
+            match r {
+                Ok(x) => x,
+                Err(_) => 0,
+            }
+        },
+        None => 0,
+    }
+    assert(v5 == 42)
+    println("nested match: ok")
+
+    // ---- Result<Option<T>, E> ----
+    let ro = make_ro()
+    let v6 = match ro {
+        Ok(opt) => {
+            match opt {
+                Some(x) => x,
+                None => 0,
+            }
+        },
+        Err(_) => 0,
+    }
+    assert(v6 == 10)
+    println("Result<Option<T>, E> match: ok")
+
+    println("All match semantics tests passed!")
+}

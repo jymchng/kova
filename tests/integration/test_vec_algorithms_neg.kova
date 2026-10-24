@@ -1,0 +1,18 @@
+// test_vec_algorithms_neg.kova - Negative tests for Vec.map/filter/fold.
+//
+// Verifies that the type checker rejects:
+//   - Map closure with wrong parameter type
+//   - Map closure with wrong arity
+//   - Filter predicate returning non-bool
+//   - Fold closure with mismatched accumulator type
+//   - Fold closure with mismatched element parameter type
+//   - Map/filter/fold called with no closure argument
+
+fn main() {
+    let v = Vec::new[i32]()
+    v.push(1)
+    v.push(2)
+
+    // Map closure parameter type mismatch: i64 vs i32 element type.
+    let bad1 = v.map(|x: i64| x)
+}

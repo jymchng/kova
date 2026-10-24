@@ -1,0 +1,22 @@
+// test_generic_with_trait.kova - generic function with trait bound dispatch
+trait Addable {
+    fn add_val(self) -> i32;
+}
+
+struct Int { v: i32 }
+impl Addable for Int {
+    fn add_val(self) -> i32 { return self.v + 1; }
+}
+
+fn process[T](x: T) -> T {
+    return x;
+}
+
+fn main() {
+    let i = Int { v: 41 };
+    let d: dyn Addable = i;
+    println(f"add_val = {d.add_val()}");
+
+    let x = process(42);
+    println(f"process = {x}");
+}

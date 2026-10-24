@@ -1,0 +1,19 @@
+// test_match_guards_unmatched.kova (runtime panic) - every arm of this match
+// has a guard and none of them holds for the scrutinee, so no arm may be
+// executed. A guarded arm is refutable: the checker does not let it count as
+// covering its pattern, so the match is non-exhaustive and reaching the end
+// without a match must trap rather than pick an arbitrary arm's value.
+//
+// With the guard ignored (the pre-fix behaviour) the first arm was taken
+// unconditionally and this program printed 1 and exited 0.
+fn classify(n: i32) -> i32 {
+    return match n {
+        _ if n > 100 => 1,
+        _ if n < 0 => 2,
+    }
+}
+
+fn main() {
+    // 5 satisfies neither guard, so no arm matches.
+    println(classify(5))
+}

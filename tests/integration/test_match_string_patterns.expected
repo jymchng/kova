@@ -1,0 +1,7 @@
+str literal match: ok
+owned String literal match: ok
+runtime-built String matches literal: ok
+nested Result string pattern: ok
+enum string payload pattern: ok
+stmt b
+All string pattern tests passed!

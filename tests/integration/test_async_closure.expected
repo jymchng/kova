@@ -1,0 +1,2 @@
+async_double(21) = 42
+async_double(100) = 200

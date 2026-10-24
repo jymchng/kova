@@ -1,0 +1,103 @@
+// test_closure_inference.kova - Contextual closure parameter type inference.
+//
+// Verifies that Kova can infer closure parameter types from the
+// surrounding call's expected callable signature. Users can write
+// `|x| x * 2` instead of `|x: i32| x * 2` when the closure is passed
+// to a function whose parameter has a known fn(...) -> ... type.
+//
+// Cases covered:
+//   - Closure passed to a function with a known fn-typed parameter
+//   - Multiple closure parameters
+//   - Closure with inferred return type
+//   - Vec.map / Vec.filter / Vec.fold with unannotated closures
+//   - Explicitly annotated closures (preserved)
+//   - Capturing closures (move |x| x + bias)
+//   - Underconstrained closures that should produce errors
+//   - Type mismatches inside closure bodies
+
+// Takes a callable and applies it to a value.
+fn apply(value: i32, op: fn(i32) -> i32) -> i32 {
+    return op(value)
+}
+
+// Takes two callables with different signatures.
+fn apply_both(v1: i32, v2: i32, f1: fn(i32) -> i32, f2: fn(i32) -> i32) -> i32 {
+    return f1(v1) + f2(v2)
+}
+
+// Takes a 2-arg callable.
+fn reduce(a: i32, b: i32, op: fn(i32, i32) -> i32) -> i32 {
+    return op(a, b)
+}
+
+fn main() {
+    // ---- Closure with inferred param type from fn-typed parameter ----
+    let r1 = apply(21, |x| x * 2)
+    assert(r1 == 42)
+    println(f"apply(21, |x| x * 2) = {r1}")
+
+    // ---- Multiple closure parameters ----
+    let r2 = apply_both(10, 20, |x| x + 1, |x| x * 10)
+    assert(r2 == 211)  // (10+1) + (20*10) = 11 + 200 = 211
+    println(f"apply_both(10, 20, |x| x+1, |x| x*10) = {r2}")
+
+    // ---- Two-arg closure inference ----
+    let r3 = reduce(7, 5, |a, b| a * b)
+    assert(r3 == 35)
+    println(f"reduce(7, 5, |a, b| a*b) = {r3}")
+
+    // ---- Closure with inferred return type ----
+    // The body `x * 2` returns i32 (inferred), so `op: fn(i32) -> i32` matches.
+    let r4 = apply(7, |x| x * x)
+    assert(r4 == 49)
+    println(f"apply(7, |x| x*x) = {r4}")
+
+    // ---- Explicitly annotated closures still work ----
+    let r5 = apply(21, |x: i32| x + 1)
+    assert(r5 == 22)
+    println(f"apply(21, |x: i32| x+1) = {r5}")
+
+    // ---- Vec.map with unannotated closure ----
+    let v = Vec::new[i32]()
+    v.push(1)
+    v.push(2)
+    v.push(3)
+    v.push(4)
+    let doubled = v.map(|x| x * 2)
+    assert(doubled.get(0) == 2)
+    assert(doubled.get(3) == 8)
+    println(f"doubled: {doubled.get(0)} {doubled.get(1)} {doubled.get(2)} {doubled.get(3)}")
+
+    // ---- Vec.filter with unannotated closure ----
+    let evens = v.filter(|x| x % 2 == 0)
+    assert(evens.len() == 2)
+    println(f"evens.len: {evens.len()}")
+
+    // ---- Vec.fold with unannotated closure ----
+    let sum = v.fold(0, |acc, x| acc + x)
+    assert(sum == 10)
+    println(f"sum: {sum}")
+
+    // ---- Capturing closure (immutable capture) ----
+    let bias = 100
+    let biased = v.map(|x| x + bias)
+    assert(biased.get(0) == 101)
+    assert(biased.get(3) == 104)
+    println(f"biased: {biased.get(0)} {biased.get(3)}")
+
+    // ---- Capturing closure with move ----
+    let factor = 10
+    let scaled = v.map(move |x| x * factor)
+    assert(scaled.get(2) == 30)
+    println(f"scaled[2]: {scaled.get(2)}")
+
+    // ---- Chained composition with all inferred types ----
+    let chained = v.map(|x| x * x).filter(|x| x > 4).fold(0, |acc, x| acc + x)
+    // squares: 1, 4, 9, 16
+    // >4: 9, 16
+    // sum: 25
+    assert(chained == 25)
+    println(f"chained: {chained}")
+
+    println("All closure inference tests passed!")
+}

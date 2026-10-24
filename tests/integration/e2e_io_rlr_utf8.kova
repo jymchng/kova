@@ -1,0 +1,28 @@
+// e2e_io_rlr_utf8.kova - multi-byte UTF-8 input.
+//
+// The fixture mixes 1-, 2-, 3- and 4-byte UTF-8 sequences. Each line must be
+// returned whole (byte length as documented) with no splitting, skipping or
+// duplication at buffer boundaries.
+
+use std::io
+
+fn main() {
+    let lines = 0
+    let bytes: i64 = 0
+    loop {
+        let r = io::read_line_result()
+        if r.is_err() {
+            io::println("status=err")
+            break
+        }
+        let opt = r.unwrap()
+        if opt.is_none() {
+            io::println(f"status=eof lines={lines} bytes={bytes}")
+            break
+        }
+        let line = opt.unwrap()
+        lines = lines + 1
+        bytes = bytes + byte_len(line)
+        io::println(f"line {lines}: len={byte_len(line)} <{line}>")
+    }
+}

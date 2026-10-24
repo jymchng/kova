@@ -1,0 +1,128 @@
+// std/io.kova - Kova standard library: I/O module.
+//
+// Provides a coherent public API for standard input, standard output,
+// standard error, and byte-level I/O. The implementation delegates to
+// the runtime helpers `kova_io_*`, `kova_print_*`, and `kova_eprint_*`
+// via the compiler built-ins of the same names.
+//
+// Public API:
+//
+//   print(s)              — write s to stdout (no trailing newline)
+//   println(s)             — write s to stdout with trailing newline
+//   eprint(s)              — write s to stderr (no trailing newline)
+//   eprintln(s)             — write s to stderr with trailing newline
+//   write_bytes(bytes)     — write raw bytes to stdout, returns bytes written
+//
+//   read_line()            -> String  (legacy; empty string on EOF — cannot
+//                                       distinguish empty line from EOF)
+//   read_line_result()     -> Result<Option<String>, i32>  (recommended)
+//       Ok(Some(line)) : a line was read (may be empty)
+//       Ok(None)       : EOF
+//       Err(errno)     : I/O error
+//   read_all()             -> String  (reads the entire stdin stream)
+//   eof()                  -> bool    (legacy peek — may report false even
+//                                       after EOF due to stdio buffering;
+//                                       prefer read_line_result for EOF
+//                                       detection)
+//
+// The String returned by read_line / read_line_result / read_all
+// preserves embedded NUL bytes and arbitrary UTF-8; byte length is
+// always explicit. Use byte_len(s) to obtain the length rather than
+// relying on null termination.
+//
+// Line-reading guarantees (pinned by the e2e_io_rlr_* integration tests
+// and by acceptance programs 6 and 7, tests/acceptance/program6_*):
+//   - a blank line ("\n") is a line (Ok(Some(""))), never EOF;
+//   - CRLF endings are stripped in full, so "a\r\n" has length 1;
+//   - lines are returned whole regardless of the stdio buffer size
+//     (tested at 4095/4096/4097 bytes and with a 20000-byte line across
+//     10001 lines: no truncation, duplication or skipping);
+//   - embedded NUL bytes and multi-byte UTF-8 sequences are preserved
+//     byte-for-byte;
+//   - EOF is reported as Ok(None) and stays Ok(None) on later calls,
+//     while a genuinely failed read reports Err \u2014 the two never
+//     collapse into each other.
+//
+// (Higher-level file operations live in std::fs. This module focuses on
+// the standard streams.)
+
+// print(s: &str/String) -> ()
+// Writes the string to stdout without adding a newline.
+pub fn print(s: &str) {
+    print(s)
+}
+
+// println(s: &str/String) -> ()
+// Writes the string to stdout followed by a newline.
+pub fn println(s: &str) {
+    println(s)
+}
+
+// eprint(s: &str/String) -> ()
+// Writes the string to stderr without adding a newline.
+pub fn eprint(s: &str) {
+    eprint(s)
+}
+
+// eprintln(s: &str/String) -> ()
+// Writes the string to stderr followed by a newline.
+pub fn eprintln(s: &str) {
+    eprintln(s)
+}
+
+// write_bytes(bytes: &str/String) -> i64
+// Writes raw bytes to stdout. The byte sequence is not interpreted as
+// UTF-8 — embedded NUL bytes are preserved. Returns the number of
+// bytes written (may be less than the input length on error).
+pub fn write_bytes(bytes: &str) -> i64 {
+    return io_write_bytes(bytes)
+}
+
+// read_line() -> String  (legacy API)
+// Reads a single line from stdin (trailing newline is stripped from the
+// returned value). Returns an empty String at EOF. An empty input line
+// ("\n") also yields an empty String after newline stripping, so to
+// distinguish the two cases, use read_line_result() instead.
+pub fn read_line() -> String {
+    return io_read_line()
+}
+
+// read_line_result() -> Result<Option<String>, i32>  (recommended API)
+//
+// Distinguishes a successfully read line (including an empty line),
+// end-of-file, and an I/O error:
+//   Ok(Some(line)) : a line was read. `line` may be empty (e.g. when
+//                     the user pressed Enter on an empty line). The
+//                     trailing newline is stripped, and any trailing
+//                     '\r' (from CRLF endings) is also stripped.
+//   Ok(None)       : end of stdin. Subsequent calls return Ok(None)
+//                     repeatedly (idempotent).
+//   Err(errno)     : I/O error. `errno` is a KOVA_IO_ERR_* code
+//                     (see std::fs documentation).
+//
+// This API does NOT rely on a stale `eof()` flag; each call probes the
+// stream and returns the appropriate status from a single read.
+pub fn read_line_result() -> Result<Option<String>, i32> {
+    return io_read_line_result()
+}
+
+// read_all() -> String
+// Reads the entire stdin stream into a String. Returns an empty String
+// at EOF or on read error. Embedded NUL bytes are preserved.
+pub fn read_all() -> String {
+    return io_read_all()
+}
+
+// eof() -> bool  (legacy peek)
+// Returns true if stdin has reached EOF. Note: this peeks at the stream
+// state; if data is buffered by stdio, this may return false even after
+// the last line. For robust EOF detection, use read_line_result() which
+// returns Ok(None) at genuine EOF.
+//
+// Compiler note: a module-qualified call such as `io::eof()` cannot yet be
+// written directly inside an f-string interpolation (`f"{io::eof()}"` is
+// rejected with `undefined name io`). Assign it to a local first, as the
+// e2e_io_legacy test does.
+pub fn eof() -> bool {
+    return io_eof()
+}

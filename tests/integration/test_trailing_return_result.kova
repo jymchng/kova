@@ -1,0 +1,22 @@
+// test_trailing_return_result.kova - an implicit trailing match (no `return`)
+// returning Result<i32, String>. Both the arm join and the trailing coercion
+// must apply: the Ok arm contributes the i32 slot, the Err arm the String
+// slot, and the whole value must be rebuilt as the declared Result type.
+fn classify(n: i32) -> Result<i32, String> {
+    match n {
+        0 => Ok(1),
+        _ => Err("bad"),
+    }
+}
+
+fn describe(r: Result<i32, String>) -> String {
+    match r {
+        Ok(v) => "ok",
+        Err(e) => e,
+    }
+}
+
+fn main() {
+    println(describe(classify(0)))
+    println(describe(classify(7)))
+}

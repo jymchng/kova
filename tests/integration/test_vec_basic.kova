@@ -1,0 +1,14 @@
+// test_vec_basic.kova - basic Vec<T> operations
+fn main() {
+    let v = Vec::new[i32]();
+    v.push(10);
+    v.push(20);
+    v.push(30);
+    println(f"len = {v.len()}");
+    println(f"get(0) = {v.get(0)}");
+    println(f"get(1) = {v.get(1)}");
+    println(f"get(2) = {v.get(2)}");
+    let p = v.pop();
+    println(f"popped = {p}");
+    println(f"len after pop = {v.len()}");
+}

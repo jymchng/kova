@@ -1,0 +1,12 @@
+// test_never_type.kova - the Never type can be used explicitly as a
+// return type for functions that don't return normally.
+fn always_panic(msg: &str) -> Never {
+    panic(msg)
+}
+
+fn main() {
+    let v = 42
+    println(f"v = {v}")
+    // The following line would panic; commented out so the test passes.
+    // always_panic("done")
+}

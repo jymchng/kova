@@ -1,0 +1,80 @@
+// test_int_assoc_constants.kova - MAX/MIN on the primitive integer types.
+//
+// The primitive integer types used to have no associated constants at all, so
+// a boundary value could only be written as a literal: `i64::MAX` was rejected
+// with `undefined name MAX`, even though `18446744073709551615u64` and
+// `9223372036854775807` were accepted as literals (see
+// test_int_lit_u64_magnitude.kova). The spelling now resolves to an ordinary
+// integer literal of the named type, so `T::MAX` and `T::MIN` can be written
+// directly, in an annotated `let`, as a call argument and inside an expression,
+// and the value is exactly the type's boundary.
+//
+// `MIN` of an unsigned type is 0, the only value its domain has for that bound.
+// `usize`/`isize` are 64 bits wide, so their bounds match `u64`/`i64`.
+
+fn take_i64(x: i64) -> i64 {
+    return x
+}
+
+fn main() {
+    // Signed types: MAX and MIN.
+    println(i8::MAX)      // 127
+    println(i8::MIN)      // -128
+    println(i16::MAX)     // 32767
+    println(i16::MIN)     // -32768
+    println(i32::MAX)     // 2147483647
+    println(i32::MIN)     // -2147483648
+    println(i64::MAX)     // 9223372036854775807
+    println(i64::MIN)     // -9223372036854775808
+
+    // isize is 64 bits wide, like i64.
+    println(isize::MAX)   // 9223372036854775807
+    println(isize::MIN)   // -9223372036854775808
+
+    // Unsigned types: MAX is the full-width all-ones value, MIN is 0.
+    println(u8::MAX)      // 255
+    println(u8::MIN)      // 0
+    println(u16::MAX)     // 65535
+    println(u16::MIN)     // 0
+    println(u32::MAX)     // 4294967295
+    println(u32::MIN)     // 0
+    println(u64::MAX)     // 18446744073709551615
+    println(u64::MIN)     // 0
+
+    // usize is 64 bits wide, like u64.
+    println(usize::MAX)   // 18446744073709551615
+    println(usize::MIN)   // 0
+
+    // The constant has the type it names, so it can be the initialiser of an
+    // annotated local (this is the spelling the README uses).
+    let a: u64 = u64::MAX
+    let b: i32 = i32::MIN
+    let c: usize = usize::MAX
+    let d: i64 = i64::MAX
+    let e: u8 = u8::MIN
+    println(a)
+    println(b)
+    println(c)
+    println(d)
+    println(e)
+
+    // ... and a call argument of the declared type.
+    println(take_i64(i64::MIN))
+
+    // In an expression the value is the boundary, so the comparisons hold.
+    if i32::MAX > i32::MIN {
+        println(1)
+    } else {
+        println(0)
+    }
+    if u8::MIN == 0 {
+        println(1)
+    } else {
+        println(0)
+    }
+
+    // Arithmetic on the constants keeps the full magnitude. u64 spans the whole
+    // unsigned domain, so its boundary survives an operation unchanged.
+    println(u64::MAX - u64::MIN)   // 18446744073709551615
+    println(u32::MAX - u32::MIN)   // 4294967295
+}

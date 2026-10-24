@@ -1,0 +1,68 @@
+// test_turbofish_pattern.kova (positive) - the turbofish is accepted in patterns.
+//
+// A pattern path used to accept only `Enum::Variant`, so the explicit type
+// argument a generic enum's pattern needs (`Maybe::Just[i32](x)`) was a parse
+// error:
+//
+//   error: expected '=>', found [
+//     |         Shape::Circle[i32](r) => r,
+//     |                      ^
+//
+// followed by `expected pattern, found =>` and an arm per line. The turbofish
+// is now parsed on any path segment of a pattern, so a match on a generic enum
+// read exactly like the corresponding construction and everything below prints
+// the bound payload. Both spellings of the enum-level turbofish are exercised
+// (`Maybe::Just[i32](x)` and `Maybe[i32]::Just(x)`), and a redundant turbofish
+// on a non-generic enum (`Shape::Circle[i32](r)`) is accepted too, because the
+// scrutinee - not the annotation - is what determines a variant's field types.
+
+// A generic enum: the turbofish is what names T for the pattern.
+enum Maybe[T] {
+    Just(T),
+    Nothing,
+}
+
+fn unwrap_or(m: Maybe[i32], fallback: i32) -> i32 {
+    // Variant-level turbofish, on both the payload and the unit variant.
+    return match m {
+        Maybe::Just[i32](x) => x,
+        Maybe::Nothing[i32] => fallback,
+    }
+}
+
+fn double(m: Maybe[i32]) -> i32 {
+    // Enum-level turbofish (`Enum[T]::Variant`), the other documented spelling.
+    return match m {
+        Maybe[i32]::Just(x) => x * 2,
+        Maybe[i32]::Nothing => 0,
+    }
+}
+
+// Non-generic enum with a (redundant) turbofish on the pattern.
+enum Shape {
+    Circle(i32),
+    Rect(i32, i32),
+    Point,
+}
+
+fn area(s: Shape) -> i32 {
+    return match s {
+        Shape::Circle[i32](r) => r * r * 3,
+        Shape::Rect[i32](w, h) => w * h,
+        Shape::Point[i32] => 0,
+    }
+}
+
+fn main() {
+    println(unwrap_or(Maybe::Just[i32](41), 0))
+    println(unwrap_or(Maybe::Nothing[i32], 7))
+
+    println(double(Maybe::Just[i32](21)))
+    println(double(Maybe::Nothing[i32]))
+
+    println(area(Shape::Circle(2)))
+    println(area(Shape::Rect(3, 4)))
+    println(area(Shape::Point))
+
+    println("turbofish patterns OK")
+}

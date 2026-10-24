@@ -1,0 +1,15 @@
+// test_derive_clone.kova - @derive(Clone) generates a clone() method
+@derive(Clone)
+struct Point {
+    x: i32,
+    y: i32,
+}
+
+fn main() {
+    let p1 = Point { x: 5, y: 10 }
+    let p2 = p1.clone()
+    println(f"p1.x = {p1.x}")
+    println(f"p1.y = {p1.y}")
+    println(f"p2.x = {p2.x}")
+    println(f"p2.y = {p2.y}")
+}

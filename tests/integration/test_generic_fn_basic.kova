@@ -1,0 +1,15 @@
+// test_generic_fn_basic.kova - basic generic function monomorphization
+fn identity[T](x: T) -> T {
+    return x;
+}
+
+fn double[T](x: T) -> T {
+    return x;
+}
+
+fn main() {
+    let a = identity(42);
+    let b = identity(100);
+    println(f"a = {a}");
+    println(f"b = {b}");
+}

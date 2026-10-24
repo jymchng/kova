@@ -1,0 +1,4 @@
+// test_std_hello.kova - Program A: Hello World using std.io
+fn main() {
+    println("Hello, Kova!")
+}

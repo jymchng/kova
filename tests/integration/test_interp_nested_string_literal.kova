@@ -1,0 +1,64 @@
+// test_interp_nested_string_literal.kova - positive test.
+//
+// A string literal written directly inside an f-string interpolation body, with
+// the same unescaped double quote as the f-string itself:
+//
+//     println(f"quoted={string::is_valid_utf8("a:b")}")
+//
+// lexString ended an f"..." literal at the first unescaped '"', so the quote
+// before `a:b` closed the f-string. The token became `quoted={string::is_valid_utf8(`
+// - an interpolation body that never closes - and the parser reported
+//
+//     2:13: error: unterminated interpolation in f-string
+//
+// (pointing at the f-string, not at the inner quote) plus `expected ')', found
+// IDENT` and `expected expression, found :`: four cascading errors for one
+// unterminated body.
+//
+// The lexer now counts the braces of the body, so the quote that ends the
+// f-string is the one at brace depth 0 while a quote inside the body opens a
+// string literal nested in it. A quote only opens a nested literal when a '}'
+// still follows it on the same line and the byte before the quote can end an
+// expression (never the end of an identifier), so a genuinely unterminated body
+// such as f"abc{def" is unchanged: there the quote really does end the f-string
+// and the parser still reports `unterminated interpolation in f-string` (the
+// negative direction is pinned by pkg/lexer/lexer_interp_test.go). The escaped
+// spelling
+// f"...(\"a:b\")" keeps working, and so does hoisting the value into a local.
+//
+// pkg/lexer/lexer_interp_test.go pins the tokenisation and
+// pkg/parser/parser_interp_test.go the resulting AST.
+
+use std::io
+
+// is_colon pins the other half of the same discrimination: a quote inside the
+// body may be a char literal, whose '}' must not close the interpolation.
+fn is_colon(c: char) -> bool {
+    return c == ':'
+}
+
+fn main() {
+    // The reported shape: an unescaped literal in the body.
+    io::println(f"quoted={string::is_valid_utf8("a:b")}")
+    // The nested literal keeps its own escape: `\n` belongs to it, not to the
+    // f-string, so the value is a two-line string and is still valid UTF-8.
+    io::println(f"escaped={string::is_valid_utf8("a\nb")}")
+    // A brace inside the nested literal belongs to that literal, not to the body.
+    io::println(f"braces={byte_len("{k}")}")
+    // So does a ';', which separates statements outside a literal but is an
+    // ordinary character inside one.
+    io::println(f"semi={byte_len("a;b")}")
+    // A '}' inside a char literal in the body does not close the body.
+    io::println(f"bracechar={is_colon('}')}")
+    // The escaped spelling and a hoisted value still resolve.
+    io::println(f"esc={string::is_valid_utf8(\"a:b\")}")
+    let probe = "a:b"
+    io::println(f"hoisted={string::is_valid_utf8(probe)}")
+    // Plain interpolation, a format spec, an escaped brace and a ':' inside a
+    // char literal are all unchanged.
+    let n = 7
+    io::println(f"plain={n}")
+    io::println(f"spec={n:5}")
+    io::println(f"literal={{n}} is {n}")
+    io::println(f"colonchar={is_colon(':')}")
+}

@@ -1,0 +1,55 @@
+// test_assign_narrowing_int.kova - negative test.
+//
+// The decided semantics of a *narrowing integer assignment*: an assignment
+// target is a declared type, exactly like a `let` annotation, so the same
+// "cannot assign X to Y" rule applies to both spellings.
+//
+// `let x: i32 = big()` (big() returns i64) was already rejected with
+// `cannot assign i64 to i32`; `x = big()` was not checked at all, so the value
+// was silently truncated by the backend (`trunc i64 -> i32`) and the program
+// printed 410065408 - the low 32 bits of 0x218711A00. Turning goal #29's
+// mixed-width promotion on made that silent wrong value reachable from an
+// ordinary std-shaped counter (`let total = 0; total = total + byte_len(s)`),
+// so the loss had to be decided rather than left invisible.
+//
+// The decision: a *value* whose integer width or signedness differs from the
+// assignment target is reported, matching the `let` initialiser and the
+// `let x: i32 = big()` spelling that was already diagnosed. A program that
+// means the conversion writes `x = big() as i32`.
+//
+// (This is the opposite of the deliberate leniency at a *declared return
+// boundary*, where `fn f(b: i64) -> i32 { return b }` is accepted and pinned by
+// test_return_int_coercion.kova / test_declared_boundary_value_conversion.kova:
+// `return` is documented in README "Declared return boundaries" as letting the
+// backend convert, because `len` and indexing hand out `usize` everywhere.
+// Assignments and `let`s are the stricter pair.)
+//
+// pkg/sema/checker_assign_test.go pins the same diagnostic at the unit level.
+
+fn big() -> i64 {
+    return 9000000000
+}
+
+fn quantity(s: String) -> usize {
+    return len(s)
+}
+
+// The std-shaped byte counter is the same narrowing assignment: `byte_len`
+// returns i64, so an unannotated `let total = 0` (i32) accumulator is reported
+// instead of truncating. Declaring `total` i64 - the spelling in
+// test_assign_int_value_ok.kova - is the fix.
+fn accumulate(s: String) -> i32 {
+    let mut total = 0
+    total = total + byte_len(s)
+    return total
+}
+
+fn main() {
+    let mut x: i32 = 0
+    x = big()
+    println(x)
+
+    let mut n: i32 = 0
+    n = quantity("hello")
+    println(n)
+}

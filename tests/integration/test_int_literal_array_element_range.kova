@@ -1,0 +1,9 @@
+// test_int_literal_array_element_range.kova - negative test.
+//
+// The element type of this array literal is i32, so the trailing literal that
+// needs 34 bits is reported. Before, the element type was inferred from the
+// first element only and the second element was truncated to 410065408.
+fn main() {
+    let a: [i32; 2] = [1, 9000000000]
+    println(a[1])
+}

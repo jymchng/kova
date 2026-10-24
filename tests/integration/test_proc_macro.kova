@@ -1,0 +1,10 @@
+// test_proc_macro.kova - @proc_macro with string concatenation
+@proc_macro
+fn double_str(s: &str) -> &str {
+    return s + s;
+}
+
+fn main() {
+    let s = double_str!("hi");
+    println(s);
+}

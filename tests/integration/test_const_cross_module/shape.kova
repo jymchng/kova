@@ -1,0 +1,9 @@
+// A module that declares the constants another module uses.
+//
+// The constant is registered by short name (it is `pub`) and by its mangled
+// path, so the importing module can write either `SIDES` (after `use
+// shape::SIDES`) or `shape::SIDES`.
+
+pub const SIDES: i32 = 4
+pub const NAME: str = "square"
+pub const AREA: i32 = SIDES * SIDES

@@ -1,0 +1,11 @@
+// A magnitude no Kova integer type can hold is still rejected.
+//
+// u64 is the widest integer type (18446744073709551615), so one more than
+// that has no representation at all. The diagnostic names u64 rather than i64:
+// the parser used to report every magnitude above i64::MAX this way, which is
+// what made the upper half of u64 unusable (test_int_lit_u64_magnitude.kova).
+
+fn main() {
+    let x: u64 = 18446744073709551616
+    println(x)
+}

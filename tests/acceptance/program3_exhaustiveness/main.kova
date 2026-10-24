@@ -1,0 +1,141 @@
+// tests/acceptance/program3_exhaustiveness/main.kova
+//
+// Acceptance Program 3 - match exhaustiveness (positive half).
+//
+// Every match on a scrutinee with a finite set of variants is written out in
+// full, without a wildcard, so the compiler must accept it and the program
+// must select the right arm at run time. The wildcard and binding catch-all
+// forms are exercised as well, because they keep a partial match legal.
+//
+// scrutinees with no finite variant set (i32, bool) are not required to be
+// exhaustive, so they carry an explicit default arm here.
+//
+// The rejecting half of this program lives in the companion cases:
+//   program3_missing_variant   an enum variant is not covered
+//   program3_missing_option    Option is not covered
+//   program3_missing_result    Result is not covered
+//   program3_unreachable_arm   an arm after a catch-all is dead (warning)
+//   program3_duplicate_variant a variant is matched twice (warning)
+
+use std::io
+
+enum Coin {
+    Head,
+    Tail,
+}
+
+// Full coverage, no wildcard.
+fn coin_id(c: Coin) -> i32 {
+    match c {
+        Coin::Head => 1,
+        Coin::Tail => 2,
+    }
+}
+
+// A wildcard catch-all keeps a partial match legal.
+fn coin_partial(c: Coin) -> i32 {
+    match c {
+        Coin::Head => 1,
+        _ => 0,
+    }
+}
+
+// A *binding* catch-all is equally irrefutable.
+fn coin_binding(c: Coin) -> i32 {
+    match c {
+        Coin::Tail => 2,
+        any => 0 - 1,
+    }
+}
+
+fn option_id(o: Option<i32>) -> i32 {
+    match o {
+        Some(v) => v,
+        None => 0 - 1,
+    }
+}
+
+fn result_id(r: Result<i32, String>) -> i32 {
+    match r {
+        Ok(v) => v,
+        Err(m) => byte_len(m) as i32,
+    }
+}
+
+// The bare variant names `Some`/`None`/`Ok`/`Err` are patterns too.
+fn bare_variants(o: Option<i32>) -> i32 {
+    match o {
+        Some => 1,
+        None => 0,
+    }
+}
+
+// A nested pattern must name the inner variants of the payload enum; the
+// match is exhaustive once every combination is written out.
+enum Packet {
+    Data,
+    Empty,
+}
+
+enum Wrapper {
+    Wrap(Packet),
+    Raw(i32),
+}
+
+fn nested(w: Wrapper) -> i32 {
+    match w {
+        Wrapper::Wrap(Packet::Data) => 1,
+        Wrapper::Wrap(Packet::Empty) => 2,
+        Wrapper::Raw(n) => n,
+    }
+}
+
+// Non-enumerable scrutinee: exhaustiveness is not enforced, so a default arm
+// is written by hand.
+fn small(n: i32) -> i32 {
+    match n {
+        0 => 10,
+        1 => 20,
+        _ => 30,
+    }
+}
+
+fn truth(b: bool) -> i32 {
+    match b {
+        true => 1,
+        false => 0,
+    }
+}
+
+fn main() {
+    let head_id = coin_id(Coin::Head)
+    let tail_id = coin_id(Coin::Tail)
+    let partial_head = coin_partial(Coin::Head)
+    let partial_tail = coin_partial(Coin::Tail)
+    let binding_tail = coin_binding(Coin::Tail)
+    let binding_head = coin_binding(Coin::Head)
+    let some_id = option_id(Some(9))
+    let none_id = option_id(None)
+    let ok_id = result_id(Ok(5))
+    let err_id = result_id(Err("problem"))
+    let bare_some = bare_variants(Some(3))
+    let bare_none = bare_variants(None)
+    let nested_data = nested(Wrapper::Wrap(Packet::Data))
+    let nested_empty = nested(Wrapper::Wrap(Packet::Empty))
+    let nested_raw = nested(Wrapper::Raw(7))
+    let small_0 = small(0)
+    let small_1 = small(1)
+    let small_9 = small(9)
+    let yes = truth(true)
+    let no = truth(false)
+
+    io::println(f"coin: head={head_id} tail={tail_id}")
+    io::println(f"coin partial: head={partial_head} tail={partial_tail}")
+    io::println(f"coin binding: tail={binding_tail} head={binding_head}")
+    io::println(f"option: some={some_id} none={none_id}")
+    io::println(f"result: ok={ok_id} err_len={err_id}")
+    io::println(f"bare variants: some={bare_some} none={bare_none}")
+    io::println(f"nested enum: data={nested_data} empty={nested_empty} raw={nested_raw}")
+    io::println(f"small: 0={small_0} 1={small_1} 9={small_9}")
+    io::println(f"bool: true={yes} false={no}")
+}

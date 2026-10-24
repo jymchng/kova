@@ -1,0 +1,11 @@
+// A tuple pattern that spells fewer elements than the scrutinee has, without a
+// `..` rest, is rejected: the pattern would have to invent values for the
+// elements it does not name. The diagnostic names the count on both sides and
+// the spelling that ignores the tail.
+
+fn main() {
+    let t = (1, 2, 3)
+    match t {
+        (a, b) => println(a),
+    }
+}

@@ -1,0 +1,1 @@
+error: `from` takes i32, but this impl declares `From<.::IoErr>`

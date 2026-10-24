@@ -1,0 +1,9 @@
+// test_borrow_shared_while_mut.kova - shared borrow while mutably borrowed
+struct Point { x: i32, y: i32 }
+
+fn main() {
+    let p = Point { x: 1, y: 2 };
+    let r1 = &mut p;
+    let r2 = &p;
+    println(f"x = {r1.x}");
+}

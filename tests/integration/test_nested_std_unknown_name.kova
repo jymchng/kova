@@ -1,0 +1,7 @@
+// test_nested_std_unknown_name.kova - Negative test: unknown name in a nested std module.
+
+use std::net::tcp
+
+fn main() {
+    let x = tcp::nonexistent_function()
+}

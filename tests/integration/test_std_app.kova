@@ -1,0 +1,57 @@
+// test_std_app.kova - Program G: Small file-processing application
+// Counts non-empty lines and words in a text file using str_split.
+fn count_words_in_line(line: &str) -> i32 {
+    let parts = str_split(line, " ")
+    let mut count = 0
+    let mut i: usize = 0usize
+    let n: usize = parts.len()
+    while i < n {
+        let part = parts.get(i)
+        if len(part) > 0 {
+            count = count + 1
+        }
+        i = i + 1usize
+    }
+    return count
+}
+
+fn count_lines_and_words(content: &str) -> (i32, i32) {
+    let lines = str_split(content, "\n")
+    let mut line_count = 0
+    let mut word_count = 0
+    let mut i: usize = 0usize
+    let n: usize = lines.len()
+    while i < n {
+        let line = lines.get(i)
+        if len(line) > 0 {
+            line_count = line_count + 1
+            word_count = word_count + count_words_in_line(line)
+        }
+        i = i + 1usize
+    }
+    return (line_count, word_count)
+}
+
+fn main() {
+    let content = "hello world\nthis is a test\n\nfourth line here\n"
+    let werr = fs_write_file("/tmp/kova_wordcount.txt", content)
+    if werr != 0 {
+        eprintln("error: could not write test file")
+        return
+    }
+
+    let read_content = fs_read_file("/tmp/kova_wordcount.txt")
+    if len(read_content) == 0 {
+        eprintln("error: could not read test file")
+        return
+    }
+
+    let result = count_lines_and_words(read_content)
+    let line_count = result.0
+    let word_count = result.1
+
+    println(f"lines: {line_count}")
+    println(f"words: {word_count}")
+
+    let _ = fs_remove("/tmp/kova_wordcount.txt")
+}

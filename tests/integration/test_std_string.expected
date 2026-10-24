@@ -1,0 +1,11 @@
+starts_with Hello: true
+ends_with World!: true
+contains World: true
+find World: 7
+to_lower: hello, world!
+to_upper: HELLO, WORLD!
+trim: 'hello'
+replace: Hello, Kova!
+repeat: ababab
+empty len: 0
+empty starts_with '': true

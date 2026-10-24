@@ -1,0 +1,27 @@
+// Inline module bodies: `mod foo { ... }` declares the module `foo` in place,
+// with no file to resolve. The body is a list of items (not a block of
+// statements), and its items are reachable as `foo::item` -- including from
+// inside another inline module, and including a nested inline module.
+mod inner {
+    pub fn helper() -> i32 { return 7; }
+    pub fn twice(v: i32) -> i32 { return v * 2; }
+    pub struct P { pub v: i32 }
+}
+
+mod outer {
+    mod deep {
+        pub fn three() -> i32 { return 3; }
+    }
+
+    pub fn sum() -> i32 { return deep::three() + 1; }
+}
+
+fn main() -> i32 {
+    println(inner::helper());
+    println(inner::twice(inner::helper()));
+    let p = inner::P { v: 5 };
+    println(p.v);
+    println(outer::sum());
+    println(outer::deep::three());
+    return 0;
+}

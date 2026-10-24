@@ -1,0 +1,10 @@
+// test_for_range_bad_bound.kova - a range `for` loop whose bounds are not
+// integers is reported with a source-spanned diagnostic naming both bound
+// types, instead of the internal-looking `unsupported expression
+// *ast.RangeExpr` that a runtime range loop used to produce.
+fn main() -> i32 {
+    for i in 0.."x" {
+        println(i)
+    }
+    return 0
+}

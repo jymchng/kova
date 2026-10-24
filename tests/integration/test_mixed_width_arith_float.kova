@@ -1,0 +1,15 @@
+// test_mixed_width_arith_float.kova - negative test.
+//
+// An integer and a float have no common numeric type: there is no implicit
+// conversion between them, so the expression is reported instead of being typed
+// as its left operand and lowered with whatever instruction that operand
+// selected (which produced an LLVM verification failure, not a type error).
+//
+// pkg/sema/checker_mixednum_test.go asserts the same diagnostic at the unit
+// level. The '+' spelling is deliberate: the harness matches the .expected text
+// with grep, where '*' would be a quantifier.
+fn main() {
+    let n: i32 = 2
+    let x: f64 = 1.5
+    println(n + x)
+}

@@ -1,0 +1,42 @@
+// e2e_io_rlr_eof_repeat.kova - EOF is idempotent.
+//
+// The fixture is a single blank line, so the program exercises "a blank line
+// is not EOF" followed by EOF, and then keeps reading. std::io documents that
+// Ok(None) keeps being returned by subsequent calls; every extra read is
+// checked rather than just the first.
+
+use std::io
+
+fn main() {
+    let lines = 0
+    loop {
+        let r = io::read_line_result()
+        if r.is_err() {
+            io::println("status=err")
+            break
+        }
+        let opt = r.unwrap()
+        if opt.is_none() {
+            io::println(f"status=eof lines={lines}")
+            break
+        }
+        let line = opt.unwrap()
+        lines = lines + 1
+        io::println(f"line {lines}: len={byte_len(line)}")
+    }
+    // Three further reads must all still report Ok(None).
+    let i = 0
+    loop {
+        if i >= 3 {
+            break
+        }
+        let r = io::read_line_result()
+        if r.is_err() {
+            io::println("repeat=err (BUG)")
+            break
+        }
+        let opt = r.unwrap()
+        io::println(f"repeat {i}: is_none={opt.is_none()}")
+        i = i + 1
+    }
+}

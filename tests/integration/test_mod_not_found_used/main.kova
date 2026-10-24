@@ -1,0 +1,15 @@
+// Part of test_mod_not_found_used - Negative test: using a module whose file is
+// absent must name the missing module.
+//
+// This is the second half of the test_mod_not_found report: with the import
+// silently ignored, the only diagnostic was `unknown function f` at the call
+// site, which never told the user that `gone.kova` does not exist. The `mod`
+// declaration is now diagnosed while the file is being loaded, so the reader is
+// pointed at the declaration that has to be fixed (and the loader stops before
+// the type checker, so no misleading cascade follows).
+mod gone;
+use gone;
+
+fn main() -> i32 {
+    return gone::f();
+}

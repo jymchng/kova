@@ -1,0 +1,31 @@
+// test_exhaustive_option_result.kova - fully covered Option/Result matches
+// (with payload binding and with a wildcard) must keep compiling and produce
+// the right values.
+fn main() {
+    let o: Option<i32> = Some(7)
+    let a = match o {
+        Some(x) => x,
+        None => 0 - 1,
+    }
+    println(a)
+
+    let n: Option<i32> = None
+    let b = match n {
+        Some(x) => x,
+        other => 0 - 1,
+    }
+    println(b)
+
+    let r: Result<i32, String> = Err("bad")
+    let c = match r {
+        Ok(v) => v,
+        Err(e) => 0,
+    }
+    println(c)
+
+    let d = match r {
+        Ok(_) => 1,
+        _ => 2,
+    }
+    println(d)
+}

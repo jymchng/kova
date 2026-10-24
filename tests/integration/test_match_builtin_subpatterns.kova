@@ -1,0 +1,130 @@
+// Top-level built-in Result/Option patterns must really test their
+// sub-patterns, not just the is_ok/is_some discriminant byte.
+//
+// Before the fix, `emitPatternTest` routed a top-level `Ok(..)`/`Some(..)`
+// pattern through `emitBuiltinVariantTest`, which compared *only* the
+// discriminant, so `Ok(0)` and `Ok(_)` both matched every Ok value: the first
+// arm always won regardless of the payload. The same held for `Some(1)` vs
+// `Some(_)`.
+//
+// The top-level BuiltinVariantPat now goes through the same recursive
+// `emitPatternCond` path used for user-defined enum patterns, so literal and
+// nested sub-patterns are actually compared and binding happens only for real
+// matches.
+
+fn classify(r: Result<i32, String>) -> i32 {
+    return match r {
+        Ok(0) => 1,
+        Ok(1) => 2,
+        Ok(_) => 3,
+        Err(_) => 4,
+    }
+}
+
+fn opt(o: Option<i32>) -> i32 {
+    return match o {
+        Some(1) => 10,
+        Some(2) => 20,
+        Some(_) => 30,
+        None => 40,
+    }
+}
+
+fn nested(r: Result<Option<i32>, String>) -> i32 {
+    return match r {
+        Ok(Some(1)) => 100,
+        Ok(Some(n)) => n,
+        Ok(None) => 200,
+        Err(_) => 300,
+    }
+}
+
+fn errcode(r: Result<String, i32>) -> i32 {
+    return match r {
+        Ok(_) => -1,
+        Err(0) => 0,
+        Err(code) => code,
+    }
+}
+
+fn wide(r: Result<i64, String>) -> i32 {
+    return match r {
+        Ok(0) => 1,
+        Ok(5) => 2,
+        Ok(_) => 3,
+        Err(_) => 4,
+    }
+}
+
+fn flag(r: Result<bool, String>) -> i32 {
+    return match r {
+        Ok(true) => 1,
+        Ok(false) => 2,
+        Err(_) => 3,
+    }
+}
+
+fn main() {
+    // --- Result<i32, String>: literal Ok sub-patterns ---
+    assert(classify(Ok(0)) == 1)
+    assert(classify(Ok(1)) == 2)
+    assert(classify(Ok(7)) == 3)
+    assert(classify(Err("x")) == 4)
+    println("result literal sub-patterns: ok")
+
+    // --- Option<i32>: literal Some sub-patterns ---
+    assert(opt(Some(1)) == 10)
+    assert(opt(Some(2)) == 20)
+    assert(opt(Some(9)) == 30)
+    assert(opt(None) == 40)
+    println("option literal sub-patterns: ok")
+
+    // --- Nested built-in sub-patterns: Ok(Some(..)) / Ok(None) ---
+    assert(nested(Ok(Some(1))) == 100)
+    assert(nested(Ok(Some(5))) == 5)
+    assert(nested(Ok(None)) == 200)
+    assert(nested(Err("e")) == 300)
+    println("nested sub-patterns: ok")
+
+    // --- Err payload sub-pattern: literal vs binding ---
+    assert(errcode(Ok("x")) == -1)
+    assert(errcode(Err(0)) == 0)
+    assert(errcode(Err(9)) == 9)
+    println("err sub-patterns: ok")
+
+    // --- Literal sub-patterns must coerce to the payload's width/type ---
+    assert(wide(Ok(0)) == 1)
+    assert(wide(Ok(5)) == 2)
+    assert(wide(Ok(9)) == 3)
+    assert(wide(Err("x")) == 4)
+    assert(flag(Ok(true)) == 1)
+    assert(flag(Ok(false)) == 2)
+    assert(flag(Err("x")) == 3)
+    println("wider payload sub-patterns: ok")
+
+    // --- The match *statement* form must test sub-patterns too ---
+    let r: Result<i32, String> = Ok(5)
+    match r {
+        Ok(0) => {
+            println("stmt zero (wrong)")
+        },
+        Ok(_) => {
+            println("stmt ok")
+        },
+        Err(_) => {
+            println("stmt err (wrong)")
+        },
+    }
+
+    let e: Option<i32> = None
+    match e {
+        Some(_) => {
+            println("stmt some (wrong)")
+        },
+        None => {
+            println("stmt none")
+        },
+    }
+
+    println("All built-in sub-pattern tests passed!")
+}

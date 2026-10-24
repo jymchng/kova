@@ -1,0 +1,14 @@
+// tests/integration/test_const_private_array_len/main.kova - Negative test.
+//
+// The visibility check must also cover the *compile-time integer* path: a
+// constant used as an array length (`[i32; m::SECRET]`) is resolved by
+// `constIntValue`, not by the ordinary expression path, and that second door
+// leaked just as much - the array was built with the private constant's value
+// (length 7) instead of being rejected.
+
+mod m
+
+fn main() {
+    let a: [i32; m::SECRET] = [1, 2, 3, 4, 5, 6, 7]
+    println(a[6])
+}

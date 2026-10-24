@@ -1,0 +1,9 @@
+coin: head=1 tail=2
+coin partial: head=1 tail=0
+coin binding: tail=2 head=-1
+option: some=9 none=-1
+result: ok=5 err_len=7
+bare variants: some=1 none=0
+nested enum: data=1 empty=2 raw=7
+small: 0=10 1=20 9=30
+bool: true=1 false=0

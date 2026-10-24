@@ -1,0 +1,9 @@
+// test_turbofish.kova - turbofish syntax for explicit type args
+fn identity[T](x: T) -> T {
+    return x;
+}
+
+fn main() {
+    let a = identity[i32](42);
+    println(f"a = {a}");
+}

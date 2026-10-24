@@ -1,0 +1,15 @@
+// test_match_nonexhaustive_stmt.kova - the statement form of a non-exhaustive
+// match must trap as well: reaching the end of the match with no arm matched is
+// a failure, not a silent no-op.
+fn report(n: i32) {
+    match n {
+        0 => println("zero"),
+        1 => println("one"),
+    }
+}
+
+fn main() {
+    report(0)
+    report(5)
+    println("not reached")
+}

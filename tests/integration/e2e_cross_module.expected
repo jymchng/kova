@@ -1,0 +1,9 @@
+is_valid_utf8: true
+is_ascii: false
+char_count: 12
+iter_count: 12
+sum: 35
+max: 9
+squares_sum: 30
+strs.len: 4
+End-to-end cross-module integration: PASS

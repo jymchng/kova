@@ -1,0 +1,10 @@
+// test_infer_only_param.kova - infer-only parameter can be declared
+// with `infer` keyword. It is not explicitly supplied by the caller.
+fn process[T, infer U: i32](value: T) -> T {
+    return value
+}
+
+fn main() {
+    let v = process[i32](42)
+    println(f"v = {v}")
+}

@@ -1,0 +1,7 @@
+normal: lines: 3
+bytes: 21
+
+empty: lines: 0
+bytes: 0
+
+missing: Err (correct)

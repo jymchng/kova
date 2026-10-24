@@ -1,0 +1,37 @@
+// test_macro_semantic_check.kova - generated code that references an
+// undefined name should produce a type error, demonstrating that
+// generated code undergoes ordinary semantic validation.
+//
+// The macro uses the structured TokenStream builder API to construct
+// an impl block whose body returns an undefined variable.
+@derive_macro
+fn derive_Bad(input: DeriveInput) -> TokenStream {
+    let ts = TokenStream::new()
+    ts.push_keyword("impl")
+    ts.push_ident(input.name)
+    let body = TokenStream::new()
+    body.push_keyword("fn")
+    body.push_ident("bad")
+    body.push_punct("(")
+    body.push_ident("self")
+    body.push_punct(")")
+    body.push_punct("->")
+    body.push_ident("i32")
+    let fbody = TokenStream::new()
+    fbody.push_keyword("return")
+    fbody.push_ident("undefined_var")
+    fbody.push_punct(";")
+    body.push_group(Braces, fbody)
+    ts.push_group(Braces, body)
+    return ts
+}
+
+@derive(Bad)
+struct Foo {
+    x: i32,
+}
+
+fn main() {
+    let f = Foo { x: 1 }
+    println(f"v = {f.bad()}")
+}

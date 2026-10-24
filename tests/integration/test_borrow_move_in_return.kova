@@ -1,0 +1,12 @@
+// test_borrow_move_in_return.kova - return moves the value
+struct Point { x: i32, y: i32 }
+
+fn make_point() -> Point {
+    let p = Point { x: 1, y: 2 };
+    return p;
+}
+
+fn main() {
+    let p = make_point();
+    println(f"p.x = {p.x}");
+}

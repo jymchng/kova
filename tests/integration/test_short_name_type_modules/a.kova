@@ -1,0 +1,17 @@
+// a.kova declares two distinct types that share the short name `P`: the
+// root-level `P` (mangled `a::P`) and the one inside the inline module `wrap`
+// (mangled `a::wrap::P`). Both are real types; neither may be rejected as a
+// "duplicate type".
+pub struct P { pub v: i32 }
+
+mod wrap {
+    pub struct P { pub v: i32 }
+}
+
+// Inside a.kova the bare name `P` resolves to a.kova's own `P`, and the
+// qualified `wrap::P` to the nested one.
+pub fn local_sum() -> i32 {
+    let p = P { v: 3 }
+    let q = wrap::P { v: 4 }
+    return p.v + q.v
+}

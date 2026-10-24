@@ -1,0 +1,46 @@
+// test_string_escapes.kova - a string literal must reach LLVM with a declared
+// constant length that agrees with its decoded text.
+//
+// LLVM's c"..." syntax understands only `\XX` two-digit hex escapes (and `\\`);
+// it does NOT understand `\"`, so emitting a quote as `\"` left the backslash
+// literal and let the quote end the string early. The global was then declared
+// [4 x i8] while the text parsed as only 2 bytes, and llc rejected the whole
+// module:
+//
+//	constant expression type mismatch: got type '[2 x i8]' but expected '[4 x i8]'
+//
+// So `let s = "a\"b"` type-checked and then could not be built at all, and the
+// nested-literal spelling accepted for f-strings
+// (`f"len={byte_len("a\"b")}"`) reached the same failure. Quotes and
+// backslashes are now hex-escaped, so `./kova check` and the backend agree on
+// every literal. The printed values below pin that the escape produces the
+// intended byte (a real quote, a real backslash) and not a literal backslash.
+fn main() -> i32 {
+    // A quote is one byte in the value, and the value really holds a quote.
+    let quoted = "a\"b"
+    println(byte_len(quoted))          // 3
+    println(quoted)                    // a"b
+
+    // A backslash is one byte, and does not escape the next character.
+    let back = "a\\b"
+    println(byte_len(back))            // 3
+    println(back)                      // a\b
+
+    // The non-printable escapes were already hex-escaped; keep them working.
+    let nl = "a\nb"
+    println(byte_len(nl))              // 3
+    let tab = "a\tb"
+    println(byte_len(tab))             // 3
+
+    // Everything at once, including a printable hex digit right after an
+    // escape (the `0` after the tab): the escape must stay exactly two digits.
+    let mixed = "q\" b\\ n\n t\t 0"
+    println(byte_len(mixed))           // 13
+    println(mixed)
+
+    // The same literals nested inside an f-string interpolation.
+    println(f"len={byte_len("a\"b")}")   // len=3
+    println(f"len={byte_len("a\\b")}")   // len=3
+
+    return 0
+}

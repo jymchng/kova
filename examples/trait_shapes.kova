@@ -1,0 +1,38 @@
+// trait_shapes.kova - trait definitions, impls, and dynamic dispatch
+//
+// Demonstrates:
+//   - trait Drawable with method draw()
+//   - impl Drawable for Circle and Rectangle
+//   - dyn Drawable trait objects (fat pointers)
+//   - dynamic dispatch through vtables
+
+trait Drawable {
+    fn draw(self) -> i32;
+}
+
+struct Circle {
+    radius: i32,
+}
+
+impl Drawable for Circle {
+    fn draw(self) -> i32 {
+        return self.radius * 2;
+    }
+}
+
+struct Square {
+    side: i32,
+}
+
+impl Drawable for Square {
+    fn draw(self) -> i32 {
+        return self.side * 4;
+    }
+}
+
+fn main() {
+    let c: dyn Drawable = Circle { radius: 5 };
+    let s: dyn Drawable = Square { side: 3 };
+    println(f"circle draw = {c.draw()}");
+    println(f"square draw = {s.draw()}");
+}

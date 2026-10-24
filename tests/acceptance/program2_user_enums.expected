@@ -1,0 +1,8 @@
+circle: area=25 perimeter=30 unit=false
+rect: area=12 perimeter=14
+point: area=0 unit=true
+inner one=3 two=6
+outer: wrap-one=3 wrap-two=30 plain=18
+outer fallback arm: -1
+maybe: just=21 nothing=-1
+message: quit=-1 text_len=5 pair=307

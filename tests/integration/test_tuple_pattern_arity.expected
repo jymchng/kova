@@ -1,0 +1,1 @@
+error: tuple pattern binds 2 element(s), but the scrutinee is a 3-tuple (use `..` to ignore the tail)

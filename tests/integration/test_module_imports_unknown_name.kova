@@ -1,0 +1,7 @@
+// test_module_imports_unknown_name.kova - Negative test: unknown name in imported module.
+
+use std::string
+
+fn main() {
+    let x = string::nonexistent_function("hello")
+}

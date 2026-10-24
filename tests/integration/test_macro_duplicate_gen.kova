@@ -1,0 +1,22 @@
+// test_macro_duplicate_gen.kova - deriving the same trait twice on the
+// same struct should produce a duplicate-impl error.
+@derive_macro
+fn derive_Twice(input: DeriveInput) -> TokenStream {
+    let s = String::new()
+    s = s + "impl " + input.name + " { fn twice(self) -> i32 { return 1 } }"
+    return s
+}
+
+@derive(Twice)
+struct Foo {
+    x: i32,
+}
+
+@derive(Twice)
+struct Foo {
+    y: i32,
+}
+
+fn main() {
+    println("ok")
+}

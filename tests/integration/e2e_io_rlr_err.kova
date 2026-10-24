@@ -1,0 +1,29 @@
+// e2e_io_rlr_err.kova - the Err case must be distinct from EOF.
+//
+// This test runs with stdin CLOSED (see the .stdin_closed marker), so every
+// read fails with EBADF. read_line_result() must report Err - not Ok(None),
+// which would silently look like end of input - and the program must still be
+// able to continue and print.
+
+use std::io
+
+fn main() {
+    let r = io::read_line_result()
+    if r.is_err() {
+        io::println("status=err")
+    } else {
+        let opt = r.unwrap()
+        if opt.is_none() {
+            io::println("status=eof (BUG: closed stdin must be an error)")
+        } else {
+            io::println("status=ok-some (BUG: closed stdin must be an error)")
+        }
+    }
+    // A second call must stay an error rather than becoming EOF.
+    let r2 = io::read_line_result()
+    if r2.is_err() {
+        io::println("repeat=err")
+    } else {
+        io::println("repeat=not-err (BUG)")
+    }
+}

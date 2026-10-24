@@ -1,0 +1,20 @@
+// test_recursive_enum_generic.kova (negative) - the same infinite-size problem
+// for a *generic* enum. Monomorphizing `List[i32]` needs the layout of its
+// `Cons` payload, which is `List[i32]` again; before the checker detected the
+// cycle this made monomorphization allocate a fresh instantiation at every
+// level and the compiler never terminated.
+//
+// It must now be rejected with the same class of diagnostic, and the compiler
+// must terminate.
+enum List[T] {
+    Nil,
+    Cons(T, List[T]),
+}
+
+fn main() {
+    let l: List[i32] = List::Nil[i32];
+    match l {
+        List::Nil => println(0),
+        List::Cons(v, rest) => println(v),
+    }
+}

@@ -1,0 +1,5 @@
+line 1: len=6 <héllo>
+line 2: len=9 <日本語>
+line 3: len=6 <😀ok>
+line 4: len=0 <>
+status=eof lines=4 bytes=21

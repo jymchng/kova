@@ -1,0 +1,72 @@
+// tests/acceptance/program4_error_conversion_multi/main.kova
+//
+// The same source error type may be converted into more than one application
+// error type: `impl From<ParseErr> for AppErr` and `impl From<ParseErr> for
+// NetErr` are two independent conversions, and each `?` site must pick the
+// one that matches its enclosing function's declared error type.
+
+use std::io
+
+struct ParseErr {
+    code: i32,
+}
+
+struct AppErr {
+    code: i32,
+}
+
+struct NetErr {
+    code: i32,
+}
+
+trait From[T] {
+    fn from(v: T) -> Self;
+}
+
+impl From<ParseErr> for AppErr {
+    fn from(v: ParseErr) -> Self {
+        return AppErr { code: v.code + 1000 }
+    }
+}
+
+impl From<ParseErr> for NetErr {
+    fn from(v: ParseErr) -> Self {
+        return NetErr { code: v.code + 2000 }
+    }
+}
+
+fn parse(spec: i32) -> Result<i32, ParseErr> {
+    if spec > 0 {
+        return Ok(spec * 2)
+    }
+    return Err(ParseErr { code: 0 - spec })
+}
+
+fn as_app(spec: i32) -> Result<i32, AppErr> {
+    let v: i32 = parse(spec)?
+    return Ok(v)
+}
+
+fn as_net(spec: i32) -> Result<i32, NetErr> {
+    let v: i32 = parse(spec)?
+    return Ok(v)
+}
+
+fn main() {
+    match as_app(0) {
+        Ok(v) => io::println(f"app ok {v}"),
+        Err(e) => io::println(f"app err {e.code}"),
+    }
+    match as_net(0) {
+        Ok(v) => io::println(f"net ok {v}"),
+        Err(e) => io::println(f"net err {e.code}"),
+    }
+    match as_app(5) {
+        Ok(v) => io::println(f"app ok {v}"),
+        Err(e) => io::println(f"app err {e.code}"),
+    }
+    match as_net(7) {
+        Ok(v) => io::println(f"net ok {v}"),
+        Err(e) => io::println(f"net err {e.code}"),
+    }
+}

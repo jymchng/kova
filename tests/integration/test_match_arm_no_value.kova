@@ -1,0 +1,11 @@
+// test_match_arm_no_value.kova - NEGATIVE test. In expression position every
+// arm must yield a value: an arm that falls through with `()` cannot supply
+// the integer the other arms produce.
+fn main() {
+    let n = 0
+    let v = match n {
+        0 => { }
+        _ => 5,
+    }
+    println(v)
+}

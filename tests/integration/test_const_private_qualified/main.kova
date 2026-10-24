@@ -1,0 +1,17 @@
+// tests/integration/test_const_private_qualified/main.kova - Negative test.
+//
+// A non-`pub` constant of another module must not be readable through its
+// qualified path. Before the visibility check the resolver registered every
+// constant in `Symbols.Consts` by its mangled path regardless of visibility,
+// so `m::SECRET` type-checked and printed 7 even though the analogous
+// `m::hidden()` was already rejected with
+//
+//     function m::hidden is private and cannot be accessed from module
+//
+// Constant visibility now follows the same rule as function visibility.
+
+mod m
+
+fn main() {
+    println(m::SECRET)
+}

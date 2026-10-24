@@ -1,0 +1,34 @@
+// A generic type declared and implemented here, instantiated and used from
+// main.kova. Monomorphizing `Wrapper[i32]` has to find this declaration's field
+// type expressions even though the importing module's own Structs list does not
+// contain them: they are what maps T to the receiver's concrete type argument.
+// Without that, the owner's type argument was never inferred and the
+// instantiation degraded to `wrap::Wrapper$unit` - a `{}` receiver and a `void`
+// result, which llc rejects.
+
+pub struct Inner { pub n: i32 }
+
+pub struct Wrapper[T] {
+    pub v: T,
+    pub inner: Inner,
+}
+
+impl[T] Wrapper[T] {
+    // `-> Wrapper[T]`: the explicit spelling of the owner in the result type.
+    pub fn dupExplicit(self) -> Wrapper[T] { return self; }
+
+    // `-> Self`: the same result type written with the owner keyword.
+    pub fn dupSelf(self) -> Self { return self; }
+
+    // A payload accessor: `T` must resolve to the receiver's type argument.
+    pub fn get(self) -> T { return self.v; }
+
+    // Builds a new instantiation of the owner inside the declaring module.
+    pub fn with_inner(self, n: i32) -> Wrapper[T] {
+        return Wrapper { v: self.v, inner: Inner { n: n } };
+    }
+}
+
+pub fn make(v: i32) -> Wrapper[i32] {
+    return Wrapper { v: v, inner: Inner { n: 1 } };
+}

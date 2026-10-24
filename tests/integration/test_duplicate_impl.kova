@@ -1,0 +1,35 @@
+// test_duplicate_impl.kova - Negative test: a trait may be implemented for a
+// given type only once, and a second implementation is rejected at its
+// declaration.
+//
+// Two `impl Drawable for Circle` blocks used to both be registered: the second
+// silently overwrote the first's `draw` method in the symbol table, and the
+// code generator then emitted a duplicate definition of the mangled method
+// symbol, so the user saw
+//
+//   llc: error: invalid redefinition of function 'kova___Circle_draw$vtwrap'
+//
+// instead of a diagnostic *and* `./kova check` reported success. The conflict
+// is now reported where it is written, naming the trait and the owner type,
+// with a note pointing at the first implementation.
+
+trait Drawable {
+    fn draw(self) -> i32;
+}
+
+struct Circle {
+    r: i32,
+}
+
+impl Drawable for Circle {
+    fn draw(self) -> i32 { return 1; }
+}
+
+impl Drawable for Circle {
+    fn draw(self) -> i32 { return 2; }
+}
+
+fn main() {
+    let c = Circle { r: 3 };
+    println(c.draw());
+}

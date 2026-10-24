@@ -1,0 +1,25 @@
+// Part of test_inline_mod_shadow. A submodule file that declares an inline
+// module whose function, constant and qualified spellings collide with the ones
+// at this file's own module root.
+pub const N: i32 = 99;
+
+pub fn shout() -> i32 {
+    return wrap::shout() + 100;
+}
+
+pub fn total() -> i32 {
+    return wrap::N;
+}
+
+pub fn arr_len() -> usize {
+    let xs: [i32; wrap::N] = [1, 2, 3, 4, 5, 6, 7];
+    return len(xs);
+}
+
+mod wrap {
+    pub const N: i32 = 7;
+
+    pub fn shout() -> i32 {
+        return 31;
+    }
+}

@@ -1,0 +1,32 @@
+// test_fn_trait_object.kova - dyn Fn(i32) -> i32 trait objects
+//
+// Fn/FnMut/FnOnce are built-in callable trait types. Any function pointer
+// or closure whose signature matches can be coerced into a dyn Fn(...)
+// trait object and called uniformly via vtable dispatch.
+fn double(x: i32) -> i32 {
+    return x * 2
+}
+
+fn apply(op: dyn Fn(i32) -> i32, v: i32) -> i32 {
+    return op(v)
+}
+
+fn main() {
+    // Pass a bare function name (function pointer).
+    let r1 = apply(double, 21)
+    println(f"apply(double, 21) = {r1}")
+
+    // Pass a non-capturing closure.
+    let r2 = apply(|x: i32| x * 3, 14)
+    println(f"apply(closure, 14) = {r2}")
+
+    // Pass a capturing closure (move).
+    let bias = 100
+    let r3 = apply(move |x: i32| x + bias, 5)
+    println(f"apply(capturing, 5) = {r3}")
+
+    // Store a closure in a dyn Fn variable and call it.
+    let f: dyn Fn(i32) -> i32 = |x: i32| x * x
+    let r4 = f(7)
+    println(f"f(7) = {r4}")
+}

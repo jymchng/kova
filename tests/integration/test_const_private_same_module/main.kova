@@ -1,0 +1,22 @@
+// tests/integration/test_const_private_same_module/main.kova - Positive test.
+//
+// The visibility rule only rejects a *private* constant of *another* module.
+// A `pub` constant is reachable by short name and by module path, a module may
+// read its own private constant (by its short name or by its module path), and
+// the root module's own (private) constant is reachable by short name and usable
+// as an array length, exactly as before the check.
+
+mod m
+use m::SHARED
+
+const ROOT: i32 = 9
+
+fn main() {
+    println(m::SHARED)               // 5 (pub, qualified)
+    println(SHARED)                  // 5 (pub, short name)
+    println(m::use_priv())           // 6 (the module reads its own private constant by short name)
+    println(m::use_priv_qualified()) // 6 (and through its module path / as an array length)
+    println(ROOT)                    // 9 (root private constant, short name)
+    let r: [i32; ROOT] = [7; ROOT]
+    println(r[8])                    // 7 (root private constant as an array length)
+}

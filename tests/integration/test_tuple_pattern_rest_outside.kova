@@ -1,0 +1,10 @@
+// `..` outside a tuple or enum-variant pattern has no elements to stand for.
+// It used to be reported as the generic `expected pattern, found ..`; now the
+// message names the supported spelling.
+
+fn main() {
+    let t = (1, 2)
+    match t {
+        .. => println(1),
+    }
+}

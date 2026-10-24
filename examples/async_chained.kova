@@ -1,0 +1,33 @@
+// async_chained.kova - chained async calls + spawn
+//
+// Demonstrates:
+//   - A chain of async fns that each await a real Future<T>
+//   - The `spawn` builtin (v1: runs synchronously via block_on)
+//   - Mixed sync/async call sites
+
+async fn add_one(x: i32) -> i32 {
+    let v = await make_future(x);
+    return v + 1;
+}
+
+async fn add_two(x: i32) -> i32 {
+    let a = await make_future(x);
+    let b = await make_future(a);
+    return b + 2;
+}
+
+async fn compute() -> i32 {
+    // Chain: add_one -> add_two
+    let r1 = await add_one(10);   // becomes 11 (real await, real Future)
+    let r2 = await add_two(r1);   // becomes 13 (real await, real Future)
+    return r1 * 100 + r2;
+}
+
+fn main() {
+    let result = block_on(compute());
+    println(f"compute() = {result}");  // expected: 11 * 100 + 13 = 1113
+
+    // spawn: v1 runs synchronously, same as block_on but discards result.
+    spawn(compute());
+    println("done");
+}

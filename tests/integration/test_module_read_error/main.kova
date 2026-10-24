@@ -1,0 +1,13 @@
+// The module named by this `mod` declaration exists only as a *directory*
+// (`child.kova/`), so reading it fails inside pkg/source.Read. The failure must
+// name the operation and the path exactly once:
+//
+//   error: failed to load module 'child': read <...>/child.kova: is a directory
+//
+// `source.Read` used to wrap os.ReadFile's *fs.PathError in a second
+// "read <path>:" prefix, which printed both twice.
+mod child;
+
+fn main() -> i32 {
+    return 0;
+}

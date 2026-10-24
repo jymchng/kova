@@ -1,0 +1,35 @@
+// An enum payload pattern may ignore the tail of a tuple variant's payload:
+// `Shape::Rect(w, ..)` binds the first field and stands for the rest.
+
+enum Shape {
+    Point,
+    Rect(i32, i32),
+    Tri(i32, i32, i32),
+}
+
+fn main() {
+    let r = Shape::Rect(7, 8)
+    match r {
+        Shape::Rect(w, ..) => println(w),
+        _ => println(0),
+    }
+    match r {
+        Shape::Rect(.., h) => println(h),
+        _ => println(0),
+    }
+
+    let t = Shape::Tri(1, 2, 3)
+    match t {
+        Shape::Tri(..) => println(111),
+        _ => println(0),
+    }
+    match t {
+        Shape::Tri(a, .., c) => { println(a); println(c); },
+        _ => println(0),
+    }
+    // A fully spelled payload still binds every field.
+    match t {
+        Shape::Tri(x, y, z) => { println(x); println(y); println(z); },
+        _ => println(0),
+    }
+}

@@ -1,0 +1,127 @@
+// test_match_arm_trait_object.kova - arms whose concrete types differ unify at
+// the *declared* result type when that type is a trait object both arms
+// implement.
+//
+// `fn pick(n: i32) -> dyn Shape { match n { 0 => Circle { r: 2 },
+// _ => Square { s: 3 } } }` was rejected ("match arm result type .::Square
+// does not match the other arms' type .::Circle") because the arms have no
+// common type of their own. The declared result type `dyn Shape` is what they
+// have in common: each arm is boxed into a fat pointer before the phi selects
+// one. The older compiler accepted the program but built a phi out of a Circle
+// and a Square, and the resulting binary segfaulted.
+//
+// Every position that carries a declared type must work the same way: return,
+// function-body tail, `let` annotation, call argument, and assignment.
+
+trait Shape {
+    fn area(self) -> i32;
+    fn name(self) -> &str;
+}
+
+struct Circle { r: i32 }
+struct Square { s: i32 }
+
+impl Shape for Circle {
+    fn area(self) -> i32 { return self.r * self.r * 3; }
+    fn name(self) -> &str { return "circle"; }
+}
+
+impl Shape for Square {
+    fn area(self) -> i32 { return self.s * self.s; }
+    fn name(self) -> &str { return "square"; }
+}
+
+// 1. `return` position.
+fn ret(n: i32) -> dyn Shape {
+    return match n { 0 => Circle { r: 2 }, _ => Square { s: 3 } };
+}
+
+// 2. Tail expression of the function body (no `return`).
+fn tail(n: i32) -> dyn Shape {
+    match n { 0 => Circle { r: 4 }, _ => Square { s: 5 } }
+}
+
+// 3. `let` annotation.
+fn vialet(n: i32) -> dyn Shape {
+    let v: dyn Shape = match n { 0 => Circle { r: 6 }, _ => Square { s: 7 } };
+    return v
+}
+
+// 4. Call argument (and the named-argument spelling).
+fn area_of(s: dyn Shape) -> i32 {
+    return s.area()
+}
+
+fn viaarg(n: i32) -> i32 {
+    return area_of(match n { 0 => Circle { r: 2 }, _ => Square { s: 3 } })
+}
+
+fn vianamed(n: i32) -> i32 {
+    return area_of(s: match n { 0 => Circle { r: 8 }, _ => Square { s: 9 } })
+}
+
+// 5. Assignment to an annotated local of the declared type.
+fn viaassign(n: i32) -> i32 {
+    let mut v: dyn Shape = Circle { r: 1 }
+    v = match n { 0 => Circle { r: 10 }, _ => Square { s: 11 } }
+    return v.area()
+}
+
+// 6. One arm is already a `dyn Shape` (returned by another function), the
+//    other is a concrete struct.
+fn mixed(n: i32) -> i32 {
+    let s: dyn Shape = match n { 0 => tail(0), _ => Circle { r: 12 } }
+    return s.area()
+}
+
+// 7. A nested match as the whole arm body is unified at the same declared type.
+fn nested(n: i32) -> i32 {
+    let s: dyn Shape = match n {
+        0 => match n { 0 => Circle { r: 13 }, _ => Square { s: 14 } },
+        _ => Square { s: 15 },
+    }
+    return s.area()
+}
+
+// 8. A diverging arm (panic) still joins with the concrete one.
+fn withpanic(n: i32) -> i32 {
+    let s: dyn Shape = match n { 0 => Circle { r: 2 }, _ => panic("no square") }
+    return s.area()
+}
+
+// 9. Trait method dispatch on the selected value must reach the right impl.
+fn describe(s: dyn Shape) -> &str {
+    return s.name()
+}
+
+fn main() {
+    println(ret(0).area())
+    println(ret(1).area())
+    println(ret(0).name())
+    println(ret(1).name())
+
+    println(tail(0).area())
+    println(tail(1).area())
+
+    println(vialet(0).area())
+    println(vialet(1).area())
+
+    println(viaarg(0))
+    println(viaarg(1))
+    println(vianamed(0))
+    println(vianamed(1))
+
+    println(viaassign(0))
+    println(viaassign(1))
+
+    println(mixed(0))
+    println(mixed(1))
+
+    println(nested(0))
+    println(nested(1))
+
+    println(withpanic(0))
+
+    println(describe(match 0 { 0 => Circle { r: 2 }, _ => Square { s: 3 } }))
+    println(describe(match 1 { 0 => Circle { r: 2 }, _ => Square { s: 3 } }))
+}

@@ -1,0 +1,6 @@
+// test_closure_basic.kova - basic non-capturing closures
+fn main() {
+    let double = |x: i32| x * 2
+    let result = double(21)
+    println(f"result = {result}")
+}

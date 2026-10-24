@@ -1,0 +1,22 @@
+// test_macro_invalid_gen.kova - macro generating invalid syntax should
+// produce a clear error, not a crash. The macro uses the structured
+// TokenStream builder API to push a deliberately-malformed sequence
+// of tokens ("struct 123 ...").
+@derive_macro
+fn derive_Broken(input: DeriveInput) -> TokenStream {
+    let ts = TokenStream::new()
+    ts.push_keyword("struct")
+    ts.push_int_literal(123)
+    ts.push_ident("invalid")
+    ts.push_group(Braces, TokenStream::new())
+    return ts
+}
+
+@derive(Broken)
+struct Foo {
+    x: i32,
+}
+
+fn main() {
+    println("ok")
+}

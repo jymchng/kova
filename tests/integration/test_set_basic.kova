@@ -1,0 +1,12 @@
+// test_set_basic.kova - basic Set operations
+fn main() {
+    let s = Set::new[i32]();
+    s.insert(10);
+    s.insert(20);
+    s.insert(10);
+    println(f"len = {s.len()}");
+    let c1 = s.contains(10);
+    println(f"contains(10) = {c1}");
+    let c2 = s.contains(30);
+    println(f"contains(30) = {c2}");
+}

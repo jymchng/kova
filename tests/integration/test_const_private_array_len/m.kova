@@ -1,0 +1,5 @@
+// tests/integration/test_const_private_array_len/m.kova
+//
+// The same private constant, used as an array length from another module.
+
+const SECRET: i32 = 7

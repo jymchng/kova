@@ -1,0 +1,86 @@
+// test_fs_result_api.kova - Result-aware file I/O API tests.
+//
+// Verifies that std::fs's Result-returning functions correctly:
+//   - Read a valid, nonempty file (Ok(string))
+//   - Read an empty file (Ok(empty string with byte_len == 0))
+//   - Read a nonexistent file (Err(non-zero error code))
+//   - Write a new file (Ok(n > 0 for nonempty content))
+//   - Overwrite an existing file (Ok(n))
+//   - Write an empty string (Ok(0) — distinguishable from failure)
+//   - Append to a file (Ok(n))
+//   - Distinguish Ok from Err using is_ok / is_err / unwrap
+//   - Distinguish a successful empty result from a failed read
+
+use std::fs
+use std::io
+
+fn main() {
+    let path = "/tmp/kova_result_api_test.txt"
+
+    // ---- Read a nonexistent file -> Err ----
+    let missing = fs::read_to_string("/tmp/kova_does_not_exist_xyz.txt")
+    assert(missing.is_err())
+    io::println("missing file: Err (correct)")
+
+    // ---- Write a new file -> Ok(n) ----
+    let wres = fs::write_string(path, "hello world\n")
+    assert(wres.is_ok())
+    let n = wres.unwrap()
+    assert(n == 12)
+    io::println(f"write: Ok({n})")
+
+    // ---- Read a valid, nonempty file -> Ok(string) ----
+    let rres = fs::read_to_string(path)
+    assert(rres.is_ok())
+    let s = rres.unwrap()
+    assert(byte_len(s) == 12)
+    io::println(f"read: Ok(byte_len={byte_len(s)})")
+
+    // ---- Overwrite an existing file -> Ok(n) ----
+    let wres2 = fs::write_string(path, "shorter\n")
+    assert(wres2.is_ok())
+    io::println(f"overwrite: Ok({wres2.unwrap()})")
+
+    // ---- Write an empty string -> Ok(0) distinguishable from Err ----
+    let empty_path = "/tmp/kova_result_api_empty.txt"
+    let wempty = fs::write_string(empty_path, "")
+    assert(wempty.is_ok())
+    let written = wempty.unwrap()
+    assert(written == 0)
+    io::println(f"write empty: Ok({written})")
+
+    // And reading the empty file yields Ok(empty) (NOT Err).
+    let rempty = fs::read_to_string(empty_path)
+    assert(rempty.is_ok())
+    let s2 = rempty.unwrap()
+    assert(byte_len(s2) == 0)
+    io::println("read empty: Ok(byte_len=0)")
+
+    // ---- Append to a file ----
+    let ares = fs::append_string(path, "appended\n")
+    assert(ares.is_ok())
+    io::println(f"append: Ok({ares.unwrap()})")
+
+    // Read back the appended content.
+    let r2 = fs::read_to_string(path)
+    assert(r2.is_ok())
+    let s3 = r2.unwrap()
+    assert(byte_len(s3) == 8 + 9)  // "shorter\n" + "appended\n" = 17 bytes
+    io::println(f"read after append: Ok(byte_len={byte_len(s3)})")
+
+    // ---- Missing file: distinguish error from empty content ----
+    let bad = fs::read_to_string("/tmp/kova_does_not_exist_xyz.txt")
+    if bad.is_err() {
+        io::println("missing file: Err (distinguishable from empty content)")
+    } else {
+        // If we got Ok, it must be a legitimate empty file, not an error.
+        let s4 = bad.unwrap()
+        io::println(f"missing file: Ok(byte_len={byte_len(s4)}) (unexpected)")
+    }
+
+    // Cleanup.
+    let _ = fs::remove(path)
+    let _ = fs::remove(empty_path)
+
+    io::println("All Result-aware file I/O tests passed!")
+}

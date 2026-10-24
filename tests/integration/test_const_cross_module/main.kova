@@ -1,0 +1,30 @@
+// test_const_cross_module - positive test.
+//
+// A constant declared in one module and used in another must fold to its value
+// there too, both qualified (`shape::SIDES`) and by short name after `use`.
+// The pre-pass that lowers every constant runs before any function body of any
+// module, so the module holding `main` may be checked first and still see the
+// value.
+//
+// The fixture also uses the constant as the *length* of an array type
+// (`[i32; SIDES]`), which is resolved by the compile-time integer evaluator
+// rather than by the expression path: an unresolved length used to fall back to
+// -1 and reach llc as `alloca [-1 x i32]`.
+
+mod shape
+use shape::SIDES
+use shape::NAME
+
+fn repeat() -> i32 {
+    let r: [i32; SIDES] = [9; SIDES]
+    return r[0] + r[1] + r[2] + r[3]
+}
+
+fn main() {
+    println(SIDES)               // 4 (short name)
+    println(shape::SIDES)        // 4 (qualified)
+    println(shape::NAME)         // square
+    println(shape::AREA)         // 16 (a constant from a constant, cross-module)
+    println(NAME)                // square
+    println(repeat())            // 36
+}

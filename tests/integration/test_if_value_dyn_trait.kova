@@ -1,0 +1,110 @@
+// test_if_value_dyn_trait.kova - positive test.
+//
+// An `if`/`else` used where a value is consumed must deliver one value of one
+// type, and its branches have to be unified at the *declared* type exactly like
+// the arms of a match (see test_match_arm_trait_object.kova). The parser used to
+// lower a value-position `if` to a statement inside a synthetic block, so the if
+// had no value at all:
+//
+//	fn f(n: i32) -> dyn Shape {
+//	    let v: dyn Shape = if n == 0 { Circle { r: 2 } } else { Circle { r: 3 } }
+//	    return v
+//	}
+//	-> error: cannot assign () to <unknown>      (the type named no type)
+//
+// Both reported reproductions are covered here: branches of the *same* concrete
+// type, and branches of two *different* concrete implementors (which have no
+// common type of their own and only unify at `dyn Shape`). Each branch is now
+// coerced to the declared trait object before the phi, so the result slot holds
+// a fat pointer and the dispatched method reaches the branch's implementor.
+//
+// The spellings that must all work are:
+//   1. `let v: dyn Shape = if .. { .. } else { .. }` (same concrete type)
+//   2. the same `let` with a different implementor per branch
+//   3. `return if .. { .. } else { .. }`
+//   4. `if .. { .. } else { .. }` as a call argument
+//   5. an `if` as the trailing statement of a function body (a statement
+//      position, not an expression one)
+//   6. an `else if` chain
+//   7. dispatching a second method through the if's value
+
+trait Shape {
+    fn area(self) -> i32;
+    fn name(self) -> &str;
+}
+
+struct Circle { r: i32 }
+struct Square { s: i32 }
+
+impl Shape for Circle {
+    fn area(self) -> i32 { return self.r * self.r * 3; }
+    fn name(self) -> &str { return "circle"; }
+}
+
+impl Shape for Square {
+    fn area(self) -> i32 { return self.s * self.s; }
+    fn name(self) -> &str { return "square"; }
+}
+
+// 1. Branches of the same concrete type.
+fn same(n: i32) -> dyn Shape {
+    let v: dyn Shape = if n == 0 { Circle { r: 2 } } else { Circle { r: 3 } }
+    return v
+}
+
+// 2. Branches of two different concrete implementors: no common type of their
+//    own, so the declared `dyn Shape` is what they unify at.
+fn mixed(n: i32) -> dyn Shape {
+    let v: dyn Shape = if n == 0 { Circle { r: 2 } } else { Square { s: 3 } }
+    return v
+}
+
+// 3. An if in return position.
+fn direct(n: i32) -> dyn Shape {
+    return if n == 0 { Circle { r: 4 } } else { Square { s: 5 } }
+}
+
+// 4. An if as a call argument of a parameter declared `dyn Shape`.
+fn area_of(s: dyn Shape) -> i32 {
+    return s.area()
+}
+
+fn arg(n: i32) -> i32 {
+    return area_of(if n == 0 { Circle { r: 2 } } else { Square { s: 3 } })
+}
+
+// 5. A function body whose *trailing statement* is an if/else: the body's value
+//    is the if's value, so the branches must unify at the declared return type.
+fn tail(n: i32) -> dyn Shape {
+    if n == 0 { Circle { r: 6 } } else { Square { s: 7 } }
+}
+
+// 6. An else-if chain is one value.
+fn chain(n: i32) -> dyn Shape {
+    let v: dyn Shape = if n == 0 { Circle { r: 1 } } else if n == 1 { Square { s: 2 } } else { Circle { r: 3 } }
+    return v
+}
+
+// 7. A second method dispatched through the if's value.
+fn names(n: i32) -> &str {
+    let v: dyn Shape = if n == 0 { Circle { r: 1 } } else { Square { s: 1 } }
+    return v.name()
+}
+
+fn main() {
+    println(same(0).area())     // 12
+    println(same(1).area())     // 27
+    println(mixed(0).area())    // 12
+    println(mixed(1).area())    // 9
+    println(direct(0).area())   // 48
+    println(direct(1).area())   // 25
+    println(arg(0))             // 12
+    println(arg(1))             // 9
+    println(tail(0).area())     // 108
+    println(tail(1).area())     // 49
+    println(chain(0).area())    // 3
+    println(chain(1).area())    // 4
+    println(chain(2).area())    // 27
+    println(names(0))           // "circle"
+    println(names(1))           // "square"
+}

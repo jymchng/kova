@@ -1,0 +1,6 @@
+// test_generic_ctor_arity.kova - NEGATIVE: wrong number of explicit type
+// arguments for a generic enum constructor. Before Feature 1 this compiled
+// cleanly and the extra/missing arguments were silently ignored.
+fn main() {
+    let x: Result<i32, String> = Ok[i32](42)
+}

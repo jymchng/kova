@@ -1,0 +1,51 @@
+// e2e_cross_module_io.kova - End-to-end program E: cross-module integration.
+//
+// Imports std::io, std::string, and std::fs, and exercises at least one
+// public API from each.
+
+use std::io
+use std::string
+use std::fs
+
+fn main() {
+    // Write a file with non-ASCII content.
+    let path = "/tmp/kova_cross_module.txt"
+    let content = "Hello, 世界!\nKova 编译器\n"
+
+    // Use std::fs (result-aware API).
+    let wres = fs::write_string(path, content)
+    if wres.is_err() {
+        io::eprintln("error: write failed")
+        return
+    }
+
+    // Read it back.
+    let rres = fs::read_to_string(path)
+    if rres.is_err() {
+        io::eprintln("error: read failed")
+        return
+    }
+    let read_content = rres.unwrap()
+    let n = byte_len(read_content)
+
+    // Use std::io.
+    io::println(f"file size: {n}")
+
+    // Use std::string for validation.
+    let is_utf8 = string::is_valid_utf8(read_content)
+    io::println(f"is_valid_utf8: {is_utf8}")
+
+    let is_ascii = string::is_ascii(read_content)
+    io::println(f"is_ascii: {is_ascii}")
+
+    let char_count = string::utf8_char_count(read_content)
+    io::println(f"char_count: {char_count}")
+
+    // Echo the file contents.
+    io::println("---")
+    io::println(read_content)
+    io::println("---")
+
+    // Clean up.
+    let _ = fs::remove(path)
+}

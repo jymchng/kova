@@ -1,0 +1,31 @@
+// e2e_io_legacy.kova - the legacy read_line() and eof() helpers.
+//
+// std::io documents both as legacy: read_line() returns an empty String both
+// for a blank line and at EOF (so it cannot tell them apart), and eof() is a
+// peek that only becomes true once a read has already hit the end. This test
+// pins that documented behaviour so the recommendation to use
+// read_line_result() stays honest.
+//
+// The fixture is a single blank line.
+
+use std::io
+
+fn main() {
+    // Legacy: a blank line and EOF both yield an empty String.
+    let a = io::read_line()
+    io::println(f"read_line 1: len={byte_len(a)}")
+    let b = io::read_line()
+    io::println(f"read_line 2: len={byte_len(b)}")
+    // Legacy: eof() only reports true after a read hit the end.
+    // (A module-qualified call can be written directly inside an f-string
+    // interpolation - see the note on io::eof() in the README.)
+    io::println(f"eof now: {io::eof()}")
+    // The authoritative API still distinguishes the same stream correctly.
+    let r = io::read_line_result()
+    if r.is_err() {
+        io::println("read_line_result: err")
+    } else {
+        let opt = r.unwrap()
+        io::println(f"read_line_result: is_none={opt.is_none()}")
+    }
+}

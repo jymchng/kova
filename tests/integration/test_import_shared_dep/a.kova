@@ -1,0 +1,5 @@
+mod c;
+
+pub fn fa() -> i32 {
+    return c::fc() + 1;
+}

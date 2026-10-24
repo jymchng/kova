@@ -1,0 +1,8 @@
+result literal sub-patterns: ok
+option literal sub-patterns: ok
+nested sub-patterns: ok
+err sub-patterns: ok
+wider payload sub-patterns: ok
+stmt ok
+stmt none
+All built-in sub-pattern tests passed!

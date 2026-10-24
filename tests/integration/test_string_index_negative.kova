@@ -1,0 +1,14 @@
+// test_string_index_negative.kova (runtime panic) - a negative offset is out of
+// range too.
+//
+// The bounds check is an *unsigned* comparison against the byte length
+// (`icmp uge i64 %idx, %len`), so a negative index is read as a huge unsigned
+// offset and fails the same check rather than loading a byte from before the
+// buffer. Negative offsets are not a supported spelling in this language (there
+// is no from-the-end indexing), so this is the documented behaviour.
+
+fn main() {
+    let s = "hello"
+    let k = -1
+    println(s[k])
+}

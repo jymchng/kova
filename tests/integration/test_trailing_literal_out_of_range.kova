@@ -1,0 +1,11 @@
+// A function body whose trailing expression is an integer literal the declared
+// return type cannot represent is rejected instead of being stored truncated:
+// this program used to compile and print 0.
+
+fn f() -> i32 {
+    9000000000
+}
+
+fn main() {
+    println(f())
+}

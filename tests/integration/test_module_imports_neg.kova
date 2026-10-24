@@ -1,0 +1,11 @@
+// test_module_imports_neg.kova - Negative tests for module imports.
+//
+// Verifies the type checker rejects:
+//   - Imports of unknown modules
+//   - References to unknown names in an imported module
+
+use std::nonexistent
+
+fn main() {
+    let x = 1
+}

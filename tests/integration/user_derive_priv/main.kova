@@ -1,0 +1,13 @@
+// user_derive_priv/main.kova - tries to use a private derive macro
+// from a different module. This should fail.
+mod macros
+
+@derive(Private)
+struct Foo {
+    x: i32,
+}
+
+fn main() {
+    let f = Foo { x: 1 }
+    println(f"hidden = {f.hidden()}")
+}

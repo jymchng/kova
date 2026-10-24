@@ -1,0 +1,7 @@
+// tests/acceptance/program5_imports_valid/a.kova
+// Part of the diamond: a and b share the dependency c.
+mod c;
+
+pub fn fa() -> i32 {
+    return c::fc() + 1;
+}

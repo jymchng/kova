@@ -1,0 +1,4 @@
+apply(double, 21) = 42
+apply(closure, 14) = 42
+apply(capturing, 5) = 105
+f(7) = 49

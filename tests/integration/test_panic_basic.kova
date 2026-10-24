@@ -1,0 +1,14 @@
+// test_panic_basic.kova - basic panic behavior. panic() returns
+// Never which unifies with i32 in the if/else, allowing the
+// function to type-check.
+fn get_value(valid: bool) -> i32 {
+    if valid {
+        return 42
+    }
+    panic("invalid value")
+}
+
+fn main() {
+    let v = get_value(true)
+    println(f"v = {v}")
+}

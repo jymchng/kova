@@ -1,0 +1,158 @@
+// test_match_guards.kova (positive) - a match arm's `if` guard is a real
+// run-time test, not decoration. It is evaluated *after* the pattern's
+// variables are bound (so a guard may read the payload the pattern bound),
+// and a false guard makes the arm refutable: the body is skipped and the
+// following arms are tried exactly as if the pattern had failed.
+//
+// Before this was implemented the guard was never lowered at all, so a guarded
+// arm was taken unconditionally whenever its *pattern* matched:
+//   * `match n { 0 if n > 100 => 1, _ => 2 }` returned 1 for n = 0 (expression
+//     form),
+//   * a statement-form `match s { Shape::Circle(r) if r > 10 => ..,
+//     Shape::Circle(r) => .. }` printed the *first* arm's body for every
+//     circle, so the two forms disagreed with each other.
+//
+// Every assertion below distinguishes "guard evaluated" from "guard ignored".
+// If any guard were dropped the corresponding assert() fails, so this file
+// cannot pass vacuously.
+
+enum Shape {
+    Circle(i32),
+    Rect(i32, i32),
+    Point,
+}
+
+// Guards over an enum's bound payload, with a fallback arm for each variant.
+fn classify(s: Shape) -> i32 {
+    return match s {
+        Shape::Circle(r) if r > 10 => 1,
+        Shape::Circle(r) => 2,
+        Shape::Rect(w, h) if w > h => 3,
+        Shape::Rect(w, h) => 4,
+        Shape::Point => 5,
+    }
+}
+
+// A chain of wildcard arms: guards are consulted in source order until one
+// holds. If guards were ignored the first arm would win for every input.
+fn grade(n: i32) -> i32 {
+    return match n {
+        _ if n < 0 => 0,
+        _ if n == 0 => 1,
+        _ => 2,
+    }
+}
+
+// A guard that reads the payload bound by a built-in variant pattern.
+fn maybe(o: Option<i32>) -> i32 {
+    return match o {
+        Some(x) if x > 5 => x * 10,
+        Some(x) => x,
+        None => -1,
+    }
+}
+
+// A guard over a pattern that binds through two levels of nesting.
+fn nested(o: Option<Option<i32>>) -> i32 {
+    return match o {
+        Some(Some(x)) if x > 5 => 100,
+        Some(Some(x)) => x,
+        Some(None) => 50,
+        None => 0,
+    }
+}
+
+// Statement form of `match`: the arm body has an effect (it assigns to
+// `picked`) and the result is read back, so a wrongly selected arm is visible.
+// The statement form is lowered by a different function from the expression
+// form, so it needs its own coverage: with the guard only implemented in the
+// expression lowering, this function returned 1 for every circle.
+fn report(s: Shape) -> i32 {
+    let mut picked = 0
+    match s {
+        Shape::Circle(r) if r > 10 => { picked = 1 },
+        Shape::Circle(r) => { picked = 2 },
+        Shape::Rect(w, h) if w > h => { picked = 3 },
+        Shape::Rect(w, h) => { picked = 4 },
+        Shape::Point => { picked = 5 },
+    }
+    return picked
+}
+
+// Statement-form wildcard chain: only the last arm is unguarded, so the first
+// two arms must be *rejected* at run time for the fallback to be reached.
+fn report_chain(n: i32) -> i32 {
+    let mut picked = 0
+    match n {
+        0 if n > 100 => { picked = 1 },
+        _ if n < 0 => { picked = 2 },
+        _ => { picked = 3 },
+    }
+    return picked
+}
+
+// A guard expression may itself contain a nested `match`; its blocks must not
+// collide with the ones the outer arm creates.
+fn grade_bool(n: i32, b: bool) -> i32 {
+    return match n {
+        0 if match b { true => true, false => false } => 1,
+        _ => 2,
+    }
+}
+
+fn main() {
+    // ---- enum payload guard (expression form) ----
+    assert(classify(Shape::Circle(30)) == 1)
+    assert(classify(Shape::Circle(3)) == 2)
+    // `r > 10` is strict: the boundary value must fall through.
+    assert(classify(Shape::Circle(10)) == 2)
+    assert(classify(Shape::Circle(11)) == 1)
+    assert(classify(Shape::Rect(9, 2)) == 3)
+    assert(classify(Shape::Rect(2, 9)) == 4)
+    assert(classify(Shape::Point) == 5)
+    println("enum payload guard: ok")
+
+    // ---- guard chain over wildcard patterns ----
+    assert(grade(-4) == 0)
+    assert(grade(0) == 1)
+    assert(grade(7) == 2)
+    println("wildcard guard chain: ok")
+
+    // ---- built-in Option payload guard ----
+    assert(maybe(Some(50)) == 500)
+    assert(maybe(Some(3)) == 3)
+    assert(maybe(Some(5)) == 5) // x > 5 is strict
+    assert(maybe(Some(6)) == 60)
+    assert(maybe(None) == -1)
+    println("Option payload guard: ok")
+
+    // ---- nested payload binding inside the guard ----
+    assert(nested(Some(Some(9))) == 100)
+    assert(nested(Some(Some(4))) == 4)
+    assert(nested(Some(None)) == 50)
+    assert(nested(None) == 0)
+    println("nested payload guard: ok")
+
+    // ---- statement form: identical semantics, tested on its effect ----
+    assert(report(Shape::Circle(30)) == 1)
+    assert(report(Shape::Circle(3)) == 2)
+    assert(report(Shape::Rect(9, 2)) == 3)
+    assert(report(Shape::Rect(2, 9)) == 4)
+    assert(report(Shape::Point) == 5)
+    println("statement form guard: ok")
+
+    // `0 if n > 100` matches n = 0 and must be rejected, then the `_ if n < 0`
+    // arm's guard must also be rejected, leaving the unguarded fallback.
+    assert(report_chain(0) == 3)
+    assert(report_chain(200) == 3) // pattern 0 does not match 200 either
+    assert(report_chain(-5) == 2)
+    println("statement form guard chain: ok")
+
+    // ---- a nested match inside the guard expression ----
+    assert(grade_bool(0, true) == 1)
+    assert(grade_bool(0, false) == 2)
+    assert(grade_bool(3, true) == 2)
+    println("nested match in guard: ok")
+
+    println("All match guard tests passed!")
+}

@@ -1,0 +1,70 @@
+# Acceptance programs (Section 8)
+
+These are complete Kova programs, written the way a user writes one, for the
+seven acceptance programs of Section 8 of the assignment. They are compiled by
+the real compiler (sema → LLVM IR → `llc` → `gcc`) and linked against the real C
+runtime and standard library, then executed and compared against recorded
+output. Nothing here is a unit-test stub.
+
+Run them with:
+
+```
+make test-acceptance          # or: ./tests/run_acceptance.sh [case_name]
+```
+
+The runner builds the compiler first and aborts with exit status 2 if that
+build fails (or if the resulting binary was not actually rebuilt), rather than
+executing a stale `./kova` — every result below therefore comes from a binary
+built from the sources under test.
+
+The runner is `tests/run_integration.sh` with `TEST_DIR` pointed at this
+directory, so the conventions are exactly the ones described in that script:
+
+| File                          | Meaning                                              |
+| ----------------------------- | ---------------------------------------------------- |
+| `<case>.kova`                 | single-file case                                     |
+| `<case>/main.kova`            | directory case (module files live beside `main.kova`) |
+| `<case>.expected`             | expected stdout of a successful run                  |
+| `<case>.expected` = `error: …`| the compiler must reject the program with that text **and** exit non-zero |
+| `<case>.expected` = `warning: …` | the program must type-check (exit 0) while the compiler emits that warning |
+| `<case>.stdin`, `<case>/main.stdin` | fixture piped into the program's stdin         |
+| `<case>.stdin_closed`, `<case>/main.stdin_closed` | program runs with stdin closed (the `std::io` error path) |
+
+Expected files for directory cases sit next to the directory
+(`<case>/main.kova` + `<case>.expected`), matching the integration harness.
+
+## The programs
+
+| Program | Case | What it demonstrates |
+| ------- | ---- | -------------------- |
+| 1 generic constructors | `program1_generic_constructors` | `Ok[i32, String](42)`, `Err[i32, String]("bad")`, `Some[i32](7)`, `None[i32]`, nested `Ok[Option<i32>, String](Some[i32](5))`, a `String` payload, inference forms and a constructor returned from a typed function — every payload is unwrapped and printed, so a discarded type argument shows up as a wrong value |
+| | `program1_generic_constructors_arity`, `program1_generic_constructors_unknown`, `program1_generic_constructors_payload`, `program1_generic_constructors_infer` | rejected: wrong number of type arguments, unknown type name, payload/type-argument mismatch, nothing to infer from |
+| 2 user-defined enums | `program2_user_enums` | unit, one-field, multi-field and `String` payloads; a payload that is another enum (nested patterns are really tested); a generic enum (`Maybe[i32]::Just(21)`); an enum declared in `shapes.kova` whose operations live in that module and are called from the importing program |
+| | `program2_user_enums_xmod` | the **importing-module** leg: every match over an imported payload-carrying enum lives in `main.kova` (the module that imports the types), not in the module that owns them — a non-generic imported enum (one-field, two-field, unit), a re-match after the payload was bound, a *generic* imported enum instantiated with an explicit turbofish, and a nested imported payload (`Outer::Wrap(Inner::Two(n))`) with a catch-all sub-pattern arm (`Wrap(other)`); every printed value is a bound payload |
+| | `program2_user_enums_arity`, `program2_user_enums_pattern_arity` | rejected: wrong number of constructor arguments, wrong number of bound fields in a pattern |
+| 3 exhaustiveness | `program3_exhaustiveness` | full coverage of an enum, of `Option` and of `Result` with no wildcard; wildcard and binding catch-alls; bare variant names (`Some`/`None`); a nested enum; non-enumerable scrutinees (`i32`, `bool`) with an explicit default arm |
+| | `program3_missing_variant`, `program3_missing_option`, `program3_missing_result` | rejected: missing variant, missing `None`, missing `Err`, each named in the diagnostic |
+| | `program3_unreachable_arm`, `program3_duplicate_variant` | accepted with a warning: dead arm after a catch-all, variant matched twice |
+| 4 error conversion | `program4_error_conversion` | `impl From<ParseErr> for AppErr` really runs at two `?` sites; the caller receives the converted `AppErr`, while the `Ok` path is untouched |
+| | `program4_error_conversion_multi` | one source error type converted into two different application error types, selected by each enclosing function's declared error type |
+| | `program4_error_conversion_missing`, `program4_error_conversion_wrong_signature` | rejected: no conversion declared; `fn from` whose parameter does not match the impl's source type |
+| 5 import cycles | `program5_imports_valid` | diamond imports (`a` → `c` ← `b`), a repeated `mod a;`, and a directory module (`util/mod.kova`) — reaching an already-loaded module is not a cycle |
+| | `program5_cycle_self`, `program5_cycle_mutual`, `program5_cycle_three` | rejected with the full chain (`a.kova -> a.kova`, `a.kova -> b.kova -> a.kova`, `a.kova -> b.kova -> c.kova -> a.kova`) and a source location, instead of recursing forever |
+| 6 stdin EOF | `program6_stdin_eof` | multi-line input with a blank line in the middle and a final line without a trailing newline: the blank line is a line (never EOF), nothing is lost at the end, the byte total matches the fixture, and EOF is sticky over three further reads |
+| | `program6_stdin_blank_only` | three blank lines then EOF — a reader that confused empty with end-of-input would report zero lines |
+| | `program6_stdin_err` | stdin closed: a failed read is `Err`, never `Ok(None)`, and stays an error |
+| 7 end-to-end | `program7_end_to_end` | all six features in one run: stdin lines counted with a blank line and no trailing newline; shapes selected from line lengths; a payload-carrying enum and its exhaustive operations imported from `shapes.kova`; `?` driving the user-defined `From` conversion (printing the *converted* code 1007); explicit generic constructors `Ok[Option<i32>, String]` with `Some[i32]`/`None[i32]` |
+
+## Notes for maintainers
+
+* Expected output is recorded from the program's intended semantics, and the
+  numbers are chosen so that a wrong implementation is visible: byte totals
+  catch skipped or duplicated lines, printed payloads catch discarded type
+  arguments, and the converted error code catches a conversion that never runs.
+* Program 3 deliberately keeps nested sub-patterns on *user-defined* enums.
+  Nested patterns on the built-in `Option`/`Result` constructors are a separate,
+  known limitation with its own tests; do not add a passing acceptance case for
+  them until that is fixed.
+* The programs that import a module, convert an error with `?`, or read stdin
+  hoist any module-qualified call out of f-string interpolations, which the
+  current compiler does not accept inside `{}` yet.

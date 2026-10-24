@@ -1,0 +1,7 @@
+// tests/acceptance/program5_imports_valid/b.kova
+// Part of the diamond: b imports the same module a imports.
+mod c;
+
+pub fn fb() -> i32 {
+    return c::fc() + 2;
+}

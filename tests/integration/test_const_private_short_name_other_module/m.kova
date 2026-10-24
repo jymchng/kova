@@ -1,0 +1,13 @@
+// tests/integration/test_const_private_short_name_other_module/m.kova
+//
+// A module with a private constant, for the short-name visibility negative.
+//
+// A bare constant name is resolved module-scoped first, so a module *can* read
+// its own private constant by short name. That scope is the declaring module's,
+// though: another module does not see the name at all.
+
+const PRIV: i32 = 3
+
+pub fn ok() -> i32 {
+    return PRIV * 2
+}

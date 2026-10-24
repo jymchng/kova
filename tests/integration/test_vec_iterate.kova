@@ -1,0 +1,16 @@
+// test_vec_iterate.kova - iterate over a Vec using while + index
+fn main() {
+    let v = Vec::new[i32]();
+    v.push(5);
+    v.push(10);
+    v.push(15);
+    v.push(20);
+    let sum = 0;
+    let i = 0;
+    while i < 4 {
+        sum = sum + v.get(i);
+        i = i + 1;
+    }
+    println(f"sum = {sum}");
+    println(f"count = 4");
+}

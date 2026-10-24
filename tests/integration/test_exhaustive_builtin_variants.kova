@@ -1,0 +1,24 @@
+// test_exhaustive_builtin_variants.kova - the bare built-in variant names
+// `Some`, `None`, `Ok` and `Err` are patterns: only the parenthesised forms
+// used to be recognised, so `None =>` silently bound the whole value and
+// turned the arm into an irrefutable catch-all.
+fn some_or_none(o: Option<i32>) -> i32 {
+    return match o {
+        Some => 1,
+        None => 0,
+    }
+}
+
+fn ok_or_err(r: Result<i32, String>) -> i32 {
+    return match r {
+        Ok => 5,
+        Err => 6,
+    }
+}
+
+fn main() {
+    println(some_or_none(Some(1)))
+    println(some_or_none(None))
+    println(ok_or_err(Ok(1)))
+    println(ok_or_err(Err("x")))
+}

@@ -1,0 +1,12 @@
+// test_enum_payload_no_turbofish.kova (negative) - a generic enum
+// constructor requires explicit type arguments instead of guessing them from
+// the surrounding context.
+enum Maybe[T] {
+    Nothing,
+    Just(T),
+}
+
+fn main() {
+    let x = Maybe::Just(1)
+    println(0)
+}

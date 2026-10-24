@@ -1,0 +1,39 @@
+// Cross-module generic impl methods: the type and its impl live in wrap.kova,
+// while every call below is written in the importing module. Each call
+// monomorphizes the method for the receiver's type argument (`Wrapper[i32]`),
+// which must produce the monomorphised owner (`wrap::Wrapper$i32`) rather than
+// a unit-valued owner (`wrap::Wrapper$unit`).
+
+mod wrap
+use wrap::Inner
+use wrap::Wrapper
+use wrap::make
+
+fn main() -> i32 {
+    // Instantiated in the declaring module, used here.
+    let w: Wrapper[i32] = make(4);
+    println(w.v);                    // 4
+    println(w.get());                // 4
+
+    // `-> Wrapper[T]` and `-> Self` methods called on an imported generic type.
+    let d = w.dupExplicit();
+    println(d.v);                    // 4
+    let e = w.dupSelf();
+    println(e.get());                // 4
+
+    // A method that constructs a fresh instantiation of the owner.
+    let f = w.with_inner(7);
+    println(f.inner.n);              // 7
+    println(f.v);                    // 4
+
+    // The instantiation spelled in the importing module itself, with and
+    // without the turbofish on the literal.
+    let g: Wrapper[i32] = Wrapper { v: 5, inner: Inner { n: 2 } };
+    println(g.v);                    // 5
+    println(g.inner.n);              // 2
+    let h: Wrapper[i32] = Wrapper[i32] { v: 6, inner: Inner { n: 3 } };
+    println(h.dupSelf().v);          // 6
+    println(h.inner.n);              // 3
+
+    return 0
+}

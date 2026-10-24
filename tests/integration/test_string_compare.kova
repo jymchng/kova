@@ -1,0 +1,44 @@
+// Part of test_string_compare - Positive test: comparison operators on string
+// operands.
+//
+// `==` on two &str values used to lower to `icmp eq { i8*, i64 } ...`, which
+// llc rejects ("icmp requires integer operands"); the ordering operators
+// produced an `fcmp` on a struct. All six operators now go through the runtime
+// helpers: kova_str_eq (length then bytes) for ==/!= and kova_str_cmp for the
+// orderings, whose byte ordering matches the comptime evaluator used for macro
+// bodies. The results are real booleans, so they are printed directly here.
+fn main() -> i32 {
+    let a = "abc"
+    let b = "abc"
+    let c = "abd"
+
+    println(a == b)
+    println(a == c)
+    println(a != c)
+
+    println(a < c)
+    println(c < a)
+    println(a <= b)
+    println(a >= b)
+
+    // A prefix sorts before the longer string that starts with it.
+    println("ab" < a)
+    println(a < "ab")
+
+    // An owned String compares against a borrowed &str in either position.
+    let owned = "ab" + "c"
+    println(owned == a)
+    println(a == owned)
+    println(owned == c)
+    println(owned != a)
+
+    // The comparison is a usable condition, not just a printable value.
+    if a == "abc" {
+        println("condition took the equal branch")
+    }
+    if a != c {
+        println("condition took the different branch")
+    }
+
+    return 0
+}

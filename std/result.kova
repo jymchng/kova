@@ -1,0 +1,108 @@
+// std/result.kova - Kova standard library: Result module.
+//
+// The Result<T, E> type is a built-in compiler type with the layout
+// { i8 is_ok, T value, E error }. This module re-exports the public
+// Result operations for documentation and discoverability. The
+// methods are compiler built-ins (lowered to inline LLVM IR via
+// pkg/codegen/llvm/emitter_result_methods.go), so importing this
+// module is not required to use them — they are available on every
+// Result<T, E> value.
+//
+// Public API (compiler built-ins, available without import):
+//
+//   Ok(value)           -> Result<T, _>
+//   Err(error)          -> Result<_, E>
+//   Ok[T, E](value)     -> Result<T, E>   explicit type arguments (validated:
+//   Err[T, E](error)    -> Result<T, E>    arg count, known type names and a
+//   Some[T](value)      -> Option<T>       payload that matches T; a mismatch
+//   None[T]             -> Option<T>       is a source-spanned compile error)
+//   result.is_ok()      -> bool
+//   result.is_err()     -> bool
+//   result.unwrap()     -> T           (panics on Err)
+//   result.unwrap_or(default: T)        -> T
+//   result.unwrap_or_else(fn(E) -> T)   -> T
+//   result.expect(msg: &str)           -> T   (panics with msg on Err)
+//   result.ok()        -> Option<T>
+//   result.err()       -> Option<E>
+//   result.map(fn(T) -> U)             -> Result<U, E>
+//   result.map_err(fn(E) -> F)         -> Result<T, F>
+//   result.and_then(fn(T) -> Result<U, E>)  -> Result<U, E>
+//   result.or_else(fn(E) -> Result<T, F>)  -> Result<T, F>
+//   result.inspect(fn(T) -> ())        -> Result<T, E>
+//   result.inspect_err(fn(E) -> ())    -> Result<T, E>
+//
+// The ? operator:
+//   let v = fallible()?;  // extracts T or returns Err early
+//
+// Error handling rules:
+//   - unwrap / expect panic on Err (calling kova_panic + exit).
+//   - unwrap_or / unwrap_or_else return the default / call the closure
+//     only on Err.
+//   - map transforms Ok and preserves Err; map_err is the dual.
+//   - and_then calls the closure only on Ok; or_else only on Err.
+//   - inspect / inspect_err call the closure for side effects and
+//     return the original Result unchanged.
+//   - The ? operator preserves the original error, except when the
+//     enclosing function's declared error type E2 differs from the
+//     inner Result's error type E. In that case the error is
+//     converted before being returned:
+//       * the built-in conversions are applied first (&str -> String,
+//         and the same rebuild inside a nested Result/Option);
+//       * otherwise the program must declare the conversion itself
+//         with `impl From<E> for E2 { fn from(v: E) -> Self }` for the
+//         trait `From[T]`. The declared `from` function is what the
+//         compiler calls, so the caller observes the converted value.
+//     If neither is available the `?` operator is a compile-time
+//     error, and two matching `from` impls make it an ambiguity error.
+//     Constraints of the declared-conversion path (as implemented):
+//       * the `From` trait must be declared in the program for the
+//         impl to register; without it the impl itself is rejected
+//         (see the diagnostic table in README.md);
+//       * a generic `impl[T] From[T] for X` **is** selected at a `?`
+//         site: the impl is instantiated (monomorphised) for the
+//         concrete source type of each `?` operator, so
+//         `impl[T] From[T] for AppErr` converts an i32 error, a
+//         struct error and so on, each with its own `from`. A
+//         source pattern may be composite too (`impl[T]
+//         From<Vec[T]> for X`), as long as every type parameter of
+//         the impl is determined by the source type. The `from`
+//         signature must take the type the impl declares `From<..>`
+//         and return the implementing type; otherwise the impl is
+//         rejected where it is written. A directly declared
+//         `impl From<X> for Y` for the exact pair wins over a
+//         generic impl that would also apply;
+//       * one source type may convert into several different targets,
+//         and several different source types into one target: each
+//         `from` method carries the implemented trait's type argument
+//         in its mangled symbol name, so distinct impls no longer
+//         collide on one symbol;
+//       * a generic implementing type is instantiated like any other
+//         generic impl: `impl[T] From<T> for Wrap[T]` produces the
+//         monomorphised owner `Wrap$i32`, because monomorphization
+//         substitutes the owner in a method's declared `Self` return
+//         type (the same substitution that makes
+//         `impl[T] Wrap[T] { fn dup(self) -> Self }` return
+//         `Wrap<i32>` rather than emitting a `define {void}` that
+//         llc rejects). So `?` into `Result<i32, Wrap[i32]>` really
+//         calls the conversion and the converted payload reaches the
+//         caller.
+//     Example:
+//
+//       trait From[T] { fn from(v: T) -> Self; }
+//
+//       struct IoErr  { code: i32 }
+//       struct AppErr { code: i32 }
+//
+//       impl From<IoErr> for AppErr {
+//           fn from(v: IoErr) -> Self { return AppErr { code: v.code + 100 }; }
+//       }
+//
+//       fn load() -> Result<i32, IoErr> { return Err(IoErr { code: 5 }); }
+//
+//       fn run() -> Result<i32, AppErr> {
+//           let v: i32 = load()?;   // IoErr converted to AppErr here
+//           return Ok(v);
+//       }
+
+// Re-export Ok and Err constructors. They are built-in identifiers
+// recognized by the checker; this re-export is purely for documentation.

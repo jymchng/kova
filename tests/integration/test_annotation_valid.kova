@@ -1,0 +1,15 @@
+// test_annotation_valid.kova - valid typed annotation
+@annotation
+struct Deprecated {
+    since: i32,
+    reason: &str,
+}
+
+@Deprecated(since: 2025, reason: "Use new_function instead.")
+fn old_function() {
+    println("deprecated but working");
+}
+
+fn main() {
+    old_function();
+}

@@ -1,0 +1,6 @@
+line 1: 10 bytes
+line 2: blank
+line 3: 10 bytes
+line 4: 4 bytes
+eof: lines=4 blanks=1 bytes=24
+after eof: repeated_eof=3/3 repeated_errors=0/3

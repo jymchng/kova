@@ -1,0 +1,16 @@
+// test_match_arm_diverging.kova - an arm that returns or panics never reaches
+// the end of the match, so it contributes no phi entry and does not force the
+// match's type. The value arms must still produce their values. The panicking
+// arm is deliberately not reached here.
+fn pick(n: i32) -> i32 {
+    return match n {
+        0 => return 100,
+        1 => 200,
+        _ => panic("no other value"),
+    }
+}
+
+fn main() {
+    println(pick(0))
+    println(pick(1))
+}

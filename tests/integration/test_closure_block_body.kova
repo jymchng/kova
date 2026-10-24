@@ -1,0 +1,10 @@
+// test_closure_block_body.kova - closure with a block body
+fn main() {
+    let calculate = |x: i32| -> i32 {
+        let doubled = x * 2
+        let adjusted = doubled + 10
+        adjusted
+    }
+    let result = calculate(16)
+    println(f"result = {result}")
+}

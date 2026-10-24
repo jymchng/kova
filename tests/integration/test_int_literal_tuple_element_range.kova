@@ -1,0 +1,10 @@
+// test_int_literal_tuple_element_range.kova - negative test.
+//
+// The element type of this tuple literal is i32, so the literal that needs 34
+// bits is reported against it rather than being stored truncated (the same
+// slot the array and struct-field positions already report; the literal case
+// is the half of the tuple work that was fixed first).
+fn main() {
+    let t: (i32, i32) = (9000000000, 1)
+    println(t.0)
+}

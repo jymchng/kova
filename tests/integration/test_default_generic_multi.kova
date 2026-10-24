@@ -1,0 +1,17 @@
+// test_default_generic_multi.kova - multiple generic params, only
+// some with defaults. Required params must precede defaulted params.
+struct Entry[K, V = i32] {
+    key: K,
+    value: V,
+}
+
+fn main() {
+    // Use the default V = i32.
+    let a: Entry[bool] = Entry { key: true, value: 42 }
+    // Override both K and V.
+    let b: Entry[bool, i32] = Entry { key: false, value: 99 }
+    println(f"a key = {a.key}")
+    println(f"a value = {a.value}")
+    println(f"b key = {b.key}")
+    println(f"b value = {b.value}")
+}

@@ -1,0 +1,73 @@
+// test_string_index.kova - indexing a string by byte offset.
+//
+// `s[i]` on a `&str`/`String` is a *byte* offset: the i-th byte of the string,
+// zero-extended to the declared result type `char` (i32). The lowering used to
+// load the byte as an `i8` and hand it to the rest of the program unchanged,
+// while the checker declared the result a `char` (i32), so the program
+// type-checked ("OK: 1 file(s) type-checked") and then died in the backend:
+//
+//     error: llc: exit status 1
+//     '%elem.8' defined with type 'i8' but expected 'i32'
+//       call void @kova_print_char(i32 %elem.8)
+//
+// The byte is now zero-extended to the declared `char` (a `zext i8 ... to i32`
+// in the IR) on the string path, so `s[i]` is a real `char` value: it can be
+// printed, compared with a char literal, and passed to a `char` parameter.
+// The literal index (already emitted as a constant offset) and every integer
+// index width work the same way. See test_string_index_multibyte.kova for the
+// byte-vs-scalar distinction and test_string_index_out_of_range.kova for the
+// bounds check.
+//
+// `byte_of`/`take` exist so the fixture asserts the *numeric* byte value as
+// well as the printed character: `println(s[1])` prints the character, and
+// `println(byte_of(s[1]))` prints its code.
+
+fn byte_of(c: char) -> i32 {
+    return c as i32
+}
+
+fn take(c: char) -> i32 {
+    return c as i32
+}
+
+fn main() {
+    // A `&str` receiver with a literal index.
+    let s = "hello"
+    println(byte_of(s[0]))              // 104 'h'
+    println(byte_of(s[1]))              // 101 'e'
+    println(byte_of(s[4]))              // 111 'o'
+    println(s[1])                       // e
+
+    // The reported reproduction: an i32 index (the default integer type).
+    let i = 1
+    println(byte_of(s[i]))              // 101
+    println(s[i])                       // e
+
+    // Every integer width is accepted as an index, like array indexing.
+    let l: i64 = 4
+    let n: usize = 0
+    println(byte_of(s[l]))              // 111
+    println(byte_of(s[n]))              // 104
+
+    // A len-derived index reaches the last byte.
+    println(byte_of(s[byte_len(s) - 1])) // 111
+
+    // The result really is a `char`: it can be passed to a `char` parameter.
+    println(take(s[1]))                 // 101
+
+    // ... and compared with a char literal.
+    if s[0] == 'h' {
+        println(1)
+    } else {
+        println(0)
+    }
+
+    // A `String` receiver takes the same path (concatenation yields an owned
+    // String, whose layout is { i8*, i64, i64 } rather than { i8*, i64 }).
+    let owned = "ab" + "cd"
+    println(byte_of(owned[0]))          // 97
+    println(byte_of(owned[3]))          // 100
+    let k = 2
+    println(byte_of(owned[k]))          // 99
+    println(owned[1])                   // b
+}

@@ -1,0 +1,12 @@
+// test_match_nonexhaustive_bool.kova - `match b { true => 1 }` with b = false
+// used to yield 532815584; it must panic instead.
+fn choose(b: bool) -> i32 {
+    match b {
+        true => 1,
+    }
+}
+
+fn main() {
+    println(choose(true))
+    println(choose(false))
+}

@@ -1,0 +1,1 @@
+error: array repeat count must be an integer literal constant, but got i32

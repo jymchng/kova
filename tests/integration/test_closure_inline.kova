@@ -1,0 +1,9 @@
+// test_closure_inline.kova - inline closure passed directly as argument
+fn apply_op(op: fn(i32) -> i32, value: i32) -> i32 {
+    return op(value)
+}
+
+fn main() {
+    let result = apply_op(|x: i32| x * 2, 21)
+    println(f"result = {result}")
+}

@@ -1,0 +1,10 @@
+// test_closure_passed_to_fn.kova - closure passed to a function
+fn apply_op(op: fn(i32) -> i32, value: i32) -> i32 {
+    return op(value)
+}
+
+fn main() {
+    let double = |x: i32| x * 2
+    let result = apply_op(double, 21)
+    println(f"result = {result}")
+}

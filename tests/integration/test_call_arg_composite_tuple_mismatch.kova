@@ -1,0 +1,19 @@
+// test_call_arg_composite_tuple_mismatch.kova - negative test.
+//
+// A tuple is a structural aggregate, so its element widths are part of its
+// value: the emitter passes `t` through unchanged and the callee reads each
+// element at the parameter's declared width, so an `(i32, i32)` argument at a
+// `(i64, i64)` parameter had the second element read from the wrong offset.
+// This program type-checked (rc=0) before the composite comparison existed.
+//
+// A tuple *literal* in argument position is still retyped from the parameter
+// (`take((1, 2))` becomes an `(i64, i64)` and is accepted, because both values
+// fit), so the mismatch has to be shown through a value whose type is already
+// fixed. pkg/sema/checker_callargs_test.go covers the arity mismatch too.
+fn take(t: (i64, i64)) -> i64 { return t.0 }
+
+fn main() -> i32 {
+    let t = (1, 2)
+    println(take(t))
+    return 0
+}

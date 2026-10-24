@@ -1,0 +1,7 @@
+// test_module_import_io_unknown_name.kova - Negative test: unknown name in std::io.
+
+use std::io
+
+fn main() {
+    let x = io::nonexistent_function()
+}

@@ -1,0 +1,7 @@
+// test_borrow_copy_not_moved.kova - primitive types are Copy (not moved)
+fn main() {
+    let a = 42;
+    let b = a;
+    println(f"a = {a}");
+    println(f"b = {b}");
+}

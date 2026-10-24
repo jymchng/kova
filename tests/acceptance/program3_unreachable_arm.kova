@@ -1,0 +1,15 @@
+// program3_unreachable_arm.kova
+//
+// An arm written after an irrefutable catch-all can never run. That is a
+// warning, not an error: the program still type-checks, but the user is told.
+use std::io
+
+fn main() {
+    let o: Option<i32> = Some(1)
+    let v = match o {
+        Some(x) => x,
+        _ => 0,
+        None => 0 - 1,
+    }
+    io::println(f"v={v}")
+}

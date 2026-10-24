@@ -1,0 +1,20 @@
+// test_default_args_side_effects.kova - default expression is only
+// evaluated when the corresponding argument is omitted.
+//
+// We test this by using a counter that increments each call.
+// Without side effects, the default `counter()` runs only when the
+// argument is omitted.
+//
+// Here we test the simpler case: when the argument IS supplied, the
+// default expression is NOT used. The default value `999` is never
+// observable because the explicit value wins.
+fn add_with_default(base: i32, extra: i32 = 999) -> i32 {
+    return base + extra
+}
+
+fn main() {
+    let a = add_with_default(1)
+    let b = add_with_default(1, 2)
+    println(f"a = {a}")
+    println(f"b = {b}")
+}

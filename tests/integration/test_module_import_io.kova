@@ -1,0 +1,12 @@
+// test_module_import_io.kova - Importing std::io works end-to-end.
+
+use std::io
+
+fn main() {
+    io::print("one ")
+    io::print("two ")
+    io::println("three")
+    let n = io::write_bytes("bytes\n")
+    io::println(f"wrote {n} bytes")
+    io::eprintln("err line")
+}

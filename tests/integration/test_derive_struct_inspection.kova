@@ -1,0 +1,48 @@
+// test_derive_struct_inspection.kova - demonstrates that DeriveInput
+// exposes structured information about a struct declaration: name,
+// kind, fields (with types), generics, visibility.
+//
+// The macro inspects input.fields via a for-loop, pushes each field's
+// name and type into the generated TokenStream via push_type (the
+// structured alternative to writing the type as a string literal),
+// and produces a `describe()` method that returns a description string.
+@derive_macro
+fn derive_Describe(input: DeriveInput) -> TokenStream {
+    let ts = TokenStream::new()
+    ts.push_keyword("impl")
+    ts.push_ident(input.name)
+    let body = TokenStream::new()
+    body.push_keyword("fn")
+    body.push_ident("describe")
+    body.push_punct("(")
+    body.push_ident("self")
+    body.push_punct(")")
+    body.push_punct("->")
+    body.push_ident("str")
+    let fbody = TokenStream::new()
+    fbody.push_keyword("return")
+    // Build a description string by concatenating field names.
+    // For an empty struct, just say "empty".
+    if input.fields.len() == 0 {
+        fbody.push_string_literal(input.name + " has no fields")
+    } else {
+        // Use the first field's name as the description.
+        let first = input.fields[0]
+        fbody.push_string_literal(input.name + " field " + first.name)
+    }
+    fbody.push_punct(";")
+    body.push_group(Braces, fbody)
+    ts.push_group(Braces, body)
+    return ts
+}
+
+@derive(Describe)
+struct User {
+    name: &str,
+    age: i32,
+}
+
+fn main() {
+    let u = User { name: "Alice", age: 30 }
+    println(u.describe())
+}

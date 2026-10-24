@@ -1,0 +1,12 @@
+// test_array_annotated_unsigned_out_of_range.kova - Negative test.
+//
+// Retyping an unsuffixed element from the array's declared element type must not
+// become a licence to narrow it: 256 fits an i32 but not a u8, so the precise
+// range diagnostic is reported at the element instead of storing the low 8 bits
+// (0). This is the array-annotation spelling of the rule
+// test_annotated_int_literal_out_of_range.kova pins for a scalar `let`.
+fn main() -> i32 {
+    let a: [u8; 2] = [256, 1]
+    println(a[0])
+    return 0
+}

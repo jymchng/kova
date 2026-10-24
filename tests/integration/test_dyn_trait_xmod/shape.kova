@@ -1,0 +1,16 @@
+// test_dyn_trait_xmod/shape.kova - a library module that declares a trait,
+// two implementors, and a `dyn Shape` factory. Every *use* of the trait object
+// is in the importing module (main.kova), which is what goal #50 fixes: a trait
+// impl is registered on the program-global NamedTypes of its trait and owner,
+// while the coercion/dispatch sites live in another module's `c.cur.Impls`.
+
+pub trait Shape { fn area(self) -> i32; }
+
+pub struct Circle { pub r: i32 }
+pub struct Square { pub s: i32 }
+
+impl Shape for Circle { fn area(self) -> i32 { return self.r * self.r * 3; } }
+impl Shape for Square { fn area(self) -> i32 { return self.s * self.s; } }
+
+// A `dyn Shape` built inside the owning module, consumed from main.kova.
+pub fn make_shape() -> dyn Shape { return Circle { r: 5 }; }

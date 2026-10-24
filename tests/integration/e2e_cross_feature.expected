@@ -1,0 +1,9 @@
+tcp port: 80
+sha256 block: 64, output: 32
+write: ok
+read: 30 bytes
+is_valid_utf8: true, is_ascii: false, char_count: 20
+iter_count: 20
+squares_sum: 20
+apply_to(21, |x| x*2) = 42
+done

@@ -1,0 +1,27 @@
+// program4_error_conversion_missing.kova (negative)
+//
+// The inner error type (ParseErr) differs from the enclosing function's error
+// type (AppErr) and no `impl From<ParseErr> for AppErr` exists, so the `?`
+// operator has no conversion to run and the program must be rejected - it
+// must not silently reinterpret the error value.
+
+struct AppErr {
+    code: i32,
+}
+
+struct ParseErr {
+    code: i32,
+}
+
+fn parse(spec: i32) -> Result<i32, ParseErr> {
+    return Err(ParseErr { code: spec })
+}
+
+fn run(spec: i32) -> Result<i32, AppErr> {
+    let v: i32 = parse(spec)?
+    return Ok(v)
+}
+
+fn main() {
+    println(run(1).is_ok())
+}

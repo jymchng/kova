@@ -1,0 +1,14 @@
+// test_annotated_int_expr_overflow_signed.kova - Negative test: the folded-value
+// range check is per declared type, including a narrowing *signed* annotation.
+//
+// `let s: i8 = 100 + 100` is the signed mirror of
+// test_annotated_int_expr_overflow.kova: each leaf fits an i8, but the folded
+// value 200 does not (an i8 stops at 127), so the sum is reported instead of
+// being stored as the low 8 bits (-56). A constant expression that *does* fit a
+// narrowing signed annotation stays accepted - `let s: i8 = -5 + 2` is part of
+// test_annotated_int_expr.kova.
+fn main() -> i32 {
+    let s: i8 = 100 + 100
+    println(s)
+    return 0
+}

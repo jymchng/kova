@@ -1,0 +1,21 @@
+// Part of test_inline_mod_missing - Negative test: a `mod foo;` written inside an
+// inline module body whose file is absent is a broken reference and is reported
+// at the nested declaration, with the same message the top-level spelling
+// produces.
+//
+// Before the loader descended into inline bodies, the nested `mod missing;` was
+// silently ignored: the crate type-checked "successfully" and the only symptom
+// was an `unknown function` at a later use site, which never named the missing
+// module.
+mod wrap {
+    mod missing;
+
+    pub fn f() -> i32 {
+        return 1;
+    }
+}
+
+fn main() -> i32 {
+    println(wrap::f());
+    return 0;
+}

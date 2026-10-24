@@ -1,0 +1,87 @@
+// test_match_arm_block_if.kova - positive test.
+//
+// A match arm whose body is a *block* ending in an `if`/`else` must yield the
+// if's value, exactly as the brace-less spelling `true => if c { 5 } else { 6 }`
+// already did. The block spelling used to be rejected with
+//
+//	error: match arm yields no value, but the other arms yield i32
+//
+// pointing at the arm, although every arm really yielded one. The reason was
+// that a block delivers a value through a trailing `match` unconditionally but
+// through a trailing `if` only when the surrounding context declares a type
+// (ifValueExpected), and an unannotated match declares none:
+//
+//	fn unannot(c: bool) -> i32 {
+//	    let m = match c { true => { if c { 5 } else { 6 } }, false => 7 }
+//	    return m
+//	}
+//
+// The same program worked in every other spelling: no braces, parentheses
+// around the if, and the block form *with* a declared type (`let m: i32 = ...`
+// or the match as a function's trailing expression). The checker now marks the
+// arm body as value-consuming when the match's value is used, so the trailing if
+// is lowered as a value (and an if's branches are marked in turn, which is what
+// makes an `else if` chain and a nested if inside the arm deliver a value too).
+//
+// This fixture asserts the *bound values* of every spelling, so a fix that only
+// silenced the diagnostic (or that returned the wrong branch) would fail it.
+
+// The reported reproduction: unannotated match, block-bodied arm, if/else.
+fn unannot(c: bool) -> i32 {
+    let m = match c { true => { if c { 5 } else { 6 } }, false => 7 }
+    return m
+}
+
+// An `else if` chain inside the arm block is one value.
+fn chain(a: bool, b: bool) -> i32 {
+    let m = match a {
+        true => { if b { 10 } else if a { 20 } else { 30 } },
+        false => 40,
+    }
+    return m
+}
+
+// An `if` nested inside the arm block's trailing if.
+fn nested(a: bool, b: bool) -> i32 {
+    let m = match a {
+        true => { if b { if a { 1 } else { 2 } } else { 3 } },
+        false => 4,
+    }
+    return m
+}
+
+// The arm block may also contain statements before the trailing if.
+fn withstmts(n: i32) -> i32 {
+    let m = match n {
+        0 => {
+            let base = 100
+            if n == 0 { base + 1 } else { base + 2 }
+        },
+        _ => 300,
+    }
+    return m
+}
+
+// A block-bodied arm that yields a string value through the trailing if.
+fn text(c: bool) -> &str {
+    let m = match c {
+        true => { if c { "yes" } else { "no" } },
+        false => "other",
+    }
+    return m
+}
+
+fn main() {
+    println(unannot(true))       // 5
+    println(unannot(false))      // 7
+    println(chain(true, true))   // 10
+    println(chain(true, false))  // 20 (else-if link)
+    println(chain(false, false)) // 40
+    println(nested(true, true))  // 1
+    println(nested(true, false)) // 3
+    println(nested(false, false)) // 4
+    println(withstmts(0))        // 101
+    println(withstmts(1))        // 300
+    println(text(true))          // yes
+    println(text(false))         // other
+}

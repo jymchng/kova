@@ -1,0 +1,14 @@
+// test_tuple_element_type_mismatch.kova - negative test.
+//
+// A tuple literal is typed by the tuple type of the position it fills, so an
+// element whose type disagrees is reported at check time. Before, the checker
+// compared two tuples by their nil named back-reference and accepted any pair,
+// so this program type-checked and then failed inside llc with
+// "'%tupval.8' defined with type '{ i64, i32 }' but expected '{ i32, i32 }'".
+// pkg/sema/checker_tuplelit_test.go asserts the same diagnostic at the unit
+// level.
+fn main() {
+    let x: i64 = 5
+    let t: (i32, i32) = (x, 1)
+    println(t.0)
+}

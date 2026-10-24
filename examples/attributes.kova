@@ -1,0 +1,16 @@
+// attributes.kova - compile-time attributes (@attribute struct)
+@attribute
+struct Deprecated {
+    since: i32,
+    reason: &str,
+}
+
+@Deprecated(since: 2025, reason: "Use new_function instead")
+fn old_function() {
+    println("I am deprecated but still work");
+}
+
+fn main() {
+    old_function();
+    println("Done");
+}

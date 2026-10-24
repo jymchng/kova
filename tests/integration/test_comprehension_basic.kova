@@ -1,0 +1,10 @@
+// test_comprehension_basic.kova - basic list comprehension
+fn main() {
+    let squares = [x * x for x in [1, 2, 3, 4, 5]];
+    println(f"len = {squares.len()}");
+    println(f"first = {squares.get(0)}");
+    println(f"second = {squares.get(1)}");
+    println(f"third = {squares.get(2)}");
+    println(f"fourth = {squares.get(3)}");
+    println(f"fifth = {squares.get(4)}");
+}

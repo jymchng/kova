@@ -1,0 +1,4 @@
+// user_macro_xmod/macros.kova - library exports a declarative macro.
+pub macro make_pair($a:expr, $b:expr) {
+    ($a, $b)
+}

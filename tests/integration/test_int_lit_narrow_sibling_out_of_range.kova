@@ -1,0 +1,14 @@
+// test_int_lit_narrow_sibling_out_of_range.kova - Negative test: a literal
+// beside a *narrower* sibling is only retyped when its value is representable.
+//
+// The sibling rule offers the sibling's type to the bare literal, and the
+// literal's own rule (intLitTakesAnnotation) accepts the offer only when the
+// value fits. A value the narrow sibling cannot hold therefore keeps its i32
+// default and checkBinary's sibling rule still reports the precise range
+// message - in both operand orders, so the rejection is symmetric as well.
+fn main() -> i32 {
+    let x: u8 = 3
+    println(300 + x)
+    println(x + 300)
+    return 0
+}

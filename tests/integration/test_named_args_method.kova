@@ -1,0 +1,21 @@
+// test_named_args_method.kova - named arguments on method calls.
+struct Counter {
+    count: i32,
+}
+
+impl Counter {
+    fn adjust(self, delta: i32, multiply: bool) -> i32 {
+        if multiply {
+            return self.count * delta
+        }
+        return self.count + delta
+    }
+}
+
+fn main() {
+    let c = Counter { count: 10 }
+    let r1 = c.adjust(5, multiply: false)
+    let r2 = c.adjust(5, multiply: true)
+    println(f"r1 = {r1}")
+    println(f"r2 = {r2}")
+}

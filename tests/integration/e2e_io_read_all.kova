@@ -1,0 +1,10 @@
+// e2e_io_read_all.kova - End-to-end program: reading all stdin.
+
+use std::io
+
+fn main() {
+    let all = io::read_all()
+    let n = byte_len(all)
+    io::println(f"read {n} bytes")
+    io::println(all)
+}

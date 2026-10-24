@@ -1,0 +1,9 @@
+// std/net/tcp.kova - nested std module for testing multi-segment imports.
+
+pub fn default_port() -> i32 {
+    return 80
+}
+
+pub fn describe() -> String {
+    return "TCP socket"
+}

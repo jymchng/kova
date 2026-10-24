@@ -1,0 +1,13 @@
+// Part of test_annotated_int_expr_literal_operand - Negative test: the literal
+// takes the declared type only when its sibling already *has* that type.
+//
+// `y` really is an i64, so the expression is an i64 and the assignment is the
+// ordinary error it always was. Without this, "retype the literal from the
+// annotation" could have been implemented as "trust the annotation", which would
+// have made every narrowing assignment legal.
+fn main() -> i32 {
+    let y: i64 = 1
+    let v: u8 = 1 + y
+    println(v)
+    return 0
+}

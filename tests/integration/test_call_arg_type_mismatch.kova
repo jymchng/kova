@@ -1,0 +1,14 @@
+// test_call_arg_type_mismatch.kova - negative test.
+//
+// An argument used to be lowered *at* the parameter's type and then stored with
+// no comparison, so this program type-checked and printed the &str's pointer
+// bits (100224092274695) for `x`. The mismatch is now reported at the call site
+// by checkArgValue (pkg/sema/checker_calls.go), which is reached from
+// bindCallArgs (pkg/sema/args.go) - the path every call that has arguments
+// takes, including method calls.
+// pkg/sema/checker_callargs_test.go asserts the same diagnostic at the unit
+// level.
+fn f(x: i64) { println(x) }
+fn main() {
+    f("hi")
+}

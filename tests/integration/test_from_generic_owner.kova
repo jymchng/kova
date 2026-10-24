@@ -1,0 +1,43 @@
+// test_from_generic_owner.kova - Positive test: a generic `From` impl whose
+// *implementing* type is itself generic.
+//
+// `impl[T] From<T> for Wrapper[T]` has a generic implementing type, so the
+// instantiated `from` returns a monomorphised `Wrapper<i32>`. That works
+// because monomorphization substitutes the owner in a method's `Self` return
+// type, so the conversion is instantiated exactly like any other generic one
+// and the `?` operator calls it.
+//
+// This used to be the one generic `From` shape the checker had to refuse: the
+// instantiated `from` returned unit, codegen emitted `define {void}` with an
+// `alloca {void}`, and llc rejected the module with
+// "void type only allowed for function results".
+
+trait From[T] {
+    fn from(v: T) -> Self;
+}
+
+struct Wrapper[T] {
+    v: T,
+}
+
+impl[T] From<T> for Wrapper[T] {
+    fn from(v: T) -> Self {
+        return Wrapper[T] { v: v + 100 };
+    }
+}
+
+fn read() -> Result<i32, i32> {
+    return Err(5);
+}
+
+fn run() -> Result<i32, Wrapper[i32]> {
+    let a: i32 = read()?;
+    return Ok(a);
+}
+
+fn main() {
+    match run() {
+        Ok(v) => { println(f"ok {v}"); }
+        Err(e) => { println(f"err {e.v}"); }
+    }
+}

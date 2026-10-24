@@ -1,0 +1,14 @@
+// test_closure_inference_neg.kova - Negative test: type mismatch inside closure body.
+//
+// Verifies that the type checker rejects a closure whose body uses the
+// inferred parameter as if it were a different type.
+
+fn apply(value: i32, op: fn(i32) -> i32) -> i32 {
+    return op(value)
+}
+
+fn main() {
+    // x is inferred to i32 (from op: fn(i32) -> i32), but the body
+    // tries to compare x with a &str literal — type mismatch.
+    let r = apply(21, |x| x == "hello")
+}

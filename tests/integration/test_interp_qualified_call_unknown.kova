@@ -1,0 +1,11 @@
+// test_interp_qualified_call_unknown.kova - negative test.
+//
+// A module-qualified call inside an interpolation whose module was never
+// imported. The qualified path now reaches the checker intact, so this is
+// reported as the same `unknown function` error the same call gets outside an
+// interpolation. Before the fix the body was split at the '::' and the module
+// name was reported instead (`<interp>:1:1: error: undefined name io`), which
+// is why a *correct* `f"{io::eof()}"` failed to compile.
+fn main() {
+    println(f"eof now: {io::eof()}")
+}

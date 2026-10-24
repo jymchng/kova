@@ -1,0 +1,6 @@
+// Part of test_inline_mod_walk. A sibling file module reached from inside an
+// inline body (`mod util;` in x.kova's `mod wrap { ... }`) through the flat
+// directory walk.
+pub fn v() -> i32 {
+    return 5;
+}

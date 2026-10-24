@@ -1,0 +1,25 @@
+// test_sibling_module_import - positive test (directory case).
+//
+// b.kova declares `mod a;` and main.kova declares `mod a;` as well: both name
+// the same root-level a.kova. Deriving the module path from the importing
+// module ("a" from main, "b::a" from b) made the loader read, parse and
+// register a.kova twice, and the resolver then rejected its `pub trait T` with
+// a spurious "duplicate type T" -- so this ordinary three-module program, in
+// which each module names the module it imports, could not be compiled at all.
+//
+// The module path is now derived from where the file lives in the crate (see
+// modloader.modulePathForFile), so both declarations name the file "a" and it
+// is loaded once. Pinned at the loader level by
+// pkg/modloader.TestLoadSiblingImportLoadsSharedFileOnce and
+// TestLoadSiblingImportIsOrderIndependent.
+
+mod a
+mod b
+
+use a::T
+use b::S
+
+fn main() {
+    let d: dyn T = S { v: 7 }
+    println(d.f())
+}

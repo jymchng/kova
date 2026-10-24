@@ -1,0 +1,12 @@
+// test_hashmap_basic.kova - basic HashMap operations
+fn main() {
+    let m = HashMap::new[i32, i32]();
+    m.insert(1, 100);
+    m.insert(2, 200);
+    m.insert(3, 300);
+    println(f"len = {m.len()}");
+    println(f"get(1) = {m.get(1)}");
+    println(f"get(2) = {m.get(2)}");
+    let c = m.contains(3);
+    println(f"contains(3) = {c}");
+}

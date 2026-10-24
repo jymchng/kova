@@ -1,0 +1,69 @@
+// Tuple patterns, including the `..` rest element.
+//
+// A tuple pattern used to be accepted but bind nothing: `checkPattern` passed
+// the *whole tuple type* to every sub-pattern, and the emitter had no case for
+// `sema.TuplePat` at all, so `match (1, 2) { (a, b) => println(a) }` matched the
+// arm and then read `sext i32 undef`. `..` was not parsed at all
+// (`error: expected pattern, found ..`), so the tail of a tuple could not be
+// ignored either.
+//
+// Now each written element binds the field it names, `..` stands for the
+// elements the pattern does not name, and an all-irrefutable tuple pattern is
+// recognised as a catch-all (so the match is exhaustive and no runtime trap is
+// appended).
+
+struct Pair {
+    left: (i32, i32),
+    right: i32,
+}
+
+fn main() {
+    // Every element spelled out.
+    let t = (1, 2)
+    match t {
+        (a, b) => { println(a); println(b); },
+    }
+
+    // The rest may stand for the tail, the head, or a middle run.
+    let u = (10, 20, 30)
+    match u {
+        (first, ..) => println(first),
+    }
+    match u {
+        (.., last) => println(last),
+    }
+    match u {
+        (a, .., c) => { println(a); println(c); },
+    }
+    match u {
+        (..) => println(999),
+    }
+
+    // Nested: the inner tuple ignores its own tail.
+    let n = ((1, 2), 3)
+    match n {
+        ((a, ..), rest) => { println(a); println(rest); },
+    }
+    let m = (1, (2, 3, 4))
+    match m {
+        (head, (_, mid, ..)) => { println(head); println(mid); },
+    }
+
+    // A refutable element still tests the field: `(0, ..)` must not match
+    // `(1, 2)`, so the second arm is the one that runs.
+    match t {
+        (0, ..) => println(100),
+        (a, _) => println(a),
+    }
+
+    // A tuple behind a reference is dereferenced, like `r.0` on a `&(i32, i32)`.
+    match &t {
+        (a, b) => { println(a); println(b); },
+    }
+
+    // A tuple stored in a struct field.
+    let p = Pair { left: (4, 5), right: 6 }
+    match p {
+        Pair { left: (l, ..), right: r } => { println(l); println(r); },
+    }
+}

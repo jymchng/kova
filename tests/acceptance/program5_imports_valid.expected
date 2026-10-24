@@ -1,0 +1,4 @@
+a::fa() = 11
+b::fb() = 12
+util::scale(3) = 30
+total = 53

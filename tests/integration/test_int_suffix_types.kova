@@ -1,0 +1,45 @@
+// test_int_suffix_types.kova - integer literal type suffixes select the type.
+//
+// A suffix ending in a digit (`u8`, `i32`, `u64`, ...) is recognised exactly
+// like a letter-ending one (`usize`). The annotated `let`s below only type-check
+// when the literal really carries that type; before the fix the scan stopped at
+// the first digit, so `let h: u64 = 42u64` was rejected with
+// "cannot assign i32 to u64" and `let x = 42u64` inferred i32.
+fn main() -> i32 {
+    let a: i8 = 42i8;
+    let b: i16 = 42i16;
+    let c: i32 = 42i32;
+    let d: i64 = 200i64;
+    let e: u8 = 42u8;
+    let f: u16 = 42u16;
+    let g: u32 = 42u32;
+    let h: u64 = 42u64;
+    let i: isize = 42isize;
+    let j: usize = 42usize;
+
+    println(a);
+    println(b);
+    println(c);
+    println(d);
+    println(e);
+    println(f);
+    println(g);
+    println(h);
+    println(i);
+    println(j);
+
+    // Base-prefixed literals carry their suffix too (`0xFFu8`, `0b1010u16`).
+    let hs: u8 = 0xFFu8;
+    let hb: u16 = 0b1010u16;
+    let ho: u8 = 0o17u8;
+    println(hs);
+    println(hb);
+    println(ho);
+
+    // An unannotated suffix decides the inferred type, so it unifies with u64.
+    let x = 42u64;
+    let y: u64 = x;
+    println(y);
+
+    return 0;
+}

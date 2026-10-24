@@ -1,0 +1,5 @@
+byte_len: 5
+bytes: 65 66 0 67 68
+nul byte at position 2: ok
+explicit length preserved: ok
+no_nul_herewritten_no_nul: 11

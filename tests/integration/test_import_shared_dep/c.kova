@@ -1,0 +1,3 @@
+pub fn fc() -> i32 {
+    return 10;
+}

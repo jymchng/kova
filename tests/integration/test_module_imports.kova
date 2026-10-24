@@ -1,0 +1,73 @@
+// test_module_imports.kova - Module import system tests.
+//
+// Verifies that `use std::string;` and `use std::collections;` correctly
+// load the standard-library modules and expose their public functions.
+// Also tests negative cases: unknown modules, unknown names.
+
+use std::string
+use std::collections
+
+fn main() {
+    // ---- std::string ----
+    // is_valid_utf8
+    assert(string::is_valid_utf8("hello"))
+    assert(string::is_valid_utf8("café"))
+    assert(!string::is_valid_utf8("\x80"))
+    assert(!string::is_valid_utf8("\xc2"))      // truncated 2-byte
+    assert(!string::is_valid_utf8("\xed\xa0\x80")) // surrogate U+D800
+
+    // utf8_char_count
+    assert(string::utf8_char_count("") == 0)
+    assert(string::utf8_char_count("hello") == 5)
+    assert(string::utf8_char_count("café") == 4)
+    assert(string::utf8_char_count("こんにちは") == 5)
+    assert(string::utf8_char_count("\xc2") == -1)  // invalid
+
+    // is_ascii
+    assert(string::is_ascii("hello"))
+    assert(!string::is_ascii("café"))
+
+    // bytes_to_string
+    let s = string::bytes_to_string("café")
+    assert(s.len_bytes() == 5)
+
+    // ---- std::collections ----
+    let v = Vec::new[i32]()
+    v.push(3)
+    v.push(1)
+    v.push(4)
+    v.push(1)
+    v.push(5)
+    v.push(9)
+    v.push(2)
+    v.push(6)
+
+    // sum
+    assert(collections::sum(v) == 31)  // 3+1+4+1+5+9+2+6 = 31
+
+    // reverse_i32 (consumes v, returns a new reversed vec)
+    let r = collections::reverse_i32(v)
+    assert(r.get(0 as i64) == 6)
+    assert(r.get(7 as i64) == 3)
+
+    // max / min (r is now the available vec)
+    assert(collections::max(r) == 9)
+    assert(collections::min(r) == 1)
+
+    // ---- Cross-module composition: std + built-in Vec.map/filter/fold ----
+    let nums = Vec::new[i32]()
+    nums.push(1)
+    nums.push(2)
+    nums.push(3)
+    nums.push(4)
+    let squared_sum = nums.map(|x: i32| x * x).fold(0, |acc: i32, x: i32| acc + x)
+    assert(squared_sum == 30)  // 1+4+9+16 = 30
+    assert(collections::sum(nums) == 10)
+
+    // ---- Local shadowing: built-in is_valid_utf8 still works globally ----
+    // (without the module prefix, the built-in version is called)
+    assert(is_valid_utf8("hello"))
+    assert(!is_valid_utf8("\x80"))
+
+    println("All module import tests passed!")
+}

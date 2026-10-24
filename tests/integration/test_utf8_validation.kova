@@ -1,0 +1,152 @@
+// test_utf8_validation.kova - Comprehensive UTF-8 validation tests.
+//
+// Verifies that is_valid_utf8() and String::from_utf8() correctly accept
+// all valid UTF-8 sequences and reject all malformed ones, per RFC 3629.
+//
+// The validator must reject:
+//   - Invalid leading bytes (0x80..0xC1, 0xF5..0xFF)
+//   - Invalid continuation bytes (not in 0x80..0xBF)
+//   - Truncated multibyte sequences
+//   - Overlong encodings (e.g. 2-byte form encoding an ASCII codepoint)
+//   - Encoded UTF-16 surrogate code points (U+D800..U+DFFF)
+//   - Encodings of code points above U+10FFFF
+// It must accept:
+//   - Empty input
+//   - ASCII (0x00..0x7F)
+//   - Valid 2-byte, 3-byte, and 4-byte sequences
+//   - Boundary code points (U+007F, U+0080, U+07FF, U+0800,
+//     U+FFFF, U+10000, U+10FFFF)
+fn main() {
+    // ---- Valid: empty and ASCII ----
+    assert(is_valid_utf8(""))
+    assert(is_valid_utf8("hello"))
+    assert(is_valid_utf8("Hello, Kova!"))
+    assert(is_valid_utf8("\x00"))
+    assert(is_valid_utf8("\x7f"))
+
+    // ---- Valid: 2-byte boundary values ----
+    // U+0080 (min 2-byte): 0xC2 0x80
+    assert(is_valid_utf8("\xc2\x80"))
+    // U+007F is ASCII; U+0080 is the first 2-byte code point.
+    // U+07FF (max 2-byte): 0xDF 0xBF
+    assert(is_valid_utf8("\xdf\xbf"))
+    // "café" — é = U+00E9 = 0xC3 0xA9
+    assert(is_valid_utf8("café"))
+    // "€" — U+20AC = 0xE2 0x82 0xAC
+    assert(is_valid_utf8("€"))
+
+    // ---- Valid: 3-byte boundary values ----
+    // U+0800 (min 3-byte): 0xE0 0xA0 0x80
+    assert(is_valid_utf8("\xe0\xa0\x80"))
+    // U+FFFF (max BMP, excludes surrogates): 0xEF 0xBF 0xBF
+    assert(is_valid_utf8("\xef\xbf\xbf"))
+    // "こんにちは" — Hiragana (3 bytes each)
+    assert(is_valid_utf8("こんにちは"))
+
+    // ---- Valid: 4-byte boundary values ----
+    // U+10000 (min 4-byte): 0xF0 0x90 0x80 0x80
+    assert(is_valid_utf8("\xf0\x90\x80\x80"))
+    // U+10FFFF (max Unicode): 0xF4 0x8F 0xBF 0xBF
+    assert(is_valid_utf8("\xf4\x8f\xbf\xbf"))
+    // "😀" — U+1F600
+    assert(is_valid_utf8("😀"))
+
+    // ---- Valid: mixed ASCII + multibyte ----
+    assert(is_valid_utf8("Hello, 世界! 🌍"))
+    assert(is_valid_utf8("abc=€"))
+
+    // ---- Invalid: lone continuation bytes ----
+    assert(!is_valid_utf8("\x80"))
+    assert(!is_valid_utf8("\xbf"))
+    assert(!is_valid_utf8("\xff"))
+    assert(!is_valid_utf8("\xfe"))
+    assert(!is_valid_utf8("\xc0"))
+
+    // ---- Invalid: overlong encodings ----
+    // 0xC0 0x80 would encode U+0000 (overlong 2-byte)
+    assert(!is_valid_utf8("\xc0\x80"))
+    // 0xC1 0xBF would encode U+007F (overlong 2-byte)
+    assert(!is_valid_utf8("\xc1\xbf"))
+    // 0xE0 0x80 0x80 would encode U+0000 (overlong 3-byte)
+    assert(!is_valid_utf8("\xe0\x80\x80"))
+    // 0xE0 0x81 0xBF would encode U+007F (overlong 3-byte)
+    assert(!is_valid_utf8("\xe0\x81\xbf"))
+    // 0xF0 0x80 0x80 0x80 would encode U+0000 (overlong 4-byte)
+    assert(!is_valid_utf8("\xf0\x80\x80\x80"))
+    // 0xF0 0x8F 0xBF 0xBF would encode U+0FFF (overlong 4-byte)
+    assert(!is_valid_utf8("\xf0\x8f\xbf\xbf"))
+
+    // ---- Invalid: UTF-16 surrogate code points ----
+    // U+D800: 0xED 0xA0 0x80
+    assert(!is_valid_utf8("\xed\xa0\x80"))
+    // U+DBFF: 0xED 0xAF 0xBF (high surrogate max)
+    assert(!is_valid_utf8("\xed\xaf\xbf"))
+    // U+DC00: 0xED 0xB0 0x80 (low surrogate min)
+    assert(!is_valid_utf8("\xed\xb0\x80"))
+    // U+DFFF: 0xED 0xBF 0xBF (low surrogate max)
+    assert(!is_valid_utf8("\xed\xbf\xbf"))
+
+    // ---- Invalid: out-of-range code points ----
+    // U+110000: 0xF4 0x90 0x80 0x80 (one past max)
+    assert(!is_valid_utf8("\xf4\x90\x80\x80"))
+    // 0xF5 0x80 0x80 0x80 — invalid leading byte (would be >U+10FFFF)
+    assert(!is_valid_utf8("\xf5\x80\x80\x80"))
+    // 0xF7 0xBF 0xBF 0xBF — invalid leading byte
+    assert(!is_valid_utf8("\xf7\xbf\xbf\xbf"))
+    // 0xF8..0xFF — invalid leading bytes (5/6-byte forms removed by RFC 3629)
+    assert(!is_valid_utf8("\xf8\x80\x80\x80"))
+    assert(!is_valid_utf8("\xff"))
+
+    // ---- Invalid: truncated sequences ----
+    // 2-byte truncated (1 byte)
+    assert(!is_valid_utf8("\xc2"))
+    // 3-byte truncated (1 byte)
+    assert(!is_valid_utf8("\xe0"))
+    // 3-byte truncated (2 bytes)
+    assert(!is_valid_utf8("\xe0\xa0"))
+    // 4-byte truncated (1 byte)
+    assert(!is_valid_utf8("\xf0"))
+    // 4-byte truncated (2 bytes)
+    assert(!is_valid_utf8("\xf0\x90"))
+    // 4-byte truncated (3 bytes)
+    assert(!is_valid_utf8("\xf0\x90\x80"))
+
+    // ---- Invalid: bad continuation bytes ----
+    // 0xC2 0x41 — second byte should be 0x80..0xBF, not 'A'
+    assert(!is_valid_utf8("\xc2\x41"))
+    // 0xE0 0xA0 0x41 — third byte should be 0x80..0xBF
+    assert(!is_valid_utf8("\xe0\xa0\x41"))
+    // 0xF0 0x90 0x80 0x41 — fourth byte should be 0x80..0xBF
+    assert(!is_valid_utf8("\xf0\x90\x80\x41"))
+    // 0xE0 0x41 0x80 — second byte should be 0x80..0xBF
+    assert(!is_valid_utf8("\xe0\x41\x80"))
+
+    // ---- Invalid: truncated at end of mixed input ----
+    assert(!is_valid_utf8("abc\xc2"))
+    assert(!is_valid_utf8("café\xf0"))
+
+    // ---- Method form on String/&str ----
+    assert("café".is_valid_utf8())
+    assert("こんにちは".is_valid_utf8())
+    assert("😀".is_valid_utf8())
+    assert(!"\x80".is_valid_utf8())
+
+    // ---- utf8_char_count ----
+    assert(utf8_char_count("") == 0)
+    assert(utf8_char_count("hello") == 5)
+    assert(utf8_char_count("café") == 4)        // c, a, f, é
+    assert(utf8_char_count("こんにちは") == 5)
+    assert(utf8_char_count("Hi😀") == 3)        // H, i, 😀
+    assert(utf8_char_count("\xc2") == -1)        // invalid
+
+    // ---- String::from_utf8 ----
+    let s1 = String::from_utf8("café")
+    assert(s1.len_bytes() == 5)
+    assert(!s1.is_ascii())
+    let s2 = String::from_utf8("")
+    assert(s2.len_bytes() == 0)
+    let s3 = String::from_utf8("Hello, 世界! 🌍")
+    assert(s3.len_bytes() == 19)
+
+    println("All UTF-8 validation tests passed!")
+}

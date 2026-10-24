@@ -1,0 +1,50 @@
+// test_indirect_call_types.kova - positive test.
+//
+// The accepted forms of a call through a value of a callable type, pinned so
+// that the argument comparison added for test_indirect_call_arg_mismatch does
+// not reject a well-typed indirect call. Every call here goes through
+// checkIndirectCallArgs (pkg/sema/checker_calls.go):
+//
+//   - a non-capturing closure local (`inc`), whose type is `fn(i32) -> i32`;
+//   - a fn-typed local declared with an annotation (`double`);
+//   - a fn-typed *parameter* (`twice`'s `f`), i.e. the higher-order case;
+//   - a closure passed directly as an argument to a fn-typed parameter
+//     (`twice(|x| x * 2, 3)`), which must keep its contextual parameter
+//     inference;
+//   - a struct field of fn type, copied into a local (`g = s.f`).
+//
+// Integer widths and signedness keep their ordinary meaning in argument
+// position, exactly as for a direct call, and a `&str` argument for a `&str`
+// parameter is accepted.
+fn twice(f: fn(i32) -> i32, v: i32) -> i32 {
+    return f(f(v))
+}
+
+struct Holder {
+    f: fn(i32) -> i32,
+}
+
+fn label(s: &str) -> i32 {
+    return byte_len(s)
+}
+
+fn main() {
+    let inc = |x: i32| -> i32 { x + 1 }
+    println(inc(41))
+
+    let double: fn(i32) -> i32 = |x: i32| -> i32 { x * 2 }
+    println(double(21))
+
+    println(twice(inc, 40))
+    println(twice(|x| x * 2, 3))
+
+    let s = Holder { f: |x: i32| -> i32 { x + 7 } }
+    let g = s.f
+    println(g(35))
+
+    // Integer width/signedness is converted at the store, as for a direct call.
+    let wide: fn(i64) -> i64 = |x: i64| -> i64 { x }
+    println(wide(5u8))
+
+    println(label("hello"))
+}

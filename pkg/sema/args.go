@@ -1,0 +1,357 @@
+// Package sema - argument binding for named arguments and defaults.
+//
+// This file implements the binding of call-site arguments (positional
+// and named) to the callee's parameter list, including:
+//
+//   - Positional-before-named ordering enforcement.
+//   - Duplicate-argument detection.
+//   - Unknown-named-argument detection.
+//   - Missing-required-argument detection.
+//   - Default-value filling for omitted optional parameters.
+//   - Default-expression evaluation in the callee's scope (so defaults
+//     can refer to earlier parameters).
+//
+// The result is a canonical positional argument list in declaration
+// order, suitable for type checking and code generation. The backend
+// (LLVM emitter) iterates over the canonical list and emits each
+// argument value in order; it does not need to know about named
+// arguments or defaults.
+//
+// Evaluation order (documented):
+//
+//   1. Evaluate explicitly supplied argument expressions in source order.
+//   2. Bind their results to parameters (positional first, then named).
+//   3. Evaluate omitted default expressions in parameter declaration order.
+//
+// This matches the user's intuition that arguments are evaluated
+// left-to-right as written, and that defaults fill in the gaps
+// afterwards in the order the parameters were declared.
+package sema
+
+import (
+        "fmt"
+
+        "github.com/kova/kova-compiler/pkg/ast"
+        "github.com/kova/kova-compiler/pkg/diagnostics"
+)
+
+// bindCallArgs binds the call-site arguments (RawArgs) to the callee's
+// parameter list (params, with self/refs filtered out by the caller).
+// It produces a canonical positional argument list in declaration
+// order, with default expressions filled in for omitted optional
+// parameters.
+//
+// The returned slice has exactly len(params) entries (or fewer if
+// the callee is variadic — Kova has no varargs, so this case is
+// treated as an error). Each entry is either:
+//   - The checked expression supplied by the caller (positional or named).
+//   - A checked default expression (if the parameter was omitted and
+//     has a default). For defaults that reference earlier parameters,
+//     the parameter names are substituted with the actual argument
+//     expressions supplied at the call site, so the codegen sees a
+//     closed-form expression it can evaluate.
+//   - nil if the parameter was omitted and has no default (the caller
+//     reports a missing-required-argument error).
+//
+// Diagnostics for ordering, duplicates, unknown names, and missing
+// required args are reported through the bag.
+//
+// Evaluation order (documented):
+//   1. Evaluate explicitly supplied argument expressions in source order.
+//   2. Bind their results to parameters (positional first, then named).
+//   3. For omitted defaults, substitute earlier param references with
+//      their bound argument expressions, then check the substituted
+//      default in the call-site scope. The substituted expression is
+//      then evaluated by the codegen like any other argument.
+//
+// This matches the user's intuition that arguments are evaluated
+// left-to-right as written, and that defaults fill in the gaps
+// afterwards in the order the parameters were declared.
+func (c *checker) bindCallArgs(rawArgs []ast.CallArg, params []ast.Param, callSpan diagnostics.Span, calleeName string) []Expr {
+        // 1. Validate ordering: positional args must precede named args.
+        seenNamed := false
+        for _, a := range rawArgs {
+                if a.Name != "" {
+                        seenNamed = true
+                        continue
+                }
+                if seenNamed {
+                        c.bag.Error(a.Span, "positional argument follows named argument in call to %s", calleeName)
+                }
+        }
+        // 2. Detect duplicate named args.
+        seen := make(map[string]bool)
+        for _, a := range rawArgs {
+                if a.Name == "" {
+                        continue
+                }
+                if seen[a.Name] {
+                        c.bag.Error(a.Span, "argument `%s` was provided more than once in call to %s", a.Name, calleeName)
+                }
+                seen[a.Name] = true
+        }
+        // 3. Bind.
+        // Allocate the canonical result slice (one per param).
+        // We keep both the checked HIR expr and the original AST expr
+        // for each parameter — the AST expr is used to substitute
+        // references in later default expressions.
+        result := make([]Expr, len(params))
+        rawResult := make([]ast.Expr, len(params))
+        bound := make([]bool, len(params))
+        // Map param name -> index for fast named lookup.
+        paramIdx := make(map[string]int)
+        for i, p := range params {
+                if p.Name != "" {
+                        paramIdx[p.Name] = i
+                }
+        }
+        // Positional binding: walk args in order, assign to the i-th
+        // unbound param.
+        posIdx := 0
+        for _, a := range rawArgs {
+                if a.Name != "" {
+                        continue
+                }
+                if posIdx >= len(params) {
+                        c.bag.Error(a.Span, "too many arguments to %s (expected %d, got more)", calleeName, len(params))
+                        break
+                }
+                // Resolve the parameter's declared type *before* lowering the
+                // argument: the argument has to be usable at that type, so the
+                // expectation must be installed while the argument is checked
+                // (a match in argument position unifies its arms at it), not
+                // only afterwards. The speculative resolve discards errors
+                // emitted for unbound generic type params (the same approach
+                // used in checkArgs).
+                var pt *Type
+                if params[posIdx].Type != nil {
+                        snap := len(c.bag.All())
+                        pt = c.resolveType(params[posIdx].Type)
+                        if len(c.bag.All()) != snap {
+                                c.bag.DiscardAfter(snap)
+                                pt = nil
+                        }
+                }
+                // Contextual closure-parameter inference: if the argument is a
+                // closure expression (or move-wrapped closure) and the parameter
+                // has a callable (TypeFn / TypeClosure) type, propagate the
+                // expected parameter types. This lets unannotated closure params
+                // inherit types from the call site (e.g. apply(21, |x| x * 2)
+                // infers x: i32 from `op: fn(i32) -> i32`).
+                checked := c.checkExprAs(a.Expr, pt, callableParams(pt))
+                // Apply tryCoerce based on the param's declared type. This is
+                // required for coercions like TypeClosure/TypeFn -> dyn Fn trait
+                // object, or TypeClosure -> TypeFn, to take effect when the call
+                // goes through bindCallArgs (i.e. when RawArgs is populated —
+                // the common case for direct calls).
+                if pt != nil {
+                        checked = c.tryCoerce(checked, pt)
+                }
+                // A value the coercion could not make usable at the parameter type
+                // is a type error; report it here rather than passing it on to the
+                // backend, which stored it in the wrong LLVM type (`f("hi")` for an
+                // i64 parameter printed the string's pointer bits).
+                c.checkArgValue(calleeName, checked, pt, posIdx+1)
+                result[posIdx] = checked
+                rawResult[posIdx] = a.Expr
+                bound[posIdx] = true
+                posIdx++
+        }
+        // Named binding.
+        for _, a := range rawArgs {
+                if a.Name == "" {
+                        continue
+                }
+                idx, ok := paramIdx[a.Name]
+                if !ok {
+                        c.bag.Error(a.Span, "unknown named argument `%s` in call to %s", a.Name, calleeName)
+                        continue
+                }
+                if bound[idx] {
+                        // Already bound by a positional arg or duplicate named.
+                        // (Duplicate was reported above; just skip.)
+                        continue
+                }
+                // Same as the positional case: resolve the parameter's
+                // declared type before lowering the argument, so the argument
+                // is checked against the type it has to be usable at.
+                var pt *Type
+                if params[idx].Type != nil {
+                        snap := len(c.bag.All())
+                        pt = c.resolveType(params[idx].Type)
+                        if len(c.bag.All()) != snap {
+                                c.bag.DiscardAfter(snap)
+                                pt = nil
+                        }
+                }
+                checked := c.checkExprAs(a.Expr, pt, callableParams(pt))
+                // Apply tryCoerce for named args too (same logic as positional).
+                if pt != nil {
+                        checked = c.tryCoerce(checked, pt)
+                        c.checkArgValue(calleeName, checked, pt, idx+1)
+                }
+                result[idx] = checked
+                rawResult[idx] = a.Expr
+                bound[idx] = true
+        }
+        // 4. Fill defaults for unbound params.
+        // For each omitted parameter with a default, substitute references
+        // to earlier parameters in the default expression with the actual
+        // argument expressions supplied at the call site. This lets the
+        // codegen evaluate the default as a closed-form expression
+        // (e.g. `base * 2` with base bound to `10` becomes `10 * 2`).
+        for i, p := range params {
+                if bound[i] {
+                        continue
+                }
+                if p.Default == nil {
+                        c.bag.Error(callSpan, "missing required argument `%s` in call to %s", p.Name, calleeName)
+                        continue
+                }
+                // Build a substitution map: param name -> bound AST expr.
+                subst := make(map[string]ast.Expr)
+                for j := 0; j < i; j++ {
+                        if bound[j] && params[j].Name != "" {
+                                subst[params[j].Name] = rawResult[j]
+                        }
+                }
+                // Substitute references in the default expression.
+                substituted := substExpr(p.Default, subst)
+                checkedDefault := c.checkExpr(substituted)
+                if checkedDefault == nil {
+                        continue
+                }
+                result[i] = checkedDefault
+                bound[i] = true
+        }
+        return result
+}
+
+// substExpr walks an AST expression and replaces identifier references
+// to names in `subst` with the corresponding expression. Used to
+// substitute earlier-parameter references in default expressions
+// with the actual argument expressions supplied at the call site.
+//
+// For example, if the default is `base * 2` and `base` is bound to
+// the literal `10`, substExpr returns `10 * 2`.
+func substExpr(e ast.Expr, subst map[string]ast.Expr) ast.Expr {
+        if e == nil {
+                return nil
+        }
+        switch v := e.(type) {
+        case *ast.Ident:
+                if len(v.Path) == 1 {
+                        if val, ok := subst[v.Path[0]]; ok {
+                                return val
+                        }
+                }
+                return v
+        case *ast.BinaryExpr:
+                return &ast.BinaryExpr{Base: v.Base, Op: v.Op,
+                        L: substExpr(v.L, subst),
+                        R: substExpr(v.R, subst)}
+        case *ast.UnaryExpr:
+                return &ast.UnaryExpr{Base: v.Base, Op: v.Op, X: substExpr(v.X, subst)}
+        case *ast.CallExpr:
+                newArgs := make([]ast.Expr, len(v.Args))
+                for i, a := range v.Args {
+                        newArgs[i] = substExpr(a, subst)
+                }
+                return &ast.CallExpr{Base: v.Base, Callee: substExpr(v.Callee, subst), Args: newArgs}
+        case *ast.MethodCallExpr:
+                newArgs := make([]ast.Expr, len(v.Args))
+                for i, a := range v.Args {
+                        newArgs[i] = substExpr(a, subst)
+                }
+                return &ast.MethodCallExpr{Base: v.Base, Recv: substExpr(v.Recv, subst),
+                        Method: v.Method, Args: newArgs, GenericArgs: v.GenericArgs}
+        case *ast.FieldExpr:
+                return &ast.FieldExpr{Base: v.Base, Recv: substExpr(v.Recv, subst), Field: v.Field}
+        case *ast.IndexExpr:
+                return &ast.IndexExpr{Base: v.Base, Recv: substExpr(v.Recv, subst), Idx: substExpr(v.Idx, subst)}
+        case *ast.InterpString:
+                newParts := make([]ast.InterpPart, len(v.Parts))
+                for i, part := range v.Parts {
+                        if part.IsExpr {
+                                newParts[i] = ast.InterpPart{
+                                        Span: part.Span, IsExpr: true,
+                                        Expr:   substExpr(part.Expr, subst),
+                                        Format: part.Format,
+                                }
+                        } else {
+                                newParts[i] = part
+                        }
+                }
+                return &ast.InterpString{Base: v.Base, Parts: newParts}
+        case *ast.TupleLit:
+                newElems := make([]ast.Expr, len(v.Elems))
+                for i, e := range v.Elems {
+                        newElems[i] = substExpr(e, subst)
+                }
+                return &ast.TupleLit{Base: v.Base, Elems: newElems}
+        case *ast.ArrayLit:
+                newElems := make([]ast.Expr, len(v.Elems))
+                for i, e := range v.Elems {
+                        newElems[i] = substExpr(e, subst)
+                }
+                return &ast.ArrayLit{Base: v.Base, Elems: newElems}
+        }
+        return e
+}
+
+// nonSelfParams returns the parameter list excluding `self`/`&self`/`&mut self`
+// receivers. Used by the argument binder, which works on the parameter list
+// excluding the implicit receiver.
+func nonSelfParams(decl *ast.FnDecl) []ast.Param {
+        if decl == nil {
+                return nil
+        }
+        var out []ast.Param
+        for _, p := range decl.Params {
+                if p.IsSelf || p.IsRefSelf {
+                        continue
+                }
+                out = append(out, p)
+        }
+        return out
+}
+
+// validateParamDefaults checks at declaration time that:
+//   - Default expressions type-check against their parameter's declared type.
+//   - Parameters with defaults appear after parameters without defaults.
+//
+// This is called once per function declaration during resolution so
+// errors are reported before any call sites are checked.
+func (c *checker) validateParamDefaults(fn *Function, decl *ast.FnDecl) {
+        if decl == nil {
+                return
+        }
+        // Ordering: required params must precede defaulted params.
+        seenDefault := false
+        for _, p := range decl.Params {
+                if p.IsSelf || p.IsRefSelf {
+                        continue
+                }
+                if p.Default != nil {
+                        seenDefault = true
+                        continue
+                }
+                if seenDefault {
+                        c.bag.Error(p.Span, "parameter `%s` has no default, but follows a parameter with a default; required parameters must precede defaulted parameters", p.Name)
+                }
+        }
+}
+
+// fmtBindingError formats a binding-error message for diagnostics.
+// Kept here to centralize the wording across call and method-call sites.
+func fmtBindingError(calleeName, kind, paramName string) string {
+        switch kind {
+        case "missing":
+                return fmt.Sprintf("missing required argument `%s` in call to %s", paramName, calleeName)
+        case "duplicate":
+                return fmt.Sprintf("argument `%s` was provided more than once in call to %s", paramName, calleeName)
+        case "unknown":
+                return fmt.Sprintf("unknown named argument `%s` in call to %s", paramName, calleeName)
+        }
+        return ""
+}

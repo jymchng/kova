@@ -1,0 +1,1 @@
+error: `..` rest pattern is only allowed inside a tuple or enum-variant pattern, e.g. `(first, ..)`

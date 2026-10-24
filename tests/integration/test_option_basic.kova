@@ -1,0 +1,9 @@
+// test_option_basic.kova - Option<T> usage
+fn main() {
+    let s = Some(42);
+    let n = None;
+    println(f"is_some = {s.is_some()}");
+    println(f"is_none = {n.is_none()}");
+    let v = s.unwrap();
+    println(f"unwrap = {v}");
+}

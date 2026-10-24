@@ -1,0 +1,27 @@
+// async_loops.kova - async fn with a loop that awaits in each iteration
+//
+// This exercises the state machine's ability to handle repeated awaits
+// inside a loop body. Each loop iteration awaits a fresh Future<i32>;
+// the poll function re-enters the body on each resume.
+
+async fn sum_until(limit: i32) -> i32 {
+    let mut total: i32 = 0;
+    let mut i: i32 = 0;
+    while i < limit {
+        // Each iteration awaits a fresh future. The state machine must
+        // preserve `total` and `i` across the await (they live in the
+        // state struct, promoted by the asyncLocalCollector).
+        let v = await make_future(i);
+        total = total + v;
+        i = i + 1;
+    }
+    return total;
+}
+
+fn main() {
+    let r = block_on(sum_until(5));
+    println(f"sum_until(5) = {r}");  // expected: 0+1+2+3+4 = 10
+
+    let r2 = block_on(sum_until(10));
+    println(f"sum_until(10) = {r2}");  // expected: 0+1+...+9 = 45
+}

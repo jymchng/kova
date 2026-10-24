@@ -1,0 +1,14 @@
+// A bare block keeps its own scope: a `let` inside it does not escape.
+//
+// The body of a bare block was already checked in its own scope before the
+// block was dropped from the HIR; it still is, so a name bound inside the block
+// is undefined outside it (and the same `let` outside the block is not
+// shadowed by it).
+
+fn main() {
+    {
+        let x = 1
+        println(x)
+    }
+    println(x)
+}

@@ -1,0 +1,10 @@
+// test_named_args_generic.kova - named arguments on a generic function.
+// Type args use turbofish `[T]` syntax; call args use `(...)`.
+fn pair_values[T, U](first: T, second: U) -> T {
+    return first
+}
+
+fn main() {
+    let r = pair_values(10, second: 20)
+    println(f"first = {r}")
+}

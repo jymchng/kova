@@ -1,0 +1,8 @@
+// program1_generic_constructors_unknown.kova (negative)
+//
+// An unknown type name in the explicit argument list is an error even when no
+// annotation repeats it - the list is really looked at.
+fn main() {
+    let x = Ok[i32, Bogus](42)
+    println(x.is_ok())
+}

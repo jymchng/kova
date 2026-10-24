@@ -1,0 +1,86 @@
+// Array indexing with an index of any integer width.
+//
+// The natural spelling of an index uses the default integer type (i32):
+//
+//     let v = [10, 20, 30]
+//     let i = 1
+//     println(v[i])
+//
+// used to type-check ("OK: 1 file(s) type-checked") and then fail in the
+// backend, because the index was lowered as an i32 register while the
+// getelementptr asked for an i64 operand:
+//
+//     '%ld.8' defined with type 'i32' but expected 'i64'
+//     %arrptr.9 = getelementptr inbounds [3 x i32], [3 x i32]* %v.1, i64 0, i64 %ld.8
+//
+// Indexing now widens the index register to the pointer-index type before the
+// GEP (the IR carries a `sext i32 ... to i64`/`zext ...` in front of it) on
+// every path: a value read, and the address path behind `v[i] = x`
+// (lowerAddr). The literal and usize spellings that already worked are
+// unchanged. A non-integer index is now rejected at check time; see
+// test_index_non_integer.kova.
+
+fn main() {
+    // The reported reproduction: an i32 index, the default integer type.
+    let v = [10, 20, 30]
+    let i = 1
+    println(v[i])
+
+    // A literal index (emitted as an i64 GEP constant, as before).
+    println(v[0])
+    println(v[2])
+
+    // Every integer width is accepted and widened to the GEP index type.
+    let wide: i64 = 2
+    let unsigned: u32 = 1
+    let small: u8 = 2
+    let size: usize = 1
+    println(v[wide])
+    println(v[unsigned])
+    println(v[small])
+    println(v[size])
+
+    // A len()-derived index is a usize, so it needs no widening at all.
+    println(v[len(v) - 1])
+
+    // A while-loop-derived counter keeps the default i32 type.
+    let j = 0
+    let total = 0
+    while j < 3 {
+        total = total + v[j]
+        j = j + 1
+    }
+    println(total)
+
+    // A for-loop-derived counter, driving the index from the loop itself.
+    let k = 0
+    let doubled = 0
+    for x in v {
+        doubled = doubled + v[k] * 2
+        k = k + 1
+    }
+    println(doubled)
+
+    // Indexing an annotated array.
+    let annotated: [i32; 3] = [4, 5, 6]
+    println(annotated[i])
+
+    // Nested arrays, with both indices of the default i32 type.
+    let grid = [[1, 2], [3, 4]]
+    let row = 1
+    let col = 0
+    println(grid[row][col])
+
+    // The address path: `m[i] = x` goes through lowerAddr, which must widen
+    // the same index.
+    let mut m = [7, 8, 9]
+    m[i] = 99
+    println(m[0])
+    println(m[i])
+    println(m[2])
+
+    // An i32 index that happens to be 0 (the only i32 value whose width
+    // mistake some paths had masked).
+    let zero = 0
+    println(v[zero])
+}

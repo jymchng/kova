@@ -1,0 +1,9 @@
+// test_where_predicate_fail.kova - where predicate fails: N > 0 is false.
+fn create_buffer[comptime N: i32]()
+where N > 0 {
+    println(f"buffer size = {N}")
+}
+
+fn main() {
+    create_buffer[-1]()
+}

@@ -1,0 +1,35 @@
+// test_closure_return_inferred_block.kova - an unannotated block-bodied closure
+// whose value comes from `return`.
+//
+// A block-bodied closure with no `-> T` annotation and a body that is only a
+// `return` never inferred its return type from that `return`: the block's own
+// type is unit, so the closure was typed `void (i32)*`, codegen emitted
+// `ret void`, and calling it produced garbage (an empty line from
+// `println(g(3))`, or a wrong exit status when the result was returned). The
+// checker now installs the closure's return-type context while lowering the
+// body and infers the closure's return type from its returned expressions.
+//
+// The expression-bodied (`|x: i32| x`) and block-tail-expression (`|x: i32| { x }`)
+// spellings already inferred i32; this fixture pins the `return` path, both
+// directly and through an `if`/`else` whose branches both return.
+
+fn apply(g: fn(i32) -> i32, v: i32) -> i32 {
+    return g(v)
+}
+
+fn main() {
+    let g = |x: i32| { return x }
+    let pick = |c: bool| {
+        if c {
+            return 10
+        } else {
+            return 20
+        }
+    }
+    let zero = || { return 5 }
+    println(g(3))
+    println(pick(true))
+    println(pick(false))
+    println(zero())
+    println(apply(g, 21))
+}

@@ -1,0 +1,16 @@
+// test_exhaustive_missing_variant.kova (negative) - a match over a finite enum
+// that ignores a variant and has no wildcard/irrefutable catch-all must be
+// rejected with the missing variant named.
+enum Shape {
+    Circle,
+    Rect,
+    Empty,
+}
+
+fn main() {
+    let s = Shape::Circle
+    match s {
+        Shape::Circle => println(1),
+        Shape::Rect => println(2),
+    }
+}

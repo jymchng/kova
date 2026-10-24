@@ -1,0 +1,14 @@
+// test_attr_macro_pass.kova - @attr_macro passes input through unchanged
+@attr_macro
+fn passthrough(args: &str, input: TokenStream) -> TokenStream {
+    return input
+}
+
+@passthrough
+fn say_hi() {
+    println("hi")
+}
+
+fn main() {
+    say_hi()
+}

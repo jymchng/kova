@@ -1,0 +1,4 @@
+len = 3
+get(1) = 100
+get(2) = 200
+contains(3) = true

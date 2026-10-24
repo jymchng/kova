@@ -1,0 +1,18 @@
+// program3_missing_variant.kova (negative)
+//
+// An enum match that ignores a variant and has no wildcard or binding
+// catch-all must be rejected, and the diagnostic must name the missing
+// variant so the user knows which arm to add.
+enum Shape {
+    Circle,
+    Rect,
+    Empty,
+}
+
+fn main() {
+    let s = Shape::Circle
+    match s {
+        Shape::Circle => println(1),
+        Shape::Rect => println(2),
+    }
+}

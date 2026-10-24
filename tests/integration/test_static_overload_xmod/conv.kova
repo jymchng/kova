@@ -1,0 +1,20 @@
+// test_static_overload_xmod/conv.kova - a library module with two impls of one
+// trait for one owner type. The static call that selects between them lives in
+// the importing module (main.kova), so the candidate list has to be visible
+// across the module boundary (the owner's short `C::conv` key, not just the
+// module-qualified `conv::C::conv` spelling).
+
+pub trait Conv[T] {
+    fn conv(v: T) -> i32;
+}
+
+pub struct A { pub x: i32 }
+pub struct B { pub x: i32 }
+pub struct C { pub n: i32 }
+
+impl Conv[A] for C {
+    fn conv(v: A) -> i32 { return v.x + 1; }
+}
+impl Conv[B] for C {
+    fn conv(v: B) -> i32 { return v.x + 2; }
+}

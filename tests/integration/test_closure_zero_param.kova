@@ -1,0 +1,6 @@
+// test_closure_zero_param.kova - zero-parameter closure || 42
+fn main() {
+    let get_answer = || 42
+    let result = get_answer()
+    println(f"result = {result}")
+}

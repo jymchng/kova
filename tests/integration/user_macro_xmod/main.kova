@@ -1,0 +1,8 @@
+// user_macro_xmod/main.kova - imports and uses the declarative macro.
+mod macros
+
+fn main() {
+    let p = make_pair!(10, 20)
+    println(f"first = {p.0}")
+    println(f"second = {p.1}")
+}

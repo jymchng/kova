@@ -1,0 +1,11 @@
+// test_int_literal_out_of_range.kova - negative test.
+//
+// A literal that does not fit the integer type of its position must be
+// reported instead of being truncated to the low 32 bits (this program used to
+// compile and print 410065408). pkg/sema/checker_intlit_test.go asserts the
+// same diagnostic at the unit level, along with the u8 and call-argument
+// spellings.
+fn main() {
+    let x: i32 = 9000000000
+    println(x)
+}

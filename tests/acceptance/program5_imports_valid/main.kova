@@ -1,0 +1,28 @@
+// tests/acceptance/program5_imports_valid/main.kova
+//
+// Acceptance Program 5 (valid half) - the import graph shapes that must keep
+// working once cycles are detected:
+//
+//   * a diamond: a and b both import c, and main imports both;
+//   * a repeated import: `mod a;` appears twice;
+//   * a directory module: `mod util;` loads util/mod.kova;
+//
+// Reaching an already *loaded* module is not a cycle, so all of this must
+// compile and run. The rejecting half lives in the companion cases
+// program5_cycle_self / _mutual / _three.
+
+mod a;
+mod a;
+mod b;
+mod util;
+
+fn main() {
+    let fa = a::fa()
+    let fb = b::fb()
+    let scaled = util::scale(3)
+    let total = fa + fb + scaled
+    println(f"a::fa() = {fa}")
+    println(f"b::fb() = {fb}")
+    println(f"util::scale(3) = {scaled}")
+    println(f"total = {total}")
+}

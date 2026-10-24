@@ -1,0 +1,10 @@
+// A `return` of a literal the declared return type cannot represent is rejected
+// with the precise message: 300 needs 9 bits, so this used to print 44.
+
+fn f() -> u8 {
+    return 300
+}
+
+fn main() {
+    println(f())
+}

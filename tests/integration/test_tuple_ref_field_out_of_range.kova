@@ -1,0 +1,18 @@
+// A tuple index the receiver does not have is still reported as an index
+// problem, including when the receiver is reached through a reference.
+//
+// Dereferencing a reference receiver must not weaken the arity check: `r` here
+// is a `&(i32, i32)`, so after the dereference the receiver is a two-field tuple
+// and `r.7` is genuinely out of range. The message stays the long-standing
+// `tuple index out of range` (the receiver *is* a tuple, so the index is the
+// thing to fix), unlike a receiver that is not a tuple at all
+// (test_tuple_field_non_tuple.kova).
+
+fn bad(r: &(i32, i32)) -> i32 {
+    return r.7
+}
+
+fn main() {
+    let t = (1, 2)
+    println(bad(&t))
+}

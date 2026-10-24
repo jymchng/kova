@@ -1,0 +1,23 @@
+// generic_pair.kova - generic struct + generic function
+struct Pair[T, U] {
+    first: T,
+    second: U,
+}
+
+fn make_pair[T, U](a: T, b: U) -> Pair[T, U] {
+    return Pair { first: a, second: b };
+}
+
+fn first_of[T, U](p: Pair[T, U]) -> T {
+    return p.first;
+}
+
+fn main() {
+    let p = make_pair(10, 20);
+    println(f"first = {p.first}");
+    println(f"second = {p.second}");
+    println(f"first_of = {first_of(p)}");
+
+    let q = make_pair(3, 4);
+    println(f"sum = {q.first + q.second}");
+}

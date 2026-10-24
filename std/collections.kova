@@ -1,0 +1,81 @@
+// std/collections.kova - Kova standard library: collections module.
+//
+// Provides additional algorithms on the built-in Vec<T> type. These
+// functions are written in Kova itself and lowered through the normal
+// compiler pipeline. They complement the built-in Vec.map / Vec.filter
+// / Vec.fold methods (which remain available as method-call syntax).
+//
+// Public API:
+//   reverse_i32(v: Vec<i32>) -> Vec<i32>
+//       Returns a new Vec<i32> with the elements in reverse order.
+//
+//   sum(v: Vec<i32>) -> i32
+//       Returns the sum of all elements (0 for empty).
+//
+//   max(v: Vec<i32>) -> i32
+//       Returns the maximum element, or 0 if empty.
+//
+//   min(v: Vec<i32>) -> i32
+//       Returns the minimum element, or 0 if empty.
+
+// Reverse a Vec<i32>, returning a fresh Vec<i32>.
+pub fn reverse_i32(v: Vec<i32>) -> Vec<i32> {
+    let out = Vec::new[i32]()
+    let n = v.len()
+    let i = 0
+    while i < n {
+        // Push in reverse order. Cast i to i64 for indexing.
+        out.push(v.get((n - 1 - i) as i64))
+        i = i + 1
+    }
+    return out
+}
+
+// Sum the elements of a Vec<i32>.
+pub fn sum(v: Vec<i32>) -> i32 {
+    let total = 0
+    let i = 0
+    let n = v.len()
+    while i < n {
+        total = total + v.get(i as i64)
+        i = i + 1
+    }
+    return total
+}
+
+// Maximum element of a Vec<i32>. Returns 0 for empty Vec (caller
+// should check len > 0 first).
+pub fn max(v: Vec<i32>) -> i32 {
+    let n = v.len()
+    if n == 0 {
+        return 0
+    }
+    let m = v.get(0 as i64)
+    let i = 1
+    while i < n {
+        let x = v.get(i as i64)
+        if x > m {
+            m = x
+        }
+        i = i + 1
+    }
+    return m
+}
+
+// Minimum element of a Vec<i32>. Returns 0 for empty Vec.
+pub fn min(v: Vec<i32>) -> i32 {
+    let n = v.len()
+    if n == 0 {
+        return 0
+    }
+    let m = v.get(0 as i64)
+    let i = 1
+    while i < n {
+        let x = v.get(i as i64)
+        if x < m {
+            m = x
+        }
+        i = i + 1
+    }
+    return m
+}

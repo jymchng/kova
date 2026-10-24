@@ -1,0 +1,32 @@
+// The element type of an array literal, as decided by the elements themselves
+// and by the position the literal lands in.
+//
+// Elements that agree - including the integer widening the literal inference
+// already performs (`[1, 9000000000]` is a `[i64; 2]`, whichever order the two
+// elements are written in) - and elements that need an ordinary coercion
+// (`&str` into a `String` element slot, as in `[owned, "d"]` or an annotated
+// `[String; 2]`) are accepted and lowered at the element type. Elements that
+// really disagree are rejected at their own span; see
+// test_array_literal_element_mismatch.kova.
+
+fn main() {
+    let ints = [1, 2, 3]
+    println(ints[2])
+
+    let wide = [1, 9000000000]
+    println(wide[1])
+
+    let wide_first = [9000000000, 1]
+    println(wide_first[0])
+
+    let strings = ["a", "b"]
+    println(strings[1])
+
+    let owned: String = "c"
+    let mixed = [owned, "d"]
+    println(mixed[1])
+
+    let annotated: [String; 2] = ["e", "f"]
+    println(annotated[0])
+    println(annotated[1])
+}

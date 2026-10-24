@@ -1,0 +1,10 @@
+// test_module_imports_duplicate.kova - Duplicate imports of the same module
+// should be allowed (idempotent).
+
+use std::string
+use std::string
+
+fn main() {
+    assert(string::is_valid_utf8("hello"))
+    println("Duplicate imports OK")
+}

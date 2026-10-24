@@ -1,0 +1,9 @@
+// Part of test_annotated_int_expr_literal_operand - Negative test: the same
+// mismatch as test_annotated_int_expr_literal_operand_mismatch.kova with the
+// operands the other way round, so the rejection is symmetric too.
+fn main() -> i32 {
+    let y: i64 = 1
+    let v: u8 = y + 1
+    println(v)
+    return 0
+}

@@ -1,0 +1,12 @@
+// test_mixed_width_arith_str.kova - negative test.
+//
+// A numeric operand and a string operand share no common numeric type, so the
+// subtraction is reported. This used to type-check and then fail in the backend
+// with "use of undefined value" or "integer constant must have integer type".
+//
+// '-' is used rather than '*' because the harness matches the .expected text
+// with grep, where '*' would be a quantifier.
+fn main() {
+    let s = "x"
+    println(1 - s)
+}

@@ -1,0 +1,40 @@
+// Struct patterns: naming every field, the `a` shorthand, and `..`.
+//
+// Like tuple patterns, a struct pattern used to bind nothing: the emitter had
+// no `sema.StructPat` case, so `match p { P { a: x, b: y } => println(x) }`
+// emitted `sext i32 undef` for both fields. A pattern that named only some
+// fields was also accepted silently. Now each named field binds its own value,
+// `..` stands for the fields the pattern does not name, and a pattern that
+// names some fields without `..` is rejected (see
+// test_struct_pattern_missing_field).
+
+struct P {
+    a: i32,
+    b: i32,
+    c: i32,
+}
+
+fn main() {
+    let p = P { a: 10, b: 20, c: 30 }
+
+    // Every field, with explicit sub-patterns.
+    match p {
+        P { a: x, b: y, c: z } => { println(x); println(y); println(z); },
+    }
+
+    // The `field` shorthand binds a variable of the same name.
+    match p {
+        P { a, .. } => println(a),
+    }
+
+    // `..` may stand for the leading or the middle fields too.
+    match p {
+        P { b: only, .. } => println(only),
+    }
+
+    // A refutable field still tests that field.
+    match p {
+        P { a: 0, .. } => println(100),
+        P { a: v, .. } => println(v),
+    }
+}

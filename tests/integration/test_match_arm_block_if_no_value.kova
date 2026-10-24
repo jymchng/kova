@@ -1,0 +1,20 @@
+// test_match_arm_block_if_no_value.kova - negative test.
+//
+// The fix for the block-bodied arm spelling must not *invent* a value. An arm
+// block ending in `if c { 5 }` has no else branch, so the if has no value of its
+// own (the then-branch's value is discarded) and the arm really does yield
+// nothing. The original diagnostic is therefore still correct:
+//
+//	match arm yields no value, but the other arms yield i32
+//
+// The boundary matters: an arm block ending in `if c { 5 } else { 6 }` yields a
+// value (test_match_arm_block_if.kova), one ending in `if c { 5 }` does not.
+
+fn f(c: bool) -> i32 {
+    let m = match c { true => { if c { 5 } }, false => 7 }
+    return m
+}
+
+fn main() {
+    println(f(true))
+}

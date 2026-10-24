@@ -1,0 +1,13 @@
+// program5_cycle_self/main.kova (negative)
+//
+// a.kova contains `mod a;`, which by the single-file module rule resolves back
+// to a.kova itself: a direct import cycle. Before cycle detection existed the
+// loader kept inventing longer module paths ("a", "a::a", ...) and recursed
+// until the process died, so the required behaviour is a bounded diagnostic
+// naming the whole chain.
+
+mod a;
+
+fn main() {
+    println("never reached")
+}

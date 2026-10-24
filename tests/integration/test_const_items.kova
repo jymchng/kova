@@ -1,0 +1,72 @@
+// test_const_items.kova - positive test.
+//
+// A `const` item used to be accepted by the parser and recorded by the
+// resolver, but nothing ever read the record, so every *use* of the name was
+// rejected with
+//
+//	error: undefined name N
+//
+// at the use site - pointing away from the declaration and explaining nothing.
+// A named constant is also the natural way to write the count of the repeat
+// form of an array literal, so the failure showed up there too.
+//
+// This fixture asserts the *bound values* of every supported spelling, so a fix
+// that only silenced the diagnostic would fail it:
+//
+//   - an annotated constant and an unannotated one (the annotation is optional,
+//     like `let`'s, and the type is inferred from the initializer);
+//   - a constant defined from another constant, including a forward reference;
+//   - arithmetic and comparison folded at compile time;
+//   - a signed literal, a float, a char, a bool, a &str, and the associated
+//     integer constants (`u64::MAX`, `i32::MIN`);
+//   - a constant as the count of `[val; N]` *and* as the length of `[T; N]`;
+//   - a local binding of the same name shadowing the constant inside a body.
+
+const N: i32 = 3
+const INFERRED = 3
+const M: i32 = N + 1
+const FWD: i32 = LATER
+const LATER: i32 = 42
+const K: i32 = 1024 * 4
+const REM: i32 = 7 % 4
+const NEG: i32 = -7
+const BIG: bool = K > 0
+const SUFFIXED = 42u64
+const FRAC = 1.25
+const LETTER = 'z'
+const FLAG = false
+const NAME: str = "square"
+const UMAX: u64 = u64::MAX
+const IMIN: i32 = i32::MIN
+
+fn repeat_and_length() -> i32 {
+    let r: [i32; N] = [7; N]
+    return r[0] + r[1] + r[2]
+}
+
+fn shadowed() -> i32 {
+    let N = 99
+    return N
+}
+
+fn main() {
+    println(N)                 // 3
+    println(INFERRED)          // 3
+    println(M)                 // 4
+    println(FWD)               // 42 (forward reference)
+    println(K)                 // 4096
+    println(REM)               // 3
+    println(NEG)               // -7
+    println(BIG)               // true
+    println(SUFFIXED)          // 42
+    println(FRAC)              // 1.25
+    println(LETTER)            // z
+    println(FLAG)              // false
+    println(NAME)              // square
+    println(UMAX)              // 18446744073709551615
+    println(IMIN)              // -2147483648
+    println(repeat_and_length()) // 21
+    println(shadowed())        // 99 (the local wins)
+    let a: [i32; N] = [1, 2, 3]
+    println(a[2])              // 3
+}

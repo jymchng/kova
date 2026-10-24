@@ -1,0 +1,22 @@
+// test_recursive_enum_indirected.kova (positive) - the counterexample to the
+// check above: an enum may refer to itself as long as the payload goes through
+// an indirection. `Vec[Expr]` is one pointer wide, so `Expr` still has a
+// finite (tag + pointer) layout and the program must keep compiling.
+//
+// This guards against rejecting valid recursive types.
+enum Expr {
+    Lit(i32),
+    Sum(Vec[Expr]),
+}
+
+fn value_of(e: Expr) -> i32 {
+    match e {
+        Expr::Lit(n) => n,
+        Expr::Sum(items) => 0 - 1,
+    }
+}
+
+fn main() {
+    let e = Expr::Lit(7);
+    println(value_of(e));
+}

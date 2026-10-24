@@ -1,0 +1,16 @@
+// test_type_alias_cyclic.kova - negative test.
+//
+// An alias chain that never reaches a real type (`type A = B` / `type B = A`)
+// cannot be expanded. It must be reported as a bounded diagnostic instead of
+// recursing forever while resolving a use of the alias.
+type A = B
+type B = A
+
+enum E {
+    X(A),
+    Y,
+}
+
+fn main() {
+    println(1)
+}

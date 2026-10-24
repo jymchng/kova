@@ -1,0 +1,16 @@
+// test_match_nonexhaustive_wildcard.kova - positive control: a wildcard (or a
+// catch-all binding) makes a match on a non-enumerable scrutinee total, so no
+// trap is emitted and the program runs to completion.
+fn classify(n: i32) -> String {
+    match n {
+        0 => "zero",
+        1 => "one",
+        other => f"many: {other}",
+    }
+}
+
+fn main() {
+    println(classify(0))
+    println(classify(1))
+    println(classify(7))
+}

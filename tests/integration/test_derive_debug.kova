@@ -1,0 +1,12 @@
+// test_derive_debug.kova - @derive(Debug) generates a debug() method
+@derive(Debug)
+struct Point {
+    x: i32,
+    y: i32,
+}
+
+fn main() {
+    let p = Point { x: 10, y: 20 }
+    let s = p.debug()
+    println(s)
+}

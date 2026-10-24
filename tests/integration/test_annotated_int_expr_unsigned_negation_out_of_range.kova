@@ -1,0 +1,17 @@
+// test_annotated_int_expr_unsigned_negation_out_of_range.kova - Negative test:
+// a negated leaf takes the unsigned annotation, but the *folded value* of the
+// expression still has to be representable there.
+//
+// `let f: u8 = -2 + 3` is accepted (1 fits a u8, see
+// test_annotated_int_expr_unsigned_negation.kova), which must not become a
+// licence to accept a negative result: -2 + 1 folds to -1, which a u8 cannot
+// represent, so the value is reported - naming it - instead of the misleading
+// "cannot assign i32 to u8" the unfolded path produced. This is the modular
+// counterpart of the overflow fixtures
+// (test_annotated_int_expr_overflow.kova, ..._signed.kova), which cover a
+// positive folded value that does not fit.
+fn main() -> i32 {
+    let f: u8 = -2 + 1
+    println(f)
+    return 0
+}

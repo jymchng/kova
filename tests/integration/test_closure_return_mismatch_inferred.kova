@@ -1,0 +1,18 @@
+// test_closure_return_mismatch_inferred.kova - Negative test: the returned
+// expressions of an unannotated block-bodied closure disagree with each other.
+//
+// The closure's return type is inferred from its `return` values, so two
+// returned values that share no type are reported against the closure - the
+// same diagnostic an annotated closure gets. Before, an unannotated block body
+// was typed unit and the disagreement was never noticed.
+
+fn main() {
+    let pick = |c: bool| {
+        if c {
+            return 1
+        } else {
+            return "x"
+        }
+    }
+    println(pick(true))
+}

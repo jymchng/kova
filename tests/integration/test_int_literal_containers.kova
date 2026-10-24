@@ -1,0 +1,54 @@
+// test_int_literal_containers.kova - positive test.
+//
+// Integer literals nested in composite literals keep their full value too.
+// A struct field and an array element used to be stored in a 32-bit slot
+// without any check: `P { n: 9000000000 }` with `n: i32` type-checked cleanly
+// and `[1, 9000000000]` printed 410065408 for its second element, because
+// checkStructLit never compared the value with the field type and checkArrayLit
+// inferred the element type from the first element alone.
+//
+// The negative side lives in test_int_literal_struct_field_range.kova and
+// test_int_literal_array_element_range.kova; the unit level is covered by
+// pkg/sema/checker_intlit_containers_test.go.
+struct P { n: i64, m: i64 }
+struct O { p: P, big: i64 }
+
+fn main() {
+    // 9000000000 needs 34 bits, so the literal is i64 and the field is i64.
+    let p = P { n: 9000000000, m: 42 }
+    println(p.n)
+    println(p.m)
+
+    // A signed literal in a wider field: the negation used to be materialised
+    // as an i32 register, which llc rejected against the i64 field.
+    let neg = P { n: -5, m: 9000000000 }
+    println(neg.n)
+
+    // Nested struct literal.
+    let o = O { p: P { n: 9000000000, m: 1 }, big: 4294967296 }
+    println(o.p.n)
+    println(o.big)
+
+    // An array literal is as wide as its widest element, so the trailing
+    // 64-bit literal widens [i32; 2] to [i64; 2] instead of being truncated.
+    let a = [1, 9000000000]
+    println(a[0])
+    println(a[1])
+
+    // The same array written the other way round was already 64-bit; both
+    // spellings must print the same values.
+    let b = [9000000000, 1]
+    println(b[0])
+    println(b[1])
+
+    // A wider *non-literal* element widens the array too (this printed
+    // 410065408 before).
+    let x: i64 = 9000000000
+    let c = [1, x]
+    println(c[1])
+
+    // An annotated 64-bit array with a narrow first element.
+    let d: [i64; 2] = [1, 9000000000]
+    println(d[0])
+    println(d[1])
+}

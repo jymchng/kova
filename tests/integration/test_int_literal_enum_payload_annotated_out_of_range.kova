@@ -1,0 +1,9 @@
+// test_int_literal_enum_payload_annotated_out_of_range.kova - negative test.
+//
+// The enum-payload counterpart of the range check.
+enum E { A(u8) }
+
+fn main() {
+    let e = E::A(300)
+    match e { E::A(x) => println(x) }
+}

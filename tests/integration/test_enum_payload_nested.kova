@@ -1,0 +1,27 @@
+// test_enum_payload_nested.kova - a variant payload may itself be an enum,
+// and a nested pattern must be *tested*, not only bound: `Outer::Wrap(Inner::Two(n))`
+// must not match `Outer::Wrap(Inner::One(_))`.
+enum Inner {
+    One(i32),
+    Two(i32),
+}
+
+enum Outer {
+    Wrap(Inner),
+    Plain(i32),
+}
+
+fn read(o: Outer) -> i32 {
+    match o {
+        Outer::Wrap(Inner::One(n)) => n,
+        Outer::Wrap(Inner::Two(n)) => n * 2,
+        Outer::Wrap(other) => 0 - 1,
+        Outer::Plain(n) => n + n,
+    }
+}
+
+fn main() {
+    println(read(Outer::Wrap(Inner::One(3))))
+    println(read(Outer::Wrap(Inner::Two(3))))
+    println(read(Outer::Plain(9)))
+}

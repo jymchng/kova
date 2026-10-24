@@ -1,0 +1,7 @@
+// test_debug_assert.kova - debug_assert works the same as assert in v1.
+fn main() {
+    let x = 10
+    debug_assert(x > 0)
+    debug_assert(x < 100, "x too big")
+    println("debug_assertions passed")
+}

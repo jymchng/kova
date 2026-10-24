@@ -1,0 +1,16 @@
+// test_match_arm_widen.kova - arms of different integer widths unify at the
+// wider type; the narrower arm is sign-extended before it reaches the phi.
+fn pick(n: i32) -> i64 {
+    let big: i64 = 4000000
+    return match n {
+        0 => 1,
+        1 => 0 - 2,
+        _ => big,
+    }
+}
+
+fn main() {
+    println(pick(0))
+    println(pick(1))
+    println(pick(9))
+}

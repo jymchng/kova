@@ -1,0 +1,22 @@
+// test_turbofish_pattern_count.kova (negative) - a turbofish on a pattern is
+// validated: the argument count must match the enum's generic parameters.
+//
+// Accepting the turbofish must not mean accepting nonsense. `Maybe` takes one
+// type parameter, so `Maybe::Just[i32, bool]` is reported at the pattern (and
+// the unknown-type case is reported by type resolution), rather than the extra
+// argument being silently dropped.
+enum Maybe[T] {
+    Just(T),
+    Nothing,
+}
+
+fn f(m: Maybe[i32]) -> i32 {
+    return match m {
+        Maybe::Just[i32, bool](x) => x,
+        Maybe::Nothing[i32] => 0,
+    }
+}
+
+fn main() {
+    println(f(Maybe::Just(1)))
+}

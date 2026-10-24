@@ -1,0 +1,9 @@
+// test_exhaustive_missing_option.kova (negative) - Option matches must cover
+// Some and None unless a catch-all is present.
+fn main() {
+    let o: Option<i32> = Some(1)
+    let v = match o {
+        Some(x) => x,
+    }
+    println(v)
+}

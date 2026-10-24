@@ -1,0 +1,40 @@
+// test_generic_ctor_explicit.kova - explicit generic enum constructors
+//
+// Covers Feature 1: turbofish type arguments on Ok/Err/Some/None must be
+// honoured (not silently discarded), including nested generic payloads, and
+// the inference forms must keep working.
+fn make_ok() -> Result<i32, String> {
+    return Ok[i32, String](42)
+}
+
+fn main() {
+    let a: Result<i32, String> = Ok[i32, String](42)
+    let b: Result<i32, String> = Err[i32, String]("bad")
+    let c: Option<i32> = Some[i32](7)
+    let d: Option<i32> = None[i32]
+    let e: Result<Option<i32>, String> = Ok[Option<i32>, String](Some[i32](5))
+
+    // Inference must still work.
+    let f: Result<i32, String> = Ok(1)
+    let g: Result<i32, String> = Err("oops")
+    let h: Option<i32> = Some(2)
+    let i: Option<i32> = None
+    let j: Result<String, String> = Ok[String, String]("owned")
+
+    let k: Result<i32, String> = make_ok()
+
+    match a { Ok(v) => println(f"a=ok {v}"), Err(m) => println(f"a=err {m}") }
+    match b { Ok(v) => println(f"b=ok {v}"), Err(m) => println(f"b=err {m}") }
+    match c { Some(v) => println(f"c=some {v}"), None => println("c=none") }
+    match d { Some(v) => println(f"d=some {v}"), None => println("d=none") }
+    match e {
+        Ok(o) => match o { Some(x) => println(f"e=ok-some {x}"), None => println("e=ok-none") },
+        Err(m) => println(f"e=err {m}"),
+    }
+    match f { Ok(v) => println(f"f=ok {v}"), Err(m) => println(f"f=err {m}") }
+    match g { Ok(v) => println(f"g=ok {v}"), Err(m) => println(f"g=err {m}") }
+    match h { Some(v) => println(f"h=some {v}"), None => println("h=none") }
+    match i { Some(v) => println(f"i=some {v}"), None => println("i=none") }
+    match j { Ok(v) => println(f"j=ok {v}"), Err(m) => println(f"j=err {m}") }
+    match k { Ok(v) => println(f"k=ok {v}"), Err(m) => println(f"k=err {m}") }
+}

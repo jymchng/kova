@@ -1,0 +1,56 @@
+// error_conversion.kova - user-defined error conversion with the `?` operator
+//
+// Demonstrates:
+//   - two distinct user error types (IoErr, AppErr)
+//   - the `trait From[T]` conversion trait
+//   - `impl From<IoErr> for AppErr` declaring how one converts into the other
+//   - the `?` operator invoking that declared conversion: when `load` fails,
+//     the value the caller observes is the *converted* AppErr, not the IoErr
+
+struct IoErr {
+    code: i32,
+}
+
+struct AppErr {
+    code: i32,
+    origin: i32,
+}
+
+trait From[T] {
+    fn from(v: T) -> Self;
+}
+
+impl From<IoErr> for AppErr {
+    fn from(v: IoErr) -> Self {
+        return AppErr { code: v.code + 1000, origin: v.code };
+    }
+}
+
+// A fallible low-level step that reports an IoErr.
+fn load(fail: bool) -> Result<i32, IoErr> {
+    if fail {
+        return Err(IoErr { code: 7 });
+    }
+    return Ok(10);
+}
+
+// A fallible high-level step whose error type is AppErr. The `?` operator
+// converts the IoErr from `load` using the `impl From<IoErr> for AppErr`
+// declared above.
+fn run(fail: bool) -> Result<i32, AppErr> {
+    let a: i32 = load(fail)?;
+    let b: i32 = load(fail)?;
+    return Ok(a + b);
+}
+
+fn describe(r: Result<i32, AppErr>) -> () {
+    match r {
+        Ok(v) => println(f"ok value = {v}"),
+        Err(e) => println(f"error code = {e.code} (from IoErr {e.origin})"),
+    }
+}
+
+fn main() {
+    describe(run(false));
+    describe(run(true));
+}

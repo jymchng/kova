@@ -1,0 +1,4 @@
+len = 0
+is_empty = true
+len after push = 1
+is_empty after push = false

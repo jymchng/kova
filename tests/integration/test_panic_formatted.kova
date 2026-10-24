@@ -1,0 +1,5 @@
+// test_panic_formatted.kova - panic with an f-string formatted message.
+fn main() {
+    let count = 5
+    panic(f"count exceeded: {count}")
+}

@@ -1,0 +1,16 @@
+// test_user_annotation.kova - user declares a typed annotation and
+// applies it. The compiler validates the application against the schema.
+@annotation
+struct Route {
+    path: &str,
+    method: &str,
+}
+
+@Route(path: "/users", method: "GET")
+fn get_users() {
+    println("routing")
+}
+
+fn main() {
+    get_users()
+}

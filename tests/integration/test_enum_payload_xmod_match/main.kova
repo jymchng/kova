@@ -1,0 +1,36 @@
+// test_enum_payload_xmod_match/main.kova - the match lives in the *importing*
+// module. Its payload patterns bind the imported enum's fields, so the checker
+// has to resolve the imported enum's variant fields before reading
+// `variant.Fields[i].Type`; otherwise every arm here was rejected with
+// "enum variant Shape::Circle binds 0 field(s), but the pattern has 1" and the
+// bindings were reported as undefined names.
+mod shape use Shape
+use shape::mk_circle
+
+fn area(s: Shape) -> i32 {
+    match s {
+        Shape::Circle(r) => r * r,
+        Shape::Rect(w, h) => w * h,
+        Shape::Point => 0,
+    }
+}
+
+fn describe(s: Shape) -> i32 {
+    let area_value = area(s);
+    // A second match in the same importing module, matching on the bound
+    // payload again, to prove the field types survive re-use.
+    match s {
+        Shape::Circle(r) => area_value + r,
+        Shape::Rect(w, h) => area_value + w + h,
+        Shape::Point => area_value,
+    }
+}
+
+fn main() {
+    println(area(Shape::Circle(6)))
+    println(area(Shape::Rect(2, 5)))
+    println(area(Shape::Point))
+    println(describe(mk_circle(4)))
+    println(describe(Shape::Rect(3, 7)))
+    println(describe(Shape::Point))
+}

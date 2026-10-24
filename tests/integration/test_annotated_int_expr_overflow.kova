@@ -1,0 +1,15 @@
+// test_annotated_int_expr_overflow.kova - Negative test: a constant integer
+// expression whose folded value the declared type cannot represent.
+//
+// The declared type types a constant integer expression whose every leaf it can
+// represent, so `let u: u8 = 1 + 2` is accepted. That must not become a licence
+// to wrap: 200 and 100 each fit a u8, but their sum is 300, which does not, so
+// the folded value is reported at the expression instead of being stored as the
+// low 8 bits (44). The message names the value and the declared type, mirroring
+// the single-literal diagnostic `integer literal 256 does not fit in u8` in
+// test_annotated_int_literal_out_of_range.kova.
+fn main() -> i32 {
+    let u: u8 = 200 + 100
+    println(u)
+    return 0
+}

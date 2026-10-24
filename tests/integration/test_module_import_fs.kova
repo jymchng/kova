@@ -1,0 +1,25 @@
+// test_module_import_fs.kova - Importing std::fs works end-to-end.
+// Uses the result-aware API (Result<T, i32>).
+
+use std::fs
+use std::io
+
+fn main() {
+    let path = "/tmp/kova_import_fs_test.txt"
+    let wres = fs::write_string(path, "abc\n")
+    if wres.is_ok() {
+        io::println("write: ok")
+    }
+    let exists = fs::exists(path)
+    io::println(f"exists: {exists}")
+    let r = fs::read_to_string(path)
+    if r.is_ok() {
+        let s = r.unwrap()
+        io::println(f"content: {s}")
+    } else {
+        io::println("read: error")
+    }
+    let _ = fs::remove(path)
+    let exists2 = fs::exists(path)
+    io::println(f"after remove: {exists2}")
+}

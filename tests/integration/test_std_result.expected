@@ -1,0 +1,14 @@
+construction: ok
+unwrap_or/unwrap_or_else: ok
+ok/err: ok
+map/map_err: ok
+and_then/or_else: ok
+inspected ok: {}10
+inspected err: {}bad
+inspect/inspect_err: ok
+chaining: ok
+? operator: ok
+chained ?: ok
+nested Result: ok
+Result<Option<T>, E>: ok
+All std.result tests passed!

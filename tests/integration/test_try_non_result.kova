@@ -1,0 +1,7 @@
+// test_try_non_result.kova - Negative test: ? applied to a non-Result value.
+
+fn process(x: i32) -> Result<i32, String> {
+    // x is i32, not Result. The ? operator is invalid here.
+    let v = x?
+    return Ok(v)
+}

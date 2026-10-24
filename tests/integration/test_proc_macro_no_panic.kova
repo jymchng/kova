@@ -1,0 +1,14 @@
+// test_proc_macro_no_panic.kova - proc_macro that doesn't panic
+// returns its value normally.
+@proc_macro
+fn maybe_panic(should_panic: bool) -> i32 {
+    if should_panic {
+        panic("compile-time panic from proc_macro")
+    }
+    return 42
+}
+
+fn main() {
+    let v = maybe_panic!(false)
+    println(f"v = {v}")
+}

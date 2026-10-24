@@ -1,0 +1,9 @@
+// test_result_basic.kova - Result<T,E> usage
+fn main() {
+    let ok = Ok(100);
+    let err = Err(42);
+    println(f"is_ok = {ok.is_ok()}");
+    println(f"is_err = {err.is_err()}");
+    let v = ok.unwrap();
+    println(f"unwrap = {v}");
+}

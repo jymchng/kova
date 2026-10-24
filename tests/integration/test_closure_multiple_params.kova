@@ -1,0 +1,6 @@
+// test_closure_multiple_params.kova - closure with multiple params
+fn main() {
+    let add = |a: i32, b: i32| a + b
+    let result = add(10, 32)
+    println(f"result = {result}")
+}

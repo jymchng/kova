@@ -1,0 +1,31 @@
+// e2e_nested_std_module.kova - End-to-end test of nested std module imports.
+//
+// Imports std::net::tcp (a 2-segment std module), std::crypto::hash::sha256
+// (a 3-segment std module), and std::io (single-segment), and exercises
+// the public API of each.
+
+use std::net::tcp
+use std::crypto::hash::sha256
+use std::io
+
+fn main() {
+    // Single-segment std module.
+    io::println("--- std::io ---")
+    io::print("hello from io")
+    io::println("!")
+
+    // Two-segment std module.
+    io::println("--- std::net::tcp ---")
+    let port = tcp::default_port()
+    io::println(f"tcp::default_port() = {port}")
+    let desc = tcp::describe()
+    io::println(f"tcp::describe() = {desc}")
+
+    // Three-segment std module.
+    io::println("--- std::crypto::hash::sha256 ---")
+    let bs = sha256::block_size()
+    let os = sha256::output_size()
+    io::println(f"sha256::block_size() = {bs}")
+    io::println(f"sha256::output_size() = {os}")
+    io::println("done")
+}

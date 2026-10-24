@@ -1,0 +1,14 @@
+// test_default_generic_args.kova - default generic type arguments.
+// Container<T = i32> defaults T to i32 when omitted.
+struct Container[T = i32] {
+    value: T,
+}
+
+fn main() {
+    // Use the default T = i32.
+    let a: Container = Container { value: 42 }
+    // Override T = bool.
+    let b: Container[bool] = Container { value: true }
+    println(f"a = {a.value}")
+    println(f"b = {b.value}")
+}

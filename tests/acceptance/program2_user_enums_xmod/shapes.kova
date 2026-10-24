@@ -1,0 +1,33 @@
+// tests/acceptance/program2_user_enums_xmod/shapes.kova
+//
+// Library module for the importing-module leg of Program 2. It *declares*
+// payload-carrying enums (a plain enum, a generic enum, and a nested pair) and
+// deliberately contains no match over them: every pattern lives in main.kova,
+// the module that imports the types. See the header of main.kova for why.
+pub enum Shape {
+    Circle(i32),
+    Rect(i32, i32),
+    Point,
+}
+
+pub enum Maybe[T] {
+    Nothing,
+    Just(T),
+}
+
+pub enum Inner {
+    One(i32),
+    Two(i32),
+    Zero,
+}
+
+pub enum Outer {
+    Wrap(Inner),
+    Plain(i32),
+}
+
+// A factory, so one value reaches main.kova through a cross-module call rather
+// than a constructor written in the importing module.
+pub fn mk_circle(r: i32) -> Shape {
+    return Shape::Circle(r);
+}

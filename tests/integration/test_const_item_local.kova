@@ -1,0 +1,13 @@
+// test_const_item_local.kova - negative test.
+//
+// `const` is an item: it is registered in the module's symbol table before any
+// body is lowered, which is what lets every use fold to its value. A
+// declaration inside a block has no item list to be registered in, so it is
+// rejected *at the declaration* with a message that names the fix, instead of
+// being parsed as an expression (`expected expression, found const`) and then
+// blamed at the use.
+
+fn main() {
+    const N: i32 = 3;
+    println(N)
+}

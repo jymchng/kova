@@ -1,0 +1,6 @@
+// program5_cycle_mutual/a.kova (negative)
+mod b;
+
+pub fn fa() -> i32 {
+    return b::fb();
+}

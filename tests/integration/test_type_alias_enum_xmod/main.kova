@@ -1,0 +1,39 @@
+// test_type_alias_enum_xmod/main.kova (positive) - an *imported* enum is
+// matched through an *imported* alias, and its values are constructed through
+// the alias. Before aliases were expanded every arm here was rejected with
+// "pattern `Shape::Circle` is an enum variant, but the scrutinee has type
+// .::ShapeAlias" and the bound payloads were reported as undefined names.
+mod shape
+use Shape
+use ShapeAlias
+use ShapeRectAlias
+
+// The scrutinee is spelled with the imported alias; the patterns name the enum.
+fn area(s: ShapeAlias) -> i32 {
+    return match s {
+        Shape::Circle(r) => r * r * 3,
+        Shape::Rect(w, h) => w * h,
+        Shape::Point => 0,
+    }
+}
+
+// A statement-form match over an alias of an alias.
+fn describe(s: ShapeRectAlias) {
+    match s {
+        Shape::Circle(r) => println(f"circle {r}"),
+        Shape::Rect(w, h) => println(f"rect {w}x{h}"),
+        Shape::Point => println("point"),
+    }
+}
+
+fn main() {
+    println(area(Shape::Circle(2)))
+    println(area(ShapeAlias::Rect(3, 4)))
+    println(area(Shape::Point))
+
+    let p: ShapeRectAlias = Shape::Point
+    describe(p)
+    let q: ShapeAlias = ShapeAlias::Rect(5, 6)
+    describe(q)
+    describe(ShapeRectAlias::Circle(9))
+}

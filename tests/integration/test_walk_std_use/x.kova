@@ -1,0 +1,22 @@
+// Part of test_walk_std_use - Positive test: a crate with no entry file whose
+// module uses the standard library.
+//
+// The compiler is pointed at the directory, so this crate is loaded by the flat
+// directory walk (pkg/modloader.LoadDirectory). That walk used to parse only the
+// files it found and never resolve `use std.X;`, so this file was rejected with
+// `unresolved module path: std` even though the identical `use std::io;` inside
+// an entry file type-checked. The walk now resolves std through the entry-file
+// loader's own machinery; the sibling fixture test_walk_std_unknown pins the
+// diagnostic for a std module that does not exist.
+//
+// The module itself is ordinary library code: no `main`, no entry file.
+use std::io;
+use std::string;
+
+pub fn shout(s: &str) {
+    io::println(s);
+}
+
+pub fn usable(s: &str) -> bool {
+    return string::is_valid_utf8(s);
+}

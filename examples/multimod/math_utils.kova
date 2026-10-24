@@ -1,0 +1,9 @@
+// math_utils.kova - a submodule with math helper functions
+
+pub fn add(a: i32, b: i32) -> i32 {
+    return a + b;
+}
+
+pub fn multiply(a: i32, b: i32) -> i32 {
+    return a * b;
+}

@@ -1,0 +1,60 @@
+// e2e_collection_processing.kova - End-to-end program D: Generic collection processing.
+//
+// Creates a Vec of integers, maps the values, filters the result,
+// folds it into an aggregate, and verifies the final value.
+
+fn main() {
+    let values = Vec::new[i32]()
+    values.push(1)
+    values.push(2)
+    values.push(3)
+    values.push(4)
+    values.push(5)
+    values.push(6)
+    values.push(7)
+    values.push(8)
+    values.push(9)
+    values.push(10)
+
+    // Step 1: map — square each value.
+    let squares = values.map(|x: i32| x * x)
+    assert(squares.len() == 10)
+    assert(squares.get(0) == 1)
+    assert(squares.get(9) == 100)
+    println(f"squares.len = {squares.len()}")
+    println(f"squares[0] = {squares.get(0)}")
+    println(f"squares[9] = {squares.get(9)}")
+
+    // Step 2: filter — keep even squares (which correspond to odd originals).
+    // squares: 1, 4, 9, 16, 25, 36, 49, 64, 81, 100
+    // even:    4, 16, 36, 64, 100  -> 5 elements
+    let even_squares = squares.filter(|x: i32| x % 2 == 0)
+    assert(even_squares.len() == 5)
+    assert(even_squares.get(0) == 4)
+    assert(even_squares.get(4) == 100)
+    println(f"even_squares.len = {even_squares.len()}")
+    println(f"even_squares[0] = {even_squares.get(0)}")
+    println(f"even_squares[4] = {even_squares.get(4)}")
+
+    // Step 3: fold — sum the even squares.
+    // 4 + 16 + 36 + 64 + 100 = 220
+    let total = even_squares.fold(0, |acc: i32, x: i32| acc + x)
+    assert(total == 220)
+    println(f"total = {total}")
+
+    // Step 4: chained composition (more idiomatic).
+    let chained_total = values
+        .map(|x: i32| x * x)
+        .filter(|x: i32| x % 2 == 0)
+        .fold(0, |acc: i32, x: i32| acc + x)
+    assert(chained_total == 220)
+    println(f"chained_total = {chained_total}")
+
+    // Edge case: empty collection.
+    let empty = Vec::new[i32]()
+    let empty_result = empty.map(|x: i32| x * 2).fold(42, |acc: i32, x: i32| acc + x)
+    assert(empty_result == 42)
+    println(f"empty_result = {empty_result}")
+
+    println("End-to-end collection processing: PASS")
+}

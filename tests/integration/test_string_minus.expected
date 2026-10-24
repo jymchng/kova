@@ -1,0 +1,1 @@
+error: cannot apply '-' to &str and &str: a string supports concatenation with '+' and the comparison operators only

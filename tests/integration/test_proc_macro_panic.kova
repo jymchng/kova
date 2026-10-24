@@ -1,0 +1,14 @@
+// test_proc_macro_panic.kova - panic inside a @proc_macro produces
+// a compile-time diagnostic, not a compiler crash.
+@proc_macro
+fn maybe_panic(should_panic: bool) -> i32 {
+    if should_panic {
+        panic("compile-time panic from proc_macro")
+    }
+    return 42
+}
+
+fn main() {
+    let v = maybe_panic!(true)
+    println(f"v = {v}")
+}

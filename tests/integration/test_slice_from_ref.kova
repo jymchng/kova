@@ -1,0 +1,112 @@
+// Coercing a reference to a whole array - or to a `Vec` - into a slice `&[T]`.
+//
+// A slice is the fat pointer `{ i8*, i64 }` (data, length), while a reference
+// to an array (`&[T; N]`) or to a `Vec[T]` is a bare pointer to the aggregate.
+// The two representations differ, so the conversion cannot happen implicitly in
+// the backend: it has to build the fat pointer, taking the length from the
+// array's static length or from the `Vec`'s own `len` field.
+//
+// Before that conversion existed, the reference was passed as-is. The call
+// still type-checked - a composite parameter is materialised by the emitter at
+// its declared type, so `checkArgValue` never compares it - and the callee then
+// read the "length" from an argument register the caller had never filled:
+//
+//     fn count(s: &[i32]) -> i32 { return len(s) }
+//     let a = [10, 20, 30]
+//     println(count(&a))                  // printed -886764008
+//
+//     fn var(s: &[i32], i: i32) -> i32 { return s[i] }
+//     println(var(&a, 1))                 // printed 31518
+//
+// A literal index appeared to work only because the first word of the fat
+// pointer the callee loads is the data pointer, which the caller happened to
+// pass in the first argument register. The same missing conversion was reported
+// on the `let` path, where the declared type is compared:
+//
+//     let s: &[i32] = &a                  // cannot assign &[i32; 3] to &[i32]
+//
+// The conversion is now inserted wherever a value is checked against a declared
+// type - a call argument, a `let` annotation, an assignment and a `return` -
+// and the emitter builds the real fat pointer for it. The legs below pin every
+// one of those positions, for both a `&[T; N]` and a `&Vec[T]` source, and read
+// the slice back through `len(s)` and through `s[i]` with an `i32` index:
+// a wrong data word and a wrong length are both observable, and both were
+// broken. The `&mut [T]` leg pins that the write path goes through the pointer
+// the fat pointer holds.
+
+use std::collections
+
+// The return position: `a` is a `&[i32; 3]` and the declared result is `&[i32]`.
+// The array itself lives in the caller, so the returned slice is valid there.
+fn widen(a: &[i32; 3]) -> &[i32] {
+    return a
+}
+
+fn count(s: &[i32]) -> i32 {
+    return len(s)
+}
+
+fn at(s: &[i32], i: i32) -> i32 {
+    return s[i]
+}
+
+// Every element, through the length and the index - the two words of the fat
+// pointer, both read by the callee.
+fn sum(s: &[i32]) -> i32 {
+    let total = 0
+    let i = 0
+    while i < len(s) {
+        total = total + s[i]
+        i = i + 1
+    }
+    return total
+}
+
+fn fill(s: &mut [i32]) {
+    s[1] = 99
+}
+
+fn main() -> i32 {
+    // Argument position, from a `&[T; N]`: the length is the array's static
+    // length (3), and `s[2]` must read 30.
+    let a = [10, 20, 30]
+    println(count(&a))
+    println(at(&a, 2))
+    println(sum(&a))
+
+    // Argument position, from a `&Vec[T]`: the length is the Vec's own len
+    // field, so it is whatever the Vec holds at the call - here 3, not the
+    // capacity.
+    let v = Vec::new[i32]()
+    v.push(4)
+    v.push(5)
+    v.push(6)
+    println(count(&v))
+    println(at(&v, 1))
+    println(sum(&v))
+
+    // `let` annotation, for both sources.
+    let s: &[i32] = &a
+    println(len(s))
+    println(s[1])
+    let vs: &[i32] = &v
+    println(len(vs))
+    println(vs[2])
+
+    // Return position, and the returned slice used as an argument.
+    println(len(widen(&a)))
+    println(widen(&a)[2])
+    println(count(widen(&a)))
+
+    // An array literal is a `[T; N]` value like any other.
+    println(count(&[1, 2, 3, 4]))
+    println(at(&[1, 2, 3, 4], 3))
+
+    // `&mut [T; N]` -> `&mut [T]`: the element write lands in the caller's
+    // array, which is read back below.
+    let mut m = [1, 2, 3]
+    fill(&mut m)
+    println(m[1])
+
+    return 0
+}

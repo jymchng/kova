@@ -1,0 +1,32 @@
+// test_impl_trait_declared_later.kova - Positive test: an `impl` block written
+// *before* the `trait` it implements is still linked to that trait.
+//
+// The resolver links an impl's trait in a single pass over the module's items,
+// so `impl Shape for Circle` written above `trait Shape { .. }` used to leave
+// the impl's Trait nil: the trait never learned about its implementation, and
+// `dyn Shape` dispatch was rejected with "cannot assign .::Circle to <unknown>"
+// and "trait Shape has no method area" even though both items are in the same
+// file. The trait reference is now re-resolved once every module is resolved,
+// which makes the result independent of declaration order.
+//
+// Prints the Circle's area through `dyn Shape`.
+
+struct Circle {
+    r: i32,
+}
+
+impl Shape for Circle {
+    fn area(self) -> i32 {
+        return self.r * self.r * 3;
+    }
+}
+
+trait Shape {
+    fn area(self) -> i32;
+}
+
+fn main() {
+    let c = Circle { r: 2 };
+    let d: dyn Shape = c;
+    println(d.area());
+}

@@ -1,0 +1,1 @@
+error: enum variant `Message::Number` takes 1 field argument(s), got 2

@@ -1,0 +1,14 @@
+// test_int_literal_enum_payload_annotated.kova - positive test.
+//
+// The enum-payload half of the same rule: an unsuffixed integer literal takes
+// the declared type of the variant field it fills. `E::A(7)` with a `u8`
+// payload used to be rejected with "type mismatch in `E::A`: field 1 has type
+// u8, but the argument has type i32" although `E::A(7u8)` worked.
+enum E { A(u8), B(u32) }
+
+fn main() {
+    let a = E::A(7)
+    match a { E::A(x) => println(x), E::B(y) => println(y) }
+    let b = E::B(70000)
+    match b { E::A(x) => println(x), E::B(y) => println(y) }
+}

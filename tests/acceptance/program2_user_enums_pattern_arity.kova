@@ -1,0 +1,19 @@
+// program2_user_enums_pattern_arity.kova (negative)
+//
+// A pattern must bind exactly as many fields as the variant declares; binding
+// one field of a unit variant is a compile-time error, not a silent wildcard.
+enum Message {
+    Quit,
+    Number(i32),
+}
+
+fn describe(m: Message) -> i32 {
+    match m {
+        Message::Quit(x) => x,
+        Message::Number(n) => n,
+    }
+}
+
+fn main() {
+    println(describe(Message::Number(3)))
+}

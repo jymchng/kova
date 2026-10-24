@@ -1,0 +1,15 @@
+// tests/integration/user_module_vis/main.kova - Negative test for private visibility.
+//
+// Verifies that a private function in a user-defined module cannot be
+// accessed from outside the module.
+
+mod helper
+
+fn main() {
+    // Public function should work.
+    let pub_val = helper::public_func()
+    println(f"pub_val: {pub_val}")
+    // Private function should be rejected.
+    let priv_val = helper::private_func()
+    println(f"priv_val: {priv_val}")
+}

@@ -1,0 +1,13 @@
+// user_derive_xmod/main.kova - imports the user-defined derive macro from
+// the macros submodule and applies it.
+mod macros
+
+@derive(Greet)
+struct Person {
+    age: i32,
+}
+
+fn main() {
+    let p = Person { age: 25 }
+    println(p.greet())
+}

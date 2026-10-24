@@ -1,0 +1,5 @@
+line 1: len=1 <a>
+line 2: len=2 <bb>
+line 3: len=0 <>
+line 4: len=1 <c>
+status=eof lines=4 bytes=4

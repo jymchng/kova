@@ -1,0 +1,22 @@
+// test_closure_return_fn_type.kova - returning capturing closures from
+// functions declared with a `fn(...) -> ...` return type (not TypeClosure).
+// The compiler auto-coerces TypeClosure (fat pointer { fn_ptr, env_ptr })
+// to TypeFn via a per-site thunk + global pair that captures the closure's
+// env so the resulting function pointer can be called like a regular fn.
+fn make_adder(offset: i32) -> fn(i32) -> i32 {
+    return move |x: i32| x + offset
+}
+
+fn apply(op: fn(i32) -> i32, v: i32) -> i32 {
+    return op(v)
+}
+
+fn main() {
+    let add10 = make_adder(10)
+    let r1 = add10(32)
+    println(f"add10(32) = {r1}")
+
+    // Pass the returned closure to another function that takes a fn type.
+    let r2 = apply(add10, 100)
+    println(f"apply(add10, 100) = {r2}")
+}

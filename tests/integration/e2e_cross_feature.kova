@@ -1,0 +1,95 @@
+// e2e_cross_feature.kova - Cross-feature integration test.
+//
+// Combines all four limitations fixed in this session:
+//   1. Result-based file I/O (std::fs::write_string / read_to_string)
+//   2. EOF-aware stdin reading (std::io::read_line_result)
+//   3. Multi-segment module imports (std::net::tcp, std::crypto::hash::sha256)
+//   4. Closure parameter type inference (Vec.map / filter / fold)
+//
+// This program:
+//   - Imports three nested std modules (single + multi-segment).
+//   - Writes a file containing non-ASCII text using the Result-aware API.
+//   - Reads it back (Result-aware) and validates the bytes.
+//   - Iterates Unicode scalar values via std::string.
+//   - Uses std::io to write to stdout.
+//   - Uses Vec.map/filter/fold with unannotated closures.
+//   - Calls std::net::tcp and std::crypto::hash::sha256 functions
+//     from nested modules.
+
+use std::io
+use std::fs
+use std::string
+use std::net::tcp
+use std::crypto::hash::sha256
+
+fn main() {
+    // ---- Multi-segment std module calls ----
+    let port = tcp::default_port()
+    let bs = sha256::block_size()
+    let os = sha256::output_size()
+    io::println(f"tcp port: {port}")
+    io::println(f"sha256 block: {bs}, output: {os}")
+
+    // ---- Result-aware file I/O ----
+    let path = "/tmp/kova_cross_feature.txt"
+    let content = "Hello, 世界!\nKova 编译器\n"
+    let wres = fs::write_string(path, content)
+    if wres.is_err() {
+        io::eprintln("error: write failed")
+        return
+    }
+    io::println("write: ok")
+
+    // Read back and validate UTF-8.
+    let rres = fs::read_to_string(path)
+    if rres.is_err() {
+        io::eprintln("error: read failed")
+        let _ = fs::remove(path)
+        return
+    }
+    let s = rres.unwrap()
+    let n = byte_len(s)
+    io::println(f"read: {n} bytes")
+
+    // ---- std::string validation ----
+    let is_utf8 = string::is_valid_utf8(s)
+    let is_ascii = string::is_ascii(s)
+    let cc = string::utf8_char_count(s)
+    io::println(f"is_valid_utf8: {is_utf8}, is_ascii: {is_ascii}, char_count: {cc}")
+
+    // Iterate scalar values.
+    let iter_count = 0
+    for ch in s.chars() {
+        iter_count = iter_count + 1
+    }
+    io::println(f"iter_count: {iter_count}")
+
+    // ---- Closure inference: Vec.map / filter / fold with unannotated closures ----
+    let nums = Vec::new[i32]()
+    nums.push(1)
+    nums.push(2)
+    nums.push(3)
+    nums.push(4)
+    nums.push(5)
+
+    // All closures below have their parameter types inferred from
+    // the surrounding call (Vec<i32>.map → fn(i32) -> _, etc.).
+    let squared = nums.map(|x| x * x)
+    let even_sq = squared.filter(|x| x % 2 == 0)
+    let total = even_sq.fold(0, |acc, x| acc + x)
+    io::println(f"squares_sum: {total}")  // 1,4,9,16,25 → even: 4,16 → 20
+
+    // ---- Closure inference: fn-typed parameter ----
+    let r = apply_to(21, |x| x * 2)
+    io::println(f"apply_to(21, |x| x*2) = {r}")
+
+    // Cleanup.
+    let _ = fs::remove(path)
+    io::println("done")
+}
+
+// Helper to demonstrate closure inference when the parameter has a
+// known fn(...) -> ... signature.
+fn apply_to(value: i32, op: fn(i32) -> i32) -> i32 {
+    return op(value)
+}

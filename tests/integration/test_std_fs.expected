@@ -1,0 +1,16 @@
+write: ok
+read: line 1
+line 2
+line 3
+
+exists: true
+size: 21
+append: ok
+read2: line 1
+line 2
+line 3
+line 4
+
+missing exists: false
+remove: ok
+exists after remove: false

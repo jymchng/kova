@@ -1,0 +1,117 @@
+// test_type_alias_enum.kova (positive) - a `type A = B` alias is transparent.
+//
+// An alias name used to be an opaque nominal type with no relationship to the
+// type on its right-hand side, so almost nothing worked through one:
+//   * a `match` whose scrutinee was declared with an alias rejected every arm
+//     ("pattern `Shape::Circle` is an enum variant, but the scrutinee has type
+//     .::ShapeAlias") plus one "undefined name" per bound payload,
+//   * `let a: ShapeAlias = Shape::Circle(2)` failed with
+//     "cannot assign .::Shape to .::ShapeAlias",
+//   * arithmetic on `type MyInt = i32` was "cannot apply '+' to .::MyInt and i32",
+//   * field access through `type PA = P` was "no field n on type PA",
+//   * a generic alias was not usable at all.
+//
+// Every assertion below is written against the aliased spelling, so it can only
+// pass when the alias resolves to the type it denotes.
+
+enum Shape {
+    Circle(i32),
+    Rect(i32, i32),
+    Point,
+}
+
+// A direct alias, an alias-to-alias chain, and an alias to a primitive and to
+// a struct.
+type ShapeAlias = Shape
+type A = B
+type B = ShapeAlias
+type MyInt = i32
+
+struct P {
+    n: i32,
+}
+
+type PA = P
+
+type Pair[T] = (T, T)
+
+// The scrutinee's declared type is the alias; the patterns name the enum.
+fn area(s: ShapeAlias) -> i32 {
+    return match s {
+        Shape::Circle(r) => r * r * 3,
+        Shape::Rect(w, h) => w * h,
+        Shape::Point => 0,
+    }
+}
+
+// Alias chain: the parameter is spelled with an alias of an alias.
+fn area_chain(s: A) -> i32 {
+    return match s {
+        Shape::Circle(r) => r,
+        Shape::Rect(w, h) => w + h,
+        Shape::Point => -1,
+    }
+}
+
+// The *values* are constructed through the alias too (`ShapeAlias::Rect(..)`).
+fn construct_via_alias() -> i32 {
+    let c: ShapeAlias = ShapeAlias::Circle(4)
+    return match c {
+        Shape::Circle(r) => r * 100,
+        Shape::Rect(w, h) => w * h,
+        Shape::Point => 0,
+    }
+}
+
+// Alias to a primitive behaves exactly like the primitive.
+fn inc(x: MyInt) -> MyInt {
+    return x + 1
+}
+
+// Alias to a struct: field access, construction and passing all work.
+fn field_of(p: PA) -> i32 {
+    return p.n + 1
+}
+
+// Alias to a tuple type, with the alias's own type argument substituted.
+fn sum_pair(p: Pair[i32]) -> i32 {
+    return p.0 + p.1
+}
+
+fn main() {
+    // Local alias as the scrutinee type.
+    assert(area(Shape::Circle(2)) == 12)
+    assert(area(Shape::Rect(3, 4)) == 12)
+    assert(area(Shape::Point) == 0)
+    println("alias scrutinee: ok")
+
+    // Alias-to-alias chain.
+    assert(area_chain(Shape::Circle(7)) == 7)
+    assert(area_chain(Shape::Rect(2, 3)) == 5)
+    assert(area_chain(Shape::Point) == -1)
+    println("alias chain: ok")
+
+    // Construction through the alias name, and an exhaustive match over it.
+    assert(construct_via_alias() == 400)
+    let sa: ShapeAlias = ShapeAlias::Point
+    let label = match sa {
+        Shape::Circle(r) => r,
+        Shape::Rect(w, h) => w + h,
+        Shape::Point => 42,
+    }
+    assert(label == 42)
+    println("alias construction: ok")
+
+    // Alias to a primitive / to a struct.
+    assert(inc(5) == 6)
+    assert(field_of(P { n: 4 }) == 5)
+    println("alias to primitive and struct: ok")
+
+    // Generic alias.
+    let pair: Pair[i32] = (1, 2)
+    assert(sum_pair(pair) == 3)
+    assert(sum_pair((10, 20)) == 30)
+    println("generic alias: ok")
+
+    println("All type alias tests passed!")
+}

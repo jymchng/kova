@@ -1,0 +1,129 @@
+// tests/acceptance/program2_user_enums/main.kova
+//
+// Acceptance Program 2 - user-defined enums with real payloads.
+//
+// Covers every shape of enum the language supports:
+//   - unit variants, one-field and multi-field variants;
+//   - a variant whose payload is another enum (nested patterns must be
+//     tested, not just bound);
+//   - a generic enum with an explicit instantiating type argument;
+//   - a non-scalar payload (String), which proves the value is stored rather
+//     than smuggled through a register;
+//   - an enum declared in another module, where the match lives in the module
+//     that owns the type (shapes.kova) and the importing program only builds
+//     values and calls its functions.
+//
+// This program covers the direction where the match lives in the module that
+// *owns* the type. The opposite direction - matching an imported
+// payload-carrying enum in the *importing* module (including a generic imported
+// enum and a nested imported payload) - is covered by the companion acceptance
+// program `tests/acceptance/program2_user_enums_xmod/`; both are run by
+// `tests/run_acceptance.sh`.
+//
+// Every printed line is an assertion about a *bound* payload value, so a
+// compiler that stored zero in the payload would print zeros everywhere.
+
+use std::io
+
+mod shapes use Shape
+
+// Nested payloads.
+enum Inner {
+    One(i32),
+    Two(i32),
+    Zero,
+}
+
+enum Outer {
+    Wrap(Inner),
+    Plain(i32),
+}
+
+// Generic enum: the instantiating type argument is written explicitly.
+enum Maybe[T] {
+    Nothing,
+    Just(T),
+}
+
+// Non-scalar payload.
+enum Message {
+    Quit,
+    Text(String),
+    Pair(i32, i32),
+}
+
+fn read_inner(i: Inner) -> i32 {
+    match i {
+        Inner::One(n) => n,
+        Inner::Two(n) => n * 2,
+        Inner::Zero => 0,
+    }
+}
+
+fn read_outer(o: Outer) -> i32 {
+    match o {
+        Outer::Wrap(Inner::One(n)) => n,
+        Outer::Wrap(Inner::Two(n)) => n * 10,
+        Outer::Wrap(other) => 0 - 1,
+        Outer::Plain(n) => n + n,
+    }
+}
+
+fn read_maybe(m: Maybe[i32]) -> i32 {
+    match m {
+        Maybe::Just(v) => v,
+        Maybe::Nothing => 0 - 1,
+    }
+}
+
+fn read_message(m: Message) -> i32 {
+    match m {
+        Message::Quit => 0 - 1,
+        Message::Text(s) => byte_len(s) as i32,
+        Message::Pair(a, b) => a * 100 + b,
+    }
+}
+
+fn main() {
+    // ---- enum from another module ----------------------------------------
+    let circle = Shape::Circle(5)
+    let rect = Shape::Rect(3, 4)
+    let point = Shape::Point
+    let circle_area = shapes::area(circle)
+    let circle_perimeter = shapes::perimeter(circle)
+    let circle_unit = shapes::is_unit(circle)
+    let rect_area = shapes::area(rect)
+    let rect_perimeter = shapes::perimeter(rect)
+    let point_area = shapes::area(point)
+    let point_unit = shapes::is_unit(point)
+    io::println(f"circle: area={circle_area} perimeter={circle_perimeter} unit={circle_unit}")
+    io::println(f"rect: area={rect_area} perimeter={rect_perimeter}")
+    io::println(f"point: area={point_area} unit={point_unit}")
+
+    // ---- nested payloads -------------------------------------------------
+    let inner_one = Inner::One(3)
+    let inner_two = Inner::Two(3)
+    let v_one = read_inner(inner_one)
+    let v_two = read_inner(inner_two)
+    io::println(f"inner one={v_one} two={v_two}")
+
+    let wrap_one = read_outer(Outer::Wrap(Inner::One(3)))
+    let wrap_two = read_outer(Outer::Wrap(Inner::Two(3)))
+    // Inner::Zero is not named by the two specific Wrap arms, so this value
+    // lands on the catch-all sub-pattern `Wrap(other)`.
+    let wrap_fallback = read_outer(Outer::Wrap(Inner::Zero))
+    let plain = read_outer(Outer::Plain(9))
+    io::println(f"outer: wrap-one={wrap_one} wrap-two={wrap_two} plain={plain}")
+    io::println(f"outer fallback arm: {wrap_fallback}")
+
+    // ---- generic enum ----------------------------------------------------
+    let just = read_maybe(Maybe[i32]::Just(21))
+    let nothing = read_maybe(Maybe[i32]::Nothing)
+    io::println(f"maybe: just={just} nothing={nothing}")
+
+    // ---- unit, String and multi-field variants ---------------------------
+    let quit = read_message(Message::Quit)
+    let text = read_message(Message::Text("hello"))
+    let pair = read_message(Message::Pair(3, 7))
+    io::println(f"message: quit={quit} text_len={text} pair={pair}")
+}

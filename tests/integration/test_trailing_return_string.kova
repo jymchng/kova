@@ -1,0 +1,12 @@
+// test_trailing_return_string.kova - a function body is an expression, so a
+// trailing `&str` literal is the function's value and must be coerced to the
+// declared String return type. Before this the trailing value was dropped
+// entirely (`ret { i8*, i64, i64 } zeroinitializer`) and the program printed an
+// empty line; returning it uncoerced emitted ill-typed IR that llc rejected.
+fn greeting() -> String {
+    "hi"
+}
+
+fn main() {
+    println(greeting())
+}

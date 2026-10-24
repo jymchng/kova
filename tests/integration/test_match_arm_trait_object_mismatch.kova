@@ -1,0 +1,17 @@
+// test_match_arm_trait_object_mismatch.kova - NEGATIVE test. Threading the
+// declared result type into the arm join must not silence a genuine mismatch:
+// when no declared type can represent every arm (here the function is declared
+// to return `i32`), the arms still have to agree with each other.
+trait Shape { fn area(self) -> i32; }
+struct Circle { r: i32 }
+struct Square { s: i32 }
+impl Shape for Circle { fn area(self) -> i32 { return self.r * self.r * 3; } }
+impl Shape for Square { fn area(self) -> i32 { return self.s * self.s; } }
+
+fn f(n: i32) -> i32 {
+    return match n { 0 => Circle { r: 2 }, _ => Square { s: 3 } }
+}
+
+fn main() {
+    println(f(0))
+}

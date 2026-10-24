@@ -1,0 +1,5 @@
+// tests/acceptance/program5_imports_valid/c.kova
+// The shared leaf of the diamond.
+pub fn fc() -> i32 {
+    return 10;
+}

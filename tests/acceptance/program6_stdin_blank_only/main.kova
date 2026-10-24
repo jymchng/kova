@@ -1,0 +1,30 @@
+// tests/acceptance/program6_stdin_blank_only/main.kova
+//
+// A stream made of nothing but blank lines: every one of them is a line, so
+// the reader must report three empty lines and only then EOF. A reader that
+// confused an empty line with end-of-input would stop after zero lines.
+
+use std::io
+
+fn main() {
+    let lines: i64 = 0
+    loop {
+        let r = io::read_line_result()
+        if r.is_err() {
+            io::println("stdin: read error")
+            break
+        }
+        let opt = r.unwrap()
+        if opt.is_none() {
+            break
+        }
+        let line = opt.unwrap()
+        let n: i64 = byte_len(line)
+        if n != 0 {
+            io::println("non-empty line (BUG)")
+        }
+        lines = lines + 1
+        io::println(f"blank line {lines}")
+    }
+    io::println(f"blank lines read: {lines}")
+}

@@ -1,0 +1,5 @@
+line 1: len=0
+status=eof lines=1
+repeat 0: is_none=true
+repeat 1: is_none=true
+repeat 2: is_none=true

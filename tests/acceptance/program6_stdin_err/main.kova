@@ -1,0 +1,28 @@
+// tests/acceptance/program6_stdin_err/main.kova
+//
+// The program is run with stdin CLOSED (see main.stdin_closed), so every read
+// fails. A failed read must be reported as Err - it must never be mistaken for
+// end of input, which would silently truncate the stream to zero lines.
+
+use std::io
+
+fn main() {
+    let r = io::read_line_result()
+    if r.is_err() {
+        io::println("status=err")
+    } else {
+        let opt = r.unwrap()
+        if opt.is_none() {
+            io::println("status=eof (BUG: closed stdin must be an error)")
+        } else {
+            io::println("status=ok-some (BUG: closed stdin must be an error)")
+        }
+    }
+    // A second read must stay an error rather than turn into EOF.
+    let r2 = io::read_line_result()
+    if r2.is_err() {
+        io::println("repeat=err")
+    } else {
+        io::println("repeat=not-err (BUG)")
+    }
+}

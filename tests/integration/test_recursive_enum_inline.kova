@@ -1,0 +1,23 @@
+// test_recursive_enum_inline.kova (negative) - an enum that stores itself by
+// value cannot be laid out in memory: `Expr` would have to contain an `Expr`
+// inside an `Expr`. Before the checker detected this, the program was accepted
+// and the size computation produced two conflicting sizes for the same enum
+// (the `Neg` payload was smaller than the enum it stored), so the LLVM emitter
+// stored an aggregate that did not match the field it had reserved and `llc`
+// rejected the generated IR with "defined with type ... but expected ..." -
+// an internal-looking failure with no source location.
+//
+// The program must now be rejected with a diagnostic that names the cycle and
+// tells the user to indirect the payload.
+enum Expr {
+    Lit(i32),
+    Neg(Expr),
+}
+
+fn main() {
+    let e = Expr::Neg(Expr::Lit(1));
+    match e {
+        Expr::Lit(n) => println(n),
+        Expr::Neg(inner) => println(42),
+    }
+}

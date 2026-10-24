@@ -1,0 +1,136 @@
+// Indexing through a reference receiver: `r[i]` on a `&[i32; 3]`.
+//
+// An array one dereference away could not be indexed at all. The checker's
+// index case accepted only a bare `TypeArray`/`TypeSlice` (and the two string
+// layouts), so the single-level spelling
+//
+//     fn first(r: &[i32; 3]) -> i32 { return r[0] }
+//     error: cannot index type &[i32; 3]
+//
+// was rejected even though `r.b` on a `&P` and `r.0` on a `&(i32, i32)` both
+// read through the reference. A reference receiver is now dereferenced first -
+// the same `DerefExpr`, one per reference level, that the explicit spelling
+// `(*r)[i]` names - so `r[i]` behaves exactly as if the pointed-to value had
+// been written out.
+//
+// The dereference is inserted in the HIR rather than guessed by the backend, so
+// the emitter lowers it like any explicit `*`: on the value path (`r[i]`) and
+// on the address path behind an assignment (`r[i] = x`), at any depth. The
+// tests below cover a `&` and a `&mut` receiver, a reference local and a
+// parameter, a reference to a reference, a reference stored in a struct field,
+// a reference read through `self`, a nested array behind a reference, string
+// indexing through a reference, every integer width as the index, and the
+// explicit `(*r)[i]` spelling the inserted node stands for.
+//
+// A `&[T]` receiver needs no dereference: `&[T]` denotes the borrowed view
+// itself (it is not a `TypeRef`), so slice indexing keeps its own path - the
+// slice legs below cover a `&[T]` parameter read through a `&[T]` local and a
+// `&mut [T]` element write - and see test_index_ref_non_indexable.kova for the
+// rejected case.
+
+struct Holder {
+    arr: &[i32; 3],
+}
+
+impl Holder {
+    fn last(self) -> i32 {
+        return self.arr[2]
+    }
+}
+
+fn first(r: &[i32; 3]) -> i32 {
+    return r[0]
+}
+
+fn at(r: &[i32; 3], i: i32) -> i32 {
+    return r[i]
+}
+
+// A slice parameter: `&[T]` denotes the borrowed view itself, so the index
+// needs no dereference at all. The local `t` is a `&[T]` value of its own.
+fn slice_sum(s: &[i32]) -> i32 {
+    let t = s
+    return t[0] + t[2]
+}
+
+// A `&mut [T]` slice: writing an element must store through the pointer the
+// slice holds (the write path of a slice receiver used to emit
+// `store i32 42, i32* undef`, so the value was lost).
+fn slice_fill(s: &mut [i32]) {
+    s[1] = 55
+    println(s[1])
+}
+
+fn main() {
+    // A reference local, read at a literal index.
+    let a = [1, 2, 3]
+    let r = &a
+    println(r[0])
+    println(r[2])
+
+    // The same access through a parameter, and through a computed index.
+    println(first(r))
+    println(at(r, 1))
+
+    // The access is an ordinary expression: an arithmetic operand, a
+    // condition, and a call argument.
+    println(r[0] + r[1] * r[2])
+    if r[1] == 2 {
+        println(111)
+    }
+
+    // The explicit spelling the inserted dereference stands for.
+    println((*r)[1])
+
+    // A slice parameter, read through a `&[T]` local.
+    let sl = [10, 20, 30]
+    println(slice_sum(&sl))
+
+    // A `&mut [T]` slice: the element write lands in the pointed-to array.
+    let mut sm = [1, 2, 3]
+    slice_fill(&mut sm)
+
+    // An index of any integer width, through the reference.
+    let i = 1
+    let w: i64 = 2
+    let u: u32 = 0
+    let b: u8 = 1
+    let n: usize = 1
+    println(r[i] + r[w] + r[u] + r[b] + r[n])
+
+    // A `len()`-derived index is a usize.
+    println(r[len(a) - 1])
+
+    // A reference to a reference: one dereference per reference level.
+    let rr = &r
+    println(rr[0])
+
+    // A nested array behind a reference, with both indices.
+    let g = [[1, 2], [3, 4]]
+    let gr = &g
+    println(gr[1][0])
+    println(gr[0][1])
+
+    // The address path: `r[i] = x` through a `&mut` receiver writes the
+    // pointed-to array, and the value is read back through the same reference.
+    let mut m = [7, 8, 9]
+    let mr = &mut m
+    mr[0] = 99
+    mr[2] = 77
+    println(mr[0])
+    println(mr[1])
+    println(mr[2])
+
+    // A reference stored in a struct field, and read through `self` in a
+    // method.
+    let h = Holder { arr: &a }
+    println(h.arr[1])
+    println(h.last())
+
+    // String indexing through a reference: `r[i]` on a `&` to a `&str` is the
+    // byte at offset `i`, typed `char`.
+    let text = "hello"
+    let tr = &text
+    println(tr[1])
+    println(tr[4])
+}

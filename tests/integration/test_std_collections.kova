@@ -1,0 +1,91 @@
+// test_std_collections.kova - std.collections and std.string API tests
+fn main() {
+    // ===== Vec operations =====
+    let v = Vec::new[i32]()
+    v.push(10)
+    v.push(20)
+    v.push(30)
+    v.push(40)
+    v.push(50)
+
+    // contains
+    assert(v.contains(30))
+    assert(!v.contains(99))
+
+    // index_of
+    assert(v.index_of(20) == 1)
+    assert(v.index_of(50) == 4)
+    assert(v.index_of(99) == -1)
+
+    // first / last (returns Option<T>)
+    let first = v.first()
+    assert(first.is_some())
+    assert(first.unwrap() == 10)
+
+    let last = v.last()
+    assert(last.is_some())
+    assert(last.unwrap() == 50)
+
+    // Empty Vec edge cases
+    let empty = Vec::new[i32]()
+    assert(!empty.contains(1))
+    assert(empty.index_of(1) == -1)
+    assert(empty.first().is_none())
+    assert(empty.last().is_none())
+
+    // Single-element Vec
+    let single = Vec::new[i32]()
+    single.push(42)
+    assert(single.contains(42))
+    assert(single.first().unwrap() == 42)
+    assert(single.last().unwrap() == 42)
+
+    // ===== String operations =====
+    let text = "Hello, Kova!"
+
+    // concat
+    let combined = "Hello".concat(", ").concat("Kova").concat("!")
+    assert(combined.eq("Hello, Kova!"))
+
+    // strip_prefix
+    let stripped = "prefix_data".strip_prefix("prefix_")
+    assert(stripped.eq("data"))
+
+    let not_stripped = "hello".strip_prefix("world")
+    assert(not_stripped.eq("hello"))
+
+    let strip_all = "abc".strip_prefix("abc")
+    assert(strip_all.len_bytes() == 0)
+
+    let strip_empty = "hello".strip_prefix("")
+    assert(strip_empty.eq("hello"))
+
+    // strip_suffix
+    let suffix_stripped = "data_suffix".strip_suffix("_suffix")
+    assert(suffix_stripped.eq("data"))
+
+    let not_suffix = "hello".strip_suffix("world")
+    assert(not_suffix.eq("hello"))
+
+    let strip_all_suffix = "abc".strip_suffix("abc")
+    assert(strip_all_suffix.len_bytes() == 0)
+
+    let strip_empty_suffix = "hello".strip_suffix("")
+    assert(strip_empty_suffix.eq("hello"))
+
+    // Byte access on String
+    assert(text.byte_at(0) == 72)
+    assert(text.len_bytes() == 12)
+    assert(text.is_ascii())
+    assert(text.as_bytes().len_bytes() == 12)
+    assert(text.find_byte(75) == 7)
+    assert(text.count_byte(108) == 2)
+
+    // String searching with byte-level ops
+    assert(text.contains("Kova"))
+    assert(!text.contains("Python"))
+    assert(text.startswith("Hello"))
+    assert(text.endswith("!"))
+
+    println("All std.collections and std.string tests passed!")
+}

@@ -1,0 +1,17 @@
+// test_macro_hygiene_shadow.kova - macro hygiene: macro's tmp must not
+// overwrite an outer-scope tmp when the macro is invoked.
+macro with_tmp($a:expr) {
+    {
+        let tmp = $a + 1
+        tmp
+    }
+}
+
+fn main() {
+    let tmp = 7
+    let r1 = with_tmp!(10)
+    let r2 = with_tmp!(20)
+    println(f"r1 = {r1}")
+    println(f"r2 = {r2}")
+    println(f"tmp = {tmp}")
+}

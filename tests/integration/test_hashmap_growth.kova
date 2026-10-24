@@ -1,0 +1,13 @@
+// test_hashmap_growth.kova - HashMap with many entries (tests growth)
+fn main() {
+    let m = HashMap::new[i32, i32]();
+    let i = 0;
+    while i < 10 {
+        m.insert(i, i * i);
+        i = i + 1;
+    }
+    println(f"len = {m.len()}");
+    println(f"get(0) = {m.get(0)}");
+    println(f"get(5) = {m.get(5)}");
+    println(f"get(9) = {m.get(9)}");
+}

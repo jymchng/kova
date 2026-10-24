@@ -1,0 +1,39 @@
+// test_user_derive.kova - user-defined derive macro using the structured
+// TokenStream builder API (NOT string concatenation).
+//
+// The macro builds a TokenStream by pushing individual tokens via
+// push_ident, push_keyword, push_punct, push_string_literal, and
+// push_group. The TokenStream is rendered to source text by the
+// compiler and re-parsed as Kova source — so generated code
+// undergoes normal name resolution and type checking.
+@derive_macro
+fn derive_Greet(input: DeriveInput) -> TokenStream {
+    let ts = TokenStream::new()
+    ts.push_keyword("impl")
+    ts.push_ident(input.name)
+    let body = TokenStream::new()
+    body.push_keyword("fn")
+    body.push_ident("greet")
+    body.push_punct("(")
+    body.push_ident("self")
+    body.push_punct(")")
+    body.push_punct("->")
+    body.push_ident("str")
+    let fbody = TokenStream::new()
+    fbody.push_keyword("return")
+    fbody.push_string_literal("hello from " + input.name)
+    fbody.push_punct(";")
+    body.push_group(Braces, fbody)
+    ts.push_group(Braces, body)
+    return ts
+}
+
+@derive(Greet)
+struct User {
+    age: i32,
+}
+
+fn main() {
+    let u = User { age: 30 }
+    println(u.greet())
+}

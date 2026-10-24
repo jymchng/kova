@@ -1,0 +1,45 @@
+// test_derive_push_type.kova - demonstrates TokenStream.push_type
+// pushing the AST type from DeriveField.type directly into the
+// generated TokenStream — the structured alternative to writing
+// the type as a string literal.
+//
+// The macro generates a `wrap` method that returns a copy of the
+// first field's value. The field's type is pushed via push_type,
+// NOT rendered to a string.
+@derive_macro
+fn derive_Wrap(input: DeriveInput) -> TokenStream {
+    let ts = TokenStream::new()
+    ts.push_keyword("impl")
+    ts.push_ident(input.name)
+    let body = TokenStream::new()
+    body.push_keyword("fn")
+    body.push_ident("first_value")
+    body.push_punct("(")
+    body.push_ident("self")
+    body.push_punct(")")
+    body.push_punct("->")
+    // Push the FIRST field's type directly via push_type — the
+    // structured alternative to writing the type as a string literal.
+    let first = input.fields[0]
+    body.push_type(first.type)
+    let fbody = TokenStream::new()
+    fbody.push_keyword("return")
+    fbody.push_ident("self")
+    fbody.push_punct(".")
+    fbody.push_ident(first.name)
+    fbody.push_punct(";")
+    body.push_group(Braces, fbody)
+    ts.push_group(Braces, body)
+    return ts
+}
+
+@derive(Wrap)
+struct Counter {
+    count: i32,
+}
+
+fn main() {
+    let c = Counter { count: 42 }
+    let v = c.first_value()
+    println(f"first value = {v}")
+}

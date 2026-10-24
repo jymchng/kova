@@ -1,0 +1,55 @@
+// e2e_wordcount.kova - End-to-end program F: realistic CLI utility.
+//
+// Reads text from stdin, counts lines, words, and bytes, and prints
+// the result. This is a small wc-like utility written entirely in
+// Kova using std::io.
+//
+// Usage: pipe text in via stdin.
+//
+// A "word" is a maximal run of non-whitespace bytes. A "line" is a
+// sequence of bytes terminated by '\n' (or the end of input).
+
+use std::io
+
+fn main() {
+    // Read all of stdin.
+    let all = io::read_all()
+    let nbytes = byte_len(all)
+
+    let line_count = 0
+    let word_count = 0
+    let in_word = false
+
+    let i = 0
+    while i < nbytes {
+        let b = byte_at(all, i as i64) as i32
+        if b == 10 {
+            // End of a line.
+            line_count = line_count + 1
+            in_word = false
+        } else {
+            let is_ws = b == 32 || b == 9 || b == 13
+            if is_ws {
+                in_word = false
+            } else {
+                if !in_word {
+                    word_count = word_count + 1
+                    in_word = true
+                }
+            }
+        }
+        i = i + 1
+    }
+    // If the input ended without a trailing newline, count the final
+    // partial line as a line (matching wc's behavior).
+    if nbytes > 0 {
+        let last_b = byte_at(all, (nbytes - 1) as i64) as i32
+        if last_b != 10 {
+            line_count = line_count + 1
+        }
+    }
+
+    io::println(f"lines: {line_count}")
+    io::println(f"words: {word_count}")
+    io::println(f"bytes: {nbytes}")
+}

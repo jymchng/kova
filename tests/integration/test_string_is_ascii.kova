@@ -1,0 +1,50 @@
+// test_string_is_ascii.kova - Regression tests for String.is_ascii().
+//
+// is_ascii() returns true iff every byte of the string is in the
+// ASCII range 0x00..0x7F. The previous implementation always returned
+// true (a placeholder). This test ensures the placeholder is gone and
+// the check correctly distinguishes ASCII from non-ASCII strings,
+// including multibyte UTF-8 sequences.
+fn main() {
+    // ---- Empty / ASCII-only cases ----
+    assert("".is_ascii())
+    assert("hello".is_ascii())
+    assert("Hello, Kova!".is_ascii())
+    assert("123".is_ascii())
+    assert("~`!@#$%^&*()_+-=".is_ascii())
+    assert("\t\n\r ".is_ascii())
+    // Maximum ASCII byte 0x7F (DEL) is still ASCII.
+    assert("\x7f".is_ascii())
+
+    // ---- Single-byte non-ASCII ----
+    // 0x80 is the first non-ASCII byte (start of continuation-byte range).
+    assert(!"\x80".is_ascii())
+    assert(!"\xff".is_ascii())
+
+    // ---- Multibyte UTF-8 sequences ----
+    // "café" — é is U+00E9, encoded as 0xC3 0xA9 (2 bytes).
+    assert(!"café".is_ascii())
+    // "こんにちは" — Japanese Hiragana (3 bytes per char).
+    assert(!"こんにちは".is_ascii())
+    // "😀" — U+1F600 (4 bytes).
+    assert(!"😀".is_ascii())
+    // "€" — U+20AC (3 bytes).
+    assert(!"€".is_ascii())
+    // Mixed ASCII + non-ASCII.
+    assert(!"café_latte".is_ascii())
+    assert(!"price: €5".is_ascii())
+
+    // ---- Roundtrip on String-typed value (as opposed to &str) ----
+    let owned = String::new()
+    owned.push_str("Hello, Kova!")
+    assert(owned.is_ascii())
+    let owned_mb = String::new()
+    owned_mb.push_str("café")
+    assert(!owned_mb.is_ascii())
+
+    // ---- is_ascii on as_bytes() view (still &str) ----
+    assert("hello".as_bytes().is_ascii())
+    assert(!"café".as_bytes().is_ascii())
+
+    println("All String.is_ascii regression tests passed!")
+}

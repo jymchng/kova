@@ -1,0 +1,30 @@
+// Part of test_inline_mod_std_use - Positive test: `use std::X;` written inside
+// an inline module body loads the standard-library module, exactly as the
+// top-level spelling does.
+//
+// pkg/modloader's loadStdUses walked only a file's top-level Items, so a `use`
+// nested in a body was invisible and the body was rejected with
+// `unresolved module path: std` -- while the identical `use std::io;` at the top
+// level of the same file compiled and ran. loadStdUses now descends into inline
+// bodies (loadStdUsesIn), so the body's `use` declarations load their std modules
+// like any other module's.
+mod helper {
+    use std::io;
+    use std::string;
+
+    pub fn shout(s: &str) {
+        io::println(s);
+    }
+
+    pub fn usable(s: &str) -> bool {
+        return string::is_valid_utf8(s);
+    }
+}
+
+fn main() -> i32 {
+    helper::shout("inline body std");
+    if helper::usable("ok") {
+        println("and std::string");
+    }
+    return 0;
+}

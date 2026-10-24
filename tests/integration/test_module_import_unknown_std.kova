@@ -1,0 +1,6 @@
+// test_module_import_unknown_std.kova - Negative test: unknown std module.
+
+use std::nonexistent_module
+
+fn main() {
+}

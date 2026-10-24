@@ -1,0 +1,10 @@
+// program5_cycle_mutual/main.kova (negative)
+//
+// main -> a -> b -> a: an indirect (two-module) cycle. The diagnostic must
+// show the chain a.kova -> b.kova -> a.kova.
+
+mod a;
+
+fn main() {
+    println("never reached")
+}

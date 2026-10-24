@@ -1,0 +1,35 @@
+// test_trait_upcast_chain.kova - multi-level trait upcasting
+trait Base {
+    fn base_method(self) -> i32;
+}
+
+trait Mid : Base {
+    fn mid_method(self) -> i32;
+}
+
+trait Top : Mid {
+    fn top_method(self) -> i32;
+}
+
+struct Impl { v: i32 }
+
+impl Base for Impl {
+    fn base_method(self) -> i32 { return self.v; }
+}
+
+impl Mid for Impl {
+    fn mid_method(self) -> i32 { return self.v + 10; }
+}
+
+impl Top for Impl {
+    fn top_method(self) -> i32 { return self.v + 20; }
+}
+
+fn main() {
+    let t: dyn Top = Impl { v: 5 };
+    println(f"top = {t.top_method()}");
+    let m: dyn Mid = t;
+    println(f"mid = {m.mid_method()}");
+    let b: dyn Base = m;
+    println(f"base = {b.base_method()}");
+}

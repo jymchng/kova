@@ -1,0 +1,123 @@
+// Reading and writing an *array field* through a reference.
+//
+// A struct field reached through a `&Struct` is addressed through the
+// reference's value, not through the reference's own stack slot. The address
+// path in the emitter (`lowerAddr`) started from `lowerAddr(recv)`, which for a
+// reference-typed receiver is the address of the reference *variable* - a
+// `T**` - and then GEP'd the field as if that slot were the struct itself:
+//
+//     struct Buf { items: [i32; 3] }
+//     fn read(b: &Buf) -> i32 { return b.items[1] }
+//     let x = Buf { items: [10, 20, 30] }
+//     println(read(&x))                   // printed 32765, not 20
+//
+// The emitted IR made the defect plain - the base of the field GEP was the
+// alloca of the reference, `%p.1`, rather than the pointer it holds:
+//
+//     %p.1      = alloca {[3 x i32]}*
+//     store {[3 x i32]}* %arg.0, {[3 x i32]}** %p.1
+//     %fldaddr.2 = getelementptr inbounds {[3 x i32]}, {[3 x i32]}* %p.1, i32 0, i32 0
+//
+// so the read returned whatever the reference's slot happened to hold. A
+// reference receiver now loads the pointer first (`%ld.2 = load ...** %p.1`)
+// and GEPs the field through it, which is exactly what the value path
+// (`lowerExpr`) already did for a bare `b.items`.
+//
+// The legs below cover a read at a literal and a computed index, `len` of the
+// field, a write through a `&mut` receiver (the same address path behind an
+// assignment), a nested struct field, the field reached through `self` in a
+// method, and the `&b.items` -> `&[i32]` slice coercion, whose data pointer and
+// length are both observable through `s[i]` and `len(s)`.
+
+struct Buf {
+    items: [i32; 3],
+}
+
+struct Wrap {
+    buf: Buf,
+    tag: i32,
+}
+
+// A read at a literal index through a `&Buf` parameter.
+fn read(b: &Buf) -> i32 {
+    return b.items[1]
+}
+
+// The same read at a computed index.
+fn read_at(b: &Buf, i: i32) -> i32 {
+    return b.items[i]
+}
+
+// `len` of an array field read through the reference.
+fn count(b: &Buf) -> i32 {
+    return len(b.items)
+}
+
+// The whole field, by value, through the reference.
+fn first_of(b: &Buf) -> i32 {
+    return b.items[0]
+}
+
+// `&b.items` coerces the reference-to-array field into a `&[i32]` slice; the
+// callee reads both words of the fat pointer, so a wrong data pointer or a
+// wrong length is observable.
+fn sum(s: &[i32]) -> i32 {
+    let total = 0
+    let i = 0
+    while i < len(s) {
+        total = total + s[i]
+        i = i + 1
+    }
+    return total
+}
+
+fn slice_sum_of_field(b: &Buf) -> i32 {
+    return sum(&b.items)
+}
+
+// A write through a `&mut` receiver: the element address is the same field
+// address path, so the store has to land in the pointed-to struct's array.
+fn bump(b: &mut Buf) -> i32 {
+    b.items[0] = 42
+    b.items[2] = 43
+    return b.items[0] + b.items[1] + b.items[2]
+}
+
+// A nested struct field reached through a reference.
+fn nested(w: &Wrap) -> i32 {
+    return w.buf.items[2] + w.tag
+}
+
+impl Buf {
+    fn last(self) -> i32 {
+        return self.items[2]
+    }
+}
+
+fn main() -> i32 {
+    let b = Buf { items: [10, 20, 30] }
+
+    // A read at a literal index, at a computed index, and `len` of the field.
+    println(read(&b))
+    println(read_at(&b, 2))
+    println(count(&b))
+
+    // The field by value, and through `self` in a method.
+    println(first_of(&b))
+    println(b.last())
+
+    // `&b.items` -> `&[i32]`: 10 + 20 + 30, and the length 3.
+    println(slice_sum_of_field(&b))
+    println(sum(&b.items))
+
+    // A nested struct field through a reference: items[2] + tag.
+    let w = Wrap { buf: Buf { items: [1, 2, 3] }, tag: 5 }
+    println(nested(&w))
+
+    // A write through a `&mut` receiver, read back through the same reference:
+    // the store lands in `m`'s array, and the value is 42 + 20 + 43.
+    let mut m = Buf { items: [10, 20, 30] }
+    println(bump(&mut m))
+
+    return 0
+}

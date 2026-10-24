@@ -1,0 +1,51 @@
+// test_generic_method_self_return.kova - A method of a generic owner whose
+// declared return (or parameter) type is `Self`.
+//
+// Monomorphization substitutes the owner, so `Self` denotes the concrete
+// instantiation: `Wrapper[i32]::dup` returns `Wrapper[i32]` and the emitted
+// `define`/`alloca` use `{i32}`. Before the substitution the checker accepted
+// the program and codegen emitted `define {void} @..._dup$i32({i32} %arg.0)`
+// with an `alloca {void}` body, which llc rejected with
+// "void type only allowed for function results".
+
+struct Wrapper[T] {
+    v: T,
+}
+
+impl[T] Wrapper[T] {
+    fn dup(self) -> Self {
+        return Wrapper[T] { v: self.v };
+    }
+    fn pick(self, other: Self) -> Self {
+        return other;
+    }
+}
+
+struct Box2[T] {
+    a: T,
+    b: T,
+}
+
+impl[T] Box2[T] {
+    fn swap(self) -> Self {
+        return Box2[T] { a: self.b, b: self.a };
+    }
+}
+
+fn main() {
+    let w: Wrapper[i32] = Wrapper[i32] { v: 5 };
+    let d = w.dup();
+    println(d.v);
+    println(w.pick(Wrapper[i32] { v: 9 }).v);
+
+    let b: Box2[i32] = Box2[i32] { a: 1, b: 2 };
+    let s = b.swap();
+    println(s.a);
+    println(s.b);
+
+    // Two instantiations of the same method must stay distinct.
+    let wf: Wrapper[f64] = Wrapper[f64] { v: 2.5 };
+    println(wf.dup().v);
+    let ws: Wrapper[str] = Wrapper[str] { v: "hi" };
+    println(ws.dup().v);
+}

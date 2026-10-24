@@ -1,0 +1,47 @@
+// test_std_fs.kova - Program D & E: File reader and writer
+fn main() {
+    // Write a file
+    let content = "line 1\nline 2\nline 3\n"
+    let werr = fs_write_file("/tmp/kova_test_file.txt", content)
+    if werr == 0 {
+        println("write: ok")
+    } else {
+        println("write: failed")
+    }
+
+    // Read it back
+    let read_content = fs_read_file("/tmp/kova_test_file.txt")
+    println(f"read: {read_content}")
+
+    // Check file exists
+    let exists = fs_exists("/tmp/kova_test_file.txt")
+    println(f"exists: {exists}")
+
+    // Check file size
+    let size = fs_file_size("/tmp/kova_test_file.txt")
+    println(f"size: {size}")
+
+    // Append to file
+    let aerr = fs_append_file("/tmp/kova_test_file.txt", "line 4\n")
+    if aerr == 0 {
+        println("append: ok")
+    }
+
+    // Read back the appended content
+    let read2 = fs_read_file("/tmp/kova_test_file.txt")
+    println(f"read2: {read2}")
+
+    // Test missing file
+    let missing = fs_exists("/tmp/kova_nonexistent_file.txt")
+    println(f"missing exists: {missing}")
+
+    // Clean up
+    let rerr = fs_remove("/tmp/kova_test_file.txt")
+    if rerr == 0 {
+        println("remove: ok")
+    }
+
+    // Verify removal
+    let exists2 = fs_exists("/tmp/kova_test_file.txt")
+    println(f"exists after remove: {exists2}")
+}

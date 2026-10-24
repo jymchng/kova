@@ -1,0 +1,10 @@
+// test_named_args_duplicate.kova - duplicate named argument must
+// produce a compile-time error.
+fn create_user(name: &str, age: i32) -> i32 {
+    return age
+}
+
+fn main() {
+    let u = create_user(name: "Alice", age: 25, age: 30)
+    println(u)
+}

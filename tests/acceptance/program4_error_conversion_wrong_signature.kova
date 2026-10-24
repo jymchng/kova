@@ -1,0 +1,27 @@
+// program4_error_conversion_wrong_signature.kova (negative)
+//
+// The impl advertises `From<ParseErr>` but defines `fn from(v: i32)`. The
+// malformed conversion must be rejected at its declaration, even though no `?`
+// in this program relies on it.
+
+struct AppErr {
+    code: i32,
+}
+
+struct ParseErr {
+    code: i32,
+}
+
+trait From[T] {
+    fn from(v: T) -> Self;
+}
+
+impl From<ParseErr> for AppErr {
+    fn from(v: i32) -> Self {
+        return AppErr { code: v }
+    }
+}
+
+fn main() {
+    println(1)
+}

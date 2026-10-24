@@ -1,0 +1,77 @@
+// e2e_cross_module.kova - End-to-end program E: Cross-module integration.
+//
+// Imports std::string and std::collections, then uses String methods
+// and collection operations in one program. Compiled and executed
+// through the real Kova toolchain.
+
+use std::string
+use std::collections
+
+fn main() {
+    // ---- String processing via std::string ----
+    let text = "Hello, 世界! 🌍"
+
+    // Validate UTF-8 (should be valid since it's a string literal).
+    let v = string::is_valid_utf8(text)
+    assert(v)
+    println(f"is_valid_utf8: {v}")
+
+    // Check ASCII-ness.
+    let a = string::is_ascii(text)
+    assert(!a)
+    println(f"is_ascii: {a}")
+
+    // Count Unicode scalar values.
+    // "Hello, 世界! 🌍" = H,e,l,l,o,',',' ',世,界,!,' ',🌍 = 12 scalars.
+    let char_count = string::utf8_char_count(text)
+    assert(char_count == 12)
+    println(f"char_count: {char_count}")
+
+    // Iterate characters via built-in for-loop.
+    let iter_count = 0
+    for ch in text.chars() {
+        iter_count = iter_count + 1
+    }
+    println(f"iter_count: {iter_count}")
+    assert(iter_count == char_count)
+
+    // ---- Collection processing via std::collections + built-in Vec methods ----
+    let nums = Vec::new[i32]()
+    nums.push(5)
+    nums.push(3)
+    nums.push(8)
+    nums.push(1)
+    nums.push(9)
+    nums.push(2)
+    nums.push(7)
+
+    // Use std::collections::sum (ordinary Kova function).
+    let total = collections::sum(nums)
+    println(f"sum: {total}")
+
+    // Use std::collections::max and min.
+    // (Note: max and min consume the vec, so call them on a copy... actually
+    // they take Vec<i32> by value, but since we want to use nums after, let's
+    // just verify with a fresh vec.)
+    let m1 = collections::max(nums)
+    println(f"max: {m1}")
+    assert(m1 == 9)
+
+    // Build a Vec of squares via built-in map.
+    let squares = (Vec::new[i32]())
+    squares.push(1)
+    squares.push(2)
+    squares.push(3)
+    squares.push(4)
+    let sq_total = squares.map(|x: i32| x * x).fold(0, |acc: i32, x: i32| acc + x)
+    println(f"squares_sum: {sq_total}")
+    assert(sq_total == 30)  // 1+4+9+16 = 30
+
+    // ---- Combine std::string with collection ops ----
+    // Build a Vec of strings via map, then check it.
+    let strs = squares.map(|x: i32| x.to_string())
+    assert(strs.len() == 4)
+    println(f"strs.len: {strs.len()}")
+
+    println("End-to-end cross-module integration: PASS")
+}

@@ -1,0 +1,7 @@
+// test_try_invalid.kova - Negative test: ? used in a function that doesn't return Result.
+
+fn main() {
+    // main() returns i32, not Result<_, _>. The ? operator is invalid here.
+    let x = Ok(10)?
+    println("{}", x)
+}

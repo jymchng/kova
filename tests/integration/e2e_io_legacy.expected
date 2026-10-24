@@ -1,0 +1,4 @@
+read_line 1: len=0
+read_line 2: len=0
+eof now: true
+read_line_result: is_none=true

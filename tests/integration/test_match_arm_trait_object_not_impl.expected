@@ -1,0 +1,1 @@
+error: match arm result type .::Cube does not match the other arms' type .::Circle

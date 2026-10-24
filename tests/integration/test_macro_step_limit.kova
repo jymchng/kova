@@ -1,0 +1,11 @@
+// test_macro_step_limit.kova - infinite recursion should hit the
+// recursion-depth limit and produce a clear error, not a crash.
+@proc_macro
+fn loop_forever(n: i32) -> i32 {
+    return loop_forever!(n + 1)
+}
+
+fn main() {
+    let r = loop_forever!(0)
+    println(f"r = {r}")
+}

@@ -1,0 +1,58 @@
+// test_from_generic.kova - The `?` operator must be able to use a generic
+// `impl[T] From[T] for AppErr` conversion.
+//
+// Generic impls are deliberately not registered as concrete conversions, and
+// the `?` operator used to report "no `impl From<i32> for .::AppErr` conversion
+// is declared" even though the generic impl below says it converts *anything*
+// into AppErr. The `?` site now instantiates the generic impl for the concrete
+// source type it sees, so the declared `from` really runs (and the same impl is
+// instantiated separately for each source type).
+//
+// Prints 7 for the i32 error and 7 for the struct error.
+
+trait From[T] {
+    fn from(v: T) -> Self;
+}
+
+struct AppErr {
+    code: i32,
+}
+
+struct Inner {
+    n: i32,
+}
+
+impl[T] From[T] for AppErr {
+    fn from(v: T) -> Self {
+        return AppErr { code: 7 };
+    }
+}
+
+fn read_i32() -> Result<i32, i32> {
+    return Err(11);
+}
+
+fn read_inner() -> Result<i32, Inner> {
+    return Err(Inner { n: 5 });
+}
+
+fn run_i32() -> Result<i32, AppErr> {
+    let a: i32 = read_i32()?;
+    return Ok(a);
+}
+
+fn run_inner() -> Result<i32, AppErr> {
+    let a: i32 = read_inner()?;
+    return Ok(a);
+}
+
+fn main() {
+    match run_i32() {
+        Ok(v) => println(v),
+        Err(e) => println(e.code),
+    }
+    match run_inner() {
+        Ok(v) => println(v),
+        Err(e) => println(e.code),
+    }
+}

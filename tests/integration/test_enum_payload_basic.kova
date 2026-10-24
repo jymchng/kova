@@ -1,0 +1,23 @@
+// test_enum_payload_basic.kova - unit, single-field and multi-field enum
+// variant payloads must really be stored in the value and made available to
+// the match arm that binds them. The function body is a single match
+// expression, so this also covers the implicit tail-expression return.
+enum Shape {
+    Circle(i32),
+    Rect(i32, i32),
+    Empty,
+}
+
+fn area(s: Shape) -> i32 {
+    match s {
+        Shape::Circle(r) => r * r,
+        Shape::Rect(w, h) => w * h,
+        Shape::Empty => 0,
+    }
+}
+
+fn main() {
+    println(area(Shape::Circle(5)))
+    println(area(Shape::Rect(3, 4)))
+    println(area(Shape::Empty))
+}

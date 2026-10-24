@@ -1,0 +1,24 @@
+// test_generic_struct_method_chained.kova - chained method calls on generic struct
+struct Wrapper[T] {
+    val: T,
+}
+
+impl Wrapper[T] {
+    fn wrap(v: T) -> Wrapper[T] {
+        return Wrapper { val: v };
+    }
+
+    fn unwrap(self) -> T {
+        return self.val;
+    }
+
+    fn add_one(self) -> Wrapper[T] {
+        return Wrapper { val: self.val };
+    }
+}
+
+fn main() {
+    let w = Wrapper::wrap(42);
+    let x = w.add_one().unwrap();
+    println(f"result = {x}");
+}

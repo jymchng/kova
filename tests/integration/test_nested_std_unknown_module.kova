@@ -1,0 +1,6 @@
+// test_nested_std_unknown_module.kova - Negative test: unknown nested std module.
+
+use std::net::nonexistent
+
+fn main() {
+}

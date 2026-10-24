@@ -1,0 +1,20 @@
+// test_shared_module_diamond - positive test (directory case).
+//
+// Two sibling modules (a.kova and b.kova) each declare `mod shared;` for the
+// same root-level shared.kova, which declares a *type* (struct Pair). Reaching
+// one file through two `mod` declarations used to load and register it once per
+// importer ("a::shared" and "b::shared"), and the second registration was
+// rejected with a spurious "duplicate type Pair". A shared module that declares
+// a type is the normal shape of a diamond dependency, so this had to work.
+//
+// The file is now loaded once, under the path its location implies ("shared").
+// Pinned at the loader level by
+// pkg/modloader.TestLoadSharedDependencyIsNotACycle.
+
+mod a
+mod b
+
+fn main() {
+    println(a::total())
+    println(b::total())
+}

@@ -1,0 +1,10 @@
+// test_default_args_bad_order.kova - a required parameter following a
+// defaulted parameter must produce a compile-time error.
+fn configure(base: i32 = 10, multiplier: i32) -> i32 {
+    return base * multiplier
+}
+
+fn main() {
+    let r = configure(20, 5)
+    println(f"r = {r}")
+}

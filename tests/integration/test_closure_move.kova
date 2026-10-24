@@ -1,0 +1,7 @@
+// test_closure_move.kova - move closure captures by value
+fn main() {
+    let x = 10
+    let f = move || x * 2
+    let result = f()
+    println(f"result = {result}")
+}

@@ -1,0 +1,11 @@
+a=ok 42
+b=err bad
+c=some 7
+d=none
+e=ok-some 5
+f=ok 1
+g=err oops
+h=some 2
+i=none
+j=ok owned
+k=ok 42

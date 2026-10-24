@@ -1,0 +1,26 @@
+// test_from_generic_bad_from.kova - Negative test: a generic `From` impl whose
+// `from` does not take the type the impl converts from.
+//
+// A generic impl block is not checked body-by-body until it is instantiated,
+// so its signature must be validated against the impl's own declaration. The
+// impl below says `From<T>`, but its `from` takes an `i32`: it can never be
+// instantiated, and the impl site says so (the old behaviour was to drop the
+// impl silently and complain about the missing conversion at the `?` site).
+
+trait From[T] {
+    fn from(v: T) -> Self;
+}
+
+struct AppErr {
+    code: i32,
+}
+
+impl[T] From[T] for AppErr {
+    fn from(v: i32) -> Self {
+        return AppErr { code: v };
+    }
+}
+
+fn main() {
+    println("x");
+}

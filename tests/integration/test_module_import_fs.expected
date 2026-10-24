@@ -1,0 +1,5 @@
+write: ok
+exists: true
+content: abc
+
+after remove: false

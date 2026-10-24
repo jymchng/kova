@@ -1,0 +1,32 @@
+// e2e_io_rlr_boundary.kova - line lengths around the stdio buffer size.
+//
+// The fixture holds lines of exactly 4095, 4096 and 4097 bytes, i.e. one byte
+// under, exactly on, and one byte over the usual 4096-byte stdio buffer. A
+// truncated, duplicated or skipped line shows up immediately in the summary.
+
+use std::io
+
+fn main() {
+    let lines = 0
+    let bytes: i64 = 0
+    let maxlen: i64 = 0
+    loop {
+        let r = io::read_line_result()
+        if r.is_err() {
+            io::println("status=err")
+            break
+        }
+        let opt = r.unwrap()
+        if opt.is_none() {
+            io::println(f"status=eof lines={lines} bytes={bytes} maxlen={maxlen}")
+            break
+        }
+        let line = opt.unwrap()
+        lines = lines + 1
+        let L: i64 = byte_len(line)
+        bytes = bytes + L
+        if L > maxlen {
+            maxlen = L
+        }
+    }
+}

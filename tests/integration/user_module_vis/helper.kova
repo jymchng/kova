@@ -1,0 +1,9 @@
+// tests/integration/user_module_vis/helper.kova - Module with public and private functions.
+
+pub fn public_func() -> i32 {
+    return 42
+}
+
+fn private_func() -> i32 {
+    return 99
+}

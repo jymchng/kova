@@ -1,0 +1,12 @@
+apply(21, |x| x * 2) = 42
+apply_both(10, 20, |x| x+1, |x| x*10) = 211
+reduce(7, 5, |a, b| a*b) = 35
+apply(7, |x| x*x) = 49
+apply(21, |x: i32| x+1) = 22
+doubled: 2 4 6 8
+evens.len: 2
+sum: 10
+biased: 101 104
+scaled[2]: 30
+chained: 25
+All closure inference tests passed!

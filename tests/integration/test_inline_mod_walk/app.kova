@@ -1,0 +1,10 @@
+// Part of test_inline_mod_walk. This crate deliberately has no main.kova/
+// lib.kova, so the harness (and a user pointing kova at the directory) reaches it
+// through the flat directory walk rather than through an entry file.
+mod x;
+use x::run;
+
+fn main() -> i32 {
+    println(run("inline walk"));
+    return 0;
+}

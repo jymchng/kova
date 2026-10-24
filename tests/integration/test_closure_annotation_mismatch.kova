@@ -1,0 +1,8 @@
+// A closure annotation is checked, not merely recorded: a body that cannot be
+// used at the annotated type is reported against the closure. The annotation
+// used to be ignored, so this type-checked and then produced wrong output.
+
+fn main() {
+    let g = || -> i32 { "hi" }
+    println(g())
+}

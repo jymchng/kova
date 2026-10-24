@@ -1,0 +1,8 @@
+// Part of test_import_cycle_walk_self - Negative test: `a.kova` declaring
+// `mod a;` in a directory with no entry file. The `mod` resolves back to the
+// very file it is written in, so the flat directory walk has to reject it too.
+mod a;
+
+pub fn fa() -> i32 {
+    return a::fa();
+}

@@ -1,0 +1,20 @@
+// test_return_float_narrowing.kova - negative test.
+//
+// The lossy half of the float rule at a declared return boundary. `f64 -> f32`
+// rounds the value to a different real number, so it is *not* the implicit
+// conversion that `f32 -> f64` is (test_return_float_widening). Nothing in the
+// language grants it - `let x: f32 = 1.5` is already `cannot assign f64 to
+// f32`, and the assignment rule next door is stricter still - and no std API
+// forces it, so the long-standing diagnostic stays and the program states the
+// rounding it wants with `x as f32`.
+//
+// Reference: README "Declared return boundaries",
+// pkg/sema/checker_return_rule_test.go (TestDeclaredBoundaryNonIntegerStillRejected).
+
+fn narrow(b: f64) -> f32 {
+    return b
+}
+
+fn main() {
+    println(narrow(1.5))
+}

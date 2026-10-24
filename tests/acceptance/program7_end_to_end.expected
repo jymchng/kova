@@ -1,0 +1,8 @@
+stdin: lines=5 blanks=1 bytes=17
+shape 1: kind=1 area=4
+shape 2: kind=2 area=12
+shape 3: kind=3 area=0
+shape 4: converted error=1007
+tag for 6: some 6
+tag for 5: none
+done

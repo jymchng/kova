@@ -1,0 +1,5 @@
+mod a;
+
+pub fn fc() -> i32 {
+    return 3;
+}

@@ -1,0 +1,6 @@
+a && !b is true
+a && b is false
+both positive
+not both positive in the right way
+a || b is true
+all true

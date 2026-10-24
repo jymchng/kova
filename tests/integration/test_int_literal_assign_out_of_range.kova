@@ -1,0 +1,22 @@
+// test_int_literal_assign_out_of_range.kova - negative test.
+//
+// The assignment spelling of test_int_literal_out_of_range.kova. An assignment
+// target is a declared type exactly like a `let` annotation
+// (pkg/sema/checker_exprs.go: checkDeclaredValue), so a literal the target
+// cannot represent is reported at the value with the precise
+// `integer literal ... does not fit in ...` message instead of being truncated
+// by the backend - this program used to compile and print 410065408, the low
+// 32 bits of 0x218711A00.
+//
+// This is the literal half of the narrowing-assignment decision; the *value*
+// half is tests/integration/test_assign_narrowing_int.kova (`x = big()` with
+// `big() -> i64` is `cannot assign i64 to i32`, while the same value widened -
+// `let mut total: i64 = 0` accumulating `byte_len` - stays correct in
+// tests/integration/test_assign_int_value_ok.kova). The literal branch is
+// pinned at the unit level by
+// pkg/sema/checker_assign_test.go:TestAssignIntegerLiteralOutOfRangeIsReported.
+fn main() {
+    let mut x: i32 = 0
+    x = 9000000000
+    println(x)
+}

@@ -1,0 +1,23 @@
+// test_type_alias_not_enum.kova - negative test.
+//
+// An alias is now resolved to the type it denotes, so a pattern that really is
+// an enum variant matched against a scrutinee whose (possibly aliased) type is
+// not that enum is still rejected - and the message names the *underlying*
+// type, exactly as if the annotation had been written without the alias.
+// `type NotAnEnum = i32` makes this the alias spelling of a plain `i32`
+// scrutinee.
+type NotAnEnum = i32
+
+enum Shape {
+    Circle(i32),
+    Point,
+}
+
+fn main() {
+    let x: NotAnEnum = 5
+    match x {
+        Shape::Circle(r) => println(r),
+        Shape::Point => println(0),
+    }
+    println(x)
+}

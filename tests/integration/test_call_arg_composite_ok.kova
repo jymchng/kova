@@ -1,0 +1,86 @@
+// test_call_arg_composite_ok.kova - positive test.
+//
+// The composite argument/parameter comparison (compositeArgCompatible in
+// pkg/sema/checker_calls.go) must accept every form that already worked, so
+// this fixture passes a matching composite argument for each composite
+// parameter kind and prints the value the callee read. A rejection here would
+// mean the comparison is stricter than the language: before the comparison
+// existed every composite parameter was exempt, so all of these compiled.
+//
+// The conversions consulted before the structural comparison are exercised too:
+// `&str` -> `String`, concrete -> `dyn Trait`, `&[T; N]` -> `&[T]`, an
+// unsuffixed literal retyped from the declared element type, and the
+// Result/Option placeholder rebuild (`Ok(0)` is `Result<i32, ()>` while the
+// parameter is `Result<i64, String>`).
+// pkg/sema/checker_callargs_test.go pins the same accepted forms at the unit
+// level.
+struct P { a: i32, b: i32 }
+enum E { A(i32), B }
+
+trait Shape { fn area(self) -> i32; }
+struct Circle { r: i32 }
+impl Shape for Circle { fn area(self) -> i32 { return self.r * self.r * 3; } }
+
+fn take_struct(p: P) -> i32 { return p.a + p.b }
+fn take_tuple(t: (i64, i64)) -> i64 { return t.0 + t.1 }
+fn take_array(a: [i32; 3]) -> i32 { return a[0] + a[1] + a[2] }
+fn take_vec(v: Vec[i32]) -> i32 { return v.len() }
+fn take_slice(s: &[i32]) -> i32 { return len(s) }
+fn take_string(s: String) -> i32 { return len(s) }
+fn take_dyn(s: dyn Shape) -> i32 { return s.area() }
+fn take_ref(p: &P) -> i32 { return p.a }
+fn take_option(o: Option[i32]) -> i32 {
+    return match o {
+        Some(v) => v,
+        None => 0,
+    }
+}
+fn take_result(r: Result<i64, String>) -> i32 {
+    return match r {
+        Ok(_) => 1,
+        Err(_) => 2,
+    }
+}
+fn take_enum(e: E) -> i32 {
+    return match e {
+        E::A(x) => x,
+        E::B => 0,
+    }
+}
+
+fn main() -> i32 {
+    let p = P { a: 1, b: 2 }
+    println(take_struct(p))              // 3
+
+    let t: (i64, i64) = (3, 4)
+    println(take_tuple(t))               // 7
+    println(take_tuple((5, 6)))          // 11 (retyped from the parameter)
+
+    let a = [1, 2, 3]
+    println(take_array(a))               // 6
+    println(take_array([4, 5, 6]))       // 15
+
+    let v = Vec::new[i32]()
+    v.push(1)
+    v.push(2)
+    v.push(3)
+    v.push(4)
+    println(take_vec(v))                 // 4
+
+    println(take_slice(&a))              // 3 (&[i32; 3] -> &[i32])
+    println(take_string("hello"))        // 5 (&str -> String)
+
+    let c = Circle { r: 2 }
+    println(take_dyn(c))                 // 12 (concrete -> dyn Shape)
+
+    println(take_ref(&p))                // 1
+
+    println(take_option(Some(9)))        // 9
+    println(take_option(None))           // 0
+
+    println(take_result(Ok(0)))          // 1 (Result<i32, ()> at Result<i64, String>)
+
+    println(take_enum(E::A(7)))          // 7
+
+    return 0
+}

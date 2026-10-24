@@ -1,0 +1,10 @@
+squares.len = 10
+squares[0] = 1
+squares[9] = 100
+even_squares.len = 5
+even_squares[0] = 4
+even_squares[4] = 100
+total = 220
+chained_total = 220
+empty_result = 42
+End-to-end collection processing: PASS

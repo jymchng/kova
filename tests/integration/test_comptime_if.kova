@@ -1,0 +1,16 @@
+// test_comptime_if.kova - compile-time conditional selects which branch
+// is emitted. The condition is evaluated at compile time; the non-selected
+// branch is NOT compiled.
+fn classify[comptime N: i32]() -> &str {
+    comptime if N > 0 {
+        return "positive"
+    }
+    return "non-positive"
+}
+
+fn main() {
+    let a = classify[5]()
+    let b = classify[-3]()
+    println(a)
+    println(b)
+}

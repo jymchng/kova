@@ -1,0 +1,1518 @@
+// Kova runtime library (C source).
+//
+// Provides:
+//   - Memory allocation via the GC allocator
+//   - String operations (concat, length, conversion to/from integers)
+//   - Print helpers (int, float, bool, char, str) used by the LLVM IR
+//   - Panic handler
+//
+// The runtime is compiled into a static archive (libkova.a) and linked
+// into every Kova executable.
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdint.h>
+#include <stdbool.h>
+#include <setjmp.h>
+#include <errno.h>
+
+// Mirror the KOVA_IO_ERR_* constants from runtime/kova.h, since
+// kova.c does not include kova.h to avoid struct-redefinition conflicts.
+#define KOVA_IO_ERR_NONE        0
+#define KOVA_IO_ERR_NOT_FOUND   1
+#define KOVA_IO_ERR_PERMISSION  2
+#define KOVA_IO_ERR_BAD_PATH    3
+#define KOVA_IO_ERR_IO          4
+#define KOVA_IO_ERR_NOMEM       5
+#define KOVA_IO_ERR_UNKNOWN   255
+
+// kova.h is not included here because it would conflict with local
+// definitions of kova_future etc. The structs needed by the stdlib
+// runtime extensions are defined locally below.
+
+// ---- Memory ----
+//
+// Kova's garbage collector is a simple mark-and-sweep collector.
+// Allocations are tracked in a linked list of GC objects. Each object
+// has a header containing: size, mark flag, and next pointer.
+//
+// kova_gc_alloc: allocates memory and registers it with the GC.
+// kova_gc_collect: performs a mark-and-sweep collection cycle.
+//
+// Root discovery: the GC scans the stack for pointers that fall within
+// the GC heap's address range. This is conservative but correct.
+// Object tracing: the GC scans allocated objects for interior pointers.
+
+typedef struct gc_object {
+    size_t size;
+    int marked;
+    struct gc_object *next;
+    // User data follows here
+} gc_object_t;
+
+static gc_object_t *gc_head = NULL;
+static size_t gc_total_allocated = 0;
+static size_t gc_threshold = 1024 * 1024; // 1MB before collection
+static void **gc_stack_high = NULL; // highest stack address observed
+
+// Forward declaration
+int64_t kova_gc_collect(void);
+
+// kova_gc_alloc: allocates memory and registers it with the GC.
+void *kova_gc_alloc(int64_t size) {
+    if (size <= 0) size = 1;
+    // Track the highest stack address seen so collection can scan all
+    // live Kova frames (the C stack grows downward on the supported
+    // targets).  This is updated on every allocation, before a possible
+    // collection, so the first GC happens after many frames have run.
+    {
+        void *stack_marker;
+        void **sp = &stack_marker;
+        if (gc_stack_high == NULL || sp > gc_stack_high) gc_stack_high = sp;
+    }
+    // Check if we should collect
+    if (gc_total_allocated + size > gc_threshold) {
+        kova_gc_collect();
+        // After collection, raise threshold if still near limit
+        if (gc_total_allocated + size > gc_threshold) {
+            gc_threshold = (gc_total_allocated + size) * 2;
+        }
+    }
+    gc_object_t *obj = (gc_object_t *)malloc(sizeof(gc_object_t) + size);
+    if (!obj) {
+        fprintf(stderr, "kova: out of memory (alloc %lld bytes)\n", (long long)size);
+        exit(1);
+    }
+    obj->size = (size_t)size;
+    obj->marked = 0;
+    obj->next = gc_head;
+    gc_head = obj;
+    gc_total_allocated += size;
+    return (void *)(obj + 1); // user data starts after header
+}
+
+// Mark an object (recursively trace its contents for interior pointers).
+static void gc_mark(void *ptr, size_t size) {
+    // Scan the object's bytes for pointers that look like GC pointers
+    void **start = (void **)ptr;
+    void **end = (void **)((char *)ptr + size);
+    for (void **p = start; p < end; p++) {
+        void *candidate = *p;
+        // Check if this looks like a GC pointer (points into a GC object)
+        gc_object_t *obj = gc_head;
+        while (obj) {
+            void *data_start = (void *)(obj + 1);
+            void *data_end = (char *)data_start + obj->size;
+            if (candidate >= data_start && candidate < data_end) {
+                if (!obj->marked) {
+                    obj->marked = 1;
+                    gc_mark(data_start, obj->size);
+                }
+                break;
+            }
+            obj = obj->next;
+        }
+    }
+}
+
+// kova_gc_collect: performs a mark-and-sweep collection cycle.
+// Returns the number of bytes freed.
+int64_t kova_gc_collect(void) {
+    // Phase 1: Mark — scan the stack for roots.
+    // We use a conservative approach: scan the current stack frame for
+    // any values that look like GC pointers.
+    void *stack_ptr;
+    void **sp = &stack_ptr; // current stack position
+    if (gc_stack_high == NULL || sp > gc_stack_high) gc_stack_high = sp;
+    if (gc_stack_high == NULL) gc_stack_high = sp;
+
+    // Walk the GC object list and unmark everything
+    gc_object_t *obj = gc_head;
+    while (obj) {
+        obj->marked = 0;
+        obj = obj->next;
+    }
+
+    // Conservative root scan: scan the current thread's committed stack
+    // memory from the current stack pointer upward.  Using the kernel's
+    // VMA for the stack (rather than a guessed high-water mark) guarantees
+    // that only mapped, readable pages are dereferenced; scanning stops at
+    // the first unmapped guard page above the stack.  This avoids reading
+    // unmapped memory while covering every live stack slot, including
+    // caller frames that hold GC roots.
+    {
+        void **stack_lo = sp;
+        void **stack_hi = sp;
+        // Find the memory mapping that contains the current stack pointer.
+        FILE *maps = fopen("/proc/self/maps", "r");
+        if (maps) {
+            char line[512];
+            while (fgets(line, sizeof(line), maps)) {
+                unsigned long long lo, hi;
+                char perms[8] = {0};
+                if (sscanf(line, "%llx-%llx %7s", &lo, &hi, perms) == 3) {
+                    if (perms[0] == 'r' &&
+                        (unsigned long long)(uintptr_t)sp >= lo &&
+                        (unsigned long long)(uintptr_t)sp < hi) {
+                        stack_lo = sp;
+                        stack_hi = (void **)hi;
+                        break;
+                    }
+                }
+            }
+            fclose(maps);
+        }
+        if (stack_hi <= stack_lo) stack_hi = stack_lo + 1;
+        for (void **p = stack_lo; p < stack_hi; p++) {
+            void *candidate = *p;
+            gc_object_t *o = gc_head;
+            while (o) {
+                void *data_start = (void *)(o + 1);
+                void *data_end = (char *)data_start + o->size;
+                if (candidate >= data_start && candidate < data_end) {
+                    if (!o->marked) {
+                        o->marked = 1;
+                        gc_mark(data_start, o->size);
+                    }
+                    break;
+                }
+                o = o->next;
+            }
+        }
+    }
+
+    // Flush and scan the machine registers (via setjmp's saved context)
+    // so that GC pointers held only in callee-saved registers are also
+    // treated as roots.  setjmp itself spills them onto the stack.
+    {
+        jmp_buf gc_regs;
+        if (setjmp(gc_regs) == 0) {
+            void **reg_start = (void **)&gc_regs;
+            void **reg_limit = (void **)((char *)&gc_regs + sizeof(gc_regs));
+            if (reg_limit < reg_start) reg_limit = reg_start;
+            for (void **p = reg_start; p < reg_limit; p++) {
+                void *candidate = *p;
+                gc_object_t *o = gc_head;
+                while (o) {
+                    void *data_start = (void *)(o + 1);
+                    void *data_end = (char *)data_start + o->size;
+                    if (candidate >= data_start && candidate < data_end) {
+                        if (!o->marked) {
+                            o->marked = 1;
+                            gc_mark(data_start, o->size);
+                        }
+                        break;
+                    }
+                    o = o->next;
+                }
+            }
+        }
+    }
+
+    // Phase 2: Sweep — free unmarked objects
+    gc_object_t **pprev = &gc_head;
+    gc_object_t *cur = gc_head;
+    int64_t freed = 0;
+    while (cur) {
+        if (!cur->marked) {
+            *pprev = cur->next;
+            gc_total_allocated -= cur->size;
+            freed += cur->size;
+            gc_object_t *to_free = cur;
+            cur = cur->next;
+            free(to_free);
+        } else {
+            pprev = &cur->next;
+            cur = cur->next;
+        }
+    }
+    return freed;
+}
+
+// kova_panic prints a panic message to stderr and aborts the process.
+//
+// Panic strategy: abort (not unwinding). Kova v1 does not implement
+// stack unwinding — a panic is a fatal, non-recoverable event that
+// terminates the process immediately after the diagnostic is printed.
+// This is documented in the language specification.
+//
+// Double-panic guard: the kova_panic_in_progress flag is set when
+// kova_panic is entered. If kova_panic is called recursively (e.g.
+// from a cleanup routine running during a panic), the guard triggers
+// immediate abort without further formatting, preventing unbounded
+// recursion.
+static int kova_panic_in_progress = 0;
+
+void kova_panic(const char *msg) {
+    if (kova_panic_in_progress) {
+        // Double-panic: abort immediately without further formatting.
+        fputs("kova: double panic detected; aborting\n", stderr);
+        abort();
+    }
+    kova_panic_in_progress = 1;
+    fprintf(stderr, "kova: panic: %s\n", msg ? msg : "(no message)");
+    kova_panic_in_progress = 0;
+    exit(1);
+}
+
+// ---- String helpers ----
+
+int64_t kova_str_len(const char *ptr, int64_t len) {
+    return len;
+}
+
+int32_t kova_str_cmp(const char *a, int64_t la, const char *b, int64_t lb) {
+    int64_t min = la < lb ? la : lb;
+    int32_t r = memcmp(a, b, (size_t)min);
+    if (r != 0) return r;
+    if (la < lb) return -1;
+    if (la > lb) return 1;
+    return 0;
+}
+
+// kova_str_concat: allocate a new buffer holding a + b.
+// Returns the pointer (caller treats as { ptr, len, cap }).
+// Either input may be NULL (treated as empty).
+char *kova_str_concat(const char *a, int64_t la, const char *b, int64_t lb) {
+    if (la <= 0 || a == NULL) {
+        int64_t sz = lb > 0 ? lb : 0;
+        char *buf = (char *)kova_gc_alloc(sz);
+        if (lb > 0 && b) memcpy(buf, b, (size_t)lb);
+        return buf;
+    }
+    if (lb <= 0 || b == NULL) {
+        char *buf = (char *)kova_gc_alloc(la);
+        memcpy(buf, a, (size_t)la);
+        return buf;
+    }
+    int64_t total = la + lb;
+    char *buf = (char *)kova_gc_alloc(total);
+    memcpy(buf, a, (size_t)la);
+    memcpy(buf + la, b, (size_t)lb);
+    return buf;
+}
+
+// Convert an i64 to a decimal string. Buffer must be at least 21 bytes.
+void kova_int_to_str(int64_t value, char *buf) {
+    snprintf(buf, 32, "%lld", (long long)value);
+}
+
+// Unsigned counterpart of kova_int_to_str: an unsigned value above i64::MAX has
+// no signed 64-bit spelling, so formatting it through kova_int_to_str (%-lld)
+// produced a negative number. Buffer must be at least 21 bytes.
+void kova_u64_to_str(uint64_t value, char *buf) {
+    snprintf(buf, 32, "%llu", (unsigned long long)value);
+}
+
+int64_t kova_str_to_int(const char *ptr, int64_t len) {
+    char tmp[32];
+    int64_t n = len < 31 ? len : 31;
+    memcpy(tmp, ptr, (size_t)n);
+    tmp[n] = 0;
+    return (int64_t)strtoll(tmp, NULL, 10);
+}
+
+// ---- Print helpers ----
+
+void kova_print_str(const char *ptr, int64_t len) {
+    if (len > 0) fwrite(ptr, 1, (size_t)len, stdout);
+}
+
+void kova_println_str(const char *ptr, int64_t len) {
+    if (len > 0) fwrite(ptr, 1, (size_t)len, stdout);
+    putchar('\n');
+}
+
+void kova_print_int(int64_t v) {
+    printf("%lld", (long long)v);
+}
+
+// Unsigned counterpart of kova_print_int: an unsigned value above i64::MAX has
+// no signed 64-bit spelling, so printing it through kova_print_int (%-lld)
+// showed a negative number.
+void kova_print_u64(uint64_t v) {
+    printf("%llu", (unsigned long long)v);
+}
+
+void kova_print_float(double v) {
+    printf("%g", v);
+}
+
+void kova_print_bool(int v) {
+    fputs(v ? "true" : "false", stdout);
+}
+
+// (Clang's i1 type isn't directly available in C, so use int instead.)
+void kova_print_bool_int(int v) {
+    fputs(v ? "true" : "false", stdout);
+}
+
+void kova_print_char(int32_t c) {
+    // Encode as UTF-8 (handles ASCII and codepoints < 0x110000)
+    if (c < 0x80) {
+        putchar(c);
+    } else if (c < 0x800) {
+        putchar(0xC0 | (c >> 6));
+        putchar(0x80 | (c & 0x3F));
+    } else if (c < 0x10000) {
+        putchar(0xE0 | (c >> 12));
+        putchar(0x80 | ((c >> 6) & 0x3F));
+        putchar(0x80 | (c & 0x3F));
+    } else if (c < 0x110000) {
+        putchar(0xF0 | (c >> 18));
+        putchar(0x80 | ((c >> 12) & 0x3F));
+        putchar(0x80 | ((c >> 6) & 0x3F));
+        putchar(0x80 | (c & 0x3F));
+    }
+}
+
+// ---- String format placeholder used by stderr printing ----
+char __kova_fmt_s[] = "%s";
+
+// ---- Async (v1: stub; tasks run synchronously) ----
+
+typedef void (*kova_task_fn)(void *);
+
+void kova_spawn(kova_task_fn fn, void *arg) {
+    // v1: run synchronously
+    fn(arg);
+}
+
+void kova_yield(void) {
+    // no-op
+}
+
+// ---- Future runtime ----
+//
+// Kova futures are represented as a struct { poll_fn, state_ptr }.
+// The poll function signature is: i8* poll(i8* state, i32* status_out)
+//   - Returns: pointer to the result (NULL for unit-returning futures)
+//   - Writes to *status_out: 0 = Pending, 1 = Ready
+//
+// `kova_block_on` drives a future to completion by polling it in a loop
+// until it returns Ready. For futures that don't actually suspend (no
+// real I/O), this completes in a single iteration.
+
+typedef struct kova_future {
+    void *poll_fn;   // i8* (*)(i8*, i32*)
+    void *state;     // opaque state pointer
+} kova_future;
+
+// kova_block_on: drives a future to completion, returning the result pointer.
+// For v1 (no real async I/O), futures complete on first poll. The loop
+// still handles the rare case where a future returns Pending once and then
+// becomes Ready on the next poll.
+void *kova_block_on(kova_future fut) {
+    int32_t status = 0;
+    typedef void *(*poll_fn_t)(void *, int32_t *);
+    poll_fn_t poll = (poll_fn_t) fut.poll_fn;
+    void *state = fut.state;
+    void *result = poll(state, &status);
+    // For real async we'd loop with a yield here. For v1 (synchronous lowering
+    // when no awaits hit Pending, or trivial futures that return Ready
+    // immediately), one poll is enough. We still loop to handle the rare
+    // multi-step case.
+    int max_iters = 1000000;  // safety bound to avoid infinite loops
+    while (status != 1 && max_iters-- > 0) {
+        kova_yield();
+        result = poll(state, &status);
+    }
+    if (status != 1) {
+        fprintf(stderr, "kova: block_on exceeded iteration bound\n");
+        abort();
+    }
+    return result;
+}
+
+// kova_spawn_future: schedules a future on the runtime executor.
+// v1: single-threaded, runs to completion immediately via block_on.
+void kova_spawn_future(kova_future fut) {
+    kova_block_on(fut);
+}
+
+// kova_ready_poll: the poll function for futures created by make_future().
+// Such futures wrap an already-computed value; the "state" pointer is the
+// result pointer itself. Polling always returns Ready with that pointer.
+void *kova_ready_poll(void *state, int32_t *status_out) {
+    *status_out = 1;
+    return state;
+}
+
+// kova_make_ready_future: wraps a heap-allocated value into a Ready future.
+// The caller is responsible for having already stored the value at *result.
+// Returns a Future whose state pointer is `result` and whose poll function
+// is kova_ready_poll.
+kova_future kova_make_ready_future(void *result) {
+    kova_future fut;
+    fut.poll_fn = (void *) kova_ready_poll;
+    fut.state = result;
+    return fut;
+}
+
+// ---- Panic variants ----
+
+void kova_abort_with_msg(const char *msg) {
+    fprintf(stderr, "kova: %s\n", msg);
+    abort();
+}
+
+// ---- Vec<T> runtime ----
+//
+// Vec<T> is represented as { i8* data, i64 len, i64 cap }.
+// The data pointer points to a heap-allocated buffer of `cap` elements,
+// each of `elem_size` bytes. When `len == cap`, the buffer is realloc'd
+// to `cap * 2` (or 8 if cap is 0).
+
+// kova_vec_new: creates an empty Vec. Returns a {ptr, 0, 0} triple.
+// We return via two out-params (len, cap) and the data pointer as ret val.
+void *kova_vec_new(void) {
+    return NULL; // empty vec: null data, len=0, cap=0
+}
+
+// kova_vec_push: pushes an element onto the vec. Returns the (possibly
+// reallocated) data pointer. The caller must update their local copy.
+// Parameters: data (current), len (current), cap (current), elem_size,
+// element pointer. Updates *len and *cap in place.
+void *kova_vec_push(void *data, int64_t *len, int64_t *cap, int64_t elem_size, void *elem) {
+    int64_t cur_len = *len;
+    int64_t cur_cap = *cap;
+    if (cur_len >= cur_cap) {
+        int64_t new_cap = cur_cap == 0 ? 4 : cur_cap * 2;
+        void *new_data = kova_gc_alloc(new_cap * elem_size);
+        if (data && cur_len > 0) {
+            memcpy(new_data, data, (size_t)(cur_len * elem_size));
+        }
+        data = new_data;
+        *cap = new_cap;
+    }
+    memcpy((char*)data + cur_len * elem_size, elem, (size_t)elem_size);
+    *len = cur_len + 1;
+    return data;
+}
+
+// kova_vec_get: gets a pointer to the element at index `idx`.
+// Returns NULL if out of bounds.
+void *kova_vec_get(void *data, int64_t len, int64_t elem_size, int64_t idx) {
+    if (idx < 0 || idx >= len) {
+        return NULL;
+    }
+    return (char*)data + idx * elem_size;
+}
+
+// kova_vec_pop: pops the last element. Copies it into `out` (which must
+// be at least elem_size bytes). Returns 1 on success, 0 if empty.
+int32_t kova_vec_pop(void *data, int64_t *len, int64_t elem_size, void *out) {
+    if (*len == 0) {
+        return 0;
+    }
+    *len = *len - 1;
+    memcpy(out, (char*)data + (*len) * elem_size, (size_t)elem_size);
+    return 1;
+}
+
+// kova_vec_len: returns the length of a vec.
+int64_t kova_vec_len(int64_t len) {
+    return len;
+}
+
+// kova_vec_is_empty: returns 1 if empty, 0 otherwise.
+int32_t kova_vec_is_empty(int64_t len) {
+    return len == 0 ? 1 : 0;
+}
+
+// ---- HashMap<K,V> runtime ----
+//
+// HashMap is represented as { i8* buckets, i64 len, i64 cap }.
+// Internally, `buckets` points to an array of slots, each of size
+// (key_size + val_size + 1). The extra byte is a "occupied" flag.
+// Open addressing with linear probing. Hash is FNV-1a of the key bytes.
+
+// Slot layout: [occupied:1 byte] [key:key_size] [val:val_size]
+
+// Compute FNV-1a hash of arbitrary bytes.
+static int64_t kova_hash(const void *data, int64_t len) {
+    const uint8_t *p = (const uint8_t *)data;
+    int64_t hash = 1469598103934665603ULL;
+    for (int64_t i = 0; i < len; i++) {
+        hash ^= (int64_t)p[i];
+        hash *= 1099511628211ULL;
+    }
+    return hash;
+}
+
+// kova_hashmap_new: creates an empty map. Returns NULL (no buckets yet).
+void *kova_hashmap_new(void) {
+    return NULL;
+}
+
+// kova_hashmap_insert: inserts (key, val). If key exists, overwrites val.
+// Returns the (possibly reallocated) buckets pointer.
+// Updates *len and *cap in place.
+void *kova_hashmap_insert(void *buckets, int64_t *len, int64_t *cap,
+                           int64_t key_size, int64_t val_size,
+                           void *key, void *val) {
+    int64_t slot_size = 1 + key_size + val_size;
+    int64_t cur_cap = *cap;
+    if (cur_cap == 0) {
+        cur_cap = 8;
+        buckets = kova_gc_alloc(cur_cap * slot_size);
+        memset(buckets, 0, (size_t)(cur_cap * slot_size));
+        *cap = cur_cap;
+    }
+    // Check load factor — resize if > 75%
+    if (*len * 4 >= cur_cap * 3) {
+        int64_t new_cap = cur_cap * 2;
+        void *new_buckets = kova_gc_alloc(new_cap * slot_size);
+        memset(new_buckets, 0, (size_t)(new_cap * slot_size));
+        // Rehash all existing entries
+        for (int64_t i = 0; i < cur_cap; i++) {
+            uint8_t *slot = (uint8_t *)buckets + i * slot_size;
+            if (slot[0] == 0) continue;
+            void *old_key = slot + 1;
+            int64_t h = kova_hash(old_key, key_size);
+            int64_t idx = (h & 0x7FFFFFFFFFFFFFFFLL) % new_cap;
+            while (1) {
+                uint8_t *new_slot = (uint8_t *)new_buckets + idx * slot_size;
+                if (new_slot[0] == 0) {
+                    memcpy(new_slot, slot, slot_size);
+                    break;
+                }
+                idx = (idx + 1) % new_cap;
+            }
+        }
+        // Don't free old buckets — GC will collect them
+        buckets = new_buckets;
+        cur_cap = new_cap;
+        *cap = cur_cap;
+    }
+    // Find slot for this key
+    int64_t h = kova_hash(key, key_size);
+    int64_t idx = (h & 0x7FFFFFFFFFFFFFFFLL) % cur_cap;
+    while (1) {
+        uint8_t *slot = (uint8_t *)buckets + idx * slot_size;
+        if (slot[0] == 0) {
+            // Empty slot — insert
+            slot[0] = 1;
+            memcpy(slot + 1, key, key_size);
+            memcpy(slot + 1 + key_size, val, val_size);
+            *len = *len + 1;
+            break;
+        }
+        // Check if key matches
+        if (memcmp(slot + 1, key, key_size) == 0) {
+            // Key exists — overwrite value
+            memcpy(slot + 1 + key_size, val, val_size);
+            break;
+        }
+        idx = (idx + 1) % cur_cap;
+    }
+    return buckets;
+}
+
+// kova_hashmap_get: returns pointer to value, or NULL if not found.
+void *kova_hashmap_get(void *buckets, int64_t cap,
+                        int64_t key_size, int64_t val_size, void *key) {
+    if (buckets == NULL || cap == 0) return NULL;
+    int64_t slot_size = 1 + key_size + val_size;
+    int64_t h = kova_hash(key, key_size);
+    int64_t idx = (h & 0x7FFFFFFFFFFFFFFFLL) % cap;
+    for (int64_t i = 0; i < cap; i++) {
+        uint8_t *slot = (uint8_t *)buckets + idx * slot_size;
+        if (slot[0] == 0) return NULL;
+        if (memcmp(slot + 1, key, key_size) == 0) {
+            return slot + 1 + key_size;
+        }
+        idx = (idx + 1) % cap;
+    }
+    return NULL;
+}
+
+// kova_hashmap_contains: returns 1 if key exists, 0 otherwise.
+int32_t kova_hashmap_contains(void *buckets, int64_t cap,
+                                int64_t key_size, int64_t val_size, void *key) {
+    return kova_hashmap_get(buckets, cap, key_size, val_size, key) != NULL ? 1 : 0;
+}
+
+// kova_hashmap_remove: removes key. Returns 1 if found, 0 if not.
+// Does NOT shrink the table — just marks slot as empty.
+int32_t kova_hashmap_remove(void *buckets, int64_t cap,
+                             int64_t key_size, int64_t val_size, void *key,
+                             int64_t *len) {
+    if (buckets == NULL || cap == 0) return 0;
+    int64_t slot_size = 1 + key_size + val_size;
+    int64_t h = kova_hash(key, key_size);
+    int64_t idx = (h & 0x7FFFFFFFFFFFFFFFLL) % cap;
+    for (int64_t i = 0; i < cap; i++) {
+        uint8_t *slot = (uint8_t *)buckets + idx * slot_size;
+        if (slot[0] == 0) return 0;
+        if (memcmp(slot + 1, key, key_size) == 0) {
+            slot[0] = 0;
+            *len = *len - 1;
+            return 1;
+        }
+        idx = (idx + 1) % cap;
+    }
+    return 0;
+}
+
+// kova_hashmap_len: returns the number of entries.
+int64_t kova_hashmap_len(int64_t len) {
+    return len;
+}
+
+// kova_hashmap_is_empty: returns 1 if empty.
+int32_t kova_hashmap_is_empty(int64_t len) {
+    return len == 0 ? 1 : 0;
+}
+
+// ---- Set<T> runtime ----
+// Set is a HashMap<T, unit> where val_size = 0.
+// We reuse the hashmap functions with val_size=0, but the slot layout
+// becomes [occupied:1] [key:key_size] (no value bytes).
+
+// kova_set_new: same as hashmap_new
+// kova_set_insert: same as hashmap_insert with val_size=0
+// kova_set_contains: same as hashmap_contains with val_size=0
+// kova_set_remove: same as hashmap_remove with val_size=0
+// We provide thin wrappers for clarity.
+
+void *kova_set_new(void) { return kova_hashmap_new(); }
+
+void *kova_set_insert(void *buckets, int64_t *len, int64_t *cap,
+                       int64_t key_size, void *key) {
+    // Use val_size=0, val=NULL
+    return kova_hashmap_insert(buckets, len, cap, key_size, 0, key, NULL);
+}
+
+int32_t kova_set_contains(void *buckets, int64_t cap,
+                           int64_t key_size, void *key) {
+    return kova_hashmap_contains(buckets, cap, key_size, 0, key);
+}
+
+int32_t kova_set_remove(void *buckets, int64_t cap,
+                         int64_t key_size, void *key, int64_t *len) {
+    return kova_hashmap_remove(buckets, cap, key_size, 0, key, len);
+}
+
+// ============================================================
+// std.fs runtime: filesystem operations
+// ============================================================
+
+// Local struct definitions (matching kova.h but without including it
+// to avoid redefinition conflicts with kova_future etc.)
+typedef struct kova_str_slice {
+    char *ptr;
+    int64_t len;
+} kova_str_slice;
+
+// Use __attribute__((packed)) to match LLVM IR struct layout (no padding).
+// LLVM's { i8*, i64, i32 } has no padding, but C's natural alignment
+// would add 4 bytes of padding after the i32 field.
+typedef struct __attribute__((packed)) kova_read_result {
+    char *data;
+    int64_t len;
+    int32_t err;
+} kova_read_result;
+
+typedef struct __attribute__((packed)) kova_write_result {
+    int64_t written;
+    int32_t err;
+} kova_write_result;
+
+typedef struct kova_split_result {
+    kova_str_slice *parts;
+    int64_t count;
+} kova_split_result;
+
+#include <sys/stat.h>
+#include <unistd.h>
+
+// Helper: copy path to a NUL-terminated buffer (GC-allocated)
+static char *make_cstr(const char *path, int64_t path_len) {
+    char *buf = (char *)kova_gc_alloc(path_len + 1);
+    memcpy(buf, path, path_len);
+    buf[path_len] = '\0';
+    return buf;
+}
+
+// Use output parameters instead of struct-by-value returns to avoid
+// ABI mismatches between C and LLVM IR struct layouts.
+
+int32_t kova_fs_read_file(const char *path, int64_t path_len,
+                           char **out_data, int64_t *out_len) {
+    // Initialize output slots to empty (NULL, 0) so callers get a
+    // well-defined empty String on error rather than undefined data.
+    *out_data = NULL;
+    *out_len = 0;
+    char *cpath = make_cstr(path, path_len);
+    FILE *f = fopen(cpath, "rb");
+    if (!f) return 1;
+    fseek(f, 0, SEEK_END);
+    long size = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (size < 0) { fclose(f); return 2; }
+    char *buf = (char *)kova_gc_alloc(size + 1);
+    if (!buf) { fclose(f); return 3; }
+    size_t nread = fread(buf, 1, size, f);
+    fclose(f);
+    buf[nread] = '\0';
+    *out_data = buf;
+    *out_len = (int64_t)nread;
+    return 0;
+}
+
+int32_t kova_fs_write_file(const char *path, int64_t path_len,
+                           const char *data, int64_t data_len) {
+    char *cpath = make_cstr(path, path_len);
+    FILE *f = fopen(cpath, "wb");
+    if (!f) return 1;
+    size_t nwritten = fwrite(data, 1, data_len, f);
+    fclose(f);
+    return (nwritten == (size_t)data_len) ? 0 : 2;
+}
+
+int32_t kova_fs_append_file(const char *path, int64_t path_len,
+                            const char *data, int64_t data_len) {
+    char *cpath = make_cstr(path, path_len);
+    FILE *f = fopen(cpath, "ab");
+    if (!f) return 1;
+    size_t nwritten = fwrite(data, 1, data_len, f);
+    fclose(f);
+    return (nwritten == (size_t)data_len) ? 0 : 2;
+}
+
+int32_t kova_fs_exists(const char *path, int64_t path_len) {
+    char *cpath = make_cstr(path, path_len);
+    struct stat st;
+    return stat(cpath, &st) == 0 ? 1 : 0;
+}
+
+int32_t kova_fs_mkdir(const char *path, int64_t path_len) {
+    char *cpath = make_cstr(path, path_len);
+    return mkdir(cpath, 0755) == 0 ? 0 : 1;
+}
+
+int32_t kova_fs_remove(const char *path, int64_t path_len) {
+    char *cpath = make_cstr(path, path_len);
+    return remove(cpath) == 0 ? 0 : 1;
+}
+
+int32_t kova_fs_rename(const char *old_path, int64_t old_len,
+                       const char *new_path, int64_t new_len) {
+    char *cold = make_cstr(old_path, old_len);
+    char *cnew = make_cstr(new_path, new_len);
+    return rename(cold, cnew) == 0 ? 0 : 1;
+}
+
+int64_t kova_fs_file_size(const char *path, int64_t path_len) {
+    char *cpath = make_cstr(path, path_len);
+    struct stat st;
+    if (stat(cpath, &st) != 0) return -1;
+    return (int64_t)st.st_size;
+}
+
+// ============================================================
+// std.fs runtime: result-aware file I/O
+//
+// These functions return errno-mapped error codes (the KOVA_IO_ERR_*
+// constants defined in kova.h) so callers can distinguish failure
+// modes (file not found vs. permission denied vs. generic I/O error).
+// On success, err is set to 0 (KOVA_IO_ERR_NONE).
+// ============================================================
+
+// Map libc errno to a stable KOVA_IO_ERR_* code.
+static int32_t map_errno_to_io_err(int e) {
+    switch (e) {
+    case 0:           return KOVA_IO_ERR_NONE;
+    case ENOENT:      return KOVA_IO_ERR_NOT_FOUND;
+    case EACCES:      return KOVA_IO_ERR_PERMISSION;
+    case EISDIR:      return KOVA_IO_ERR_PERMISSION;  // treating "is a directory" as permission
+    case ENAMETOOLONG: return KOVA_IO_ERR_BAD_PATH;
+    case EINVAL:      return KOVA_IO_ERR_BAD_PATH;
+    case ENOTDIR:     return KOVA_IO_ERR_BAD_PATH;
+    case ENOMEM:      return KOVA_IO_ERR_NOMEM;
+    default:          return KOVA_IO_ERR_IO;
+    }
+}
+
+void kova_fs_read_to_string(const char *path, int64_t path_len,
+                             char **out_data, int64_t *out_len,
+                             int32_t *out_err) {
+    // Initialize output slots to empty so callers get a well-defined
+    // value on error rather than undefined data.
+    *out_data = NULL;
+    *out_len = 0;
+    *out_err = KOVA_IO_ERR_NONE;
+
+    char *cpath = make_cstr(path, path_len);
+    errno = 0;
+    FILE *f = fopen(cpath, "rb");
+    if (!f) {
+        *out_err = map_errno_to_io_err(errno);
+        return;
+    }
+    if (fseek(f, 0, SEEK_END) != 0) {
+        *out_err = map_errno_to_io_err(errno);
+        fclose(f);
+        return;
+    }
+    long size = ftell(f);
+    if (size < 0) {
+        *out_err = map_errno_to_io_err(errno);
+        fclose(f);
+        return;
+    }
+    if (fseek(f, 0, SEEK_SET) != 0) {
+        *out_err = map_errno_to_io_err(errno);
+        fclose(f);
+        return;
+    }
+    // Allocate size + 1 (a size of 0 still allocates 1 byte for the
+    // NUL terminator, so empty files return a valid empty String).
+    char *buf = (char *)kova_gc_alloc((size_t)size + 1);
+    if (!buf) {
+        *out_err = KOVA_IO_ERR_NOMEM;
+        fclose(f);
+        return;
+    }
+    size_t nread = fread(buf, 1, (size_t)size, f);
+    int fread_err = ferror(f);
+    int feof_flag = feof(f);
+    fclose(f);
+    if (fread_err && !feof_flag) {
+        // Genuine I/O error (not EOF).
+        *out_err = KOVA_IO_ERR_IO;
+        return;
+    }
+    buf[nread] = '\0';
+    *out_data = buf;
+    *out_len = (int64_t)nread;
+    *out_err = KOVA_IO_ERR_NONE;
+}
+
+void kova_fs_write_string(const char *path, int64_t path_len,
+                           const char *data, int64_t data_len,
+                           int64_t *out_written, int32_t *out_err) {
+    *out_written = 0;
+    *out_err = KOVA_IO_ERR_NONE;
+
+    char *cpath = make_cstr(path, path_len);
+    errno = 0;
+    FILE *f = fopen(cpath, "wb");
+    if (!f) {
+        *out_err = map_errno_to_io_err(errno);
+        return;
+    }
+    size_t nwritten = fwrite(data, 1, (size_t)data_len, f);
+    int fwrite_err = ferror(f);
+    int close_err = fclose(f);
+    if (fwrite_err) {
+        *out_err = KOVA_IO_ERR_IO;
+        return;
+    }
+    if (close_err != 0) {
+        *out_err = map_errno_to_io_err(errno);
+        return;
+    }
+    *out_written = (int64_t)nwritten;
+    *out_err = KOVA_IO_ERR_NONE;
+}
+
+void kova_fs_append_string(const char *path, int64_t path_len,
+                            const char *data, int64_t data_len,
+                            int64_t *out_written, int32_t *out_err) {
+    *out_written = 0;
+    *out_err = KOVA_IO_ERR_NONE;
+
+    char *cpath = make_cstr(path, path_len);
+    errno = 0;
+    FILE *f = fopen(cpath, "ab");
+    if (!f) {
+        *out_err = map_errno_to_io_err(errno);
+        return;
+    }
+    size_t nwritten = fwrite(data, 1, (size_t)data_len, f);
+    int fwrite_err = ferror(f);
+    int close_err = fclose(f);
+    if (fwrite_err) {
+        *out_err = KOVA_IO_ERR_IO;
+        return;
+    }
+    if (close_err != 0) {
+        *out_err = map_errno_to_io_err(errno);
+        return;
+    }
+    *out_written = (int64_t)nwritten;
+    *out_err = KOVA_IO_ERR_NONE;
+}
+
+// ============================================================
+// std.string runtime: string operations
+// ============================================================
+
+int32_t kova_str_starts_with(const char *s, int64_t slen,
+                             const char *prefix, int64_t plen) {
+    if (plen > slen) return 0;
+    return memcmp(s, prefix, plen) == 0 ? 1 : 0;
+}
+
+int32_t kova_str_ends_with(const char *s, int64_t slen,
+                           const char *suffix, int64_t suflen) {
+    if (suflen > slen) return 0;
+    return memcmp(s + slen - suflen, suffix, suflen) == 0 ? 1 : 0;
+}
+
+int32_t kova_str_contains(const char *s, int64_t slen,
+                          const char *sub, int64_t sublen) {
+    if (sublen == 0) return 1;
+    if (sublen > slen) return 0;
+    for (int64_t i = 0; i <= slen - sublen; i++) {
+        if (memcmp(s + i, sub, sublen) == 0) return 1;
+    }
+    return 0;
+}
+
+int64_t kova_str_find(const char *s, int64_t slen,
+                      const char *sub, int64_t sublen) {
+    if (sublen == 0) return 0;
+    if (sublen > slen) return -1;
+    for (int64_t i = 0; i <= slen - sublen; i++) {
+        if (memcmp(s + i, sub, sublen) == 0) return i;
+    }
+    return -1;
+}
+
+int32_t kova_str_eq(const char *a, int64_t alen,
+                    const char *b, int64_t blen) {
+    if (alen != blen) return 0;
+    return memcmp(a, b, alen) == 0 ? 1 : 0;
+}
+
+static int is_space(char c) {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f';
+}
+
+int64_t kova_str_trim_start(const char *s, int64_t len) {
+    int64_t i = 0;
+    while (i < len && is_space(s[i])) i++;
+    return i; // number of bytes to skip from the start
+}
+
+int64_t kova_str_trim_end(const char *s, int64_t len) {
+    int64_t i = len;
+    while (i > 0 && is_space(s[i - 1])) i--;
+    return i; // new length
+}
+
+char *kova_str_to_lower(const char *s, int64_t len) {
+    char *buf = (char *)kova_gc_alloc(len + 1);
+    for (int64_t i = 0; i < len; i++) {
+        char c = s[i];
+        if (c >= 'A' && c <= 'Z') c += 32;
+        buf[i] = c;
+    }
+    buf[len] = '\0';
+    return buf;
+}
+
+char *kova_str_to_upper(const char *s, int64_t len) {
+    char *buf = (char *)kova_gc_alloc(len + 1);
+    for (int64_t i = 0; i < len; i++) {
+        char c = s[i];
+        if (c >= 'a' && c <= 'z') c -= 32;
+        buf[i] = c;
+    }
+    buf[len] = '\0';
+    return buf;
+}
+
+kova_split_result kova_str_split(const char *s, int64_t slen,
+                                  const char *delim, int64_t dlen) {
+    kova_split_result res = {NULL, 0};
+    if (dlen == 0) {
+        // Split by characters
+        res.parts = (kova_str_slice *)kova_gc_alloc(slen * sizeof(kova_str_slice));
+        for (int64_t i = 0; i < slen; i++) {
+            res.parts[i].ptr = s + i;
+            res.parts[i].len = 1;
+        }
+        res.count = slen;
+        return res;
+    }
+    // Count parts
+    int64_t count = 1;
+    for (int64_t i = 0; i <= slen - dlen; ) {
+        if (memcmp(s + i, delim, dlen) == 0) {
+            count++;
+            i += dlen;
+        } else {
+            i++;
+        }
+    }
+    res.parts = (kova_str_slice *)kova_gc_alloc(count * sizeof(kova_str_slice));
+    int64_t part_idx = 0;
+    int64_t start = 0;
+    for (int64_t i = 0; i <= slen - dlen; ) {
+        if (memcmp(s + i, delim, dlen) == 0) {
+            res.parts[part_idx].ptr = s + start;
+            res.parts[part_idx].len = i - start;
+            part_idx++;
+            i += dlen;
+            start = i;
+        } else {
+            i++;
+        }
+    }
+    // Last part
+    res.parts[part_idx].ptr = s + start;
+    res.parts[part_idx].len = slen - start;
+    part_idx++;
+    res.count = part_idx;
+    return res;
+}
+
+char *kova_str_repeat(const char *s, int64_t slen, int64_t n) {
+    if (n <= 0) {
+        char *buf = (char *)kova_gc_alloc(1);
+        buf[0] = '\0';
+        return buf;
+    }
+    int64_t total = slen * n;
+    char *buf = (char *)kova_gc_alloc(total + 1);
+    for (int64_t i = 0; i < n; i++) {
+        memcpy(buf + i * slen, s, slen);
+    }
+    buf[total] = '\0';
+    return buf;
+}
+
+char *kova_str_replace(const char *s, int64_t slen,
+                       const char *old_str, int64_t old_len,
+                       const char *new_str, int64_t new_len) {
+    if (old_len == 0) {
+        char *buf = (char *)kova_gc_alloc(slen + 1);
+        memcpy(buf, s, slen);
+        buf[slen] = '\0';
+        return buf;
+    }
+    // Count occurrences
+    int64_t count = 0;
+    for (int64_t i = 0; i <= slen - old_len; ) {
+        if (memcmp(s + i, old_str, old_len) == 0) {
+            count++;
+            i += old_len;
+        } else {
+            i++;
+        }
+    }
+    int64_t result_len = slen + count * (new_len - old_len);
+    char *buf = (char *)kova_gc_alloc(result_len + 1);
+    int64_t j = 0;
+    int64_t i = 0;
+    while (i < slen) {
+        if (i <= slen - old_len && memcmp(s + i, old_str, old_len) == 0) {
+            memcpy(buf + j, new_str, new_len);
+            j += new_len;
+            i += old_len;
+        } else {
+            buf[j++] = s[i++];
+        }
+    }
+    buf[result_len] = '\0';
+    return buf;
+}
+
+// ============================================================
+// std.io runtime: stdin / stderr
+// ============================================================
+
+kova_str_slice kova_io_read_line(void) {
+    kova_str_slice res = {NULL, 0};
+    char *buf = NULL;
+    size_t cap = 0;
+    ssize_t n = getline(&buf, &cap, stdin);
+    if (n <= 0) {
+        if (buf) free(buf);
+        return res;
+    }
+    // Copy to GC-allocated buffer
+    char *gcbuf = (char *)kova_gc_alloc(n + 1);
+    memcpy(gcbuf, buf, n);
+    gcbuf[n] = '\0';
+    free(buf);
+    // Strip trailing newline
+    if (n > 0 && gcbuf[n - 1] == '\n') n--;
+    res.ptr = gcbuf;
+    res.len = n;
+    return res;
+}
+
+// Result-aware line reader. Output parameter layout:
+//   *status_out  = 0 -> EOF, *out_data = NULL, *out_len = 0
+//   *status_out  = 1 -> Ok(Some(line)), *out_data and *out_len filled
+//   *status_out  = 2 -> I/O error, *out_err = KOVA_IO_ERR_* code
+void kova_io_read_line_result(char **out_data, int64_t *out_len,
+                               int32_t *status_out, int32_t *out_err) {
+    *out_data = NULL;
+    *out_len = 0;
+    *status_out = 0;  // default: EOF
+    *out_err = KOVA_IO_ERR_NONE;
+
+    char *buf = NULL;
+    size_t cap = 0;
+    errno = 0;
+    ssize_t n = getline(&buf, &cap, stdin);
+    if (n < 0) {
+        // getline returns -1 on EOF or error. feof/ferror distinguish.
+        if (buf) free(buf);
+        if (ferror(stdin)) {
+            *status_out = 2;  // Err
+            *out_err = map_errno_to_io_err(errno);
+        } else {
+            *status_out = 0;  // EOF (Ok(None))
+        }
+        return;
+    }
+    if (n == 0) {
+        // Defensive: getline returned 0 bytes without EOF. Treat as EOF.
+        if (buf) free(buf);
+        *status_out = 0;
+        return;
+    }
+    // n > 0: a line was read. Copy to GC-allocated buffer.
+    char *gcbuf = (char *)kova_gc_alloc((size_t)n + 1);
+    if (!gcbuf) {
+        if (buf) free(buf);
+        *status_out = 2;
+        *out_err = KOVA_IO_ERR_NOMEM;
+        return;
+    }
+    memcpy(gcbuf, buf, (size_t)n);
+    gcbuf[n] = '\0';
+    free(buf);
+    // Strip trailing newline (but not for empty input where n==0).
+    int64_t final_len = n;
+    if (final_len > 0 && gcbuf[final_len - 1] == '\n') {
+        final_len--;
+        // Also strip '\r' if present (CRLF line endings).
+        if (final_len > 0 && gcbuf[final_len - 1] == '\r') {
+            final_len--;
+        }
+    }
+    *out_data = gcbuf;
+    *out_len = final_len;
+    *status_out = 1;  // Ok(Some(line))
+}
+
+void kova_eprint_str(const char *ptr, int64_t len) {
+    if (ptr && len > 0) fwrite(ptr, 1, len, stderr);
+}
+
+void kova_eprintln_str(const char *ptr, int64_t len) {
+    if (ptr && len > 0) fwrite(ptr, 1, len, stderr);
+    fputc('\n', stderr);
+}
+
+// Read the entire stdin stream into a GC-allocated buffer.
+// Returns {ptr, len}. len == 0 on EOF or read error.
+kova_str_slice kova_io_read_all(void) {
+    kova_str_slice res = {NULL, 0};
+    // Grow a heap buffer as we read chunks.
+    int64_t cap = 4096;
+    int64_t len = 0;
+    char *buf = (char *)kova_gc_alloc(cap);
+    if (!buf) return res;
+    while (1) {
+        if (len + 4096 > cap) {
+            int64_t newcap = cap * 2;
+            char *newbuf = (char *)kova_gc_alloc(newcap);
+            if (!newbuf) return res;
+            memcpy(newbuf, buf, len);
+            buf = newbuf;
+            cap = newcap;
+        }
+        size_t nread = fread(buf + len, 1, 4096, stdin);
+        len += (int64_t)nread;
+        if (nread < 4096) {
+            if (feof(stdin)) break;
+            if (ferror(stdin)) {
+                // Return what we have so far rather than dropping data.
+                break;
+            }
+        }
+    }
+    // NUL-terminate (does not affect len).
+    if (len >= cap) {
+        // Grow by one byte to safely NUL-terminate.
+        char *newbuf = (char *)kova_gc_alloc(len + 1);
+        if (!newbuf) return res;
+        memcpy(newbuf, buf, len);
+        buf = newbuf;
+    }
+    buf[len] = '\0';
+    res.ptr = buf;
+    res.len = len;
+    return res;
+}
+
+// Read up to `max` bytes from stdin into `buf`.
+// Returns the number of bytes read (>= 0), or -1 on error.
+// A return value of 0 indicates EOF.
+int64_t kova_io_read_bytes(char *buf, int64_t max) {
+    if (!buf || max <= 0) return -1;
+    size_t nread = fread(buf, 1, (size_t)max, stdin);
+    if (nread == 0 && ferror(stdin)) return -1;
+    return (int64_t)nread;
+}
+
+// Write `len` bytes from `data` to stdout. Returns the number of bytes
+// written (may be less than `len` on error).
+int64_t kova_io_write_bytes(const char *data, int64_t len) {
+    if (!data || len <= 0) return 0;
+    size_t nwritten = fwrite(data, 1, (size_t)len, stdout);
+    return (int64_t)nwritten;
+}
+
+// Check if stdin is at EOF. Returns 1 if EOF has been reached, 0 otherwise.
+int32_t kova_io_eof(void) {
+    // Peek without consuming: clear EOF if not set, then check.
+    // Note: if data is buffered by stdio, this may return 0 even though
+    // no more lines are available until the buffer is drained.
+    if (feof(stdin)) return 1;
+    int c = fgetc(stdin);
+    if (c == EOF) return 1;
+    ungetc(c, stdin);
+    return 0;
+}
+
+// ============================================================
+// Byte-level operations
+// ============================================================
+
+int32_t kova_bytes_cmp(const char *a, int64_t a_len,
+                       const char *b, int64_t b_len) {
+    int64_t min = a_len < b_len ? a_len : b_len;
+    int32_t r = memcmp(a, b, min);
+    if (r != 0) return r;
+    if (a_len < b_len) return -1;
+    if (a_len > b_len) return 1;
+    return 0;
+}
+
+int32_t kova_bytes_eq(const char *a, int64_t a_len,
+                      const char *b, int64_t b_len) {
+    if (a_len != b_len) return 0;
+    return memcmp(a, b, a_len) == 0 ? 1 : 0;
+}
+
+void kova_bytes_copy(char *dst, const char *src, int64_t n) {
+    if (n > 0 && dst && src) memcpy(dst, src, n);
+}
+
+void kova_bytes_fill(char *dst, int64_t n, int32_t val) {
+    if (n > 0 && dst) memset(dst, (int)(val & 0xFF), n);
+}
+
+int64_t kova_bytes_find_byte(const char *s, int64_t len, int32_t byte_val) {
+    char target = (char)(byte_val & 0xFF);
+    for (int64_t i = 0; i < len; i++) {
+        if (s[i] == target) return i;
+    }
+    return -1;
+}
+
+int64_t kova_bytes_count_byte(const char *s, int64_t len, int32_t byte_val) {
+    char target = (char)(byte_val & 0xFF);
+    int64_t count = 0;
+    for (int64_t i = 0; i < len; i++) {
+        if (s[i] == target) count++;
+    }
+    return count;
+}
+
+// ---- Vec search operations ----
+
+int32_t kova_vec_contains(void *data, int64_t len, int64_t elem_size, void *elem) {
+    if (!data || !elem || len <= 0) return 0;
+    char *p = (char *)data;
+    for (int64_t i = 0; i < len; i++) {
+        if (memcmp(p + i * elem_size, elem, elem_size) == 0) return 1;
+    }
+    return 0;
+}
+
+int64_t kova_vec_index_of(void *data, int64_t len, int64_t elem_size, void *elem) {
+    if (!data || !elem || len <= 0) return -1;
+    char *p = (char *)data;
+    for (int64_t i = 0; i < len; i++) {
+        if (memcmp(p + i * elem_size, elem, elem_size) == 0) return i;
+    }
+    return -1;
+}
+
+// ============================================================
+// UTF-8 operations
+// ============================================================
+
+int32_t kova_str_is_ascii(const char *s, int64_t len) {
+    if (!s || len <= 0) return 1;
+    for (int64_t i = 0; i < len; i++) {
+        if (((unsigned char)s[i]) >= 0x80) return 0;
+    }
+    return 1;
+}
+
+// Validate UTF-8 according to RFC 3629. Returns 1 if valid, 0 otherwise.
+// Rejects: invalid leading bytes, invalid continuation bytes (0x80..0xBF required),
+// truncated sequences, overlong encodings, surrogate code points (U+D800..U+DFFF),
+// and code points above U+10FFFF.
+int32_t kova_is_valid_utf8(const char *s, int64_t len) {
+    if (!s || len <= 0) return 1;
+    int64_t i = 0;
+    while (i < len) {
+        unsigned char b0 = (unsigned char)s[i];
+        // ASCII: 0x00..0x7F
+        if (b0 <= 0x7F) { i++; continue; }
+        // Two-byte: 0xC2..0xDF (0xC0/0xC1 are overlongs of ASCII)
+        if (b0 >= 0xC2 && b0 <= 0xDF) {
+            if (i + 1 >= len) return 0;
+            unsigned char b1 = (unsigned char)s[i+1];
+            if ((b1 & 0xC0) != 0x80) return 0;
+            i += 2;
+            continue;
+        }
+        // Three-byte: 0xE0..0xEF
+        if (b0 >= 0xE0 && b0 <= 0xEF) {
+            if (i + 2 >= len) return 0;
+            unsigned char b1 = (unsigned char)s[i+1];
+            unsigned char b2 = (unsigned char)s[i+2];
+            if ((b1 & 0xC0) != 0x80) return 0;
+            if ((b2 & 0xC0) != 0x80) return 0;
+            uint32_t cp = ((uint32_t)(b0 & 0x0F) << 12)
+                        | ((uint32_t)(b1 & 0x3F) << 6)
+                        | ((uint32_t)(b2 & 0x3F));
+            // Overlong check: minimum 3-byte encoding covers U+0800
+            if (cp < 0x0800) return 0;
+            // Surrogates: U+D800..U+DFFF
+            if (cp >= 0xD800 && cp <= 0xDFFF) return 0;
+            i += 3;
+            continue;
+        }
+        // Four-byte: 0xF0..0xF4
+        if (b0 >= 0xF0 && b0 <= 0xF4) {
+            if (i + 3 >= len) return 0;
+            unsigned char b1 = (unsigned char)s[i+1];
+            unsigned char b2 = (unsigned char)s[i+2];
+            unsigned char b3 = (unsigned char)s[i+3];
+            if ((b1 & 0xC0) != 0x80) return 0;
+            if ((b2 & 0xC0) != 0x80) return 0;
+            if ((b3 & 0xC0) != 0x80) return 0;
+            uint32_t cp = ((uint32_t)(b0 & 0x07) << 18)
+                        | ((uint32_t)(b1 & 0x3F) << 12)
+                        | ((uint32_t)(b2 & 0x3F) << 6)
+                        | ((uint32_t)(b3 & 0x3F));
+            // Overlong check: minimum 4-byte encoding covers U+10000
+            if (cp < 0x10000) return 0;
+            // Out-of-range: max is U+10FFFF
+            if (cp > 0x10FFFF) return 0;
+            // 0xF5..0xFF are invalid leading bytes
+            i += 4;
+            continue;
+        }
+        // 0x80..0xC1: invalid leading byte (continuation byte or overlong)
+        return 0;
+    }
+    return 1;
+}
+
+// Decode one UTF-8 sequence at byte offset `pos` in [s, s+len).
+// Returns the number of bytes consumed (1..4) on success, 0 on invalid input.
+// Writes the decoded scalar value (a value in [0, 0x10FFFF], excluding
+// surrogates) to *out_codepoint on success.
+int64_t kova_utf8_decode_at(const char *s, int64_t len, int64_t pos,
+                            uint32_t *out_codepoint) {
+    if (!s || pos < 0 || pos >= len) return 0;
+    unsigned char b0 = (unsigned char)s[pos];
+    // ASCII fast path
+    if (b0 <= 0x7F) {
+        if (out_codepoint) *out_codepoint = (uint32_t)b0;
+        return 1;
+    }
+    // Two-byte
+    if (b0 >= 0xC2 && b0 <= 0xDF) {
+        if (pos + 1 >= len) return 0;
+        unsigned char b1 = (unsigned char)s[pos+1];
+        if ((b1 & 0xC0) != 0x80) return 0;
+        if (out_codepoint) {
+            *out_codepoint = ((uint32_t)(b0 & 0x1F) << 6)
+                           | ((uint32_t)(b1 & 0x3F));
+        }
+        return 2;
+    }
+    // Three-byte
+    if (b0 >= 0xE0 && b0 <= 0xEF) {
+        if (pos + 2 >= len) return 0;
+        unsigned char b1 = (unsigned char)s[pos+1];
+        unsigned char b2 = (unsigned char)s[pos+2];
+        if ((b1 & 0xC0) != 0x80) return 0;
+        if ((b2 & 0xC0) != 0x80) return 0;
+        uint32_t cp = ((uint32_t)(b0 & 0x0F) << 12)
+                    | ((uint32_t)(b1 & 0x3F) << 6)
+                    | ((uint32_t)(b2 & 0x3F));
+        if (cp < 0x0800) return 0;
+        if (cp >= 0xD800 && cp <= 0xDFFF) return 0;
+        if (out_codepoint) *out_codepoint = cp;
+        return 3;
+    }
+    // Four-byte
+    if (b0 >= 0xF0 && b0 <= 0xF4) {
+        if (pos + 3 >= len) return 0;
+        unsigned char b1 = (unsigned char)s[pos+1];
+        unsigned char b2 = (unsigned char)s[pos+2];
+        unsigned char b3 = (unsigned char)s[pos+3];
+        if ((b1 & 0xC0) != 0x80) return 0;
+        if ((b2 & 0xC0) != 0x80) return 0;
+        if ((b3 & 0xC0) != 0x80) return 0;
+        uint32_t cp = ((uint32_t)(b0 & 0x07) << 18)
+                    | ((uint32_t)(b1 & 0x3F) << 12)
+                    | ((uint32_t)(b2 & 0x3F) << 6)
+                    | ((uint32_t)(b3 & 0x3F));
+        if (cp < 0x10000) return 0;
+        if (cp > 0x10FFFF) return 0;
+        if (out_codepoint) *out_codepoint = cp;
+        return 4;
+    }
+    return 0;
+}
+
+int64_t kova_utf8_char_count(const char *s, int64_t len) {
+    if (!s || len <= 0) return 0;
+    int64_t i = 0, count = 0;
+    while (i < len) {
+        int64_t n = kova_utf8_decode_at(s, len, i, NULL);
+        if (n == 0) return -1;
+        i += n;
+        count++;
+    }
+    return count;
+}
+
+kova_str_slice kova_string_from_utf8(const char *s, int64_t len) {
+    kova_str_slice empty = { NULL, 0 };
+    if (!s || len < 0) return empty;
+    if (len == 0) {
+        // Empty string: return a valid empty slice pointing to a null-terminated empty buffer.
+        char *p = (char *)kova_gc_alloc(1);
+        if (p) p[0] = '\0';
+        kova_str_slice r = { p, 0 };
+        return r;
+    }
+    if (!kova_is_valid_utf8(s, len)) return empty;
+    char *p = (char *)kova_gc_alloc(len + 1);
+    if (!p) return empty;
+    memcpy(p, s, len);
+    p[len] = '\0';
+    kova_str_slice r = { p, len };
+    return r;
+}

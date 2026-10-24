@@ -1,0 +1,85 @@
+// test_int_assoc_const_operand.kova - Positive test: a *wide* operand beside a
+// narrow bare-literal sibling.
+//
+// test_int_assoc_constants.kova pins that `T::MAX`/`T::MIN` resolve to an
+// ordinary literal of the named type, and that two same-width constants work
+// (`u64::MAX - u64::MIN`). It could not pin the natural comparison spelling
+// `i64::MAX > 0`: the wide operand typed as i64 while the `0` kept its i32
+// default, and checkBinary's sibling rule then rejected the *wide* operand as
+// "integer literal 9223372036854775807 does not fit in i32" - a misleading
+// message, since the operand's own type had room for both values. The identical
+// rejection happened for the literal spelling `9223372036854775807 > 0`, so it
+// was the sibling rule and not the constant resolution.
+//
+// A bare unsuffixed literal beside a non-literal operand now widens to the
+// sibling's type when that type is wider than the literal's own default, so the
+// small literal is i64 and the comparison is well typed. The literal operand is
+// then range-checked against the type the operands are computed in - the
+// *promoted* operand type - so a wide constant is usable beside a narrower typed
+// operand too: `let small: i32 = 5; println(small < i64::MAX)` and
+// `println(small + 9000000000)` both compute in i64. Only widening happens: a
+// pair with no lossless common type still keeps the range diagnostic
+// (`let small: i32 = 5; println(small + u64::MAX)` is still reported, because
+// i32 and u64 share no common type - see
+// test_int_assoc_const_operand_out_of_range.kova).
+//
+// The workarounds this fixture no longer needs are pinned alongside the new
+// spellings, so the fixture proves they all agree: the suffixed sibling
+// (`i64::MAX > 0i64`), the typed local (`let x: i64 = 9223372036854775807`),
+// and the two-same-width-constant form.
+fn take(b: bool) -> bool {
+    return b
+}
+
+fn main() -> i32 {
+    // The reported spelling, in both operand orders.
+    println(i64::MAX > 0)          // true
+    println(0 < i64::MAX)          // true
+
+    // The same comparison written with the literal instead of the constant, and
+    // the negated-boundary constant.
+    println(9223372036854775807 > 0)   // true
+    println(0 < 9223372036854775807)   // true
+    println(i64::MIN < 0)              // true
+    println(0 > i64::MIN)              // true
+
+    // The workarounds that already worked, kept so all spellings agree.
+    println(i64::MAX > 0i64)                       // true (suffixed sibling)
+    let x: i64 = 9223372036854775807
+    println(x > 0)                                 // true (typed local)
+    println(u64::MAX - u64::MIN)                   // 18446744073709551615
+
+    // A *narrower typed* operand promotes too: i32 beside i64 has the lossless
+    // common type i64, so the wide constant is usable beside an i32 local in
+    // both a comparison and an arithmetic spelling.
+    let small: i32 = 5
+    println(small < i64::MAX)                      // true
+    println(small + 9000000000)                    // 9000000005
+
+    // The same widening for the other wide integer types, and a call argument
+    // and an `if` condition (the two positions the natural spelling lands in).
+    println(u64::MAX > 0)          // true
+    println(usize::MAX > 0)        // true
+    println(isize::MAX > 0)        // true
+    println(take(i64::MAX > 0))    // true
+    if i64::MAX > 0 {
+        println(1)                 // 1
+    } else {
+        println(0)
+    }
+
+    // Arithmetic keeps the full magnitude: the literal sibling is widened, not
+    // the wide operand narrowed.
+    println(i64::MAX / 2)          // 4611686018427387903
+    println(i64::MAX >> 62)        // 1
+    println(i64::MIN + 1)          // -9223372036854775807
+
+    // A narrow constant beside a small literal is unaffected: the sibling is not
+    // wider than the literal's i32 default, so the ordinary rules apply and the
+    // comparison is still well typed.
+    println(i32::MAX > 0)          // true
+    println(u8::MAX > 0)           // true
+    println(i32::MIN < 0)          // true
+
+    return 0
+}

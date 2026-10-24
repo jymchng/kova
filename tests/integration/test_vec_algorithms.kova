@@ -1,0 +1,107 @@
+// test_vec_algorithms.kova - Vec.map, Vec.filter, Vec.fold.
+//
+// These are statically typed, idiomatic collection algorithms that take a
+// closure argument and produce a new Vec (or scalar for fold).
+//
+// API:
+//   vec.map(|x: T| U)        -> Vec<U>
+//   vec.filter(|x: T| bool) -> Vec<T>
+//   vec.fold(init: A, |acc: A, x: T| A) -> A
+//
+// The closure parameter types must be declared explicitly (Kova does not
+// infer closure parameter types from the call site). The closure return
+// type is inferred from the closure body.
+fn main() {
+    let v = Vec::new[i32]()
+    v.push(1)
+    v.push(2)
+    v.push(3)
+    v.push(4)
+    v.push(5)
+
+    // ===== map =====
+    // Map over multiple elements; preserve count, change value.
+    let doubled = v.map(|x: i32| x * 2)
+    assert(doubled.len() == 5)
+    assert(doubled.get(0) == 2)
+    assert(doubled.get(1) == 4)
+    assert(doubled.get(2) == 6)
+    assert(doubled.get(3) == 8)
+    assert(doubled.get(4) == 10)
+
+    // Map over a single-element collection.
+    let single = Vec::new[i32]()
+    single.push(7)
+    let single_mapped = single.map(|x: i32| x + 1)
+    assert(single_mapped.len() == 1)
+    assert(single_mapped.get(0) == 8)
+
+    // Map over an empty collection.
+    let empty = Vec::new[i32]()
+    let empty_mapped = empty.map(|x: i32| x * 2)
+    assert(empty_mapped.len() == 0)
+
+    // Map with a different output type (i32 -> String).
+    let strs = v.map(|x: i32| x.to_string())
+    assert(strs.len() == 5)
+
+    // Map with a capturing closure (uses external variable).
+    let factor = 10
+    let scaled = v.map(move |x: i32| x * factor)
+    assert(scaled.len() == 5)
+    assert(scaled.get(0) == 10)
+    assert(scaled.get(4) == 50)
+
+    // ===== filter =====
+    // Filter preserving some elements (preserves order).
+    let evens = v.filter(|x: i32| x % 2 == 0)
+    assert(evens.len() == 2)
+    assert(evens.get(0) == 2)
+    assert(evens.get(1) == 4)
+
+    // Filter rejecting every element.
+    let none = v.filter(|x: i32| x > 100)
+    assert(none.len() == 0)
+
+    // Filter accepting every element.
+    let all = v.filter(|x: i32| x > 0)
+    assert(all.len() == 5)
+    assert(all.get(0) == 1)
+    assert(all.get(4) == 5)
+
+    // Filter on empty collection.
+    let empty_filtered = empty.filter(|x: i32| x > 0)
+    assert(empty_filtered.len() == 0)
+
+    // ===== fold =====
+    // Fold with zero initial accumulator.
+    let sum = v.fold(0, |acc: i32, x: i32| acc + x)
+    assert(sum == 15)
+
+    // Fold over an empty collection returns the initial accumulator.
+    let empty_fold = empty.fold(42, |acc: i32, x: i32| acc + x)
+    assert(empty_fold == 42)
+
+    // Fold with a non-zero initial accumulator.
+    let biased = v.fold(100, |acc: i32, x: i32| acc + x)
+    assert(biased == 115)
+
+    // Fold where accumulator type differs from element type (i32 acc, i32 elem -> i64 acc).
+    // Use a String accumulator to verify type-changing fold works.
+    let concat = v.fold(String::new(), |acc: String, x: i32| acc)
+    assert(concat.len_bytes() == 0)  // identity fold
+
+    // Fold with capturing closure.
+    let bias = 100
+    let biased_capture = v.fold(0, move |acc: i32, x: i32| acc + x + bias)
+    assert(biased_capture == 15 + 5 * 100)
+
+    // ===== chained composition =====
+    let chained = v.map(|x: i32| x * x).filter(|x: i32| x > 4).fold(0, |acc: i32, x: i32| acc + x)
+    // squares: 1, 4, 9, 16, 25
+    // >4: 9, 16, 25
+    // sum: 50
+    assert(chained == 50)
+
+    println("All Vec.map / Vec.filter / Vec.fold tests passed!")
+}

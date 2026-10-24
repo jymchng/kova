@@ -1,0 +1,12 @@
+// test_import_cycle_mutual - Negative test: indirect import cycle.
+//
+// main.kova -> a.kova -> b.kova -> a.kova. Before cycle detection existed,
+// every `mod` that resolved back to a file already being loaded produced a
+// fresh module path ("a", "a::b", "a::b::a", ...), so the loader recursed
+// until the process ran out of memory instead of reporting anything.
+
+mod a;
+
+fn main() {
+    println("never reached");
+}

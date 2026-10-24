@@ -1,0 +1,39 @@
+// test_assign_int_value_ok.kova - positive test, the other half of the
+// narrowing decision pinned by test_assign_narrowing_int.kova.
+//
+// An assignment may widen an integer value (same signedness, target at least as
+// wide), and an integer literal that fits its target is fine as always. The
+// std-shaped byte counter is written with the annotation that matches the
+// type the promoted expression has: `byte_len` returns i64, so the counter is
+// declared `i64` - the `let total = 0` (inferred i32) spelling of the same loop
+// is now the negative fixture, `cannot assign i64 to i32`, instead of silently
+// truncating a byte count that no longer fits an i32.
+
+fn main() {
+    let mut total: i64 = 0
+    total = total + byte_len("hello")
+    total = total + byte_len("world")
+    println(total)
+
+    // Widening assignments: the target is at least as wide, same signedness.
+    let mut wide: i64 = 0
+    wide = total
+    println(wide)
+
+    let mut unsigned: u32 = 0u32
+    let small: u8 = 200u8
+    unsigned = small
+    println(unsigned)
+
+    // A literal that fits, and a same-type counter, are unaffected.
+    let mut counter: i32 = 0
+    counter = counter + 1
+    println(counter)
+
+    // The same-width signedness change of a *literal* is still fine when the
+    // value fits (the literal keeps its own type, and intLitFitsIn has already
+    // approved it).
+    let mut flag: u8 = 0u8
+    flag = flag + 1u8
+    println(flag)
+}

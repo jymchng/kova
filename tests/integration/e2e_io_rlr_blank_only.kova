@@ -1,0 +1,28 @@
+// e2e_io_rlr_blank_only.kova - blank lines are never EOF.
+//
+// The fixture is three blank lines with no other content: the reader must
+// report three empty lines followed by EOF, not EOF immediately.
+
+use std::io
+
+fn main() {
+    let lines = 0
+    let nonempty = 0
+    loop {
+        let r = io::read_line_result()
+        if r.is_err() {
+            io::println("status=err")
+            break
+        }
+        let opt = r.unwrap()
+        if opt.is_none() {
+            io::println(f"status=eof lines={lines} nonempty={nonempty}")
+            break
+        }
+        let line = opt.unwrap()
+        lines = lines + 1
+        if byte_len(line) > 0 {
+            nonempty = nonempty + 1
+        }
+    }
+}

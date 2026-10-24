@@ -1,0 +1,68 @@
+// tests/acceptance/program6_stdin_eof/main.kova
+//
+// Acceptance Program 6 - multi-line and blank-line stdin, and EOF.
+//
+// The fixture (main.stdin) contains four lines: two ordinary lines, one blank
+// line in the middle, and a final line with no trailing newline. The program
+// reads them with the authoritative std::io::read_line_result() and asserts
+// the documented semantics:
+//
+//   * a blank line is a line - it arrives as Ok(Some("")) with length 0, and
+//     it must never be reported as EOF (reading continues afterwards);
+//   * the final line without a trailing newline is still returned, so nothing
+//     is lost at the end of the stream;
+//   * EOF is Ok(None), and it is sticky: three further reads keep reporting
+//     Ok(None) rather than restarting, erroring or inventing a line;
+//   * the byte counts add up to the size of the fixture, which is how a
+//     skipped or duplicated line would be caught.
+//
+// The error half of the interface (Err, which must stay distinct from EOF) is
+// exercised by program6_stdin_err, whose program runs with stdin closed.
+
+use std::io
+
+fn main() {
+    let lines: i64 = 0
+    let blanks: i64 = 0
+    let bytes: i64 = 0
+    loop {
+        let r = io::read_line_result()
+        if r.is_err() {
+            io::println("stdin: read error")
+            break
+        }
+        let opt = r.unwrap()
+        if opt.is_none() {
+            break
+        }
+        let line = opt.unwrap()
+        let n: i64 = byte_len(line)
+        lines = lines + 1
+        bytes = bytes + n
+        if n == 0 {
+            blanks = blanks + 1
+            io::println(f"line {lines}: blank")
+        } else {
+            io::println(f"line {lines}: {n} bytes")
+        }
+    }
+    io::println(f"eof: lines={lines} blanks={blanks} bytes={bytes}")
+
+    // EOF must be sticky, not a one-shot event.
+    let repeat: i64 = 0
+    let eofs: i64 = 0
+    let errors: i64 = 0
+    while repeat < 3 {
+        let r = io::read_line_result()
+        if r.is_err() {
+            errors = errors + 1
+        } else {
+            let opt = r.unwrap()
+            if opt.is_none() {
+                eofs = eofs + 1
+            }
+        }
+        repeat = repeat + 1
+    }
+    io::println(f"after eof: repeated_eof={eofs}/3 repeated_errors={errors}/3")
+}

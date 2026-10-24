@@ -1,0 +1,27 @@
+// trait_upcast.kova - trait upcasting (dyn SubTrait -> dyn SuperTrait)
+trait Animal {
+    fn legs(self) -> i32;
+}
+
+trait Pet : Animal {
+    fn name_id(self) -> i32;
+}
+
+struct Dog { x: i32 }
+
+impl Animal for Dog {
+    fn legs(self) -> i32 { return 4; }
+}
+
+impl Pet for Dog {
+    fn name_id(self) -> i32 { return 1; }
+}
+
+fn main() {
+    let p: dyn Pet = Dog { x: 10 };
+    println(f"pet name_id = {p.name_id()}");
+
+    // Upcast: dyn Pet -> dyn Animal
+    let a: dyn Animal = p;
+    println(f"animal legs = {a.legs()}");
+}

@@ -1,0 +1,11 @@
+// test_generic_bad_order.kova - generic params without defaults must
+// precede generic params with defaults. This must produce an error.
+struct Bad[K = i32, V] {
+    key: K,
+    value: V,
+}
+
+fn main() {
+    let b: Bad[i32, bool] = Bad { key: 1, value: true }
+    println(f"key = {b.key}")
+}

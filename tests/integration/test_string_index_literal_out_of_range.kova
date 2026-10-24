@@ -1,0 +1,15 @@
+// test_string_index_literal_out_of_range.kova (runtime panic) - a *literal*
+// offset is checked as well.
+//
+// The literal-index spelling used to be the one that reached llc first
+// (`'%elem.8' defined with type 'i8' but expected 'i32'`), and it is the
+// spelling whose offset is known at compile time. The bounds check is emitted
+// for it too, so an out-of-range literal is a run-time panic here rather than a
+// read past the end of the string literal's buffer. (The check is deliberately
+// a run-time one: it compares the index with the string's byte length, which is
+// only known at run time for a borrowed string.)
+
+fn main() {
+    let s = "hello"   // valid offsets are 0..4
+    println(s[5])
+}

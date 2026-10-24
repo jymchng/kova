@@ -1,0 +1,43 @@
+// e2e_unicode_iteration.kova - End-to-end program B: Unicode character iteration.
+//
+// Creates a string containing ASCII and multibyte characters, iterates
+// through its Unicode scalar values, and verifies the decoded values
+// and count.
+
+fn main() {
+    let text = "Hi😀世"
+    // Bytes: H(1) i(1) 😀(4) 世(3) = 9 bytes total.
+    assert(text.len_bytes() == 9)
+
+    // Iterate scalar values.
+    let count = 0
+    let h_val = 0
+    let i_val = 0
+    let emoji_val = 0
+    let world_val = 0
+    for ch in text.chars() {
+        if count == 0 { h_val = ch }
+        if count == 1 { i_val = ch }
+        if count == 2 { emoji_val = ch }
+        if count == 3 { world_val = ch }
+        count = count + 1
+    }
+
+    // Verify count and decoded values.
+    assert(count == 4)
+    assert(h_val == 72)         // 'H' = U+0048
+    assert(i_val == 105)        // 'i' = U+0069
+    assert(emoji_val == 128512) // '😀' = U+1F600
+    assert(world_val == 19990)  // '世' = U+4E16
+
+    println(f"count = {count}")
+    println(f"H = {h_val}")
+    println(f"i = {i_val}")
+    println(f"emoji = {emoji_val}")
+    println(f"world = {world_val}")
+
+    // Also verify via utf8_char_count.
+    assert(utf8_char_count(text) == 4)
+
+    println("End-to-end Unicode iteration: PASS")
+}

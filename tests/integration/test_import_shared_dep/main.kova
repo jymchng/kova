@@ -1,0 +1,17 @@
+// test_import_shared_dep - Positive test: shared dependencies and repeated
+// imports stay valid once cycles are detected.
+//
+// main imports a, b (which both import c) and the directory module math, and
+// declares `mod a;` twice. Reaching c.kova a second time while it is *not*
+// still loading is not a cycle, so this program must compile and run.
+
+mod a;
+mod a;
+mod b;
+mod math;
+
+fn main() {
+    println(a::fa());
+    println(b::fb());
+    println(math::add(2, 3));
+}

@@ -1,0 +1,70 @@
+// test_from_two_sources.kova - Two distinct `impl From<...>` conversions that
+// target one application error type must both be built and both be used.
+//
+// Both conversions used to mangle their `from` method (and its vtable wrapper)
+// to the same LLVM symbol, so `llc` rejected the module with
+//
+//   error: invalid redefinition of function 'kova___AppErr_from$vtwrap'
+//
+// and the program could not be built at all. Each impl's method symbol now
+// includes the implemented trait's type argument, so both conversions coexist;
+// the `?` operator calls the one matching the inner error type.
+//
+// Prints the code of each converted AppErr: IoErr{1} -> 101, ParseErr{2} -> 202.
+
+struct AppErr {
+    code: i32,
+}
+
+struct IoErr {
+    code: i32,
+}
+
+struct ParseErr {
+    code: i32,
+}
+
+trait From[T] {
+    fn from(v: T) -> Self;
+}
+
+impl From<IoErr> for AppErr {
+    fn from(v: IoErr) -> Self {
+        return AppErr { code: v.code + 100 };
+    }
+}
+
+impl From<ParseErr> for AppErr {
+    fn from(v: ParseErr) -> Self {
+        return AppErr { code: v.code + 200 };
+    }
+}
+
+fn read() -> Result<i32, IoErr> {
+    return Err(IoErr { code: 1 });
+}
+
+fn parse() -> Result<i32, ParseErr> {
+    return Err(ParseErr { code: 2 });
+}
+
+fn run_io() -> Result<i32, AppErr> {
+    let a: i32 = read()?;
+    return Ok(a);
+}
+
+fn run_parse() -> Result<i32, AppErr> {
+    let b: i32 = parse()?;
+    return Ok(b);
+}
+
+fn main() {
+    match run_io() {
+        Ok(v) => println(v),
+        Err(e) => println(e.code),
+    }
+    match run_parse() {
+        Ok(v) => println(v),
+        Err(e) => println(e.code),
+    }
+}

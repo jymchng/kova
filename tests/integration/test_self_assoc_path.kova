@@ -1,0 +1,30 @@
+// test_self_assoc_path.kova - positive test.
+//
+// `Self::assoc` is accepted in expression position and resolves to the current
+// impl owner's associated function, exactly like the `Owner::assoc` spelling.
+// The parser keeps the literal head segment "Self" (it cannot know the owner
+// type) and the checker rewrites it to the impl owner
+// (checker.selfQualifiedPath), so `Self::make()` reaches the same
+// `Symbols.Functions["P::make"]` entry as `P::make()`.
+//
+// Before the fix this file was rejected with
+// `error: expected expression, found ::`.
+
+struct P { x: i32 }
+
+impl P {
+    fn make() -> Self { return P { x: 9 }; }
+    fn makeWith(v: i32) -> Self { return P { x: v }; }
+    fn add(self, k: i32) -> i32 { return self.x + k; }
+
+    // `Self::` as a call, a call whose result is bound, and a chained call.
+    fn demo() -> i32 {
+        let p = Self::make();
+        return p.add(1) + Self::makeWith(2).x;
+    }
+}
+
+fn main() {
+    println(P::demo())      // 9 + 1 + 2 = 12
+    println(P::make().x)    // 9
+}

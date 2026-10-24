@@ -1,0 +1,16 @@
+write: ok
+exists: true
+size: 21
+read: line 1
+line 2
+line 3
+
+append: ok
+read2: line 1
+line 2
+line 3
+line 4
+
+remove: ok
+exists after remove: false
+missing file: Err (correct)

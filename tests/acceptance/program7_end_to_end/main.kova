@@ -1,0 +1,157 @@
+// tests/acceptance/program7_end_to_end/main.kova
+//
+// Acceptance Program 7 - end-to-end combination of all six features in one
+// program that is built and run by the real compiler, LLVM backend, C runtime
+// and standard library.
+//
+// Phase 1 - stdin (Feature 6): read every line of the fixture with
+//   io::read_line_result(), counting lines, blank lines and bytes. The fixture
+//   has a blank line in the middle, so an implementation that treated a blank
+//   line as EOF would not see the rest of the input, and the byte total proves
+//   that no line was skipped, duplicated or truncated.
+//
+// Phase 2 - data (Feature 2, Feature 5): the byte length of each non-blank
+//   line selects a shape. Shape is a payload-carrying enum declared in the
+//   imported module shapes.kova, and the exhaustive match that maps a Shape to
+//   its area lives in that module next to the type.
+//
+// Phase 3 - errors (Feature 4, Feature 1): the same lengths are fed through
+//   build(), which is declared with the *application* error type AppErr, so
+//   its `?` on classify() must run the user-defined
+//   impl From<ParseErr> for AppErr conversion. tag() shows the explicit
+//   generic constructors Ok[Option<i32>, String] / Some[i32] / None[i32].
+//
+// Phase 4 - exhaustiveness (Feature 3): every match on a finite scrutinee
+//   below is written out in full; the program only compiles because the
+//   compiler really checks that, and it only prints the expected numbers
+//   because the right arm is selected.
+
+use std::io
+
+mod shapes use Shape
+
+struct ParseErr {
+    code: i32,
+}
+
+struct AppErr {
+    code: i32,
+}
+
+trait From[T] {
+    fn from(v: T) -> Self;
+}
+
+impl From<ParseErr> for AppErr {
+    fn from(v: ParseErr) -> Self {
+        return AppErr { code: v.code + 1000 }
+    }
+}
+
+// classify turns the byte length of an input line into a shape. The fixture is
+// chosen so that three branches succeed and one fails (length 2).
+fn classify(spec: i64) -> Result<Shape, ParseErr> {
+    if spec == 6 {
+        return Ok(Shape::Circle(2))
+    }
+    if spec == 4 {
+        return Ok(Shape::Rect(3, 4))
+    }
+    if spec == 5 {
+        return Ok(Shape::Point)
+    }
+    return Err(ParseErr { code: 7 })
+}
+
+// build is declared with AppErr, so `?` must convert the ParseErr produced by
+// classify through the From impl declared above.
+fn build(spec: i64) -> Result<Shape, AppErr> {
+    let s: Shape = classify(spec)?
+    return Ok(s)
+}
+
+// Explicit generic constructors: Ok[Option<i32>, String] with a Some[i32] or
+// None[i32] payload.
+fn tag(spec: i64) -> Result<Option<i32>, String> {
+    if spec == 5 {
+        return Ok[Option<i32>, String](None[i32])
+    }
+    return Ok[Option<i32>, String](Some[i32](spec as i32))
+}
+
+fn report_shape(index: i64, s: Shape) {
+    let area = shapes::area(s)
+    let kind = shapes::kind(s)
+    io::println(f"shape {index}: kind={kind} area={area}")
+}
+
+fn report_shape_result(index: i64, r: Result<Shape, AppErr>) {
+    match r {
+        Ok(s) => report_shape(index, s),
+        Err(e) => io::println(f"shape {index}: converted error={e.code}"),
+    }
+}
+
+fn report_tag(spec: i64) {
+    let t = tag(spec)
+    match t {
+        Ok(o) => match o {
+            Some(v) => io::println(f"tag for {spec}: some {v}"),
+            None => io::println(f"tag for {spec}: none"),
+        },
+        Err(m) => io::println(f"tag for {spec}: err {m}"),
+    }
+}
+
+fn main() {
+    let lines: i64 = 0
+    let blanks: i64 = 0
+    let bytes: i64 = 0
+    let nonblank: i64 = 0
+    let spec0: i64 = 0 - 1
+    let spec1: i64 = 0 - 1
+    let spec2: i64 = 0 - 1
+    let spec3: i64 = 0 - 1
+    loop {
+        let r = io::read_line_result()
+        if r.is_err() {
+            io::println("stdin: read error")
+            break
+        }
+        let opt = r.unwrap()
+        if opt.is_none() {
+            break
+        }
+        let line = opt.unwrap()
+        let n: i64 = byte_len(line)
+        lines = lines + 1
+        bytes = bytes + n
+        if n == 0 {
+            blanks = blanks + 1
+        }
+        if n > 0 {
+            if nonblank == 0 {
+                spec0 = n
+            }
+            if nonblank == 1 {
+                spec1 = n
+            }
+            if nonblank == 2 {
+                spec2 = n
+            }
+            if nonblank == 3 {
+                spec3 = n
+            }
+            nonblank = nonblank + 1
+        }
+    }
+    io::println(f"stdin: lines={lines} blanks={blanks} bytes={bytes}")
+
+    report_shape_result(1, build(spec0))
+    report_shape_result(2, build(spec1))
+    report_shape_result(3, build(spec2))
+    report_shape_result(4, build(spec3))
+    report_tag(spec0)
+    report_tag(spec2)
+    io::println("done")
+}

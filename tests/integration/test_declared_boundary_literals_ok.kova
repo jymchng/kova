@@ -1,0 +1,41 @@
+// Positive companion to the declared-boundary literal checks: a literal that
+// the declared type can represent stays legal at every declared boundary - a
+// `return`, a body's trailing expression, a match arm and an annotated closure
+// body - and the deliberately lenient integer width/signedness conversion still
+// works (`usize -> i32`, `u64 -> u8`, `u8 -> u32`): the backend truncates or
+// extends the value, see test_return_int_coercion.kova.
+
+fn trailing() -> i32 {
+    7
+}
+
+fn wide() -> i64 {
+    9000000000
+}
+
+fn narrow_sum(n: u8) -> u8 {
+    n + 1
+}
+
+fn from_len(s: String) -> i32 {
+    return len(s)
+}
+
+fn arm(n: i32) -> i32 {
+    match n {
+        0 => 1,
+        _ => 2,
+    }
+}
+
+fn main() {
+    println(trailing())
+    println(wide())
+    println(narrow_sum(41))
+    println(from_len("hello"))
+    println(arm(0))
+    let g = || -> u8 { 200 }
+    println(g())
+    let h = || -> String { "closure" }
+    println(h())
+}

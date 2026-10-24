@@ -1,0 +1,1 @@
+error: the `From` trait is not declared, so `impl From<IoErr> for AppErr` cannot be used as an error conversion

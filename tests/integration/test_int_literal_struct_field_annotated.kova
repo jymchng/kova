@@ -1,0 +1,18 @@
+// test_int_literal_struct_field_annotated.kova - positive test.
+//
+// An unsuffixed integer literal takes the declared type of the struct field it
+// fills, exactly as it does in a `let` annotation, a call argument or an array
+// element. `Box { v: 7 }` with `v: u8` used to be rejected with "type mismatch
+// in `Box`: field `v` has type u8, but the value has type i32" although the
+// suffixed `Box { v: 7u8 }` was accepted - a disagreement with the documented
+// literal-typing rule. A wide u32 field is the same case with a literal that
+// only fits the wider type.
+struct Box { v: u8 }
+struct Wide { w: u32 }
+
+fn main() {
+    let b = Box { v: 7 }
+    println(b.v)
+    let w = Wide { w: 70000 }
+    println(w.w)
+}

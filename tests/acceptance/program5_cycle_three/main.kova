@@ -1,0 +1,10 @@
+// program5_cycle_three/main.kova (negative)
+//
+// main -> a -> b -> c -> a: a three-module cycle. The diagnostic must name the
+// whole chain so the user can see which import to break.
+
+mod a;
+
+fn main() {
+    println("never reached")
+}

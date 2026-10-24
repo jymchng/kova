@@ -1,0 +1,24 @@
+// test_static_overload_no_match.kova - negative test.
+//
+// A static call whose argument type matches no candidate impl method is
+// rejected with a diagnostic that names the argument type and the candidates,
+// instead of silently running the last-registered impl.
+
+trait Conv[T] {
+    fn conv(v: T) -> i32;
+}
+
+struct A { x: i32 }
+struct B { x: i32 }
+struct C { n: i32 }
+
+impl Conv[A] for C {
+    fn conv(v: A) -> i32 { return v.x + 1; }
+}
+impl Conv[B] for C {
+    fn conv(v: B) -> i32 { return v.x + 2; }
+}
+
+fn main() {
+    println(C::conv(5))
+}

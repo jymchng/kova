@@ -1,0 +1,59 @@
+// test_annotated_int_expr_unsigned_negation.kova - Positive test: a constant
+// integer expression whose leaves include a *negated* literal takes an
+// *unsigned* annotation too, as long as the folded value fits it.
+//
+// The annotated-expression rule (test_annotated_int_expr.kova) typed an
+// expression whose every leaf the annotation can represent. A negated leaf is
+// the one leaf an unsigned annotation cannot represent *as a value*: -2 is not
+// a u8. The expression is computed modulo the type's width, though, so -2 + 3
+// really is 1 as a u8 (254 + 3 = 257 = 1 mod 256), which is exactly the folded
+// value - and the same equivalence holds for -, * and <<. The annotation
+// therefore types the negated leaf as well, instead of leaving the operands at
+// the i32 default and rejecting the expression with "cannot assign i32 to u8"
+// (the pre-fix behaviour, still pinned as the baseline in the goal's evidence).
+//
+// Only operators that are congruent modulo the width take part: +, -, *, << and
+// the bitwise operators. A /, % or >> anywhere in the expression keeps the
+// ordinary typing and the ordinary diagnostic, because there the value the
+// backend computes can differ from the folded one - `-4 / -1` is 0 in a u8
+// (252 / 255), not the folded 4 - see
+// test_annotated_int_expr_unsigned_negation_nonmodular.kova.
+//
+// The other negative half is ..._out_of_range.kova: a folded value the
+// annotation cannot represent (-2 + 1 = -1) is reported as a range error naming
+// the value, not as "cannot assign i32 to u8".
+fn main() -> i32 {
+    // A leading negated leaf, and the mirrored trailing spelling.
+    let a: u8 = -2 + 3
+    println(a)                       // 1
+    let b: u8 = 3 + -2
+    println(b)                       // 1
+
+    // The negated leaf under a multiplication and beside a shift.
+    let c: u16 = 2 * -3 + 10
+    println(c)                       // 4
+    let d: u8 = -1 + (1 << 3)
+    println(d)                       // 7
+
+    // A negative *intermediate* of a multi-operator expression is not
+    // observable: only the folded value of the whole expression is checked, so
+    // the nested `-1 - 1` (whose -2 is not a u32 value; 4294967294 is) does not
+    // turn a representable result into an error.
+    let e: u32 = -1 - 1 + 4
+    println(e)                       // 2
+    let f: u8 = 250 + 10 - 5
+    println(f)                       // 255
+
+    // The same for a narrowing *signed* annotation: the intermediate 200 does
+    // not fit an i8, but the folded value 100 does.
+    let g: i8 = 100 * 2 - 100
+    println(g)                       // 100
+
+    // Wider annotations, usize included, follow the same rule.
+    let h: u64 = -1 + 2
+    println(h)                       // 1
+    let i: usize = -1 + 1
+    println(i)                       // 0
+
+    return 0
+}

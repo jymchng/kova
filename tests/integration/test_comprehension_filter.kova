@@ -1,0 +1,10 @@
+// test_comprehension_filter.kova - comprehension with filter
+fn main() {
+    let evens = [x for x in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] if x % 2 == 0];
+    println(f"len = {evens.len()}");
+    println(f"first = {evens.get(0)}");
+    println(f"second = {evens.get(1)}");
+    println(f"third = {evens.get(2)}");
+    println(f"fourth = {evens.get(3)}");
+    println(f"fifth = {evens.get(4)}");
+}

@@ -1,0 +1,15 @@
+// tests/integration/test_const_private_short_name_other_module/main.kova - Negative test.
+//
+// A non-`pub` constant of a child module must not become reachable by its short
+// name just because the declaring module can read it by short name. The
+// module-scoped lookup added for that (a bare name resolves against the
+// declaring module's own constants first) must not leak the name into the
+// importing module: here `PRIV` is simply not in scope, and the qualified
+// spelling `m::PRIV` is the one that is rejected as private (see
+// tests/integration/test_const_private_qualified).
+
+mod m
+
+fn main() {
+    println(PRIV)
+}

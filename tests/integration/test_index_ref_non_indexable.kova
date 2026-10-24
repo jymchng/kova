@@ -1,0 +1,16 @@
+// A reference to a value that cannot be indexed is still rejected.
+//
+// Following references must not make every receiver acceptable: only the types
+// that are indexable in their own right are, and the message names the type the
+// dereference reached - exactly as `r.b` on a `&i32` names `i32` rather than
+// the reference. A `&[T]` receiver is a slice already and is not affected (see
+// test_index_ref.kova).
+
+fn f(x: &i32) -> i32 {
+    return x[0]
+}
+
+fn main() {
+    let n = 5
+    println(f(&n))
+}

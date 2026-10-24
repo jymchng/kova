@@ -1,0 +1,15 @@
+// program2_user_enums_arity.kova (negative)
+//
+// The number of constructor arguments must match the variant's field list:
+// `Number(i32)` takes one field, so two arguments cannot be accepted.
+enum Message {
+    Quit,
+    Number(i32),
+    Pair(i32, i32),
+}
+
+fn main() {
+    let a = Message::Number(1, 2)
+    let b = Message::Pair(3)
+    println(0)
+}

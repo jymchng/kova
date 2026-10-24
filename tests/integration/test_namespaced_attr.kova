@@ -1,0 +1,9 @@
+// test_namespaced_attr.kova - namespaced attribute syntax
+@Web.Route(path: "/users")
+fn get_users() {
+    println("routing");
+}
+
+fn main() {
+    get_users();
+}

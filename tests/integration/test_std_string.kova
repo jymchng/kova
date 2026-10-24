@@ -1,0 +1,48 @@
+// test_std_string.kova - Program C: String processing
+fn main() {
+    let s = "Hello, World!"
+
+    // Test starts_with
+    let sw = str_starts_with(s, "Hello")
+    println(f"starts_with Hello: {sw}")
+
+    // Test ends_with
+    let ew = str_ends_with(s, "World!")
+    println(f"ends_with World!: {ew}")
+
+    // Test contains
+    let ct = str_contains(s, "World")
+    println(f"contains World: {ct}")
+
+    // Test find
+    let fd = str_find(s, "World")
+    println(f"find World: {fd}")
+
+    // Test to_lower
+    let lower = str_to_lower(s)
+    println(f"to_lower: {lower}")
+
+    // Test to_upper
+    let upper = str_to_upper(s)
+    println(f"to_upper: {upper}")
+
+    // Test trim
+    let padded = "  hello  "
+    let trimmed = str_trim(padded)
+    println(f"trim: '{trimmed}'")
+
+    // Test replace
+    let replaced = str_replace(s, "World", "Kova")
+    println(f"replace: {replaced}")
+
+    // Test repeat
+    let repeated = str_repeat("ab", 3)
+    println(f"repeat: {repeated}")
+
+    // Test empty string
+    let empty = ""
+    let empty_len = len(empty)
+    println(f"empty len: {empty_len}")
+    let empty_sw = str_starts_with(empty, "")
+    println(f"empty starts_with '': {empty_sw}")
+}

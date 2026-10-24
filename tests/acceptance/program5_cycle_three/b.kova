@@ -1,0 +1,6 @@
+// program5_cycle_three/b.kova (negative)
+mod c;
+
+pub fn fb() -> i32 {
+    return c::fc();
+}

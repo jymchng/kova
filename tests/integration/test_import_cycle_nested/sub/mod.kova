@@ -1,0 +1,5 @@
+mod helper;
+
+pub fn sub_fn() -> i32 {
+    return 1;
+}

@@ -1,0 +1,75 @@
+// test_annotated_int_expr.kova - Positive test: a *constant integer expression*
+// written where the integer type is already declared takes that type, exactly
+// like a bare literal does.
+//
+// The retyping rule for a bare literal (`let u: u8 = 42`) did not reach a
+// composite expression: `let u: u8 = 1 + 2` lowered both operands at the i32
+// default and was then rejected with "cannot assign i32 to u8", even though the
+// value fits the annotation. The same shape reached every annotated position
+// that threads the declared type into an element - an annotated array element
+// (`[1 + 1, 2]`), a call argument, and a function whose declared return type is
+// the annotation.
+//
+// The declared type now types a constant integer expression whose every leaf is
+// an unsuffixed literal the annotation can represent. The printed values below
+// pin that the operands really are the annotated type and not an i32 widened at
+// the store: `4000000000 + 200000000` only compiles at all because both
+// operands take the declared `u32` (an i32 default cannot hold 4000000000), and
+// the `u8`/`u32`/`usize` spellings would be assignability errors otherwise.
+//
+// The negative half is test_annotated_int_expr_overflow.kova: a folded result
+// the annotation cannot represent (200 + 100 as a u8) is reported rather than
+// silently wrapping to 44. The single-literal rule and its own negative halves
+// stay covered by test_annotated_int_literals.kova and its companions.
+fn take(u: u32) -> u32 {
+    return u
+}
+
+fn small() -> u8 {
+    1 + 2
+}
+
+fn main() -> i32 {
+    let a: u8 = 1 + 2
+    println(a)                       // 3
+
+    let b: u8 = 10 * 2
+    println(b)                       // 20
+
+    let c: u32 = 1 * 2
+    println(c)                       // 2
+
+    let d: usize = 1 + 2
+    println(d)                       // 3
+
+    // Operator precedence is the expression's, not the annotation's.
+    let e: u8 = 1 + 2 * 3
+    println(e)                       // 7
+
+    // A negated literal operand is part of the constant too.
+    let f: i8 = -5 + 2
+    println(f)                       // -3
+
+    // The declared element type reaches an element that is an expression.
+    let g: [u8; 2] = [1 + 1, 2]
+    println(g[0])                    // 2
+    println(g[1])                    // 2
+
+    // A call argument slot and a declared return type are annotated positions
+    // as well.
+    println(take(1 + 2))             // 3
+    println(small())                 // 3
+
+    // Both operands take the u32 annotation; at the i32 default the first
+    // operand would not even be representable and this would not compile.
+    let big: u32 = 4000000000 + 200000000
+    println(big)                     // 4200000000
+
+    // The bitwise and shift operators are folded the same way.
+    let shift: u8 = 1 << 3
+    println(shift)                   // 8
+    let bits: u8 = 1 | 2
+    println(bits)                    // 3
+
+    return 0
+}

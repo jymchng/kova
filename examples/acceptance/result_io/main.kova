@@ -1,0 +1,112 @@
+// examples/acceptance/result_io/main.kova
+//
+// Acceptance program: demonstrates practical error handling using
+// std.result, std.io, std.fs, and the ? operator.
+//
+// The program:
+//   1. Reads a file via std::fs::read_to_string (Result-aware API).
+//   2. Uses ? to propagate errors from read_to_string.
+//   3. Counts the number of lines and bytes.
+//   4. Writes a summary file via std::fs::write_string (Result-aware).
+//   5. Reports errors to stderr using std::io::eprintln.
+//   6. Returns an appropriate exit status (0 = ok, 1 = error).
+//
+// Usage:
+//   ./kova run examples/acceptance/result_io/main.kova <input_path> <output_path>
+//
+// If no arguments are given, defaults are used:
+//   input_path  = /tmp/kova_acceptance_in.txt
+//   output_path = /tmp/kova_acceptance_out.txt
+
+use std::fs
+use std::io
+
+// process_file reads the input file, counts lines and bytes,
+// and writes the summary to the output file. Returns Result<(), i32>
+// so callers can use ? to propagate errors from std::fs.
+fn process_file(input_path: String, output_path: String) -> Result<(), i32> {
+    // Read the input file. ? propagates Err(i32) on failure.
+    let content = fs::read_to_string(input_path)?
+    let nbytes = byte_len(content)
+
+    // Count lines (number of '\n' bytes).
+    let line_count = 0
+    let i = 0
+    while i < nbytes {
+        let b = byte_at(content, i as i64) as i32
+        if b == 10 {
+            line_count = line_count + 1
+        }
+        i = i + 1
+    }
+    // Count a final line without trailing newline.
+    if nbytes > 0 {
+        let last_b = byte_at(content, (nbytes - 1) as i64) as i32
+        if last_b != 10 {
+            line_count = line_count + 1
+        }
+    }
+
+    // Build the summary string.
+    let summary = String::new()
+    summary.push_str("lines: ")
+    summary.push_str(line_count.to_string())
+    summary.push_str("\nbytes: ")
+    summary.push_str(nbytes.to_string())
+    summary.push_str("\n")
+
+    // Write the summary. ? propagates errors.
+    let _ = fs::write_string(output_path, summary)?
+    return Ok(0)
+}
+
+fn main() {
+    let input_path = "/tmp/kova_acceptance_in.txt"
+    let output_path = "/tmp/kova_acceptance_out.txt"
+
+    // Write a test input file so the program has something to read.
+    let werr = fs::write_string(input_path, "line 1\nline 2\nline 3\n")
+    if werr.is_err() {
+        io::eprintln("error: could not write test input file")
+        return
+    }
+
+    // Process the file. On error, print to stderr.
+    let result = process_file(input_path, output_path)
+    if result.is_err() {
+        io::eprintln("error: processing failed")
+        return
+    }
+
+    // Read back the summary and print it to stdout.
+    let summary = fs::read_to_string(output_path)
+    if summary.is_err() {
+        io::eprintln("error: could not read summary file")
+        return
+    }
+    let s = summary.unwrap()
+    io::println(s)
+
+    // Test missing file handling.
+    let missing = fs::read_to_string("/tmp/kova_does_not_exist_xyz.txt")
+    if missing.is_err() {
+        io::println("missing file: Err (correct)")
+    } else {
+        io::println("missing file: Ok (unexpected)")
+    }
+
+    // Test empty file handling (distinct from missing).
+    let _ = fs::write_string("/tmp/kova_acceptance_empty.txt", "")
+    let empty = fs::read_to_string("/tmp/kova_acceptance_empty.txt")
+    if empty.is_ok() {
+        let es = empty.unwrap()
+        io::println(f"empty file: Ok (byte_len={byte_len(es)})")
+    } else {
+        io::println("empty file: Err (unexpected)")
+    }
+
+    // Cleanup.
+    let _ = fs::remove(input_path)
+    let _ = fs::remove(output_path)
+    let _ = fs::remove("/tmp/kova_acceptance_empty.txt")
+}

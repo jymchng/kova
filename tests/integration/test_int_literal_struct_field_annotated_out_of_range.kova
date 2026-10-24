@@ -1,0 +1,11 @@
+// test_int_literal_struct_field_annotated_out_of_range.kova - negative test.
+//
+// Retyping the literal from the field type must not swallow the range check: a
+// literal that genuinely does not fit the narrow field is still reported
+// against that field rather than being truncated to 44.
+struct Box { v: u8 }
+
+fn main() {
+    let b = Box { v: 300 }
+    println(b.v)
+}

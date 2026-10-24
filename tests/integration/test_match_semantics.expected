@@ -1,0 +1,8 @@
+result match: ok
+option match: ok
+ok stmt: 7
+err via wildcard
+match in function: ok
+nested match: ok
+Result<Option<T>, E> match: ok
+All match semantics tests passed!

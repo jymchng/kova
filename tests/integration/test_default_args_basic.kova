@@ -1,0 +1,13 @@
+// test_default_args_basic.kova - default argument values
+fn connect(host: &str, port: i32 = 8080) -> i32 {
+    return port
+}
+
+fn main() {
+    let a = connect("localhost")
+    let b = connect("localhost", 9000)
+    let c = connect(host: "example.com", port: 10000)
+    println(f"a = {a}")
+    println(f"b = {b}")
+    println(f"c = {c}")
+}

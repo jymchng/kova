@@ -1,0 +1,11 @@
+// test_int_assoc_constants_unknown_member.kova (negative) - a member that is
+// not MAX or MIN on a primitive integer type is a precise diagnostic.
+//
+// The primitive integer types define exactly two associated constants, MAX and
+// MIN. Anything else on such a path is reported by name instead of the generic
+// `undefined name FOO` the fallback used to produce, so the mistake points at
+// the member and names the two constants that exist.
+
+fn main() {
+    println(i64::FOO)
+}

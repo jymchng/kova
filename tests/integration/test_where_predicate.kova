@@ -1,0 +1,11 @@
+// test_where_predicate.kova - where clause with compile-time predicate.
+// The predicate `N > 0` is evaluated at compile time. If false, a
+// compile-time error is reported.
+fn create_buffer[comptime N: i32]()
+where N > 0 {
+    println(f"buffer size = {N}")
+}
+
+fn main() {
+    create_buffer[16]()
+}

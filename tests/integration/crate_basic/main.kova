@@ -1,0 +1,5 @@
+mod utils;
+fn main() {
+    let s = utils::add(5, 10);
+    println(f"sum = {s}");
+}

@@ -1,0 +1,14 @@
+// A magnitude that fits u64 but not the literal's declared type is reported
+// against that type, not silently narrowed.
+//
+// The magnitude conversion now accepts everything up to u64::MAX, so the
+// range check that rejects this program is the checker's, against the `i64`
+// annotation: `let x: i64 = 9223372036854775808` is exactly i64::MAX + 1 and
+// has no i64 representation. Before the fix the program was rejected earlier
+// and for the wrong reason ("out of range for i64" at parse time, whatever
+// type the position declared).
+
+fn main() {
+    let x: i64 = 9223372036854775808
+    println(x)
+}

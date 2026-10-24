@@ -1,0 +1,20 @@
+// program3_duplicate_variant.kova
+//
+// Matching the same variant twice is dead code: the second arm is reported as
+// unreachable (a warning) while the program still builds and runs.
+use std::io
+
+enum E {
+    A,
+    B,
+}
+
+fn main() {
+    let e = E::A
+    let v = match e {
+        E::A => 1,
+        E::B => 2,
+        E::A => 3,
+    }
+    io::println(f"v={v}")
+}

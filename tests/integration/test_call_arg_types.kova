@@ -1,0 +1,33 @@
+// test_call_arg_types.kova - the argument/parameter comparison must accept
+// every conversion the language already supports.
+//
+// The check (checkArgValue in pkg/sema/checker_calls.go, reached from
+// bindCallArgs in pkg/sema/args.go) is restricted to scalar types and to
+// arguments no coercion could make usable at the parameter, so integer widths,
+// literals, closure -> fn coercion and an unresolved Result constructor in
+// argument position all keep working.
+// pkg/sema/checker_callargs_test.go asserts the same rules at the unit level.
+fn takes_i64(x: i64) -> i64 { return x }
+fn takes_usize(n: usize) -> usize { return n }
+fn takes_u8(n: u8) -> u8 { return n }
+fn takes_f64(x: f64) -> f64 { return x }
+
+fn apply(op: fn(i32) -> i32, v: i32) -> i32 { return op(v) }
+
+fn wide(r: Result<i64, String>) -> i32 {
+    return match r {
+        Ok(0) => 1,
+        Ok(_) => 3,
+        Err(_) => 4,
+    }
+}
+
+fn main() {
+    println(takes_i64(3u8))
+    println(takes_usize(2))
+    println(takes_u8(200))
+    println(takes_f64(3.5))
+    println(apply(|x| x * 2, 21))
+    println(wide(Ok(0)))
+    println(wide(Err("x")))
+}

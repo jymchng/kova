@@ -1,0 +1,13 @@
+// user_derive_struct_xmod/main.kova - imports a structured-API derive
+// macro from another module and applies it.
+mod macros
+
+@derive(Name)
+struct Account {
+    id: i32,
+}
+
+fn main() {
+    let a = Account { id: 42 }
+    println(a.type_name())
+}

@@ -1,0 +1,6 @@
+// maybe.kova - a generic enum imported by main.kova, which matches it with an
+// explicit type argument on the pattern.
+pub enum Maybe[T] {
+    Just(T),
+    Nothing,
+}

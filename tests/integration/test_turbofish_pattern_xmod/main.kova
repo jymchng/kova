@@ -1,0 +1,41 @@
+// test_turbofish_pattern_xmod/main.kova (positive) - the turbofish is accepted
+// in a pattern that matches a *generic enum imported from another module*.
+//
+// This is the case the goal was filed for: the enum is declared in maybe.kova,
+// and main.kova (the importing module) matches it with an explicit type
+// argument on the pattern. Before the parser accepted the turbofish, the match
+// could not even be parsed (`expected '=>', found [`), so a generic imported
+// enum could only be matched if the value was hoisted into a local first.
+//
+// The match lives in main.kova on purpose: the owning module's version would
+// not exercise the imported-enum path.
+
+mod maybe
+use Maybe
+
+// Match an imported generic enum, naming T in the pattern.
+fn unwrap_or(m: Maybe[i32], fallback: i32) -> i32 {
+    return match m {
+        Maybe::Just[i32](x) => x,
+        Maybe::Nothing[i32] => fallback,
+    }
+}
+
+// The enum-level spelling of the turbofish, also on the imported enum.
+fn describe(m: Maybe[bool]) -> i32 {
+    return match m {
+        Maybe[bool]::Just(b) => match b { true => 1, false => 0 },
+        Maybe[bool]::Nothing => -1,
+    }
+}
+
+fn main() {
+    println(unwrap_or(Maybe::Just[i32](41), 0))
+    println(unwrap_or(Maybe::Nothing[i32], 7))
+
+    println(describe(Maybe::Just[bool](true)))
+    println(describe(Maybe::Just[bool](false)))
+    println(describe(Maybe::Nothing[bool]))
+
+    println("imported generic enum turbofish OK")
+}

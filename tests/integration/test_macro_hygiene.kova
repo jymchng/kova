@@ -1,0 +1,14 @@
+// test_macro_hygiene.kova - macro hygiene: macro's tmp must not collide with caller's tmp
+macro swap_add($a:expr, $b:expr) {
+    {
+        let tmp = $a + $b
+        tmp + tmp
+    }
+}
+
+fn main() {
+    let tmp = 100
+    let result = swap_add!(10, 20)
+    println(f"result = {result}")
+    println(f"tmp = {tmp}")
+}

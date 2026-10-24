@@ -1,0 +1,24 @@
+// test_indirect_call_arg_mismatch.kova - negative test.
+//
+// A call through a *value* of a callable type (a closure or function-pointer
+// local) reaches neither bindCallArgs nor checkArgs - the callee is not a
+// declared function - so before this check the arguments were lowered with no
+// expectation installed and were never compared with the callable's parameters.
+// `let f = |x: i64| println(x); f("hi")` therefore type-checked (rc=0) and
+// printed the &str's pointer bits (94917825777671) instead of failing, and a
+// fn-typed local whose body returned its parameter failed in llc
+// (`'%tmp.5' defined with type 'i64' but expected 'i32'`) rather than at check
+// time.
+//
+// Both spellings are now compared against the callable type's parameter list
+// (pkg/sema/checker_calls.go checkIndirectCallArgs): the closure local `f`
+// below and the annotated `fn(i64) -> i32` local `g`. The supported coercions
+// are still consulted first, so the accepted forms in
+// tests/integration/test_indirect_call_types.kova keep working.
+// pkg/sema/checker_callargs_test.go pins the same diagnostics at the unit level.
+fn main() {
+    let f = |x: i64| println(x)
+    f("hi")
+    let g: fn(i64) -> i32 = |x: i64| -> i32 { x + 1 }
+    println(g("hi"))
+}

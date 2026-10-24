@@ -1,0 +1,12 @@
+// Part of test_annotated_int_expr_literal_operand - Negative test: the literal is
+// *offered* the annotation, and its own rule declines it when the value is not
+// representable.
+//
+// The precise range diagnostic therefore survives instead of being replaced by
+// the far less useful "cannot assign i32 to u8" the expression used to produce.
+fn main() -> i32 {
+    let x: u8 = 3
+    let v: u8 = 300 + x
+    println(v)
+    return 0
+}

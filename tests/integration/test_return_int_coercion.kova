@@ -1,0 +1,26 @@
+// Regression test: returning an integer of a different width/signedness than
+// the declared return type must be accepted (the backend truncates/extends),
+// e.g. `return len(s)` from a function declared `-> i32`.
+
+fn size(s: String) -> i32 {
+    return len(s)
+}
+
+fn wide(s: String) -> i64 {
+    return len(s)
+}
+
+fn widen(n: u8) -> u32 {
+    return n
+}
+
+fn literal() -> i32 {
+    return 7
+}
+
+fn main() {
+    println(size("hello"))
+    println(wide("hello world"))
+    println(widen(3u8))
+    println(literal())
+}

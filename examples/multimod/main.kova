@@ -1,0 +1,13 @@
+// main.kova - root module of a multi-file crate
+mod math_utils;
+mod greetings;
+
+fn main() {
+    let sum = math_utils::add(10, 20);
+    println(f"10 + 20 = {sum}");
+
+    let product = math_utils::multiply(3, 4);
+    println(f"3 * 4 = {product}");
+
+    greetings::hello("World");
+}

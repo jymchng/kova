@@ -1,0 +1,7 @@
+// test_int_suffix_unknown.kova - an unknown integer type suffix is reported
+// instead of being ignored and leaving the literal with the i32 default.
+fn main() -> i32 {
+    let x = 42zz;
+    println(x);
+    return 0;
+}

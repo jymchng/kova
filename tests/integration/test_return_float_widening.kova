@@ -1,0 +1,59 @@
+// test_return_float_widening.kova - positive test.
+//
+// The value-preserving float conversion at a declared return boundary. `f32`
+// widens to `f64` exactly as an integer widens, because the language already
+// declares that pair lossless everywhere else: `CommonNumericType` promotes
+// `1.5f32 + 2.5` with `fpext` and joins `[1.5f32, 2.5]` to `[f64]`. The
+// opposite direction, `f64 -> f32`, rounds the value to a different real
+// number, is granted nowhere else (`let x: f32 = 1.5` is already
+// `cannot assign f64 to f32`) and is not forced by any std API, so it is not
+// granted here either - see the negative fixture test_return_float_narrowing.
+//
+// Every position a declared return type fixes is exercised: a `return`, a
+// body's trailing expression, a `match` arm that is the body's value, and a
+// closure annotated `-> f64`. The closure cases widen a *captured* value, which
+// is the shape that used to type-check and then die in llc with
+// "'%crv.8' defined with type 'float' but expected 'double'": the closure's
+// `ret double` had no `fpext` in front of it.
+//
+// Reference: README "Declared return boundaries",
+// pkg/sema/checker_return_rule_test.go.
+
+fn from_return(b: f32) -> f64 {
+    return b
+}
+
+// The body's trailing expression is the same declared boundary as `return`.
+fn from_trailing(b: f32) -> f64 {
+    b
+}
+
+// A match arm whose result is the body's value is the same boundary again.
+fn from_arm(n: i32) -> f64 {
+    match n {
+        0 => 1.5f32,
+        _ => 2.5f32,
+    }
+}
+
+fn main() {
+    println(from_return(1.5f32))
+    println(from_trailing(2.5f32))
+    println(from_arm(0))
+    println(from_arm(1))
+
+    // A closure annotated `-> f64` widens the f32 it captures.
+    let b: f32 = 3.5f32
+    let g = || -> f64 { b }
+    println(g())
+
+    // The same widening when the capture is read through a local first.
+    let h = || -> f64 { let c = b; c }
+    println(h())
+
+    // An integer capture of a different width is converted at the same
+    // boundary: the u8 widens to the closure's i64 with `zext`.
+    let n: u8 = 200
+    let k = || -> i64 { n }
+    println(k())
+}

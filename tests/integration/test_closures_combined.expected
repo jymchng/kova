@@ -1,0 +1,4 @@
+add10(32) = 42
+mul3(14) = 42
+apply(capturing, 7) = 107
+async_scaled(10) = 40

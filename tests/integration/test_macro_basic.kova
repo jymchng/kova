@@ -1,0 +1,10 @@
+// test_macro_basic.kova - basic declarative macro expansion
+macro make_pair($a:expr, $b:expr) {
+    ($a, $b)
+}
+
+fn main() {
+    let p = make_pair!(10, 20);
+    println(f"first = {p.0}");
+    println(f"second = {p.1}");
+}

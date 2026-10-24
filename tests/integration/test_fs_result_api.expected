@@ -1,0 +1,10 @@
+missing file: Err (correct)
+write: Ok(12)
+read: Ok(byte_len=12)
+overwrite: Ok(8)
+write empty: Ok(0)
+read empty: Ok(byte_len=0)
+append: Ok(9)
+read after append: Ok(byte_len=17)
+missing file: Err (distinguishable from empty content)
+All Result-aware file I/O tests passed!

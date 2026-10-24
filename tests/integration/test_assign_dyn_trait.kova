@@ -1,0 +1,103 @@
+// test_assign_dyn_trait.kova - positive test.
+//
+// An assignment target of a declared trait-object type is a declared type, so
+// the concrete -> dyn Trait coercion must be applied to the assigned value
+// exactly as it is to the initialiser of a `let`. Before this, the
+// `*ast.AssignStmt` case of pkg/sema/checker_exprs.go only ran checkIntLitFits
+// and never called tryCoerce, so the bare struct value was stored straight into
+// the { ptr, ptr } fat-pointer slot:
+//
+//	error: llc: exit status 1
+//	'%sval.15' defined with type '{ i32 }' but expected '{ ptr, ptr }'
+//	  store { i8*, i8* } %sval.15, { i8*, i8* }* %v.2
+//
+// `./kova check` reported nothing at all, so the program only failed in the
+// backend. The fix routes the assigned value through the same
+// checkDeclaredValue (tryCoerce + assignability diagnostic) that a `let`
+// initialiser uses; the dispatched method must then reach the implementation of
+// the *newly* assigned concrete type.
+//
+// A match on the right-hand side already worked (its arms are unified and boxed
+// at the declared type - see test_match_arm_trait_object.kova), so only the
+// bare-value spelling was broken.
+
+trait Shape {
+    fn area(self) -> i32;
+    fn name(self) -> &str;
+}
+
+struct Circle { r: i32 }
+struct Square { s: i32 }
+
+impl Shape for Circle {
+    fn area(self) -> i32 { return self.r * self.r * 3; }
+    fn name(self) -> &str { return "circle"; }
+}
+
+impl Shape for Square {
+    fn area(self) -> i32 { return self.s * self.s; }
+    fn name(self) -> &str { return "square"; }
+}
+
+// 1. The reported reproduction: the value assigned after the `let` is a
+//    different concrete implementor.
+fn reassign() -> i32 {
+    let mut v: dyn Shape = Circle { r: 1 }
+    v = Square { s: 3 }
+    return v.area()
+}
+
+// 2. The same assignment written inside an `if`/`else`.
+fn in_if(n: i32) -> i32 {
+    let mut v: dyn Shape = Circle { r: 1 }
+    if n == 0 {
+        v = Square { s: 4 }
+    } else {
+        v = Circle { r: 5 }
+    }
+    return v.area()
+}
+
+// 3. Storing the same concrete type again (a no-op coercion) must stay valid.
+fn same_type() -> i32 {
+    let mut v: dyn Shape = Circle { r: 2 }
+    v = Circle { r: 6 }
+    return v.area()
+}
+
+// 4. Dispatch through a second method after the assignment.
+fn dispatched_name() -> &str {
+    let mut v: dyn Shape = Circle { r: 1 }
+    v = Square { s: 2 }
+    return v.name()
+}
+
+// 5. An assignment inside a loop: the boxed value must be rebuilt every
+//    iteration, so the last assignment decides the result.
+fn in_while() -> i32 {
+    let mut v: dyn Shape = Circle { r: 1 }
+    let mut i = 0
+    while i < 3 {
+        v = Square { s: i + 1 }
+        i = i + 1
+    }
+    return v.area()
+}
+
+// 6. Assignment through a helper that mentions the declared type in its
+//    signature (the value is already a dyn Shape, so no boxing is needed).
+fn take_and_store(s: dyn Shape) -> i32 {
+    let mut v: dyn Shape = Circle { r: 1 }
+    v = s
+    return v.area()
+}
+
+fn main() {
+    println(reassign())          // Square { s: 3 } -> 9
+    println(in_if(0))            // Square { s: 4 } -> 16
+    println(in_if(1))            // Circle { r: 5 } -> 75
+    println(same_type())         // Circle { r: 6 } -> 108
+    println(dispatched_name())   // "square"
+    println(in_while())          // Square { s: 3 } -> 9
+    println(take_and_store(Circle { r: 7 }))  // 147
+}

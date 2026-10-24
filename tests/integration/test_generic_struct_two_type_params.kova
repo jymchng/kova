@@ -1,0 +1,27 @@
+// test_generic_struct_two_type_params.kova - Pair with two type params
+struct Pair[T, U] {
+    first: T,
+    second: U,
+}
+
+impl Pair[T, U] {
+    fn make(a: T, b: U) -> Pair[T, U] {
+        return Pair { first: a, second: b };
+    }
+
+    fn get_first(self) -> T {
+        return self.first;
+    }
+
+    fn get_second(self) -> U {
+        return self.second;
+    }
+}
+
+fn main() {
+    let p = Pair::make(10, 20);
+    let a = p.get_first();
+    let b = p.get_second();
+    println(f"first = {a}");
+    println(f"second = {b}");
+}

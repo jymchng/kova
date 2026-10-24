@@ -1,0 +1,5 @@
+// greetings.kova - a submodule with greeting functions
+
+pub fn hello(name: &str) {
+    println(f"Hello, {name}!");
+}

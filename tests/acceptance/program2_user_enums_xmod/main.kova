@@ -1,0 +1,94 @@
+// tests/acceptance/program2_user_enums_xmod/main.kova
+//
+// Acceptance Program 2, importing-module leg. The companion program
+// `tests/acceptance/program2_user_enums/` covers the direction where the match
+// lives in the module that *owns* the type (shapes.kova); here every match over
+// the imported enums lives in the *importing* module (this file). Both
+// directions have to work: the checker must resolve an imported enum's variant
+// fields before a pattern in the importing module reads them, otherwise the
+// payloads bind as zero / undefined names.
+//
+// Covered here, all matched in this file:
+//   - a non-generic imported enum with one-field, two-field and unit variants;
+//   - re-matching a value after its payload was bound, to prove the field types
+//     survive re-use;
+//   - a *generic* imported enum, instantiated with an explicit turbofish;
+//   - a *nested* imported payload (`Outer::Wrap(Inner::Two(n))`), including a
+//     catch-all sub-pattern (`Wrap(other)`) for the variant the specific arms
+//     do not name.
+//
+// Every printed value is a *bound* payload, so a compiler that dropped an
+// imported enum's fields would print zeros (or fail to compile) everywhere.
+
+use std::io
+
+mod shapes use Shape
+use shapes::Maybe
+use shapes::Inner
+use shapes::Outer
+use shapes::mk_circle
+
+fn area(s: Shape) -> i32 {
+    match s {
+        Shape::Circle(r) => r * r,
+        Shape::Rect(w, h) => w * h,
+        Shape::Point => 0,
+    }
+}
+
+// Re-match a value after binding its payload, in the importing module.
+fn describe(s: Shape) -> i32 {
+    let a = area(s)
+    match s {
+        Shape::Circle(r) => a + r,
+        Shape::Rect(w, h) => a + w + h,
+        Shape::Point => a,
+    }
+}
+
+// Match the imported generic enum, with the type argument written explicitly.
+fn unwrap_or(m: Maybe[i32], fallback: i32) -> i32 {
+    match m {
+        Maybe::Just(v) => v,
+        Maybe::Nothing => fallback,
+    }
+}
+
+// Nested imported payload: the outer variant's field is an imported enum, and
+// the specific arms bind *its* payload.
+fn read_outer(o: Outer) -> i32 {
+    match o {
+        Outer::Wrap(Inner::One(n)) => n,
+        Outer::Wrap(Inner::Two(n)) => n * 10,
+        Outer::Wrap(other) => 0 - 1,
+        Outer::Plain(n) => n + n,
+    }
+}
+
+fn main() {
+    // ---- non-generic imported enum --------------------------------------
+    let circle = mk_circle(6)
+    let rect = Shape::Rect(2, 5)
+    let point = Shape::Point
+    let circle_area = area(circle)
+    let rect_area = area(rect)
+    let point_area = area(point)
+    let circle_desc = describe(circle)
+    let rect_desc = describe(rect)
+    let point_desc = describe(point)
+    io::println(f"imported shape: circle={circle_area} rect={rect_area} point={point_area}")
+    io::println(f"re-matched: circle={circle_desc} rect={rect_desc} point={point_desc}")
+
+    // ---- generic imported enum ------------------------------------------
+    let just = unwrap_or(Maybe[i32]::Just(21), 0)
+    let nothing = unwrap_or(Maybe[i32]::Nothing, 0 - 1)
+    io::println(f"imported generic: just={just} nothing={nothing}")
+
+    // ---- nested imported payload ----------------------------------------
+    let wrap_one = read_outer(Outer::Wrap(Inner::One(3)))
+    let wrap_two = read_outer(Outer::Wrap(Inner::Two(3)))
+    // Inner::Zero is named by no specific Wrap arm, so it lands on `Wrap(other)`.
+    let wrap_fallback = read_outer(Outer::Wrap(Inner::Zero))
+    let plain = read_outer(Outer::Plain(9))
+    io::println(f"imported nested: one={wrap_one} two={wrap_two} fallback={wrap_fallback} plain={plain}")
+}

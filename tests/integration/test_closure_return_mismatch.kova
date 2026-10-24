@@ -1,0 +1,12 @@
+// test_closure_return_mismatch.kova - Negative test: a `return` inside a closure
+// whose value does not match the closure's declared return type.
+//
+// Now that the closure's own annotation is the expected type for a `return` in
+// its body, a value the annotation cannot accept is reported against the
+// closure with a real source-spanned diagnostic instead of being silently
+// accepted (or blamed on the enclosing function).
+
+fn main() {
+    let g = |n: i32| -> i32 { return "x" }
+    println(g(1))
+}

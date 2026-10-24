@@ -1,0 +1,9 @@
+// test_closure_capture.kova - closure captures a variable from the
+// enclosing scope. The closure's generated function takes an environment
+// pointer as its first parameter.
+fn main() {
+    let offset = 10
+    let add_offset = |value: i32| value + offset
+    let result = add_offset(32)
+    println(f"result = {result}")
+}

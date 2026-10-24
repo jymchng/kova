@@ -1,0 +1,48 @@
+// test_from_conversion.kova - a user-defined `From` conversion drives `?`.
+//
+// The program declares `impl From<IoErr> for AppErr`. When `run(false)` hits
+// `read(false)?`, the compiler must call that declared conversion and hand the
+// *converted* value (code 5 + 100 = 105) back to the caller. The Ok path is
+// unaffected and keeps returning the payload.
+
+struct AppErr {
+    code: i32,
+}
+
+struct IoErr {
+    code: i32,
+}
+
+trait From[T] {
+    fn from(v: T) -> Self;
+}
+
+impl From<IoErr> for AppErr {
+    fn from(v: IoErr) -> Self {
+        return AppErr { code: v.code + 100 };
+    }
+}
+
+fn read(ok: bool) -> Result<i32, IoErr> {
+    if ok {
+        return Ok(7);
+    }
+    return Err(IoErr { code: 5 });
+}
+
+fn run(ok: bool) -> Result<i32, AppErr> {
+    let a: i32 = read(ok)?;
+    let b: i32 = read(ok)?;
+    return Ok(a + b);
+}
+
+fn main() {
+    match run(true) {
+        Ok(v) => println(f"ok={v}"),
+        Err(e) => println(f"err={e.code}"),
+    }
+    match run(false) {
+        Ok(v) => println(f"ok={v}"),
+        Err(e) => println(f"err={e.code}"),
+    }
+}

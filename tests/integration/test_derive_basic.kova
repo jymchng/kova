@@ -1,0 +1,12 @@
+// test_derive_basic.kova - @derive parsing and compilation
+@derive(Debug)
+struct Point {
+    x: i32,
+    y: i32,
+}
+
+fn main() {
+    let p = Point { x: 10, y: 20 };
+    println(f"x = {p.x}");
+    println(f"y = {p.y}");
+}

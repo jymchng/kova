@@ -1,0 +1,10 @@
+// test_enum_payload_xmod_match_generic/shape.kova - a payload-carrying
+// *generic* enum exported by a library module. resolveEnumFields deliberately
+// leaves generic declarations alone (their fields are resolved per
+// instantiation), so this is the case that most easily leaves an imported enum
+// looking field-less to the pattern checker.
+pub enum Shape[T] {
+    Circle(T),
+    Rect(T, T),
+    Point,
+}

@@ -1,0 +1,6 @@
+alias scrutinee: ok
+alias chain: ok
+alias construction: ok
+alias to primitive and struct: ok
+generic alias: ok
+All type alias tests passed!

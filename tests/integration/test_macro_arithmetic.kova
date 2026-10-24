@@ -1,0 +1,9 @@
+// test_macro_arithmetic.kova - macro with arithmetic expression
+macro double_it($x:expr) {
+    $x + $x
+}
+
+fn main() {
+    let result = double_it!(21);
+    println(f"result = {result}");
+}

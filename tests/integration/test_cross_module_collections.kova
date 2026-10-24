@@ -1,0 +1,42 @@
+// test_cross_module_collections.kova - Cross-module use of std::collections
+// and the built-in Vec.map/filter/fold methods together.
+
+use std::collections
+use std::io
+
+fn main() {
+    let v = Vec::new[i32]()
+    v.push(3)
+    v.push(1)
+    v.push(4)
+    v.push(1)
+    v.push(5)
+    v.push(9)
+    v.push(2)
+    v.push(6)
+
+    // std::collections::sum
+    let total = collections::sum(v)
+    io::println(f"sum: {total}")
+
+    // std::collections::max / min
+    let maximum = collections::max(v)
+    let minimum = collections::min(v)
+    io::println(f"max: {maximum}")
+    io::println(f"min: {minimum}")
+
+    // std::collections::reverse_i32 consumes the vec, so do this last.
+    let reversed = collections::reverse_i32(v)
+    io::println(f"reversed len: {reversed.len()}")
+    io::println(f"reversed[0]: {reversed.get(0 as i64)}")
+    io::println(f"reversed[7]: {reversed.get(7 as i64)}")
+
+    // Compose: apply built-in Vec.map to a fresh Vec.
+    let squares = (Vec::new[i32]())
+    squares.push(1)
+    squares.push(2)
+    squares.push(3)
+    squares.push(4)
+    let sq_sum = squares.map(|x: i32| x * x).fold(0, |acc: i32, x: i32| acc + x)
+    io::println(f"squares sum: {sq_sum}")
+}

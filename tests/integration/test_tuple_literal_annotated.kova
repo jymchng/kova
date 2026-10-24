@@ -1,0 +1,17 @@
+// test_tuple_literal_annotated.kova - positive test.
+//
+// The counterpart of the two negative fixtures: elements that do match the
+// declared tuple type stay accepted, and the declared element type is what the
+// elements are lowered at (&str -> String for the String slot; a value that
+// only fits i64 for an i64 slot).
+fn main() {
+    let a: (i32, String) = (1, "x")
+    let b: (i64, i64) = (9000000000, 9000000001)
+    let c: (i32, i64) = (a.0, b.1)
+    println(a.0)
+    println(a.1)
+    println(b.0)
+    println(b.1)
+    println(c.0)
+    println(c.1)
+}

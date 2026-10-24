@@ -1,0 +1,8 @@
+// A closure's `-> T` annotation constrains its body like a function's declared
+// return type does, so a body literal that does not fit the annotation is
+// rejected: this used to compile and print 410065408.
+
+fn main() {
+    let g = || -> i32 { 9000000000 }
+    println(g())
+}

@@ -1,0 +1,110 @@
+// String-literal patterns must compare string *contents*, not the struct
+// value. Before the fix, a literal pattern on a `str`/`String` scrutinee was
+// lowered to `icmp eq { i8*, i64 } %s, %lit`, which `llc` rejects with
+// "icmp requires integer operands" (so the program could not be built at all).
+//
+// Literal patterns are now lowered through `emitLitPatternCond`, which uses
+// the runtime `kova_str_eq` helper (length + byte comparison) whenever the
+// scrutinee is a `str` or `String`. Both operands are extracted by their own
+// type, so a `String` scrutinee compared against a `&str` literal works too.
+//
+// Note: Kova has no `if let` construct (`if let ... = ...` is a parse error),
+// so pattern testing for strings is exercised through `match` (expression and
+// statement form); nothing else tests patterns.
+
+enum Msg { Text(String), Num(i32) }
+
+// &str scrutinee, with an empty string, prefix collisions ("a" vs "ab" vs
+// "abc") and a different-case string that must NOT match.
+fn by_str(s: &str) -> i32 {
+    return match s {
+        "" => 0,
+        "a" => 1,
+        "ab" => 2,
+        "abc" => 3,
+        _ => 9,
+    }
+}
+
+// Owned String scrutinee.
+fn by_string(s: String) -> i32 {
+    return match s {
+        "hi" => 100,
+        "hello" => 200,
+        _ => 300,
+    }
+}
+
+// String literal nested inside a built-in Result pattern.
+fn by_result(r: Result<String, String>) -> i32 {
+    return match r {
+        Ok("ok") => 1,
+        Ok(v) => 2,
+        Err("bad") => 3,
+        Err(e) => 4,
+    }
+}
+
+// String literal nested inside a user-defined enum payload pattern.
+fn by_enum(m: Msg) -> i32 {
+    return match m {
+        Msg::Text("hi") => 10,
+        Msg::Text(s) => 20,
+        Msg::Num(0) => 30,
+        Msg::Num(n) => 40,
+    }
+}
+
+fn main() {
+    // --- &str: exact match, empty string, prefix, case sensitivity ---
+    assert(by_str("") == 0)
+    assert(by_str("a") == 1)
+    assert(by_str("ab") == 2)
+    assert(by_str("abc") == 3)
+    assert(by_str("abcd") == 9) // must not match the "abc" arm by prefix
+    assert(by_str("A") == 9)    // case-sensitive
+    println("str literal match: ok")
+
+    // --- Owned String ---
+    assert(by_string("hi") == 100)
+    assert(by_string("hello") == 200)
+    assert(by_string("hi!") == 300)
+    println("owned String literal match: ok")
+
+    // A String built at run time (not a literal) must still match by content:
+    // `let s: String = "hi"` allocates a fresh buffer, so a pointer comparison
+    // would fail here.
+    let built: String = "hi"
+    assert(by_string(built) == 100)
+    println("runtime-built String matches literal: ok")
+
+    // --- Nested inside built-in Result patterns ---
+    assert(by_result(Ok("ok")) == 1)
+    assert(by_result(Ok("no")) == 2)
+    assert(by_result(Err("bad")) == 3)
+    assert(by_result(Err("x")) == 4)
+    println("nested Result string pattern: ok")
+
+    // --- Nested inside a user-defined enum payload pattern ---
+    assert(by_enum(Msg::Text("hi")) == 10)
+    assert(by_enum(Msg::Text("yo")) == 20)
+    assert(by_enum(Msg::Num(0)) == 30)
+    assert(by_enum(Msg::Num(5)) == 40)
+    println("enum string payload pattern: ok")
+
+    // --- match *statement* form with string literals ---
+    let s = "b"
+    match s {
+        "a" => {
+            println("stmt a (wrong)")
+        },
+        "b" => {
+            println("stmt b")
+        },
+        _ => {
+            println("stmt other (wrong)")
+        },
+    }
+
+    println("All string pattern tests passed!")
+}

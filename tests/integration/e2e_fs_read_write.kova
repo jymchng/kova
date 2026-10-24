@@ -1,0 +1,71 @@
+// e2e_fs_read_write.kova - End-to-end program C/D: File reading & writing.
+//
+// Uses the result-aware std::fs API (Result<T, i32> returns).
+//
+// Writes a file, reads it back, appends, reads again, and removes it.
+// Verifies the resulting file contents match expectations and that
+// the file no longer exists after cleanup.
+
+use std::fs
+use std::io
+
+fn main() {
+    let path = "/tmp/kova_e2e_file.txt"
+    let content = "line 1\nline 2\nline 3\n"
+
+    // Write a file.
+    let wres = fs::write_string(path, content)
+    if wres.is_err() {
+        io::eprintln("error: could not write file")
+        return
+    }
+    io::println("write: ok")
+
+    // Verify file exists.
+    let exists = fs::exists(path)
+    io::println(f"exists: {exists}")
+
+    // Verify file size.
+    let size = fs::file_size(path)
+    io::println(f"size: {size}")
+
+    // Read it back.
+    let rres = fs::read_to_string(path)
+    if rres.is_err() {
+        io::eprintln("error: could not read file")
+        return
+    }
+    let read_content = rres.unwrap()
+    io::println(f"read: {read_content}")
+
+    // Append to file.
+    let ares = fs::append_string(path, "line 4\n")
+    if ares.is_ok() {
+        io::println("append: ok")
+    }
+
+    // Read appended content.
+    let r2 = fs::read_to_string(path)
+    if r2.is_ok() {
+        let read2 = r2.unwrap()
+        io::println(f"read2: {read2}")
+    }
+
+    // Clean up.
+    let rerr = fs::remove(path)
+    if rerr == 0 {
+        io::println("remove: ok")
+    }
+
+    // Verify removal.
+    let exists2 = fs::exists(path)
+    io::println(f"exists after remove: {exists2}")
+
+    // Test reading a missing file — read_to_string returns Err.
+    let missing = fs::read_to_string("/tmp/kova_does_not_exist.txt")
+    if missing.is_err() {
+        io::println("missing file: Err (correct)")
+    } else {
+        io::println("missing file: Ok (BUG)")
+    }
+}

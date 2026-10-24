@@ -1,0 +1,10 @@
+// test_default_args_ref_earlier.kova - default value referencing an
+// earlier parameter. The default for `doubled` is `base * 2`.
+fn configure(base: i32, doubled: i32 = base * 2) -> i32 {
+    return doubled
+}
+
+fn main() {
+    let r = configure(10)
+    println(f"result = {r}")
+}

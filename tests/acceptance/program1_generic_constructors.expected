@@ -1,0 +1,14 @@
+explicit ok: ok 42
+explicit err: err bad
+explicit some: some 7
+explicit none: none
+inferred ok: ok 1
+inferred err: err oops
+inferred some: some 2
+inferred none: none
+from function: ok 42
+nested: ok some 5
+owned: ok owned (5 bytes)
+unwrapped ok payload: 42
+unwrapped some payload: 7
+unwrapped none payload: -1

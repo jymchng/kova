@@ -1,0 +1,40 @@
+// test_derive_enum_inspection.kova - demonstrates that DeriveInput
+// exposes structured information about an enum declaration: name,
+// kind == "enum", variants list with name/is_unit/fields.
+//
+// The macro generates a method `variant_count` that returns the
+// number of variants in the enum. This proves the macro can inspect
+// enum variants structurally.
+@derive_macro
+fn derive_VariantCount(input: DeriveInput) -> TokenStream {
+    let ts = TokenStream::new()
+    ts.push_keyword("impl")
+    ts.push_ident(input.name)
+    let body = TokenStream::new()
+    body.push_keyword("fn")
+    body.push_ident("variant_count")
+    body.push_punct("(")
+    body.push_ident("self")
+    body.push_punct(")")
+    body.push_punct("->")
+    body.push_ident("i32")
+    let fbody = TokenStream::new()
+    fbody.push_keyword("return")
+    fbody.push_int_literal(input.variants.len())
+    fbody.push_punct(";")
+    body.push_group(Braces, fbody)
+    ts.push_group(Braces, body)
+    return ts
+}
+
+@derive(VariantCount)
+enum Color {
+    Red,
+    Green,
+    Blue,
+}
+
+fn main() {
+    let c = Color::Red
+    println(f"variants = {c.variant_count()}")
+}

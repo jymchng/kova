@@ -1,0 +1,12 @@
+// user_derive/main.kova - imports the user-defined derive macro and uses it.
+mod macros
+
+@derive(Greet)
+struct User {
+    age: i32,
+}
+
+fn main() {
+    let u = User { age: 30 }
+    println(u.greet())
+}

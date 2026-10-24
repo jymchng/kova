@@ -1,0 +1,20 @@
+// test_vec_growth.kova - Vec grows dynamically (push many elements)
+fn main() {
+    let v = Vec::new[i32]();
+    let i = 0;
+    while i < 20 {
+        v.push(i * i);
+        i = i + 1;
+    }
+    println(f"len = {v.len()}");
+    println(f"first = {v.get(0)}");
+    println(f"last = {v.get(19)}");
+    println(f"mid = {v.get(10)}");
+    let sum = 0;
+    let j = 0;
+    while j < 20 {
+        sum = sum + v.get(j);
+        j = j + 1;
+    }
+    println(f"sum = {sum}");
+}

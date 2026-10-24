@@ -1,0 +1,7 @@
+// user_derive_priv/macros.kova - private derive macro (no `pub`).
+@derive_macro
+fn derive_Private(input: DeriveInput) -> TokenStream {
+    let s = String::new()
+    s = s + "impl " + input.name + " { fn hidden(self) -> i32 { return 0 } }"
+    return s
+}

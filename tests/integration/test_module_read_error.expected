@@ -1,0 +1,1 @@
+error: failed to load module 'child': read [^ ]*child\.kova: is a directory

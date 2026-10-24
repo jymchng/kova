@@ -1,0 +1,17 @@
+// test_enum_payload_xmod_match_generic/main.kova - the match on the imported
+// generic enum lives in the importing module and binds its payloads.
+mod shape use Shape
+
+fn area(s: Shape[i32]) -> i32 {
+    match s {
+        Shape::Circle(r) => r * r,
+        Shape::Rect(w, h) => w * h,
+        Shape::Point => 0,
+    }
+}
+
+fn main() {
+    println(area(Shape::Circle[i32](7)))
+    println(area(Shape::Rect[i32](3, 4)))
+    println(area(Shape::Point[i32]))
+}

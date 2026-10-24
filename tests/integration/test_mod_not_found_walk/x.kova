@@ -1,0 +1,15 @@
+// Part of test_mod_not_found_walk - Negative test for the flat directory-walk
+// entry mode (this crate deliberately has no main.kova/lib.kova, so the harness
+// points the compiler at the directory and pkg/modloader.LoadWalk loads it).
+//
+// The same dangling `mod` that is reported in entry-file mode must be reported
+// here too: the walk compiles exactly the files it found, so it still never
+// *follows* the unresolvable import (a missing file has no import edge, so no
+// cycle is invented for it), but the broken reference itself is not ignored.
+// Before the fix this directory type-checked as `OK: 1 file(s) type-checked`
+// with exit status 0.
+mod nope;
+
+pub fn f() -> i32 {
+    return 0;
+}

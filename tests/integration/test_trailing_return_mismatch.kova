@@ -1,0 +1,11 @@
+// test_trailing_return_mismatch.kova - a trailing expression that cannot be
+// represented as the declared return type must be a compile-time error. It used
+// to be silently ignored (the function returned zero) and later produced
+// ill-typed IR; it must now be diagnosed like an explicit `return`.
+fn f() -> i32 {
+    "hi"
+}
+
+fn main() {
+    println(f())
+}

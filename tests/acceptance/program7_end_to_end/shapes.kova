@@ -1,0 +1,28 @@
+// tests/acceptance/program7_end_to_end/shapes.kova
+//
+// Library module for Program 7: the payload-carrying enum and the exhaustive
+// operations on it. The matches live next to the type they destructure; the
+// importing program only builds values and calls these functions.
+
+pub enum Shape {
+    Circle(i32),
+    Rect(i32, i32),
+    Point,
+}
+
+pub fn area(s: Shape) -> i32 {
+    match s {
+        Shape::Circle(r) => r * r,
+        Shape::Rect(w, h) => w * h,
+        Shape::Point => 0,
+    }
+}
+
+// kind numbers the variants: 1 = Circle, 2 = Rect, 3 = Point.
+pub fn kind(s: Shape) -> i32 {
+    match s {
+        Shape::Circle(_) => 1,
+        Shape::Rect(_, _) => 2,
+        Shape::Point => 3,
+    }
+}

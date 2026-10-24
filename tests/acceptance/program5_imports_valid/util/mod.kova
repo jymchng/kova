@@ -1,0 +1,5 @@
+// tests/acceptance/program5_imports_valid/util/mod.kova
+// A directory module loaded by `mod util;`.
+pub fn scale(n: i32) -> i32 {
+    return n * 10;
+}

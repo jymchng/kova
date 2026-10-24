@@ -1,0 +1,14 @@
+// test_dyn_unknown_trait.kova - negative test: a `dyn` type that names no
+// declared trait is reported at the type, with a real source span, instead of
+// being silently typed as unit and cascading into `cannot assign ... to ()`.
+//
+// Goal #50 made the trait lookup use the last path segment (so the qualified
+// `dyn shape::Shape` spelling works) and span this diagnostic on the type
+// expression; before, the message was emitted with an empty span (`:0:0:`).
+
+trait Marker { fn mark(self) -> i32; }
+
+fn main() {
+    let d: dyn Nope = 1;
+    println(d.mark());
+}

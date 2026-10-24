@@ -1,0 +1,14 @@
+// Part of test_string_minus - Negative test: an arithmetic operator other than
+// `+` applied to two strings.
+//
+// `a - b` type-checked and the emitter produced no instruction for it (the
+// numeric lowering found neither an integer nor a float operand), so the
+// program died in llc with "use of undefined value". A string now supports
+// only `+` and the comparison operators, and anything else is reported at the
+// operator with a source span.
+fn main() -> i32 {
+    let a = "x"
+    let b = "y"
+    println(a - b)
+    return 0
+}

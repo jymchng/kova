@@ -1,0 +1,26 @@
+// test_from_missing.kova - Negative test: no conversion is declared.
+//
+// The inner error type (IoErr) differs from the enclosing function's error
+// type (AppErr) and the program declares no `impl From<IoErr> for AppErr`, so
+// the `?` operator must be rejected at compile time.
+
+struct AppErr {
+    code: i32,
+}
+
+struct IoErr {
+    code: i32,
+}
+
+fn read() -> Result<i32, IoErr> {
+    return Err(IoErr { code: 5 });
+}
+
+fn run() -> Result<i32, AppErr> {
+    let v: i32 = read()?;
+    return Ok(v);
+}
+
+fn main() {
+    println("x");
+}

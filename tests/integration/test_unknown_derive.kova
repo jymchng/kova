@@ -1,0 +1,10 @@
+// test_unknown_derive.kova - unknown derive should produce a clear error
+@derive(NonExistent)
+struct Foo {
+    x: i32,
+}
+
+fn main() {
+    let f = Foo { x: 1 }
+    println(f"v = {f.x}")
+}

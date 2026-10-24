@@ -1,0 +1,37 @@
+// Integer elements of different widths and signedness still agree: an integer
+// mix is typed as the array's element type and converted when the value is
+// stored into the element slot, exactly like `u32 + i64` (typed as its left
+// operand) and every other integer-like operation. An earlier revision of the
+// element-agreement check reported these as "type mismatch in array literal:
+// element 2 has type u8, but the array's element type is i32", which rejected
+// programs the pre-fix compiler built and ran correctly (each line prints 2).
+//
+// Only genuinely unrelated element types - an integer beside a string, a float,
+// a bool or another struct - are reported; see
+// test_array_literal_element_mismatch.kova.
+
+fn main() {
+    let narrow_after = [1, 2u8]
+    println(narrow_after[1])
+
+    let narrow_first = [1u8, 2]
+    println(narrow_first[1])
+
+    let unsigned_first = [2u8, 1]
+    println(unsigned_first[0])
+
+    let wide_unsigned = [1, 2u32]
+    println(wide_unsigned[1])
+
+    let usize_elem = [1, 2usize]
+    println(usize_elem[1])
+
+    let wide_signed = [1, 2i64]
+    println(wide_signed[1])
+
+    let annotated: [i32; 2] = [1, 2u8]
+    println(annotated[1])
+
+    let narrow_annotated: [u8; 2] = [1u8, 2u8]
+    println(narrow_annotated[0])
+}

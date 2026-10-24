@@ -1,0 +1,7 @@
+// test_int_suffix_mismatch.kova - the suffix decides the type, so a u8 literal
+// cannot be assigned to an i32 without a diagnosed conversion.
+fn main() -> i32 {
+    let x: i32 = 42u8;
+    println(x);
+    return 0;
+}

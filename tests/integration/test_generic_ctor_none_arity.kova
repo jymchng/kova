@@ -1,0 +1,5 @@
+// test_generic_ctor_none_arity.kova - NEGATIVE: `None` takes exactly one
+// explicit type argument.
+fn main() {
+    let x: Option<i32> = None[i32, String]
+}

@@ -1,0 +1,40 @@
+// test_std_andand.kova - Test && operator support
+fn main() {
+    let a = true
+    let b = false
+
+    if a && !b {
+        println("a && !b is true")
+    }
+
+    if a && b {
+        println("should not print")
+    } else {
+        println("a && b is false")
+    }
+
+    let x = 5
+    let y = 10
+    if x > 0 && y > 0 {
+        println("both positive")
+    }
+
+    if x > 0 && y < 0 {
+        println("should not print")
+    } else {
+        println("not both positive in the right way")
+    }
+
+    // Test || operator too
+    if a || b {
+        println("a || b is true")
+    }
+
+    // Test chained &&
+    let p = true
+    let q = true
+    let r = true
+    if p && q && r {
+        println("all true")
+    }
+}

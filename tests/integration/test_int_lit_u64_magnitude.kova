@@ -1,0 +1,66 @@
+// Integer literal magnitudes above i64::MAX.
+//
+// An integer literal's magnitude used to be converted with an int64 parse, so
+// every literal above i64::MAX was rejected *at parse time*:
+//
+//     let d: u64 = 9223372036854775808u64
+//     error: integer literal 9223372036854775808u64 is out of range for i64
+//
+// The same happened with the suffix removed and with an `i64` annotation, which
+// shows the rejection came from the magnitude conversion and not from the
+// suffix scan - and it made `u64::MAX` (18446744073709551615) unwritable, i.e.
+// u64 could not denote the upper half of its own domain. The magnitude is now
+// carried without narrowing to int64 and range-checked against the literal's
+// declared type, so the upper half of u64 is usable and a value no Kova integer
+// type can hold is still rejected (test_int_lit_u64_overflow.kova).
+
+fn main() {
+    // The reported case: i64::MAX + 1, the smallest u64 value above i64::MAX.
+    let d: u64 = 9223372036854775808u64
+    println(d)
+
+    // The identical magnitude without the suffix: the annotation gives the
+    // literal its type, exactly as it does for a value that fits in i64.
+    let e: u64 = 9223372036854775808
+    println(e)
+
+    // u64::MAX, the largest value any Kova integer type can hold.
+    let f: u64 = 18446744073709551615u64
+    println(f)
+
+    // No suffix and no annotation: the magnitude selects the type, so a value
+    // too wide for i64 is a u64 rather than a compile error.
+    println(18446744073709551615)
+
+    // The prefixed spellings carry the magnitude the same way.
+    println(0xFFFFFFFFFFFFFFFFu64)
+
+    // usize is 64 bits wide, so a u64-sized magnitude fits it too.
+    let n: usize = 18446744073709551615
+    println(n)
+
+    // The boundary itself is unchanged: i64::MAX is still an i64.
+    let m: i64 = 9223372036854775807
+    println(m)
+
+    // Arithmetic keeps the full magnitude instead of wrapping.
+    println(18446744073709551615u64 - 1u64)
+    println(9223372036854775808u64 + 1u64)
+
+    // i64::MIN is the one negative value whose magnitude does not fit in i64
+    // either (its magnitude is 2^63), so the sign is taken into account when
+    // the literal is checked against the declared type.
+    let lo: i64 = -9223372036854775808
+    println(lo)
+
+    // Every printing path formats an unsigned value as unsigned: the direct
+    // print, an f-string interpolation and to_string() all go through the
+    // unsigned helper, so none of them spells u64::MAX as -1.
+    let p: u64 = 18446744073709551615u64
+    println(f"interp={p}")
+    println(p.to_string())
+
+    // A signed value at the same magnitude keeps its own (signed) spelling.
+    let q: i64 = -9223372036854775808
+    println(f"signed={q}")
+}

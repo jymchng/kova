@@ -1,0 +1,9 @@
+// Negative fixture: angle-bracket generics are not Kova syntax (`enum Wrap[T]`
+// is). Parsing this used to loop, reporting "expected variant name, found <"
+// once per iteration until the diagnostics budget stopped it (~1000 copies).
+// It must instead terminate immediately with a small, bounded diagnostic set.
+// The harness runs `./kova check` under its per-test wall-clock limit, so a
+// reintroduced hang fails this case with "compiler timed out ... possible hang".
+enum Wrap<T> { Nil, One(T) }
+
+fn main() -> i32 { return 0; }

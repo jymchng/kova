@@ -1,0 +1,25 @@
+// enums.kova - algebraic data types and pattern matching
+enum Shape {
+    Circle,
+    Rectangle,
+    Square,
+    Triangle,
+}
+
+fn name_of(s: Shape) -> &str {
+    match s {
+        Circle => return "Circle",
+        Rectangle => return "Rectangle",
+        Square => return "Square",
+        Triangle => return "Triangle",
+    }
+    return "";
+}
+
+fn main() {
+    let s = Shape::Circle;
+    println(f"Shape: {name_of(s)}");
+
+    let r = Shape::Rectangle;
+    println(f"Shape: {name_of(r)}");
+}

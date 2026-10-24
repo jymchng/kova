@@ -1,0 +1,23 @@
+// test_async_closure_capture.kova - capturing async closure
+//
+// An async closure that captures variables from the enclosing scope. The
+// closure's env is heap-allocated and stored in the async state struct,
+// so captures remain valid across await points.
+async fn double(x: i32) -> i32 {
+    let v = await make_future(x)
+    return v * 2
+}
+
+fn main() {
+    let offset = 100
+    // Capturing async closure: env holds `offset`.
+    let async_adder = async |y: i32| await double(y) + offset
+    let result = block_on(async_adder(21))
+    println(f"async_adder(21) + offset = {result}")
+
+    // Move capture
+    let bias = 5
+    let async_mover = move async |y: i32| await double(y) + bias
+    let r2 = block_on(async_mover(10))
+    println(f"async_mover(10) + bias = {r2}")
+}

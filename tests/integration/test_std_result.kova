@@ -1,0 +1,154 @@
+// test_std_result.kova - Comprehensive std.result test suite.
+//
+// Tests Result<T, E> construction, inspection, unwrapping,
+// transformations, and the ? operator. Covers all the methods
+// documented in std/result.kova.
+
+fn increment(x: i32) -> Result<i32, String> {
+    return Ok(x + 1)
+}
+
+fn recover(e: String) -> Result<i32, String> {
+    return Ok(0)
+}
+
+fn parse_int(text: String) -> Result<i32, String> {
+    if text.len_bytes() == 0 {
+        return Err("empty input")
+    }
+    return Ok(42)
+}
+
+fn parse_and_double(text: String) -> Result<i32, String> {
+    let n = parse_int(text)?
+    return Ok(n * 2)
+}
+
+fn chained_try(x: i32) -> Result<i32, String> {
+    let a = increment(x)?
+    let b = increment(a)?
+    return Ok(b + 100)
+}
+
+fn main() {
+    // ---- A. Construction and inspection ----
+    let ok_i32 = Ok(42)
+    assert(ok_i32.is_ok())
+    assert(!ok_i32.is_err())
+    assert(ok_i32.unwrap() == 42)
+
+    let err_str: Result<i32, String> = Err("fail")
+    assert(err_str.is_err())
+    assert(!err_str.is_ok())
+    println("construction: ok")
+
+    // ---- B. unwrap_or / unwrap_or_else ----
+    let ok1: Result<i32, String> = Ok(10)
+    assert(ok1.unwrap_or(99) == 10)
+    let err1: Result<i32, String> = Err("oops")
+    assert(err1.unwrap_or(99) == 99)
+
+    let ok2: Result<i32, i32> = Ok(5)
+    assert(ok2.unwrap_or_else(|e: i32| e + 100) == 5)
+    let err2: Result<i32, i32> = Err(7)
+    assert(err2.unwrap_or_else(|e: i32| e + 100) == 107)
+    println("unwrap_or/unwrap_or_else: ok")
+
+    // ---- C. ok / err ----
+    let ok3: Result<i32, String> = Ok(42)
+    assert(ok3.ok().is_some())
+    assert(ok3.ok().unwrap() == 42)
+    assert(ok3.err().is_none())
+
+    let err3: Result<i32, String> = Err("bad")
+    assert(err3.ok().is_none())
+    assert(err3.err().is_some())
+    println("ok/err: ok")
+
+    // ---- D. map / map_err ----
+    let ok4: Result<i32, String> = Ok(10)
+    let mapped = ok4.map(|x| x * 2)
+    assert(mapped.is_ok())
+    assert(mapped.unwrap() == 20)
+
+    let err4: Result<i32, String> = Err("bad")
+    let mapped_err = err4.map(|x| x * 2)
+    assert(mapped_err.is_err())  // err preserved
+
+    let err5: Result<i32, String> = Err("hello")
+    let me = err5.map_err(|e: String| e.len_bytes())
+    assert(me.is_err())
+    assert(me.err().unwrap() == 5)  // "hello".len_bytes() == 5
+    println("map/map_err: ok")
+
+    // ---- E. and_then / or_else ----
+    let ok6: Result<i32, String> = Ok(5)
+    let chained = ok6.and_then(|x| increment(x))
+    assert(chained.is_ok())
+    assert(chained.unwrap() == 6)
+
+    let err6: Result<i32, String> = Err("bad")
+    let chained_err = err6.and_then(|x| increment(x))
+    assert(chained_err.is_err())
+
+    let err7: Result<i32, String> = Err("bad")
+    let recovered = err7.or_else(|e: String| recover(e))
+    assert(recovered.is_ok())
+    assert(recovered.unwrap() == 0)
+    println("and_then/or_else: ok")
+
+    // ---- F. inspect / inspect_err ----
+    let ok8: Result<i32, String> = Ok(10)
+    let inspected = ok8.inspect(|x| println("inspected ok: {}", x))
+    assert(inspected.is_ok())
+    assert(inspected.unwrap() == 10)
+
+    let err8: Result<i32, String> = Err("bad")
+    let inspected_err = err8.inspect_err(|e: String| println("inspected err: {}", e))
+    assert(inspected_err.is_err())
+    println("inspect/inspect_err: ok")
+
+    // ---- G. Chaining ----
+    let chained_result = increment(3)
+        .map(|x| x * 2)
+        .and_then(|x| increment(x))
+        .map(|x| x * 10)
+    assert(chained_result.is_ok())
+    // 3 -> increment(3)=Ok(4) -> map=Ok(8) -> and_then increment(8)=Ok(9) -> map=Ok(90)
+    assert(chained_result.unwrap() == 90)
+    println("chaining: ok")
+
+    // ---- H. ? operator ----
+    let r1 = parse_and_double("hello")
+    assert(r1.is_ok())
+    assert(r1.unwrap() == 84)
+
+    let r2 = parse_and_double("")
+    assert(r2.is_err())
+    println("? operator: ok")
+
+    // ---- I. Chained ? ----
+    let r3 = chained_try(5)
+    assert(r3.is_ok())
+    // 5 -> increment(5)=Ok(6) -> increment(6)=Ok(7) -> 7+100=107
+    assert(r3.unwrap() == 107)
+    println("chained ?: ok")
+
+    // ---- J. Nested Result ----
+    let nested: Result<Result<i32, String>, String> = Ok(Ok(42))
+    assert(nested.is_ok())
+    let inner = nested.unwrap()
+    assert(inner.is_ok())
+    assert(inner.unwrap() == 42)
+    println("nested Result: ok")
+
+    // ---- K. Result<Option<T>, E> ----
+    let ro: Result<Option<i32>, String> = Ok(Some(42))
+    assert(ro.is_ok())
+    let opt = ro.unwrap()
+    assert(opt.is_some())
+    assert(opt.unwrap() == 42)
+    println("Result<Option<T>, E>: ok")
+
+    println("All std.result tests passed!")
+}

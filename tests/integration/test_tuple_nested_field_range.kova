@@ -1,0 +1,12 @@
+// A nested tuple index the inner tuple does not have is reported by the checker
+// at the offending index, not silently accepted.
+//
+// Splitting `c.0.5` into `(c.0).5` means the second index is checked against the
+// *inner* tuple's arity ((i32, i32) has fields 0 and 1), so 5 is out of range
+// there. The diagnostic underlines only the `5` - each index of a split FLOAT
+// carries its own source span - rather than the whole `0.5`.
+
+fn main() {
+    let c = ((1, 2), 3)
+    println(c.0.5)
+}

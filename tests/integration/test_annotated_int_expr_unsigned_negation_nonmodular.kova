@@ -1,0 +1,15 @@
+// test_annotated_int_expr_unsigned_negation_nonmodular.kova - Negative test:
+// the modular-negation rule stops at the operators that are *not* congruent
+// modulo the type's width.
+//
+// `-4 / -1` folds to 4, which a u8 can represent, and the leaves fit the bit
+// pattern, so a naive "the folded value fits" rule would accept it. It must
+// not: as a u8 the operands are 252 and 255, and 252 / 255 is 0, so the value
+// the backend computes is not the folded 4. /, % and >> therefore keep the
+// ordinary typing and the ordinary assignability diagnostic, exactly as before
+// the modular rule existed. `-4 % 3` and `-8 >> 1` are refused the same way.
+fn main() -> i32 {
+    let f: u8 = -4 / -1
+    println(f)
+    return 0
+}

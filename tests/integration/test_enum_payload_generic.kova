@@ -1,0 +1,20 @@
+// test_enum_payload_generic.kova - generic enums carry payloads too. The
+// instantiating type arguments are written explicitly with the Kova
+// turbofish (`Maybe[i32]::Just(21)`), since a generic constructor is never
+// guessed from the surrounding type.
+enum Maybe[T] {
+    Nothing,
+    Just(T),
+}
+
+fn value(m: Maybe[i32]) -> i32 {
+    match m {
+        Maybe::Just(v) => v,
+        Maybe::Nothing => 0 - 1,
+    }
+}
+
+fn main() {
+    println(value(Maybe[i32]::Just(21)))
+    println(value(Maybe[i32]::Nothing))
+}

@@ -1,0 +1,112 @@
+// test_zero_sized_return.kova - returning a fieldless (zero-sized) struct.
+//
+// A fieldless struct is `{}` at the LLVM level, the same empty type `()` uses.
+// The emitter treats an empty type as `void` in a function *signature*, but it
+// still let the expression value flow through the IR - so a call to a function
+// returning one produced no value token at all and the enclosing `store` came
+// out as the invalid line
+//
+//     store {} , {}* %v.3
+//
+// and llc rejected the whole module with "expected value token", i.e. the
+// program could not be built. The same line is emitted for `let x = f()` where
+// `f` returns `()`, because the two types share the empty representation.
+//
+// The value now materialises as `undef` of the empty type (`store {} undef,
+// {}* %v.3`), and a trailing-expression body of such a function returns `void`
+// instead of `ret void %sval.N`. This fixture exercises every spelling that
+// used to fail: a free function, an inherent method returning `Self`, a static
+// associated function, an assignment, an argument slot, a struct field, a
+// match arm and an `if`/`else`, plus the unit-returning `let`.
+
+struct Empty { }
+
+impl Empty {
+    // A method whose declared return type is `Self` (the owner).
+    fn make(self) -> Self {
+        return Self { };
+    }
+    // A static associated function with the explicit owner spelling.
+    fn make2() -> Empty {
+        return Empty { };
+    }
+    // A trailing-expression body rather than an explicit `return`.
+    fn make3() -> Empty {
+        Empty { }
+    }
+}
+
+fn make() -> Empty {
+    return Empty { };
+}
+
+// A fieldless struct in an argument position.
+fn take(e: Empty) -> i32 {
+    return 42;
+}
+
+// A fieldless struct as a struct field.
+struct Holder {
+    e: Empty,
+    n: i32,
+}
+
+// A fieldless struct returned from every branch of an `if`/`else`.
+fn pick(c: bool) -> Empty {
+    if c {
+        return Empty { };
+    }
+    return Empty { };
+}
+
+fn unit_fn() { }
+
+fn main() {
+    // A free function returning a fieldless struct.
+    let f = make();
+    println(1);
+
+    // The `Self { }` spelling inside an inherent method, reached through a
+    // receiver.
+    let e = Empty { };
+    let g = e.make();
+    println(2);
+
+    // A static associated function: `Owner::method()`.
+    let h = Empty::make2();
+    println(3);
+
+    // A trailing-expression body.
+    let i = e.make3();
+    println(4);
+
+    // Passed as a call argument.
+    println(take(make()));
+
+    // Stored in a struct field, and read back through the sibling field.
+    let holder = Holder { e: make(), n: 5 };
+    println(holder.n);
+
+    // A fieldless struct bound to a `mut` local and then assigned to.
+    let mut m = Empty { };
+    m = make();
+    println(6);
+
+    // Produced by a match arm and by an if/else in value position.
+    let n: Empty = match 1 {
+        1 => make(),
+        _ => Empty { },
+    };
+    println(7);
+    let o: Empty = if true { make() } else { Empty { } };
+    println(8);
+
+    // The same empty representation for the unit type: a call to a
+    // unit-returning function in a `let`.
+    let u = unit_fn();
+    println(9);
+
+    // Fieldless structs in an array.
+    let arr = [Empty { }, make()];
+    println(10);
+}

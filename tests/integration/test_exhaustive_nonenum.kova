@@ -1,0 +1,22 @@
+// test_exhaustive_nonenum.kova - scrutinee types that are not finite enums,
+// Option or Result (integers, bools, ...) are never forced to be exhaustive,
+// so these partial matches with no catch-all must keep compiling and pick the
+// covered value.
+fn classify(n: i32) -> i32 {
+    return match n {
+        0 => 100,
+        1 => 200,
+    }
+}
+
+fn flag(b: bool) -> i32 {
+    return match b {
+        true => 1,
+    }
+}
+
+fn main() {
+    println(classify(0))
+    println(classify(1))
+    println(flag(true))
+}

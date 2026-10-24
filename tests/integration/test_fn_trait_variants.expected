@@ -1,0 +1,3 @@
+add100(7) = 107
+apply_fnmut(9) = 81
+apply_fnonce(50) = 49

@@ -1,0 +1,33 @@
+fn make_arr() -> [i32; 3] {
+    return [10, 20, 30]
+}
+
+fn make_nested() -> ([i32; 2], [i32; 2]) {
+    return ([7, 8], [9, 10])
+}
+
+fn make_grid() -> [[i32; 2]; 2] {
+    return [[1, 2], [3, 4]]
+}
+
+fn main() {
+    println(make_arr()[1])
+
+    // nested tuple/array result
+    println(make_nested().0[1])
+    println(make_nested().1[0])
+    println(make_grid()[1][0])
+
+    // array-returning call in a for scrutinee
+    for x in make_arr() {
+        print(x)
+        print(" ")
+    }
+    println("")
+
+    // array-returning call in a match scrutinee
+    match make_arr()[0] {
+        10 => println("ten"),
+        _  => println("other"),
+    }
+}

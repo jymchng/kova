@@ -1,0 +1,16 @@
+// test_exhaustive_duplicate_variant.kova - an arm that repeats an already
+// matched variant is diagnosed as unreachable (warning, not error: the
+// program still builds).
+enum E {
+    A,
+    B,
+}
+
+fn main() {
+    let e = E::A
+    match e {
+        E::A => println(1),
+        E::B => println(2),
+        E::A => println(3),
+    }
+}

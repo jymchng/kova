@@ -1,0 +1,2 @@
+EOF after 0 lines
+repeat read after EOF: Ok(None) (correct)

@@ -1,0 +1,24 @@
+// user_derive_struct_xmod/macros.kova - library exports a derive macro
+// that uses the structured TokenStream builder API to generate a
+// method returning the struct's name.
+@derive_macro
+pub fn derive_Name(input: DeriveInput) -> TokenStream {
+    let ts = TokenStream::new()
+    ts.push_keyword("impl")
+    ts.push_ident(input.name)
+    let body = TokenStream::new()
+    body.push_keyword("fn")
+    body.push_ident("type_name")
+    body.push_punct("(")
+    body.push_ident("self")
+    body.push_punct(")")
+    body.push_punct("->")
+    body.push_ident("str")
+    let fbody = TokenStream::new()
+    fbody.push_keyword("return")
+    fbody.push_string_literal(input.name)
+    fbody.push_punct(";")
+    body.push_group(Braces, fbody)
+    ts.push_group(Braces, body)
+    return ts
+}

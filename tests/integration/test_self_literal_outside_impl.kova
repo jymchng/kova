@@ -1,0 +1,15 @@
+// test_self_literal_outside_impl.kova - negative test.
+//
+// `Self { .. }` only names a type inside an impl block. The parser accepts the
+// spelling everywhere (it cannot know whether an owner exists), so the checker
+// reports it: `Self` has no owner to resolve to, and the diagnostic names the
+// restriction instead of falling through to "unknown type Self".
+
+struct P {
+    x: i32,
+}
+
+fn main() {
+    let p = Self { x: 1 };
+    println(0);
+}

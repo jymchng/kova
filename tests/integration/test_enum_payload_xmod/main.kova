@@ -1,0 +1,8 @@
+// test_enum_payload_xmod/main.kova - an enum declared in another module can
+// be constructed with a real payload from the importing module.
+mod shape use Shape
+
+fn main() {
+    println(area(Shape::Circle(6)))
+    println(area(Shape::Rect(2, 5)))
+}

@@ -1,0 +1,54 @@
+// The decided semantics for an integer *value* at a declared return boundary,
+// pinned executably next to the four literal diagnostics
+// (test_trailing_literal_out_of_range, test_return_literal_out_of_range,
+// test_match_arm_literal_out_of_range, test_closure_annotation_literal_range).
+//
+// A value whose integer type differs from the declared one in width or
+// signedness is converted by the backend and is NOT diagnosed - documented in
+// README "Declared return boundaries" as a deliberate leniency, because `len`
+// and indexing hand out `usize` everywhere, and pinned by
+// test_return_int_coercion.kova / pkg/sema/checker_returns_test.go.
+//
+// `narrowed()` is that leniency at its worst: 9000000000 does not fit an i32, so
+// the `trunc` drops the high bits and the value printed is the low 32 bits of
+// 0x218711A00. The point of this fixture is that the loss is stated here instead
+// of being invisible: a literal in the same position is rejected (see the
+// fixtures above), and `return x as i32` is how a program says it means it.
+//
+// The rest of the fixture is the other half of the goal: the spellings that must
+// NOT lose the value - a `-> i64` match, a `-> i64` closure annotation, an
+// unannotated closure (whose return type is inferred from the body) and the
+// widening cases u8 -> u32 and usize -> i64.
+
+fn narrowed(b: i64) -> i32 {
+    return b
+}
+
+fn widened(n: u8) -> u32 {
+    return n
+}
+
+fn from_len(s: String) -> i64 {
+    return len(s)
+}
+
+fn wide_match(n: i32) -> i64 {
+    match n {
+        0 => 9000000000,
+        _ => 1,
+    }
+}
+
+fn main() {
+    println(narrowed(9000000000))       // 410065408: the documented truncation
+    println(narrowed(2147483647))       // fits: unchanged
+    println(widened(200))               // u8 -> u32 widens
+    println(from_len("hello"))          // usize -> i64
+    println(wide_match(0))              // match at a declared i64 keeps the value
+
+    let annotated = || -> i64 { 9000000000 }
+    println(annotated())
+
+    let inferred = || { 9000000000 }
+    println(inferred())
+}

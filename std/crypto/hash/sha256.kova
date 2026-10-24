@@ -1,0 +1,9 @@
+// std/crypto/hash/sha256.kova - 3-segment nested std module for testing.
+
+pub fn block_size() -> i32 {
+    return 64
+}
+
+pub fn output_size() -> i32 {
+    return 32
+}

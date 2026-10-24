@@ -1,0 +1,98 @@
+// test_self_struct_literal.kova - `Self { field: value }` as a struct literal.
+//
+// Inside an impl block, `Self` names the owner type, so `Self { .. }` is the
+// ordinary way to build the owner type in a method that returns it. The parser
+// used to treat the `Self` keyword as a plain identifier, so the following `{`
+// was not recognised as a struct literal and the program was rejected with
+// "expected expression, found :" at the first field name. The parser now
+// accepts the spelling (see parser.parseStructLitBody) and the checker resolves
+// the literal path "Self" to the current owner, both for a plain struct and for
+// the monomorphised owner of a generic one (checkStructLit/selfOwnerNamed).
+
+struct P {
+    x: i32,
+}
+
+impl P {
+    fn bump(self) -> Self {
+        return Self { x: self.x + 1 };
+    }
+    fn zero() -> Self {
+        return Self { x: 0 };
+    }
+    fn pick(self, other: Self) -> Self {
+        return Self { x: self.x + other.x };
+    }
+    // `Self` in a type position and in a literal position in the same body.
+    fn with(self, n: i32) -> Self {
+        let t: Self = Self { x: n };
+        return t;
+    }
+}
+
+struct Empty { }
+
+impl Empty {
+    // The literal form of an empty struct, and a *returned* fieldless struct.
+    // An empty type is `{}` at the LLVM level, so returning one used to emit
+    // the invalid store `store {} , {}* %v.N` (llc: "expected value token")
+    // and the program could not be built; see test_zero_sized_return.
+    fn count(self) -> i32 {
+        let e = Self { };
+        return 1;
+    }
+    fn make() -> Self {
+        return Self { };
+    }
+}
+
+struct Wrapper[T] {
+    v: T,
+}
+
+impl[T] Wrapper[T] {
+    fn dup(self) -> Self {
+        return Self { v: self.v };
+    }
+    fn map(self, other: Self) -> Self {
+        return Self { v: other.v };
+    }
+}
+
+struct Pair[T] {
+    a: T,
+    b: T,
+}
+
+impl[T] Pair[T] {
+    fn swap(self) -> Self {
+        return Self { a: self.b, b: self.a };
+    }
+}
+
+fn main() {
+    // Plain struct: `Self { .. }` in a method body.
+    let p = P { x: 1 };
+    println(p.bump().x);
+    println(P::zero().x);
+    println(p.pick(P { x: 41 }).x);
+    println(p.with(7).x);
+
+    // Empty struct literal, and a method that returns one.
+    let e = Empty { };
+    println(e.count());
+    let z = Empty::make();
+    println(e.count());
+
+    // Generic owner: `Self` denotes the monomorphised instantiation.
+    let w: Wrapper[i32] = Wrapper { v: 5 };
+    println(w.dup().v);
+    println(w.map(Wrapper { v: 6 }).v);
+    let ws: Wrapper[str] = Wrapper { v: "hi" };
+    println(ws.dup().v);
+
+    let q: Pair[i32] = Pair { a: 1, b: 2 };
+    let s = q.swap();
+    println(s.a);
+    println(s.b);
+}

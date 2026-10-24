@@ -1,0 +1,66 @@
+// test_array_annotated_unsigned.kova - Positive test: an unsuffixed integer
+// literal element of an annotated array literal takes the *declared* element
+// type, including unsigned and usize targets.
+//
+// The elements defaulted to i32 and the array's element type was inferred from
+// those i32 expressions, so the annotation was compared with an `[i32; N]` and
+// rejected: `let a: [u8; 2] = [1, 2]` failed with
+// "cannot assign [i32; 2] to [u8; 2]" although both values fit a u8 exactly.
+// Only the suffixed spelling `[1u8, 2u8]` worked, which is why it was the single
+// annotated spelling the mixed-int fixture could use.
+//
+// Each element is now typed at the declared element type before the array's
+// element type is inferred (the retyping rule `let u: u8 = 42` already used,
+// reached through the `[T; N]` annotation). The boundary values below only print
+// as written if the element really is the annotated type: a u32 element stored
+// as i32 would print -1 for 4294967295, a usize element would print the low 32
+// bits, and the `[i8; N]` / `[u16; N]` cases pin the other width/signedness
+// directions. The negative halves are
+// test_array_annotated_unsigned_out_of_range.kova (a value the element type
+// cannot represent) and test_annotated_int_literal_nonliteral.kova (a value of
+// another type, which is still an ordinary assignability error).
+fn first(a: [u8; 3]) -> u8 {
+    return a[0]
+}
+
+fn make() -> [u16; 2] {
+    return [256, 65535]
+}
+
+fn main() -> i32 {
+    let b: [u8; 3] = [1, 128, 255]
+    println(b[0])                        // 1
+    println(b[1])                        // 128
+    println(b[2])                        // 255
+
+    let h: [u16; 2] = [256, 65535]
+    println(h[0])                        // 256
+    println(h[1])                        // 65535
+
+    let w: [u32; 2] = [65536, 4294967295]
+    println(w[0])                        // 65536
+    println(w[1])                        // 4294967295
+
+    let d: [usize; 2] = [1, 18446744073709551615]
+    println(d[0])                        // 1
+    println(d[1])                        // 18446744073709551615
+
+    let q: [u64; 1] = [18446744073709551615]
+    println(q[0])                        // 18446744073709551615
+
+    // A narrowing *signed* annotation retypes as well, as long as the value fits.
+    let s: [i8; 2] = [-5, 127]
+    println(s[0])                        // -5
+    println(s[1])                        // 127
+
+    // The declared element type is used in every annotated position, not only
+    // after a `let`: an argument slot, a returned literal and a nested array.
+    println(first([1, 2, 3]))            // 1
+    let made = make()
+    println(made[1])                     // 65535
+    let g: [[u8; 2]; 2] = [[1, 2], [128, 255]]
+    println(g[1][0])                     // 128
+    println(g[1][1])                     // 255
+
+    return 0
+}

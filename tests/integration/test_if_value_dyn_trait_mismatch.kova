@@ -1,0 +1,25 @@
+// test_if_value_dyn_trait_mismatch.kova - negative test.
+//
+// An if/else used as a value must deliver one type, so the branches of the value
+// form are compared with the declared type. A branch that is neither the
+// declared type nor convertible to it is reported at that branch, with a real
+// source location and both types named.
+//
+// Before the value form existed at all the same program was rejected with
+// `cannot assign () to <unknown>` at the `let`, which named no type and pointed
+// at the wrong line; and with only the *declared* type checked (and no branch
+// unification) the second branch was accepted and the backend emitted a store
+// of a bare `{ i32 }` struct into the `{ ptr, ptr }` fat-pointer slot.
+
+trait Shape { fn area(self) -> i32; }
+struct Circle { r: i32 }
+struct Square { s: i32 }
+
+impl Shape for Circle { fn area(self) -> i32 { return self.r * self.r * 3; } }
+impl Shape for Square { fn area(self) -> i32 { return self.s * self.s; } }
+
+fn main() {
+    let n = 0
+    let v: dyn Shape = if n == 0 { Circle { r: 2 } } else { 5 }
+    println(v.area())
+}

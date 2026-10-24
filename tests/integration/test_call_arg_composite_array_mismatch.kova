@@ -1,0 +1,21 @@
+// test_call_arg_composite_array_mismatch.kova - negative test.
+//
+// The length of a fixed-size array is part of its value, and the emitter passes
+// the argument's own aggregate, so `[1, 2]` at a `[i32; 3]` parameter left the
+// third slot holding whatever the stack happened to contain and the callee read
+// it (`println(take(a))` printed -181621176 on this machine). The composite
+// comparison now compares the element type *and* the length; the element-type
+// half is what `assignable` already checked, so only the length was open.
+//
+// An array *literal* in argument position is still retyped from the parameter
+// when the shape matches (`take([1, 2, 3])` is accepted), so the mismatch is
+// shown through a value whose type is already fixed.
+// pkg/sema/checker_callargs_test.go pins the same diagnostic, plus the
+// array-at-struct and array-at-Vec spellings.
+fn take(a: [i32; 3]) -> i32 { return a[2] }
+
+fn main() -> i32 {
+    let a = [1, 2]
+    println(take(a))
+    return 0
+}

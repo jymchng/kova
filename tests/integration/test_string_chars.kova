@@ -1,0 +1,180 @@
+// test_string_chars.kova - Unicode scalar-value iteration for String.
+//
+// String.chars() returns a &str view of the receiver that the for-loop
+// emitter iterates as Unicode scalar values (UTF-8 decoded). Each
+// iteration yields one scalar value, not one byte.
+//
+// Coverage:
+//   - Empty strings
+//   - ASCII text (1 byte per char)
+//   - 2-byte UTF-8 (e.g. é, €)
+//   - 3-byte UTF-8 (e.g. 世, hiragana)
+//   - 4-byte UTF-8 (e.g. 😀)
+//   - Mixed ASCII + multibyte
+//   - Boundary code points (U+007F, U+0080, U+07FF, U+0800, U+FFFF,
+//     U+10000, U+10FFFF)
+//   - Iteration termination (loop count matches utf8_char_count)
+//   - Borrowing: for-loop iterates over a `let s = ...` without
+//     moving it (the variable is still readable after the loop)
+fn main() {
+    // ---- Empty string ----
+    let empty_count = 0
+    for ch in "".chars() {
+        empty_count = empty_count + 1
+    }
+    assert(empty_count == 0)
+
+    // ---- ASCII ----
+    let ascii_count = 0
+    for ch in "hello".chars() {
+        ascii_count = ascii_count + 1
+    }
+    assert(ascii_count == 5)
+
+    // Verify each char value for ASCII.
+    let s = "abc"
+    let idx = 0
+    for ch in s.chars() {
+        if idx == 0 { assert(ch == 97) }   // 'a'
+        if idx == 1 { assert(ch == 98) }   // 'b'
+        if idx == 2 { assert(ch == 99) }   // 'c'
+        idx = idx + 1
+    }
+    assert(idx == 3)
+
+    // ---- 2-byte UTF-8 ----
+    // "café" — 4 scalar values (c, a, f, é).
+    let cafe_count = 0
+    for ch in "café".chars() {
+        cafe_count = cafe_count + 1
+    }
+    assert(cafe_count == 4)
+
+    // Verify é = U+00E9 = 233.
+    let cafe_idx = 0
+    let last_ch = 0
+    for ch in "café".chars() {
+        last_ch = ch
+        cafe_idx = cafe_idx + 1
+    }
+    assert(cafe_idx == 4)
+    assert(last_ch == 233)
+
+    // ---- 3-byte UTF-8 ----
+    // "こんにちは" — 5 scalar values.
+    let jp_count = 0
+    for ch in "こんにちは".chars() {
+        jp_count = jp_count + 1
+    }
+    assert(jp_count == 5)
+
+    // Verify こ = U+3053 = 12371.
+    let first_jp = 0
+    let first_seen = 0
+    for ch in "こんにちは".chars() {
+        if first_seen == 0 {
+            first_jp = ch
+            first_seen = 1
+        }
+    }
+    assert(first_jp == 12371)
+
+    // ---- 4-byte UTF-8 ----
+    // "😀" — U+1F600 = 128512.
+    let emoji_count = 0
+    let emoji_ch = 0
+    for ch in "😀".chars() {
+        emoji_ch = ch
+        emoji_count = emoji_count + 1
+    }
+    assert(emoji_count == 1)
+    assert(emoji_ch == 128512)
+
+    // ---- Mixed ASCII + multibyte ----
+    // "Hi😀世" — H, i, 😀, 世 = 4 scalars, 9 bytes.
+    let mixed_count = 0
+    for ch in "Hi😀世".chars() {
+        mixed_count = mixed_count + 1
+    }
+    assert(mixed_count == 4)
+    assert(utf8_char_count("Hi😀世") == 4)
+    assert("Hi😀世".len_bytes() == 9)
+
+    // ---- Boundary code points ----
+    // U+007F = 127 (DEL, max ASCII).
+    let b1 = 0
+    for ch in "\x7f".chars() {
+        b1 = ch
+    }
+    assert(b1 == 127)
+
+    // U+0080 = 128 (min 2-byte).
+    let b2 = 0
+    for ch in "\xc2\x80".chars() {
+        b2 = ch
+    }
+    assert(b2 == 128)
+
+    // U+07FF = 2047 (max 2-byte).
+    let b3 = 0
+    for ch in "\xdf\xbf".chars() {
+        b3 = ch
+    }
+    assert(b3 == 2047)
+
+    // U+0800 = 2048 (min 3-byte).
+    let b4 = 0
+    for ch in "\xe0\xa0\x80".chars() {
+        b4 = ch
+    }
+    assert(b4 == 2048)
+
+    // U+FFFF = 65535 (max BMP, non-surrogate).
+    let b5 = 0
+    for ch in "\xef\xbf\xbf".chars() {
+        b5 = ch
+    }
+    assert(b5 == 65535)
+
+    // U+10000 = 65536 (min 4-byte).
+    let b6 = 0
+    for ch in "\xf0\x90\x80\x80".chars() {
+        b6 = ch
+    }
+    assert(b6 == 65536)
+
+    // U+10FFFF = 1114111 (max Unicode).
+    let b7 = 0
+    for ch in "\xf4\x8f\xbf\xbf".chars() {
+        b7 = ch
+    }
+    assert(b7 == 1114111)
+
+    // ---- Borrowing: variable still readable after for-loop ----
+    let borrowed = "café"
+    let bc = 0
+    for ch in borrowed.chars() {
+        bc = bc + 1
+    }
+    // The variable is still usable (no move).
+    assert(borrowed.len_bytes() == 5)
+    assert(bc == 4)
+
+    // ---- For-loop over a String-typed value directly ----
+    let owned = String::new()
+    owned.push_str("Hello")
+    let owned_count = 0
+    for ch in owned {
+        owned_count = owned_count + 1
+    }
+    assert(owned_count == 5)
+
+    // ---- For-loop directly over &str literal (no .chars() call) ----
+    let direct = 0
+    for ch in "abc" {
+        direct = direct + 1
+    }
+    assert(direct == 3)
+
+    println("All String.chars() iteration tests passed!")
+}

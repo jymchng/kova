@@ -1,0 +1,43 @@
+// test_from_trait_not_declared.kova - Negative test: an `impl From<...>` whose
+// `From` trait is never declared.
+//
+// Kova has no built-in `From` trait: a program that wants error conversion must
+// declare `trait From[T] { fn from(v: T) -> Self; }` itself (see
+// std/result.kova). Writing the impl without the trait declaration used to be
+// accepted silently - the impl's resolved Trait stayed nil, so the conversion
+// was never registered - and the only complaint was a `?`-site error claiming
+// that "no `impl From<IoErr> for AppErr` conversion is declared" even though
+// that very impl is written below.
+//
+// The impl site is now rejected with a precise diagnostic (and a note saying
+// how to fix it), so the misleading `?`-site message is gone.
+
+struct AppErr {
+    code: i32,
+}
+
+struct IoErr {
+    code: i32,
+}
+
+impl From<IoErr> for AppErr {
+    fn from(v: IoErr) -> Self {
+        return AppErr { code: v.code + 100 };
+    }
+}
+
+fn read() -> Result<i32, IoErr> {
+    return Err(IoErr { code: 1 });
+}
+
+fn run() -> Result<i32, AppErr> {
+    let a: i32 = read()?;
+    return Ok(a);
+}
+
+fn main() {
+    match run() {
+        Ok(v) => println(v),
+        Err(e) => println(e.code),
+    }
+}

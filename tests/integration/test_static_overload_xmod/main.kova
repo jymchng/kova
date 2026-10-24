@@ -1,0 +1,16 @@
+// test_static_overload_xmod/main.kova - positive test: the argument-type-directed
+// static call selection works when the owner type and its impls are imported
+// from another module.
+
+mod conv
+use Conv
+use A
+use B
+use C
+
+fn main() {
+    println(C::conv(A { x: 10 }))   // 11 (Conv[A])
+    println(C::conv(B { x: 10 }))   // 12 (Conv[B])
+    let a = A { x: 30 }
+    println(C::conv(a))             // 31
+}

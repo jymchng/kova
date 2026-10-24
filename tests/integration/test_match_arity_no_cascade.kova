@@ -1,0 +1,31 @@
+// test_match_arity_no_cascade.kova - negative test.
+//
+// The first arm binds two fields for a one-field variant, so the pattern is
+// rejected. That rejection alone is the diagnostic the user should see: the
+// rejected pattern is lowered to an irrefutable placeholder so checking can
+// continue, and the exhaustiveness pass used to read that placeholder as a
+// catch-all. The result was one bogus `unreachable match arm: an earlier arm
+// already matches every value` warning for each following arm (and, before the
+// placeholder was tracked, a bogus `non-exhaustive match ... missing variant`
+// error even though every variant is spelled out).
+//
+// pkg/sema/checker_exhaustive_noise_test.go asserts the absence of those
+// derived diagnostics; this fixture pins the exit status and the text of the
+// real error.
+enum Shape {
+    Circle(i32),
+    Rect(i32, i32),
+    Point,
+}
+
+fn area(s: Shape) -> i32 {
+    match s {
+        Shape::Circle(r, q) => 1,
+        Shape::Rect(w, h) => w * h,
+        Shape::Point => 0,
+    }
+}
+
+fn main() {
+    println(area(Shape::Point))
+}

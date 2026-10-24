@@ -1,0 +1,11 @@
+// test_macro_repetition.kova - macro repetition $($x:expr),*
+macro tup($($x:expr),*) {
+    ($($x),*)
+}
+
+fn main() {
+    let t = tup!(10, 20, 30);
+    println(f"first = {t.0}");
+    println(f"second = {t.1}");
+    println(f"third = {t.2}");
+}

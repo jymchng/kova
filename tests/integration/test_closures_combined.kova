@@ -1,0 +1,48 @@
+// test_closures_combined.kova - integration test combining all three
+// closure features:
+//   1. Returning capturing closures from functions (TypeClosure -> TypeFn
+//      coercion via per-site thunk + heap-allocated env).
+//   2. Async closures with state-machine lowering.
+//   3. Fn trait objects (dyn Fn) with vtable-based dispatch.
+async fn double(x: i32) -> i32 {
+    let v = await make_future(x)
+    return v * 2
+}
+
+// Returns a capturing closure as a regular fn type (TypeClosure -> TypeFn).
+fn make_adder(offset: i32) -> fn(i32) -> i32 {
+    return move |x: i32| x + offset
+}
+
+// Returns a capturing closure as a dyn Fn trait object.
+fn make_multiplier(factor: i32) -> dyn Fn(i32) -> i32 {
+    return move |x: i32| x * factor
+}
+
+// Takes any callable and applies it.
+fn apply(op: dyn Fn(i32) -> i32, v: i32) -> i32 {
+    return op(v)
+}
+
+fn main() {
+    // (1) Capturing closure returned as fn type.
+    let add10 = make_adder(10)
+    let r1 = add10(32)
+    println(f"add10(32) = {r1}")
+
+    // (2) Capturing closure returned as dyn Fn.
+    let mul3 = make_multiplier(3)
+    let r2 = mul3(14)
+    println(f"mul3(14) = {r2}")
+
+    // (3) Pass a closure through dyn Fn dispatch.
+    let bias = 100
+    let r3 = apply(move |x: i32| x + bias, 7)
+    println(f"apply(capturing, 7) = {r3}")
+
+    // (4) Async closure with capture.
+    let scale = 2
+    let async_scaled = move async |x: i32| await double(x) * scale
+    let r4 = block_on(async_scaled(10))
+    println(f"async_scaled(10) = {r4}")
+}

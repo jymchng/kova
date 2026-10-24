@@ -1,0 +1,34 @@
+// test_annotation_processor.kova - a processor reads @Route annotations
+// and generates a route-info function using the structured TokenStream
+// builder API.
+@annotation
+struct Route {
+    path: &str,
+}
+
+@annotation_processor
+fn process_Route(name: &str, target: &str, args: &str) -> TokenStream {
+    let ts = TokenStream::new()
+    ts.push_keyword("fn")
+    ts.push_ident(target + "_route")
+    ts.push_punct("(")
+    ts.push_punct(")")
+    ts.push_punct("->")
+    ts.push_ident("str")
+    let body = TokenStream::new()
+    body.push_keyword("return")
+    body.push_string_literal(target)
+    body.push_punct(";")
+    ts.push_group(Braces, body)
+    return ts
+}
+
+@Route(path: "/users")
+fn get_users() {
+    println("users")
+}
+
+fn main() {
+    println(get_users_route())
+    get_users()
+}

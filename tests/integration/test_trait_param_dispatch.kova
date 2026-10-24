@@ -1,0 +1,28 @@
+// test_trait_param_dispatch.kova - trait objects as function parameters
+trait Animal {
+    fn sound(self) -> i32;
+    fn legs(self) -> i32;
+}
+
+struct Dog { w: i32 }
+impl Animal for Dog {
+    fn sound(self) -> i32 { return self.w + 1; }
+    fn legs(self) -> i32 { return 4; }
+}
+
+struct Spider { f: i32 }
+impl Animal for Spider {
+    fn sound(self) -> i32 { return self.f + 2; }
+    fn legs(self) -> i32 { return 8; }
+}
+
+fn describe(a: dyn Animal) -> () {
+    println(f"sound={a.sound()} legs={a.legs()}");
+}
+
+fn main() {
+    let d: dyn Animal = Dog { w: 10 };
+    let s: dyn Animal = Spider { f: 2 };
+    describe(d);
+    describe(s);
+}

@@ -1,0 +1,118 @@
+// std/fs.kova - Kova standard library: filesystem module.
+//
+// Provides two API surfaces:
+//
+//   1. Result-aware API (recommended for new code):
+//        read_to_string(path)        -> Result<String, i32>
+//        write_string(path, content) -> Result<i32, i32>
+//        append_string(path, content) -> Result<i32, i32>
+//
+//      These return Kova's built-in Result<T, E> type, where the E is an
+//      i32 errno-mapped error code (0 = success, non-zero = error). On
+//      success, read_to_string returns Ok(string) and write_string /
+//      append_string return Ok(bytes_written). On failure, they return
+//      Err(error_code) where error_code is one of the KOVA_IO_ERR_*
+//      constants documented below.
+//
+//   2. Legacy boolean-returning API (preserved for backward compat):
+//        read_to_string_legacy(path)        -> String
+//        write_string_legacy(path, content) -> i32
+//        append_string_legacy(path, content) -> i32
+//        exists(path)                       -> bool
+//        file_size(path)                    -> i64
+//        remove(path)                       -> i32
+//        mkdir(path)                        -> i32
+//        rename(old, new)                   -> i32
+//
+//      read_to_string_legacy returns an empty String on error (cannot be
+//      distinguished from an empty file by the caller). Prefer the
+//      Result-aware API for new code.
+//
+// Error codes (returned as the Err value):
+//   0   KOVA_IO_ERR_NONE        success
+//   1   KOVA_IO_ERR_NOT_FOUND    file not found (ENOENT)
+//   2   KOVA_IO_ERR_PERMISSION   permission denied (EACCES / EISDIR)
+//   3   KOVA_IO_ERR_BAD_PATH     invalid path (ENAMETOOLONG / EINVAL / ENOTDIR)
+//   4   KOVA_IO_ERR_IO           generic I/O error
+//   5   KOVA_IO_ERR_NOMEM        out of memory
+//   255 KOVA_IO_ERR_UNKNOWN      unmapped errno
+
+// ----------------------------------------------------------------
+// Result-aware public API
+// ----------------------------------------------------------------
+
+// read_to_string(path: &str) -> Result<String, i32>
+// Reads the entire file as a String. On success returns Ok(string).
+// On error returns Err(errno_code).
+pub fn read_to_string(path: &str) -> Result<String, i32> {
+    return fs_read_to_string_result(path)
+}
+
+// write_string(path: &str, content: &str) -> Result<i32, i32>
+// Writes content to path (overwriting any existing file). On success
+// returns Ok(bytes_written). On error returns Err(errno_code).
+pub fn write_string(path: &str, content: &str) -> Result<i32, i32> {
+    return fs_write_string_result(path, content)
+}
+
+// append_string(path: &str, content: &str) -> Result<i32, i32>
+// Appends content to path (creates the file if it does not exist).
+// On success returns Ok(bytes_written). On error returns Err(errno_code).
+pub fn append_string(path: &str, content: &str) -> Result<i32, i32> {
+    return fs_append_string_result(path, content)
+}
+
+// ----------------------------------------------------------------
+// Legacy boolean-returning API (preserved for backward compat)
+// ----------------------------------------------------------------
+
+// read_to_string_legacy(path: &str) -> String
+// Reads the entire file as a String. Returns an empty String on any
+// error (caller cannot distinguish error from an empty file). Prefer
+// the Result-aware read_to_string for new code.
+pub fn read_to_string_legacy(path: &str) -> String {
+    return fs_read_file(path)
+}
+
+// write_string_legacy(path: &str, content: &str) -> i32
+// Writes content to path. Returns 0 on success, non-zero on error.
+pub fn write_string_legacy(path: &str, content: &str) -> i32 {
+    return fs_write_file(path, content)
+}
+
+// append_string_legacy(path: &str, content: &str) -> i32
+// Appends content to path. Returns 0 on success, non-zero on error.
+pub fn append_string_legacy(path: &str, content: &str) -> i32 {
+    return fs_append_file(path, content)
+}
+
+// exists(path: &str) -> bool
+// Returns true if path exists (as a file or directory).
+pub fn exists(path: &str) -> bool {
+    return fs_exists(path)
+}
+
+// file_size(path: &str) -> i64
+// Returns the size of the file at path in bytes, or -1 on error.
+pub fn file_size(path: &str) -> i64 {
+    return fs_file_size(path)
+}
+
+// remove(path: &str) -> i32
+// Deletes the file at path. Returns 0 on success, non-zero on error.
+pub fn remove(path: &str) -> i32 {
+    return fs_remove(path)
+}
+
+// mkdir(path: &str) -> i32
+// Creates a directory at path (permissions 0755). Returns 0 on
+// success, non-zero on error (e.g. directory already exists).
+pub fn mkdir(path: &str) -> i32 {
+    return fs_mkdir(path)
+}
+
+// rename(old_path: &str, new_path: &str) -> i32
+// Renames old_path to new_path. Returns 0 on success, non-zero on error.
+pub fn rename(old_path: &str, new_path: &str) -> i32 {
+    return fs_rename(old_path, new_path)
+}

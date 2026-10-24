@@ -1,0 +1,6 @@
+mod a
+use a::T
+
+pub struct S { pub v: i32 }
+
+impl T for S { fn f(self) -> i32 { return self.v + 1; } }

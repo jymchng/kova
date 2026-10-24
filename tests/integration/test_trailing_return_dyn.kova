@@ -1,0 +1,40 @@
+// test_trailing_return_dyn.kova - a trailing concrete struct returned from a
+// function declared to return `dyn Trait` must be coerced to a trait object
+// (vtable + data fat pointer) before the return. Returning the bare struct
+// produced invalid LLVM IR.
+trait Shape {
+    fn area(self) -> i32;
+}
+
+struct Circle {
+    r: i32,
+}
+
+struct Square {
+    s: i32,
+}
+
+impl Shape for Circle {
+    fn area(self) -> i32 {
+        return self.r * self.r;
+    }
+}
+
+impl Shape for Square {
+    fn area(self) -> i32 {
+        return self.s * self.s;
+    }
+}
+
+fn make_circle() -> dyn Shape {
+    Circle { r: 3 }
+}
+
+fn make_square() -> dyn Shape {
+    Square { s: 4 }
+}
+
+fn main() {
+    println(make_circle().area())
+    println(make_square().area())
+}

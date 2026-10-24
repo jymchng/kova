@@ -1,0 +1,11 @@
+// test_int_literal_struct_field_annotated_mismatch.kova - negative test.
+//
+// A value of another type is a genuine mismatch and keeps its diagnostic; the
+// literal-retyping rule must not turn it into an implicit conversion.
+struct Box { v: u8 }
+
+fn main() {
+    let x: i32 = 5
+    let b = Box { v: x }
+    println(b.v)
+}

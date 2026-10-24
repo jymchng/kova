@@ -1,0 +1,35 @@
+// test_call_arg_composite_mismatch.kova - negative test.
+//
+// A composite argument used to be accepted at a scalar parameter because the
+// comparison in checkArgValue (pkg/sema/checker_calls.go) was skipped whenever
+// *either* side was a composite type. The value was lowered at the parameter's
+// type and the store simply read the aggregate's first word, so this program
+// type-checked (rc=0) and printed `7` for the struct (field `b` dropped), `1`
+// for the array and for the tuple, the address as an integer for `&y`, and `0`
+// for the enum payload.
+//
+// A scalar parameter's LLVM representation is fully determined by its type, so
+// there is no conversion the emitter could apply; the argument is now compared
+// and reported. A composite *parameter* stays exempt (the emitter materialises
+// the value at the callee's declared type - see
+// tests/integration/test_call_arg_types.kova), and every supported coercion
+// (integer widths, &str<->String, closure->fn, concrete->dyn Trait, the
+// Result/Option rebuilds) is still consulted first.
+// pkg/sema/checker_callargs_test.go pins the same diagnostics at the unit level.
+struct P { a: i32, b: i32 }
+enum E { A(i32), B }
+
+fn f(x: i64) { println(x) }
+
+fn main() {
+    let p = P { a: 7, b: 9 }
+    f(p)
+    let a = [1, 2, 3]
+    f(a)
+    let t = (1, 2)
+    f(t)
+    let y: i32 = 5
+    f(&y)
+    let e = E::A(3)
+    f(e)
+}

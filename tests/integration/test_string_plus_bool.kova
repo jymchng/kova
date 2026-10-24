@@ -1,0 +1,13 @@
+// Part of test_string_plus_bool - negative test: a string operand whose sibling
+// is neither a string nor a number.
+//
+// This is the pair that used to be accepted *silently*: no numeric type was
+// invented for `&str + bool`, so no diagnostic was produced and the emitter's
+// numeric lowering had no instruction for a struct-typed operand - `+` emitted
+// nothing at all and the program died in llc with "use of undefined value".
+// The check now reports it at the operator.
+fn main() -> i32 {
+    let a = "x"
+    println(a + true)
+    return 0
+}

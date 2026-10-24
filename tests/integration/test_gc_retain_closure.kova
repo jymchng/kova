@@ -1,0 +1,10 @@
+fn make_adder(x: i32) -> fn(i32) -> i32 {
+    return move |y: i32| x + y
+}
+
+fn main() {
+    let f = make_adder(42)
+    let freed = gc_collect()
+    let _ = freed
+    println(f(8))
+}

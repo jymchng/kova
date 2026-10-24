@@ -1,0 +1,50 @@
+// test_closure_block_return.kova - a block-bodied closure containing `return`
+//
+// A closure is a function of its own, so a `return` inside its block body
+// returns from the closure - not from the enclosing function. The emitter used
+// to lower the closure body with the *enclosing* context still installed
+// (e.cur.fn == nil for a closure), so every one of these closures made the
+// compiler die with
+//
+//     panic: runtime error: invalid memory address or nil pointer dereference
+//     ... pkg/codegen/llvm/emitter_statements.go lowerStmt (e.cur.fn.RetType)
+//
+// (rc=2, no IR at all). emitClosureFunction now installs the closure's own HIR
+// Function - the one the checker registers under the closure's FnName, carrying
+// its declared parameter and return types - as the current function while the
+// body is lowered, so the `return` resolves against the closure's return type.
+//
+// Expression-bodied closures and block bodies without `return` were already
+// fine (tests/integration/test_closure_block_body.kova covers the latter), so
+// this fixture pins the previously crashing spellings: a bare `return`, a
+// `return` after a loop, a `return` in an if/else, a zero-parameter closure and
+// a closure declared inside another closure.
+fn main() -> i32 {
+    let ident = |n: i32| -> i32 { return n }
+    let with_loop = |n: i32| -> i32 {
+        let mut i = 0
+        while i < 3 {
+            i = i + 1
+        }
+        return n + i
+    }
+    let early = |n: i32| -> i32 {
+        if n > 100 {
+            return 1
+        } else {
+            return 2
+        }
+    }
+    let zero = || -> i32 { return 5 }
+    let outer = |n: i32| -> i32 {
+        let inner = |k: i32| -> i32 { return k + 1 }
+        return inner(n) * 2
+    }
+    println(ident(7))
+    println(with_loop(7))
+    println(early(5))
+    println(early(200))
+    println(zero())
+    println(outer(20))
+    return 0
+}

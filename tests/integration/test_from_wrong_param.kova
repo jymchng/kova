@@ -1,0 +1,27 @@
+// test_from_wrong_param.kova - Negative test: malformed From conversion.
+//
+// `impl From<IoErr> for AppErr` must define `fn from(v: IoErr) -> Self`; here
+// the `from` parameter has the wrong type, so the impl is rejected when the
+// registry is validated (even though nothing in this program uses `?`).
+
+struct AppErr {
+    code: i32,
+}
+
+struct IoErr {
+    code: i32,
+}
+
+trait From[T] {
+    fn from(v: T) -> Self;
+}
+
+impl From<IoErr> for AppErr {
+    fn from(v: i32) -> Self {
+        return AppErr { code: v };
+    }
+}
+
+fn main() {
+    println("x");
+}

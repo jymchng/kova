@@ -1,0 +1,38 @@
+// test_string_index_multibyte.kova - `s[i]` is a byte offset, not a scalar.
+//
+// The chosen semantics for string indexing is a *byte* offset returning the
+// byte zero-extended as a `char` (i32). On a multibyte string an offset can
+// therefore land on a UTF-8 continuation byte and the `char` is that byte's
+// value rather than a Unicode scalar value. `byte_at(s, i)` (u8) is the named
+// byte accessor and `chars()` is the scalar iterator; `s[i]` agrees with the
+// former, and this fixture pins the difference from the latter.
+//
+// "aébc" is 5 bytes (a = 0x61, é = 0xC3 0xA9, b = 0x62, c = 0x63) but only 4
+// scalar values (97, 233, 98, 99).
+
+fn code(c: char) -> i32 {
+    return c as i32
+}
+
+fn main() {
+    let s = "aébc"
+
+    // The byte length, not the scalar count.
+    println(byte_len(s))          // 5
+
+    // One `char` per byte offset.
+    println(code(s[0]))           // 97  'a'
+    println(code(s[1]))           // 195 first byte of 'é'
+    println(code(s[2]))           // 169 continuation byte of 'é'
+    println(code(s[3]))           // 98  'b'
+    println(code(s[4]))           // 99  'c'
+
+    // Identical to the named byte accessor.
+    println(byte_at(s, 1) as i32) // 195
+    println(byte_at(s, 2) as i32) // 169
+
+    // Whereas scalar iteration decodes: 4 values, not 5 bytes.
+    for ch in s.chars() {
+        println(code(ch))         // 97, 233, 98, 99
+    }
+}

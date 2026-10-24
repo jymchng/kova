@@ -1,0 +1,38 @@
+// test_array_repeat_owned_element.kova - negative test.
+//
+// The repeat form `[value; count]` lowers `value` once and stores that one
+// representation into every slot. That is exactly right for a Copy element - a
+// primitive, a reference, or a composite of those - and wrong for an element
+// that owns heap storage: all `count` slots would share the single buffer the
+// one evaluation produced.
+//
+// This program used to type-check and print `hi hi hi`, with the emitted IR
+// showing one `@kova_str_concat` result stored into the array three times (the
+// `String` case below). The language already moves a non-Copy value when it is
+// assigned (`let t = s` reports `use of moved value: s`), so duplicating an
+// owned value `count` times is rejected at the repeated value, naming the
+// element type, rather than emitting the aliasing array.
+//
+// The rule is decided in pkg/sema/checker_repeat_copy.go; the accepted shapes
+// (count 1, count 0, `&str`, a scalars-only struct, a nested repeat of
+// primitives) are pinned by test_array_repeat_copy_elements.kova.
+
+struct Holder {
+    name: String,
+}
+
+fn main() {
+    // A String element: the buffer would be shared by all three slots.
+    let a: [String; 3] = ["hi"; 3]
+    println(a[0])
+
+    // The same through a local and an inferred element type.
+    let s: String = "hi"
+    let b = [s; 2]
+    println(b[0])
+
+    // A struct that owns heap storage through one of its fields is owning too,
+    // even though the struct itself is a plain value.
+    let c = [Holder { name: "x" }; 4]
+    println(c[0].name)
+}

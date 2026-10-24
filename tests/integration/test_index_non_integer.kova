@@ -1,0 +1,11 @@
+// A non-integer index is diagnosed at check time instead of being lowered.
+//
+// Before the fix only the receiver type was checked, so `v["x"]` type-checked
+// and the emitter produced a getelementptr whose index operand had the wrong
+// shape. The index must be an integer; an integer of any width is accepted and
+// widened (see test_array_index_i32.kova).
+
+fn main() {
+    let v = [10, 20, 30]
+    println(v["x"])
+}

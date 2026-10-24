@@ -1,0 +1,85 @@
+// test_annotated_int_expr_literal_operand.kova - Positive test: an unsuffixed
+// integer literal beside a *non-literal* operand of the declared type takes the
+// declared type, in either operand order.
+//
+// test_annotated_int_expr.kova pinned the all-literal case (`let u: u8 = 1 + 2`):
+// every leaf is a literal, so the whole expression is folded at the annotation.
+// It did not reach a *mixed* expression, where one operand is a real value of the
+// declared type and the other is a bare literal: `let u: u8 = x + 1` was
+// accepted (the literal inherited the sibling's u8 through the ordinary
+// left-to-right threading) but the mirrored `let u: u8 = 1 + x` lowered the
+// literal at the i32 default and was rejected with "cannot assign i32 to u8".
+// Which spelling worked therefore depended on nothing but operand order.
+//
+// The literal operand now takes the declared type when its sibling already *is*
+// that type, so both orders are accepted and the value really is the annotated
+// type: the printed values pin that the sibling keeps its own width (a u32
+// sibling, a usize sibling) and that the literal is not an i32 widened at the
+// store - `1 << x` at the u8 annotation would be a shift count of the wrong type
+// otherwise, and the 255 boundary only fits a u8.
+//
+// The negative halves are test_annotated_int_expr_literal_operand_mismatch.kova
+// and its reversed companion (a sibling of another type is *not* the declared
+// type, so the ordinary assignability error survives in both orders) plus
+// test_annotated_int_expr_literal_operand_out_of_range.kova (a literal the
+// annotation cannot represent keeps the precise range diagnostic).
+fn take(u: u8) -> u8 {
+    return u
+}
+
+fn bump(x: u8) -> u8 {
+    x + 1
+}
+
+fn bump_first(x: u8) -> u8 {
+    1 + x
+}
+
+fn main() -> i32 {
+    let x: u8 = 3
+
+    // The reported shape, in both orders.
+    let a: u8 = x + 1
+    println(a)                  // 4
+    let b: u8 = 1 + x
+    println(b)                  // 4
+
+    // The sibling keeps its own type: a u32 and a usize sibling, both orders.
+    let w: u32 = 1000
+    let c: u32 = w + 1
+    println(c)                  // 1001
+    let d: u32 = 1 + w
+    println(d)                  // 1001
+
+    let n: usize = 2
+    let e: usize = n + 1
+    println(e)                  // 3
+    let f: usize = 1 + n
+    println(f)                  // 3
+
+    // Every annotated position threads the type, not just a let initialiser.
+    println(take(x + 1))        // 4
+    println(take(1 + x))        // 4
+    println(bump(x))            // 4
+    println(bump_first(x))      // 4
+
+    let g: [u8; 2] = [x + 1, 1 + x]
+    println(g[0])               // 4
+    println(g[1])               // 4
+
+    // The literal operand is the annotated type and not an i32 widened at the
+    // store, so the operators that care about width still see a u8.
+    let s: u8 = x << 1
+    println(s)                  // 6
+    let t: u8 = 1 << x
+    println(t)                  // 8
+    let u: u8 = x - 1
+    println(u)                  // 2
+
+    // A boundary the i32 default would still hold but the u8 annotation must.
+    let k: u8 = 254
+    let m: u8 = 1 + k
+    println(m)                  // 255
+
+    return 0
+}

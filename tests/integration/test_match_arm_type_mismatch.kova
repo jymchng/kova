@@ -1,0 +1,12 @@
+// test_match_arm_type_mismatch.kova - NEGATIVE test. Arm result types must
+// agree: an integer arm next to a string arm has no joined type, and the
+// program used to be accepted and then miscompiled into invalid LLVM IR.
+fn main() {
+    let n = 3
+    let v = match n {
+        0 => 1,
+        1 => "one",
+        _ => 3,
+    }
+    println(v)
+}

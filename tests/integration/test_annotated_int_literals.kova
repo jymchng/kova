@@ -1,0 +1,66 @@
+// Part of test_annotated_int_literals - Positive test: an unsuffixed integer
+// literal in a position that already declares an integer type takes that type.
+//
+// The literal defaulted to i32 and the annotation was then compared against the
+// i32 default by the general assignability rule, which only widens within one
+// signedness (i32 -> i64). So `let u: u8 = 42` was rejected with
+// "cannot assign i32 to u8" although 42 fits a u8 exactly, `let n: usize = 10`
+// was rejected the same way, and `let x: i8 = 5` failed even though i8 and i32
+// share a signedness. The same literal in a call-argument position of that type
+// was accepted, and `let x: i64 = 1` worked, which is what made the gap specific
+// to the narrowing/unsigned annotation.
+//
+// A literal is now typed from the annotation whenever the value is
+// representable, so it is a genuine value of the declared type instead of an
+// i32 stored into a narrower slot. The print of an unsigned value is the same
+// digits as its signed spelling; the *type* is what this fixture pins, via the
+// usize arithmetic below (which only type-checks when the operands share a
+// type) and the array annotation at the end (the element type is taken from the
+// declared `[T; N]`).
+//
+// The negative halves are
+// test_annotated_int_literal_out_of_range.kova (a value the target cannot
+// represent) and test_annotated_int_literal_nonliteral.kova (a non-literal
+// value of the wrong width, which is still an ordinary assignability error).
+fn main() -> i32 {
+    let u: u8 = 42
+    println(u)
+
+    let w: u32 = 1
+    println(w)
+
+    let n: usize = 10
+    println(n)
+
+    // The `n - 1 - i` pattern from std/collections.kova, which could not be
+    // written as a self-contained unit test while `let n: usize = 10` was
+    // rejected: the mixed-width fixture had to build a usize via `v.len()`.
+    let i: usize = 3
+    println(n - 1 - i)
+
+    // The largest value each annotated type can represent is accepted, so the
+    // range check is per-type and not a blanket "literals must fit i32".
+    let max_u8: u8 = 255
+    println(max_u8)
+    let max_u16: u16 = 65535
+    println(max_u16)
+
+    // Narrowing a signed annotation is not a widening conversion either.
+    let small: i8 = -5
+    println(small)
+    let mid: i16 = 300
+    println(mid)
+
+    // The same retyping rule reached through an annotated array literal: the
+    // element type comes from the declared `[u8; 2]`, not from the i32 default
+    // of the elements.
+    let bytes: [u8; 3] = [1, 2, 255]
+    println(bytes[0])
+    println(bytes[2])
+
+    // A suffix still wins over the annotation, so this keeps its own type.
+    let suffixed: u8 = 7u8
+    println(suffixed)
+
+    return 0
+}

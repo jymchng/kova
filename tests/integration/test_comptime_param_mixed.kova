@@ -1,0 +1,12 @@
+// test_comptime_param_mixed.kova - mixed type and comptime value params.
+// fn convert[T, comptime radix: i32](value: T) -> T
+fn convert[T, comptime multiplier: i32](value: T) -> T {
+    return value
+}
+
+fn main() {
+    let a = convert[i32, 2](10)
+    let b = convert[i32, 5](10)
+    println(f"a = {a}")
+    println(f"b = {b}")
+}

@@ -1,0 +1,27 @@
+// test_exhaustive_wildcard.kova - a wildcard or binding catch-all keeps a
+// partial match legal for enum/Option/Result scrutinees.
+enum Shape {
+    Circle,
+    Rect,
+    Empty,
+}
+
+fn name(s: Shape) -> i32 {
+    return match s {
+        Circle => 1,
+        _ => 0,
+    }
+}
+
+fn flag(s: Shape) -> i32 {
+    return match s {
+        Shape::Circle => 1,
+        any => 0,
+    }
+}
+
+fn main() {
+    println(name(Shape::Circle))
+    println(name(Shape::Empty))
+    println(flag(Shape::Rect))
+}

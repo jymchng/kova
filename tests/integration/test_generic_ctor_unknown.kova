@@ -1,0 +1,8 @@
+// test_generic_ctor_unknown.kova - NEGATIVE: an unknown type name used as an
+// explicit type argument. The annotation is deliberately absent so that the
+// turbofish type argument is the only place the unknown name can be found;
+// before Feature 1 the type arguments were discarded and this program
+// type-checked cleanly.
+fn main() {
+    let x = Ok[i32, Bogus](42)
+}

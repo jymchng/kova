@@ -1,0 +1,28 @@
+// e2e_io_stdin.kova - End-to-end program B: Standard input via std::io.
+//
+// Reads lines from stdin and echoes them with a prefix. The test
+// harness pipes the contents of e2e_io_stdin.stdin into the program.
+//
+// EOF semantics: read_line() returns an empty String when stdin is
+// exhausted. The loop terminates when the byte length is zero AND
+// eof() returns true. (An empty input line has length 1 because
+// read_line() strips the trailing newline, but a genuine EOF returns
+// length 0; for robustness we use eof() to disambiguate.)
+
+use std::io
+
+fn main() {
+    // Read all lines and echo each.
+    let line_no = 1
+    while !io::eof() {
+        let line = io::read_line()
+        // eof() may return false due to stdio buffering even after
+        // the last line; a final read_line returning empty signals EOF.
+        if byte_len(line) == 0 {
+            break
+        }
+        io::println(f"line {line_no}: {line}")
+        line_no = line_no + 1
+    }
+    io::println("done")
+}

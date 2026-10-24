@@ -1,0 +1,6 @@
+// test_generic_ctor_ambiguous.kova - NEGATIVE: there is nothing to infer the
+// generic parameters from, so the compiler must ask for the turbofish form
+// instead of silently defaulting the missing parameters to the unit type.
+fn main() {
+    let x = Ok()
+}

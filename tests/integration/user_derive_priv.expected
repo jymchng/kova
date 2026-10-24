@@ -1,0 +1,1 @@
+error: derive macro 'Private' is not exported from module 'macros' (declared without pub)

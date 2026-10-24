@@ -1,0 +1,22 @@
+// Part of test_inline_mod_walk - Positive test: the flat directory-walk entry
+// mode must resolve both a `mod foo;` and a `use std::X;` written *inside* an
+// inline module body.
+//
+// The walk validates the `mod` graph (checkWalkImports) and resolves `std`
+// (loadStdUses); neither descended into inline bodies, so this file was rejected
+// with `unknown function v` for the nested `mod util;` and `unresolved module
+// path: std` for the nested `use std::io;`. Both now recurse into the body, so a
+// nested declaration behaves as it does at the top level of the declaring file.
+mod wrap {
+    mod util;
+    use std::io;
+
+    pub fn shout(s: &str) -> i32 {
+        io::println(s);
+        return util::v();
+    }
+}
+
+pub fn run(s: &str) -> i32 {
+    return wrap::shout(s);
+}

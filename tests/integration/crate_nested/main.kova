@@ -1,0 +1,7 @@
+mod math;
+mod greeter;
+fn main() {
+    let r = math::square(7);
+    println(f"square = {r}");
+    greeter::greet("Kova");
+}

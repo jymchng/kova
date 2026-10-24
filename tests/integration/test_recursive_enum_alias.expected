@@ -1,0 +1,1 @@
+error: recursive enum `Expr` has infinite size (cycle: Expr -> Expr::Neg -> Expr)

@@ -1,0 +1,39 @@
+// Part of test_inline_mod_file_mod - Positive test: a `mod foo;` written *inside*
+// an inline module body resolves relative to the declaring file, exactly as if
+// it had been written at the top level of that file.
+//
+// pkg/modloader used to iterate only a file's top-level Items and `continue` on
+// every inline ModDecl, so a `mod util;` nested in a body was never followed:
+// `util::v()` was reported as `unknown function v` even though util.kova sat
+// next to the declaring file, and the `module 'util' not found` diagnostic the
+// top-level spelling produces was never emitted for the nested one either.
+// The loader now descends into inline bodies (loadModule's loadChildren), so the
+// nested declaration behaves exactly like the top-level one -- including inside a
+// nested inline body (`mod outer { mod inner { mod util; } }`).
+mod wrap {
+    mod util;
+
+    pub fn shout() -> i32 {
+        return util::v();
+    }
+}
+
+mod outer {
+    mod inner {
+        mod util;
+
+        pub fn deeper() -> i32 {
+            return util::v() + 1;
+        }
+    }
+
+    pub fn outer_deeper() -> i32 {
+        return inner::deeper();
+    }
+}
+
+fn main() -> i32 {
+    println(wrap::shout());
+    println(outer::outer_deeper());
+    return 0;
+}

@@ -1,0 +1,10 @@
+// test_import_cycle_three - Negative test: three-module import cycle.
+//
+// main.kova -> a.kova -> b.kova -> c.kova -> a.kova. The diagnostic must name
+// the whole chain, so the user can see which import to break.
+
+mod a;
+
+fn main() {
+    println("never reached");
+}

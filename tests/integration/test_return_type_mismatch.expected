@@ -1,0 +1,1 @@
+error: cannot return &str from a function declared to return i32

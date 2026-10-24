@@ -1,0 +1,3 @@
+is_some = true
+is_none = true
+unwrap = 42

@@ -1,0 +1,8 @@
+This file exists so that the surrounding `child.kova/` directory is not empty
+(empty directories are not reliably preserved by archiving tools, and a missing
+directory would silently turn the test case into a different failure: "module
+not found").
+
+`main.kova` next to this directory declares `mod child;`, and the harness
+asserts that the compiler reports the read failure that results from that path
+being a directory, exactly once and with a single "read <path>:" prefix.

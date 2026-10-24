@@ -1,0 +1,10 @@
+// program3_missing_result.kova (negative)
+//
+// The same rule applies to Result: an `Ok`-only match is rejected.
+fn main() {
+    let r: Result<i32, String> = Ok(1)
+    let v = match r {
+        Ok(x) => x,
+    }
+    println(v)
+}

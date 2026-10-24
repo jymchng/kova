@@ -1,0 +1,35 @@
+// test_std_negative.kova - Negative tests for stdlib built-ins
+fn main() {
+    // Reading a non-existent file returns empty string (not a panic)
+    let missing = fs_read_file("/tmp/kova_definitely_nonexistent_file_xyz.txt")
+    let missing_len = len(missing)
+    println(f"missing file len: {missing_len}")
+
+    // fs_exists returns false for missing file
+    let exists = fs_exists("/tmp/kova_definitely_nonexistent_file_xyz.txt")
+    println(f"missing exists: {exists}")
+
+    // fs_file_size returns -1 for missing file
+    let size = fs_file_size("/tmp/kova_definitely_nonexistent_file_xyz.txt")
+    println(f"missing size: {size}")
+
+    // str_find returns -1 when substring not found
+    let pos = str_find("hello world", "xyz")
+    println(f"find not found: {pos}")
+
+    // str_contains returns false for missing substring
+    let has = str_contains("hello", "xyz")
+    println(f"contains not found: {has}")
+
+    // str_starts_with returns false for wrong prefix
+    let sw = str_starts_with("hello", "world")
+    println(f"wrong prefix: {sw}")
+
+    // str_trim on empty string returns empty
+    let trimmed = str_trim("")
+    println(f"trim empty: '{trimmed}'")
+
+    // str_replace with no matches returns original
+    let replaced = str_replace("hello", "xyz", "abc")
+    println(f"no replace: {replaced}")
+}

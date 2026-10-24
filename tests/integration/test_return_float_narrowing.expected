@@ -1,0 +1,1 @@
+error: cannot return f64 from a function declared to return f32

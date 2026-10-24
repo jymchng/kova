@@ -1,0 +1,11 @@
+// test_named_args_order.kova - named arguments supplied in a different
+// order than the parameter declaration order.
+fn create_user(name: &str, age: i32, active: bool) -> i32 {
+    return age
+}
+
+fn main() {
+    // Active and age are out of declaration order.
+    let u = create_user(active: true, age: 30, name: "Bob")
+    println(f"age = {u}")
+}

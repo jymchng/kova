@@ -1,0 +1,14 @@
+// test_comptime_param_basic.kova - compile-time value parameter.
+// fn scale[comptime factor: i32](value: i32) -> i32
+// The factor is resolved at compile time and the function is
+// specialized for each distinct value.
+fn scale[comptime factor: i32](value: i32) -> i32 {
+    return value * factor
+}
+
+fn main() {
+    let a = scale[2](10)
+    let b = scale[5](10)
+    println(f"a = {a}")
+    println(f"b = {b}")
+}

@@ -1,0 +1,36 @@
+// Part of test_string_plus_concat - Positive test: `+` concatenates two
+// string values at run time.
+//
+// `+` on strings used to type-check and then lower to *no instruction at all*,
+// so the result register was undefined and llc rejected the module with
+// "use of undefined value '%tmp.11'". The concatenation is now a real
+// allocation: both operands (an owned String or a borrowed &str) are extracted
+// by their own struct shape, kova_str_concat allocates the joined buffer, and
+// the result is an owned String. Every operand spelling is exercised below.
+fn main() -> i32 {
+    let a = "hello, "
+    let b = "world"
+    let both_borrowed = a + b
+    println(both_borrowed)
+    println(byte_len(both_borrowed))
+
+    let owned_prefix: String = a
+    let owned_left = owned_prefix + b
+    println(owned_left)
+
+    let owned_suffix: String = b
+    let owned_right = a + owned_suffix
+    println(owned_right)
+
+    // Chained concatenation: the first result is an owned String, so the
+    // second step is String + &str.
+    println(a + b + "!")
+
+    // Empty strings on either side must not lose the other operand.
+    let empty = ""
+    println(empty + b)
+    println(a + empty + "|")
+    println(byte_len(empty + empty))
+
+    return 0
+}

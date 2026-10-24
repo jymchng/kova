@@ -1,0 +1,17 @@
+// test_if_value_no_else.kova - negative test.
+//
+// `if c { 1 }` with no else branch has no value of its own: the then-branch's
+// value is discarded, exactly as in statement position, so the if is `()`. When
+// its value *is* consumed, the declaration is what fails, with a real
+// diagnostic naming both types (`()`, i32).
+//
+// This is the boundary of the new value form: the branches are unified only
+// when there are two of them. The reported bug was the opposite - a program with
+// an else branch was rejected with `cannot assign () to <unknown>` - so this
+// fixture pins that an if with no else still does not invent a value.
+
+fn main() {
+    let n = 3
+    let x: i32 = if n == 5 { 1 }
+    println(x)
+}

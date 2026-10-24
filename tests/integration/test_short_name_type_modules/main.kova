@@ -1,0 +1,25 @@
+// test_short_name_type_modules - positive test (directory case).
+//
+// Two modules may each declare a type with the same short name. `a.kova`
+// declares `P` at its root (`a::P`) and another `P` inside its inline module
+// `wrap` (`a::wrap::P`); both are distinct types and both must be usable.
+//
+// The resolver used to key Symbols.Types by the bare name and reject the second
+// registration with "duplicate type P", so this ordinary program could not be
+// compiled at all, and the nested `wrap::P` could never be named. Only a
+// genuine redeclaration inside one module stays an error.
+//
+// Pinned at the unit level by
+// pkg/sema.TestSameShortNameTypesAcrossModulesAreDistinct and
+// TestGenuineDuplicateTypeStillRejected.
+mod a
+
+fn main() {
+    // Each declaration is reachable by its qualified spelling from another
+    // module.
+    let p = a::P { v: 8 }
+    let q = a::wrap::P { v: 9 }
+    println(a::local_sum())
+    println(p.v)
+    println(q.v)
+}

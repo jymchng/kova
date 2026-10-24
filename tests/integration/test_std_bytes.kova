@@ -1,0 +1,43 @@
+// test_std_bytes.kova - Byte-level access tests
+fn main() {
+    let text = "Hello, Kova!"
+
+    // String byte access methods
+    assert(text.byte_at(0) == 72)
+    assert(text.byte_at(7) == 75)
+    assert(text.byte_at(11) == 33)
+    assert(text.len_bytes() == 12)
+    assert(text.is_ascii())
+
+    // as_bytes returns &str view
+    let bytes = text.as_bytes()
+    assert(bytes.len_bytes() == 12)
+    assert(bytes.byte_at(0) == 72)
+
+    // bytes_eq method
+    assert(text.bytes_eq("Hello, Kova!"))
+    assert(!text.bytes_eq("Hello, World!"))
+
+    // find_byte and count_byte methods
+    assert(text.find_byte(75) == 7)
+    assert(text.find_byte(0) == -1)
+    assert("hello".count_byte(108) == 2)
+    assert("hello".count_byte(111) == 1)
+    assert("hello".count_byte(122) == 0)
+
+    // Free function API
+    assert(byte_at("World", 0) == 87)
+    assert(byte_len("Kova") == 4)
+    assert(bytes_equal("hello", "hello"))
+    assert(!bytes_equal("hello", "world"))
+
+    // Edge cases
+    assert("".len_bytes() == 0)
+    assert("".is_ascii())
+    assert("".find_byte(65) == -1)
+    assert("".count_byte(65) == 0)
+    assert(bytes_equal("", ""))
+    assert(!bytes_equal("ab", "abc"))
+
+    println("All byte-level tests passed!")
+}

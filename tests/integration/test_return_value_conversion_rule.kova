@@ -1,0 +1,100 @@
+// test_return_value_conversion_rule.kova - positive test.
+//
+// The decided rule for an integer-shaped *value* at a declared return boundary
+// (a `return`, a body's trailing expression, a `match` arm whose result is the
+// body's value, a closure annotated `-> T`): it is converted by the backend
+// instead of being diagnosed, because `len` and indexing hand out `usize`
+// everywhere. This is the deliberate, documented leniency of README
+// "Declared return boundaries"; a *literal* that does not fit is still an error
+// (test_declared_boundary_literals_ok / _out_of_range and goal #19's fixtures),
+// and an assignment or a `let` is stricter (test_assign_narrowing_int).
+//
+// Every accepted pair is printed here, so the conversion is pinned by the value
+// the program produces and not only by the absence of a diagnostic:
+//
+//   - a narrowing *value* is converted with `trunc`, which is where the loss
+//     becomes visible: 9000000000 does not fit an i32, so `narrow_i64` prints
+//     the low 32 bits of 0x218711A00 (410065408). That is the price of the
+//     leniency, and `explicit_i32` below is how a program states it instead;
+//   - `retype` changes signedness at the same width: no instruction is needed,
+//     the bits are reinterpreted (-1 becomes 4294967295);
+//   - `widen_u8` / `widen_i32` widen, which cannot lose the value;
+//   - `code_point` returns the `char` its loop read from a `-> i32` function:
+//     `char` is one `i32` register in this backend, so the pair is the identity
+//     (the same rule an assignment already followed), while `char` against a
+//     *different* width is a real mismatch - see the negative fixture
+//     test_return_value_rule_non_integer, which pins `char -> u8`.
+//
+// `pkg/sema/checker_return_rule_test.go` pins the same rule at the unit level:
+// the whole conversion matrix (op by op) and the non-integer negative controls.
+
+fn narrow_i64(b: i64) -> i32 {
+    return b
+}
+
+fn narrow_u64(b: u64) -> u8 {
+    return b
+}
+
+fn size(s: String) -> i32 {
+    return len(s)
+}
+
+fn widen_u8(b: u8) -> u32 {
+    return b
+}
+
+fn widen_i32(b: i32) -> i64 {
+    return b
+}
+
+fn retype(b: i32) -> u32 {
+    return b
+}
+
+// The body's trailing expression is the same declared boundary as `return`.
+fn tail(b: i64) -> i32 {
+    b
+}
+
+// The escape hatch the README points at: the conversion is written out, so the
+// truncation is a choice the source states rather than one the backend makes
+// quietly. The value is identical to `narrow_i64`'s - only the intent differs.
+fn explicit_i32(b: i64) -> i32 {
+    return b as i32
+}
+
+fn code_point(s: String) -> i32 {
+    for ch in s.chars() {
+        return ch
+    }
+    return -1
+}
+
+fn as_char(n: i32) -> char {
+    return n
+}
+
+fn main() {
+    println(narrow_i64(9000000000))
+    println(narrow_i64(2147483647))
+    println(narrow_u64(300))
+    println(size("hello"))
+    println(widen_u8(200))
+    println(widen_i32(7))
+    println(retype(-1))
+    println(tail(9000000000))
+    println(explicit_i32(9000000000))
+
+    // char and i32 are one register: the codepoint survives in both directions.
+    println(code_point("A"))
+    println(code_point("é"))
+    println(as_char(65) as i32)
+
+    let c = as_char(66)
+    if c == 'B' {
+        println(1)
+    } else {
+        println(0)
+    }
+}

@@ -1,0 +1,40 @@
+// test_std_result_ret.kova - Test functions returning Result<T, E>
+fn maybe_double(x: i32) -> Result<i32, i32> {
+    if x > 0 {
+        return Ok(x * 2)
+    }
+    return Err(-1)
+}
+
+fn maybe_option(x: i32) -> Option<i32> {
+    if x > 0 {
+        return Some(x * 3)
+    }
+    return None
+}
+
+fn main() {
+    let r1 = maybe_double(21)
+    if r1.is_ok() {
+        let v = r1.unwrap()
+        println(f"success: {v}")
+    } else {
+        println("failed")
+    }
+
+    let r2 = maybe_double(-5)
+    if r2.is_err() {
+        println("error: negative input")
+    }
+
+    let o1 = maybe_option(14)
+    if o1.is_some() {
+        let v = o1.unwrap()
+        println(f"option value: {v}")
+    }
+
+    let o2 = maybe_option(-3)
+    if o2.is_none() {
+        println("option is none")
+    }
+}

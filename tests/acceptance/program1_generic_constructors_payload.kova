@@ -1,0 +1,8 @@
+// program1_generic_constructors_payload.kova (negative)
+//
+// The payload must match the written type arguments: an i32 literal cannot be
+// stored in a Result<String, String>.
+fn main() {
+    let x: Result<String, String> = Ok[String, String](42)
+    println(x.is_ok())
+}

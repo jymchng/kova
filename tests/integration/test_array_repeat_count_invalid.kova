@@ -1,0 +1,19 @@
+// test_array_repeat_count_invalid.kova - negative test.
+//
+// The count of `[val; count]` fixes the length of the array's *type*
+// (`[T; count]`), so it has to be an integer literal constant: this language
+// has no const evaluation in the checker and no runtime-sized arrays. A
+// variable, an arithmetic expression or a call cannot supply it, and the
+// checker reports that at the count's own source position.
+//
+// It used to fall back to a length of zero instead, so this program - whose
+// count `k` is a variable - typed the array as a `[i32; 0]` and let
+// `r[0]` read past its single storage slot; the annotated spelling
+// `let r: [i32; 3] = [7; k]` reached llc as
+// "'%arrval.3' defined with type '[0 x i32]' but expected '[3 x i32]'".
+
+fn main() {
+    let k = 3
+    let r = [7; k]
+    println(r[0])
+}

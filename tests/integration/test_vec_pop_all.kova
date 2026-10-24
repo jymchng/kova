@@ -1,0 +1,14 @@
+// test_vec_pop_all.kova - push and pop all elements (LIFO)
+fn main() {
+    let v = Vec::new[i32]();
+    v.push(1);
+    v.push(2);
+    v.push(3);
+    let a = v.pop();
+    let b = v.pop();
+    let c = v.pop();
+    println(f"a = {a}");
+    println(f"b = {b}");
+    println(f"c = {c}");
+    println(f"len = {v.len()}");
+}

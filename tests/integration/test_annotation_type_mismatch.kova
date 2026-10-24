@@ -1,0 +1,15 @@
+// test_annotation_type_mismatch.kova - annotation field type checking
+@annotation
+struct Deprecated {
+    since: i32,
+    reason: &str,
+}
+
+@Deprecated(since: "2025", reason: "Use new_function instead.")
+fn old_function() {
+    println("ok");
+}
+
+fn main() {
+    old_function();
+}

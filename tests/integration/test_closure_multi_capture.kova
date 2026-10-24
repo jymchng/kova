@@ -1,0 +1,8 @@
+// test_closure_multiple_captures.kova - closure captures multiple variables
+fn main() {
+    let x = 10
+    let y = 20
+    let add_both = || x + y
+    let result = add_both()
+    println(f"result = {result}")
+}

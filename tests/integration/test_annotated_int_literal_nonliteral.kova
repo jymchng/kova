@@ -1,0 +1,14 @@
+// Part of test_annotated_int_literals - Negative test: only *literals* are
+// retyped from the annotation.
+//
+// A value of a declared type is not re-typed because the position happens to
+// declare another one: `y` really is a u32, so `let v: u8 = y` is the ordinary
+// assignability error it always was. Without this, "fix the literal's type"
+// could have been implemented as "trust the annotation", which would have made
+// every narrowing assignment legal.
+fn main() -> i32 {
+    let y: u32 = 1
+    let v: u8 = y
+    println(v)
+    return 0
+}

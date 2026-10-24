@@ -1,0 +1,15 @@
+// async.kova - async functions (v1: run synchronously, no state machine lowering yet)
+async fn greet(name: &str) {
+    println(f"Hello, {name}!");
+}
+
+async fn fetch_value() -> i32 {
+    return 42;
+}
+
+fn main() {
+    // Async calls are currently synchronous (no executor in v1)
+    greet("World");
+    let v = fetch_value();
+    println(f"Got: {v}");
+}

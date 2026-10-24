@@ -1,0 +1,41 @@
+// test_closure_return_annotation_in_unit_fn.kova - a `-> T` closure inside a
+// unit-returning function.
+//
+// A closure is a callable of its own, so a `return` inside its body must be
+// checked against the *closure's* declared return type, not the enclosing
+// function's. The checker used to read the enclosing function's return type
+// here, so every one of these closures was rejected with
+//
+//     error: cannot return i32 from a function declared to return ()
+//
+// even though each is explicitly annotated `-> i32` (the annotation was
+// ignored). The identical closures type-checked inside `fn main() -> i32` only
+// because the enclosing return type happened to be i32. This fixture pins the
+// annotated spelling inside a unit-returning `main`, where the enclosing type
+// is `()` and the annotation is the only thing that can decide.
+
+fn apply(g: fn(i32) -> i32, v: i32) -> i32 {
+    return g(v)
+}
+
+fn main() {
+    let ident = |n: i32| -> i32 { return n }
+    let zero = || -> i32 { return 5 }
+    let early = |n: i32| -> i32 {
+        if n > 100 {
+            return 1
+        } else {
+            return 2
+        }
+    }
+    let outer = |n: i32| -> i32 {
+        let inner = |k: i32| -> i32 { return k + 1 }
+        return inner(n) * 2
+    }
+    println(ident(7))
+    println(zero())
+    println(early(5))
+    println(early(200))
+    println(outer(20))
+    println(apply(ident, 21))
+}

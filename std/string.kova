@@ -1,0 +1,227 @@
+// std/string.kova - Kova standard library: string module.
+//
+// Pure-Kova implementations of UTF-8 and ASCII validation built on
+// the byte-level primitives (`byte_at`, `byte_len`, `bytes_equal`).
+// These functions are compiled through the normal Kova pipeline
+// (no special compiler intrinsics are required for the body).
+//
+// Public API:
+//   is_valid_utf8(bytes: &str) -> bool
+//       Returns true iff the byte sequence is valid UTF-8 (RFC 3629).
+//       Rejects overlongs, surrogates, code points > U+10FFFF,
+//       truncated sequences, and invalid continuation bytes.
+//
+//   utf8_char_count(s: &str) -> i64
+//       Returns the number of Unicode scalar values in `s`, or -1 if
+//       `s` is not valid UTF-8.
+//
+//   is_ascii(s: &str) -> bool
+//       Returns true iff every byte in `s` is in 0x00..0x7F.
+//
+//   bytes_to_string(bytes: &str) -> String
+//       Returns an owned String copy of `bytes` if the bytes are
+//       valid UTF-8, otherwise an empty String.
+//
+// The compiler also exposes the same names as global built-ins
+// (which lower to direct runtime calls) for backward compatibility.
+// The library versions provided here are the canonical public API:
+// user code should `use std.string;` and call these.
+
+// Returns true iff every byte of `s` lies in the ASCII range 0x00..0x7F.
+// Empty strings are ASCII.
+pub fn is_ascii(s: &str) -> bool {
+    let n = byte_len(s)
+    let i = 0
+    while i < n {
+        // byte_at returns u8; cast to i32 for comparison against 0x80.
+        let b = byte_at(s, i) as i32
+        if b >= 0x80 {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+// Returns true iff `bytes` constitutes valid UTF-8 according to RFC 3629.
+// Linear in the number of bytes. Never reads past byte_len(bytes).
+pub fn is_valid_utf8(s: &str) -> bool {
+    let n = byte_len(s)
+    let i = 0
+    while i < n {
+        let b0 = byte_at(s, i) as i32
+
+        // 0x00..0x7F: ASCII.
+        if b0 < 0x80 {
+            i = i + 1
+            continue
+        }
+        // 0x80..0xBF: invalid leading byte (continuation byte).
+        // 0xC0, 0xC1: overlong 2-byte encodings of ASCII.
+        // 0xF5..0xFF: invalid leading byte (would exceed U+10FFFF).
+        if b0 < 0xC2 || b0 > 0xF4 {
+            return false
+        }
+
+        // 2-byte: 0xC2..0xDF + 1 continuation.
+        if b0 <= 0xDF {
+            if i + 1 >= n {
+                return false
+            }
+            let b1 = byte_at(s, i + 1) as i32
+            if b1 < 0x80 || b1 > 0xBF {
+                return false
+            }
+            i = i + 2
+            continue
+        }
+
+        // 3-byte: 0xE0..0xEF + 2 continuations.
+        if b0 <= 0xEF {
+            if i + 2 >= n {
+                return false
+            }
+            let b1 = byte_at(s, i + 1) as i32
+            let b2 = byte_at(s, i + 2) as i32
+            if b1 < 0x80 || b1 > 0xBF {
+                return false
+            }
+            if b2 < 0x80 || b2 > 0xBF {
+                return false
+            }
+            // Decode the codepoint for overlong / surrogate checks.
+            let cp = ((b0 & 0x0F) << 12) | ((b1 & 0x3F) << 6) | (b2 & 0x3F)
+            // Overlong: minimum 3-byte encoding is U+0800.
+            if cp < 0x0800 {
+                return false
+            }
+            // Surrogates: U+D800..U+DFFF must be rejected.
+            if cp >= 0xD800 && cp <= 0xDFFF {
+                return false
+            }
+            i = i + 3
+            continue
+        }
+
+        // 4-byte: 0xF0..0xF4 + 3 continuations.
+        // (b0 > 0xF4 was already rejected above.)
+        if i + 3 >= n {
+            return false
+        }
+        let b1 = byte_at(s, i + 1) as i32
+        let b2 = byte_at(s, i + 2) as i32
+        let b3 = byte_at(s, i + 3) as i32
+        if b1 < 0x80 || b1 > 0xBF {
+            return false
+        }
+        if b2 < 0x80 || b2 > 0xBF {
+            return false
+        }
+        if b3 < 0x80 || b3 > 0xBF {
+            return false
+        }
+        let cp = ((b0 & 0x07) << 18) | ((b1 & 0x3F) << 12) | ((b2 & 0x3F) << 6) | (b3 & 0x3F)
+        // Overlong: minimum 4-byte encoding is U+10000.
+        if cp < 0x10000 {
+            return false
+        }
+        // Out-of-range: maximum Unicode is U+10FFFF.
+        if cp > 0x10FFFF {
+            return false
+        }
+        i = i + 4
+    }
+    return true
+}
+
+// Returns the number of Unicode scalar values in `s`, or -1 if `s` is
+// not valid UTF-8.
+pub fn utf8_char_count(s: &str) -> i64 {
+    let n = byte_len(s)
+    let i = 0
+    let count = 0
+    while i < n {
+        let b0 = byte_at(s, i) as i32
+
+        if b0 < 0x80 {
+            i = i + 1
+            count = count + 1
+            continue
+        }
+        if b0 < 0xC2 || b0 > 0xF4 {
+            return -1
+        }
+        if b0 <= 0xDF {
+            if i + 1 >= n {
+                return -1
+            }
+            let b1 = byte_at(s, i + 1) as i32
+            if b1 < 0x80 || b1 > 0xBF {
+                return -1
+            }
+            i = i + 2
+            count = count + 1
+            continue
+        }
+        if b0 <= 0xEF {
+            if i + 2 >= n {
+                return -1
+            }
+            let b1 = byte_at(s, i + 1) as i32
+            let b2 = byte_at(s, i + 2) as i32
+            if b1 < 0x80 || b1 > 0xBF {
+                return -1
+            }
+            if b2 < 0x80 || b2 > 0xBF {
+                return -1
+            }
+            let cp = ((b0 & 0x0F) << 12) | ((b1 & 0x3F) << 6) | (b2 & 0x3F)
+            if cp < 0x0800 {
+                return -1
+            }
+            if cp >= 0xD800 && cp <= 0xDFFF {
+                return -1
+            }
+            i = i + 3
+            count = count + 1
+            continue
+        }
+        if i + 3 >= n {
+            return -1
+        }
+        let b1 = byte_at(s, i + 1) as i32
+        let b2 = byte_at(s, i + 2) as i32
+        let b3 = byte_at(s, i + 3) as i32
+        if b1 < 0x80 || b1 > 0xBF {
+            return -1
+        }
+        if b2 < 0x80 || b2 > 0xBF {
+            return -1
+        }
+        if b3 < 0x80 || b3 > 0xBF {
+            return -1
+        }
+        let cp = ((b0 & 0x07) << 18) | ((b1 & 0x3F) << 12) | ((b2 & 0x3F) << 6) | (b3 & 0x3F)
+        if cp < 0x10000 {
+            return -1
+        }
+        if cp > 0x10FFFF {
+            return -1
+        }
+        i = i + 4
+        count = count + 1
+    }
+    return count
+}
+
+// Returns an owned String copy of `bytes` if the bytes are valid UTF-8.
+// Otherwise returns an empty String. Use is_valid_utf8 first to detect
+// the error case if you need to distinguish it.
+pub fn bytes_to_string(bytes: &str) -> String {
+    if !is_valid_utf8(bytes) {
+        return String::new()
+    }
+    let out = String::new()
+    out.push_str(bytes)
+    return out
+}

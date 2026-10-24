@@ -1,0 +1,65 @@
+// test_mixed_width_arith.kova - positive test.
+//
+// Mixed-width numeric arithmetic must compute in a common type (see
+// pkg/sema/checker_mixednum_test.go and
+// pkg/codegen/llvm/emitter_mixednum_test.go). Before that, the right operand was
+// converted to the LEFT operand's type and the result kept that type, so
+// `let a = 1; let b: i64 = 2; c = a + b` compiled to an i32 add stored into an
+// i64 slot, and llc rejected the module:
+//
+//	'%tmp.8' defined with type 'i32' but expected 'i64'
+//
+// `kova check` reported nothing, so the program only failed at code generation.
+
+// dec is the shape the standard library uses (`v.get(n - 1 - i)`): a usize
+// minus integer literals and an i32 variable. usize and i32 share no lossless
+// type, so this keeps the long-standing rule of computing in the LEFT operand's
+// type and converting the right one - it must stay accepted.
+fn dec(n: usize) -> usize {
+    let i: i32 = 1
+    return n - 1 - i
+}
+
+fn main() {
+    // A literal defaults to i32; adding an i64 promotes it.
+    let a = 1
+    let b: i64 = 2
+    println(a + b)
+
+    // The same rule with the i64 on the left.
+    let c: i64 = 3
+    let d = 2
+    println(c - d)
+
+    // A literal on the left of an i64 variable.
+    let big: i64 = 9000000000
+    println(1 + big)
+
+    // Multiplication and division widen the same way.
+    let e: i64 = 1000000
+    let f = 1000
+    println(e * f)
+
+    let g: i64 = 7
+    let h = 2
+    println(g / h)
+
+    // A mixed-width comparison used to truncate the i64 side to i32, so this
+    // printed "ge": the low 32 bits of 9000000000 are 410065408, which is less
+    // than 5 only when the comparison is done in the wrong width.
+    let small: i32 = 5
+    let big2: i64 = 9000000000
+    if small < big2 {
+        println("lt")
+    } else {
+        println("ge")
+    }
+
+    // char is an i32 in the backend, so it mixes with an integer operand.
+    let ch = 'A'
+    let off = 1
+    println(ch + off)
+
+    let v = [10, 20, 30]
+    println(dec(v.len()))
+}

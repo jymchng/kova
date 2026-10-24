@@ -1,0 +1,29 @@
+// test_return_value_rule_non_integer.kova - negative test.
+//
+// The decided rule for a value at a declared return boundary covers integers of
+// any width/signedness and the char/i32 identity - and nothing else. A `bool`,
+// a `float`, a string or a struct has no representation in common with the
+// declared type, so the long-standing diagnostic stays.
+//
+// `char` is deliberately part of this fixture rather than the positive one:
+// `char` is one `i32` register, but `u8` is not, so `char -> u8` is a real
+// mismatch (widening/narrowing a codepoint into a different width) and must
+// keep being reported. Only the same-width `char`/`i32` pair is the identity -
+// see test_return_value_conversion_rule and
+// pkg/sema/checker_return_rule_test.go.
+
+fn bool_as_int(b: bool) -> i32 {
+    return b
+}
+
+fn char_as_byte(s: String) -> u8 {
+    for ch in s.chars() {
+        return ch
+    }
+    return 0
+}
+
+fn main() {
+    println(bool_as_int(true))
+    println(char_as_byte("A"))
+}

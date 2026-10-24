@@ -1,0 +1,1 @@
+error: non-exhaustive match on Result: missing variant `Err`

@@ -1,0 +1,25 @@
+// test_call_arg_composite_struct_mismatch.kova - negative test.
+//
+// A composite *argument* used to be compared with a composite *parameter* only
+// when the parameter was a scalar; every composite parameter was exempt, so a
+// value of one aggregate type was accepted at a parameter of another. The
+// emitter passes an aggregate argument through unchanged (there is no
+// conversion that would rebuild a struct at the callee's declared type), so the
+// callee simply read whatever field sat at the same offset: this program
+// type-checked (rc=0) and printed `10` - B's `y` read as A's `x`.
+//
+// The comparison now walks the two composite types slot by slot
+// (compositeArgCompatible in pkg/sema/checker_calls.go), consulting every
+// supported conversion first, so two different structs are reported at the
+// argument's source span. pkg/sema/checker_callargs_test.go pins the same
+// diagnostic at the unit level, including the static impl-method spelling and a
+// `&B` at a `&A` parameter.
+struct A { x: i32 }
+struct B { y: i32 }
+
+fn take(a: A) -> i32 { return a.x }
+
+fn main() -> i32 {
+    println(take(B { y: 10 }))
+    return 0
+}

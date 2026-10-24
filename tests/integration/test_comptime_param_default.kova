@@ -1,0 +1,12 @@
+// test_comptime_param_default.kova - comptime value parameter with
+// a default value. When omitted, the default is used.
+fn scale[comptime factor: i32 = 3](value: i32) -> i32 {
+    return value * factor
+}
+
+fn main() {
+    let a = scale[2](10)
+    let b = scale[5](10)
+    println(f"a = {a}")
+    println(f"b = {b}")
+}

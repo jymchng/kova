@@ -1,0 +1,2836 @@
+package sema
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/kova/kova-compiler/pkg/ast"
+	"github.com/kova/kova-compiler/pkg/diagnostics"
+	"github.com/kova/kova-compiler/pkg/meta"
+)
+
+func (c *checker) checkCall(v *ast.CallExpr) Expr {
+	// Identify callee
+	if id, ok := v.Callee.(*ast.Ident); ok {
+		// `Self::assoc(...)`: rewrite the literal head segment "Self" to the
+		// current impl owner so it resolves like `Owner::assoc(...)`.
+		id.Path = c.selfQualifiedPath(id.Path)
+		name := id.Path[len(id.Path)-1]
+		// If the call has a module prefix (e.g. `string::is_valid_utf8`),
+		// skip the built-in dispatch below and resolve as a user function
+		// via the full path. This lets standard-library modules shadow
+		// built-in names without ambiguity.
+		//
+		// We only do this for NON-generic functions, because generic
+		// functions need the full monomorphization flow below (which
+		// handles turbofish type args). We also avoid short-circuiting
+		// the special built-in type-constructors (String::new, Vec::new,
+		// HashMap::new, Set::new) which are recognized by name.
+		if len(id.Path) > 1 {
+			fullPath := strings.Join(id.Path, "::")
+			// If `Owner::method` has several impl-method candidates (several
+			// impls of one trait for one owner type declaring the same method
+			// name), pick the one whose parameter types accept the argument
+			// types. Functions[fullPath] alone only holds the last-registered
+			// impl, which would silently run the wrong conversion.
+			if e, handled := c.tryResolveOverloadedStaticCall(v, id, name, fullPath); handled {
+				return e
+			}
+			if f := c.lookupQualifiedFunction(id.Path); f != nil && !f.IsGeneric {
+				// Visibility check: if the function is private (not pub),
+				// it cannot be accessed from a different module. We exempt
+				// methods (functions inside `impl` blocks) since they are
+				// accessed via their owner type's namespace and are subject
+				// to the type's own visibility rules; the current model
+				// treats struct methods as accessible.
+				if f.Visibility == ast.VisPrivate && !f.IsMethod && c.cur != nil && c.cur.FullPath != f.ModulePath() {
+					c.bag.Error(v.S, "function %s is private and cannot be accessed from module %s",
+						fullPath, c.cur.FullPath)
+					return &UnitLit{SpanV: v.S}
+				}
+				c.validateParamDefaults(f, f.Decl)
+				var args []Expr
+				params := nonSelfParams(f.Decl)
+				if len(v.RawArgs) > 0 {
+					args = c.bindCallArgs(v.RawArgs, params, v.S, name)
+				} else {
+					args = c.checkArgs(v.Args, f.Decl)
+				}
+				return &CallExpr{SpanV: v.S, Callee: f, Args: args, Ty: f.RetType}
+			}
+			// Fall through to the regular path (which handles
+			// generics, type constructors, and user functions).
+		}
+		// Built-in functions
+		switch name {
+		case "print", "println", "eprint", "eprintln":
+			args := make([]Expr, len(v.Args))
+			for i, a := range v.Args {
+				args[i] = c.checkExpr(a)
+			}
+			return &BuiltinExpr{SpanV: v.S, Name: name, Args: args, Ty: c.prog.Types.Unit}
+		case "panic":
+			// panic(msg) -> Never. The Never type unifies with
+			// any other type in if/match/return positions, so
+			// `if cond { 42 } else { panic("...") }` type-checks
+			// as i32.
+			args := make([]Expr, len(v.Args))
+			for i, a := range v.Args {
+				args[i] = c.checkExpr(a)
+			}
+			return &BuiltinExpr{SpanV: v.S, Name: "panic", Args: args, Ty: c.prog.Types.Never}
+		case "assert":
+			// assert(cond[, msg]) -> Never on failure.
+			// The condition must be Bool. The optional message
+			// is a &str or String expression.
+			if len(v.Args) < 1 || len(v.Args) > 2 {
+				c.bag.Error(v.S, "assert expects 1 or 2 arguments (cond[, msg])")
+				return &UnitLit{SpanV: v.S}
+			}
+			condArg := c.checkExpr(v.Args[0])
+			if condArg.Type() != nil && !condArg.Type().IsBool() {
+				c.bag.Error(v.S, "assert condition must be bool, got %s", condArg.Type())
+			}
+			var msgArg Expr
+			if len(v.Args) == 2 {
+				msgArg = c.checkExpr(v.Args[1])
+			}
+			return &BuiltinExpr{SpanV: v.S, Name: "assert", Args: []Expr{condArg, msgArg}, Ty: c.prog.Types.Unit}
+		case "debug_assert":
+			// debug_assert(cond[, msg]) — same as assert in v1.
+			// Build configurations are not yet implemented; debug_assert
+			// is always active. When build configs are added, this can
+			// be conditionally compiled out.
+			if len(v.Args) < 1 || len(v.Args) > 2 {
+				c.bag.Error(v.S, "debug_assert expects 1 or 2 arguments (cond[, msg])")
+				return &UnitLit{SpanV: v.S}
+			}
+			condArg := c.checkExpr(v.Args[0])
+			if condArg.Type() != nil && !condArg.Type().IsBool() {
+				c.bag.Error(v.S, "debug_assert condition must be bool, got %s", condArg.Type())
+			}
+			var msgArg Expr
+			if len(v.Args) == 2 {
+				msgArg = c.checkExpr(v.Args[1])
+			}
+			return &BuiltinExpr{SpanV: v.S, Name: "debug_assert", Args: []Expr{condArg, msgArg}, Ty: c.prog.Types.Unit}
+		case "len":
+			if len(v.Args) != 1 {
+				c.bag.Error(v.S, "len() takes exactly one argument")
+			}
+			arg := c.checkExpr(v.Args[0])
+			return &BuiltinExpr{SpanV: v.S, Name: "len", Args: []Expr{arg}, Ty: c.prog.Types.USize}
+		case "block_on":
+			// block_on(future: Future<T>) -> T
+			// Drives the future to completion synchronously and returns its result.
+			if len(v.Args) != 1 {
+				c.bag.Error(v.S, "block_on takes exactly one argument")
+				return &UnitLit{SpanV: v.S}
+			}
+			arg := c.checkExpr(v.Args[0])
+			argTy := arg.Type()
+			if argTy == nil || !argTy.IsFuture() {
+				c.bag.Error(v.S, "block_on expects a Future<T>, got %s", argTy)
+				return &BuiltinExpr{SpanV: v.S, Name: "block_on", Args: []Expr{arg}, Ty: c.prog.Types.Unit}
+			}
+			out := argTy.FutureOutput()
+			if out == nil {
+				out = c.prog.Types.Unit
+			}
+			return &BuiltinExpr{SpanV: v.S, Name: "block_on", Args: []Expr{arg}, Ty: out}
+		case "spawn":
+			// spawn(future: Future<T>) -> ()
+			// Schedules the future on the runtime executor. v1: same as block_on
+			// (single-threaded, runs to completion immediately).
+			if len(v.Args) != 1 {
+				c.bag.Error(v.S, "spawn takes exactly one argument")
+			}
+			arg := c.checkExpr(v.Args[0])
+			argTy := arg.Type()
+			if argTy != nil && !argTy.IsFuture() {
+				c.bag.Warning(v.S, "spawn expects a Future<T>, got %s (will still run)", argTy)
+			}
+			return &BuiltinExpr{SpanV: v.S, Name: "spawn", Args: []Expr{arg}, Ty: c.prog.Types.Unit}
+		case "make_future":
+			// make_future(value: T) -> Future<T>
+			// Wraps an already-computed value into an immediately-Ready future.
+			// Useful for testing async lowering without real I/O: an async fn
+			// that awaits make_future(x) is a real await of a real Future<T>,
+			// so the surrounding async fn gets the state-machine treatment.
+			if len(v.Args) != 1 {
+				c.bag.Error(v.S, "make_future takes exactly one argument")
+				return &UnitLit{SpanV: v.S}
+			}
+			arg := c.checkExpr(v.Args[0])
+			argTy := arg.Type()
+			if argTy == nil {
+				argTy = c.prog.Types.Unit
+			}
+			return &BuiltinExpr{SpanV: v.S, Name: "make_future", Args: []Expr{arg}, Ty: c.prog.Types.makeFuture(argTy)}
+		}
+		// String::new() -> String
+		if name == "new" && len(id.Path) >= 2 && id.Path[len(id.Path)-2] == "String" {
+			return &BuiltinExpr{SpanV: v.S, Name: "string_new", Args: nil, Ty: c.prog.Types.String}
+		}
+		// Built-in generic enum constructors: Ok / Err / Some / None.
+		// Handles both the inferred form `Ok(42)` and the explicit
+		// turbofish form `Ok[i32, String](42)`.
+		if _, isCtor := ctorFor(name); isCtor {
+			if e, ok := c.checkBuiltinCtor(v, id); ok {
+				return e
+			}
+		}
+		// User-defined enum variant constructors: `Message::Number(42)`
+		// (and the unqualified `Number(42)` form when unambiguous).
+		if e, ok := c.checkEnumVariantCtor(v, id); ok {
+			return e
+		}
+		// gc_collect() -> i64 (bytes freed)
+		if name == "gc_collect" {
+			return &BuiltinExpr{SpanV: v.S, Name: "gc_collect", Args: nil, Ty: c.prog.Types.I64}
+		}
+		// ---- std.fs built-in functions ----
+		// fs_read_file(path: &str) -> String
+		// Reads entire file. Returns empty string on error.
+		if name == "fs_read_file" {
+			if len(v.Args) != 1 {
+				c.bag.Error(v.S, "fs_read_file takes exactly 1 argument (path)")
+				return &UnitLit{SpanV: v.S}
+			}
+			arg := c.checkExpr(v.Args[0])
+			return &BuiltinExpr{SpanV: v.S, Name: "fs_read_file", Args: []Expr{arg}, Ty: c.prog.Types.String}
+		}
+		// fs_write_file(path: &str, data: &str) -> i32 (0=ok, 1=error)
+		if name == "fs_write_file" {
+			args := make([]Expr, len(v.Args))
+			for i, a := range v.Args {
+				args[i] = c.checkExpr(a)
+			}
+			return &BuiltinExpr{SpanV: v.S, Name: "fs_write_file", Args: args, Ty: c.prog.Types.I32}
+		}
+		// fs_append_file(path: &str, data: &str) -> i32
+		if name == "fs_append_file" {
+			args := make([]Expr, len(v.Args))
+			for i, a := range v.Args {
+				args[i] = c.checkExpr(a)
+			}
+			return &BuiltinExpr{SpanV: v.S, Name: "fs_append_file", Args: args, Ty: c.prog.Types.I32}
+		}
+		// fs_exists(path: &str) -> bool
+		if name == "fs_exists" {
+			arg := c.checkExpr(v.Args[0])
+			return &BuiltinExpr{SpanV: v.S, Name: "fs_exists", Args: []Expr{arg}, Ty: c.prog.Types.Bool}
+		}
+		// fs_mkdir(path: &str) -> i32
+		if name == "fs_mkdir" {
+			arg := c.checkExpr(v.Args[0])
+			return &BuiltinExpr{SpanV: v.S, Name: "fs_mkdir", Args: []Expr{arg}, Ty: c.prog.Types.I32}
+		}
+		// fs_remove(path: &str) -> i32
+		if name == "fs_remove" {
+			arg := c.checkExpr(v.Args[0])
+			return &BuiltinExpr{SpanV: v.S, Name: "fs_remove", Args: []Expr{arg}, Ty: c.prog.Types.I32}
+		}
+		// fs_rename(old: &str, new: &str) -> i32
+		if name == "fs_rename" {
+			args := make([]Expr, len(v.Args))
+			for i, a := range v.Args {
+				args[i] = c.checkExpr(a)
+			}
+			return &BuiltinExpr{SpanV: v.S, Name: "fs_rename", Args: args, Ty: c.prog.Types.I32}
+		}
+		// ---- result-aware file I/O built-ins ----
+		//
+		// These mirror the std::fs::read_to_string / write_string /
+		// append_string public API but expose the runtime directly.
+		// They return Result<T, i32> where the i32 is an errno-mapped
+		// KOVA_IO_ERR_* code (0 = success).
+		//
+		// fs_read_to_string_result(path: &str) -> Result<String, i32>
+		if name == "fs_read_to_string_result" {
+			if len(v.Args) != 1 {
+				c.bag.Error(v.S, "fs_read_to_string_result takes exactly 1 argument (path)")
+				return &UnitLit{SpanV: v.S}
+			}
+			arg := c.checkExpr(v.Args[0])
+			return &BuiltinExpr{SpanV: v.S, Name: "fs_read_to_string_result", Args: []Expr{arg},
+				Ty: c.prog.Types.makeResult(c.prog.Types.String, c.prog.Types.I32)}
+		}
+		// fs_write_string_result(path: &str, data: &str) -> Result<i32, i32>
+		// Ok(n) on success (n = bytes written), Err(errno_code) on failure.
+		if name == "fs_write_string_result" {
+			if len(v.Args) != 2 {
+				c.bag.Error(v.S, "fs_write_string_result takes 2 arguments (path, data)")
+				return &UnitLit{SpanV: v.S}
+			}
+			args := make([]Expr, 2)
+			args[0] = c.checkExpr(v.Args[0])
+			args[1] = c.checkExpr(v.Args[1])
+			return &BuiltinExpr{SpanV: v.S, Name: "fs_write_string_result", Args: args,
+				Ty: c.prog.Types.makeResult(c.prog.Types.I32, c.prog.Types.I32)}
+		}
+		// fs_append_string_result(path: &str, data: &str) -> Result<i32, i32>
+		if name == "fs_append_string_result" {
+			if len(v.Args) != 2 {
+				c.bag.Error(v.S, "fs_append_string_result takes 2 arguments (path, data)")
+				return &UnitLit{SpanV: v.S}
+			}
+			args := make([]Expr, 2)
+			args[0] = c.checkExpr(v.Args[0])
+			args[1] = c.checkExpr(v.Args[1])
+			return &BuiltinExpr{SpanV: v.S, Name: "fs_append_string_result", Args: args,
+				Ty: c.prog.Types.makeResult(c.prog.Types.I32, c.prog.Types.I32)}
+		}
+		// fs_file_size(path: &str) -> i64 (-1 on error)
+		if name == "fs_file_size" {
+			arg := c.checkExpr(v.Args[0])
+			return &BuiltinExpr{SpanV: v.S, Name: "fs_file_size", Args: []Expr{arg}, Ty: c.prog.Types.I64}
+		}
+		// ---- std.string built-in functions ----
+		// str_starts_with(s: &str, prefix: &str) -> bool
+		if name == "str_starts_with" {
+			args := make([]Expr, len(v.Args))
+			for i, a := range v.Args {
+				args[i] = c.checkExpr(a)
+			}
+			return &BuiltinExpr{SpanV: v.S, Name: "str_starts_with", Args: args, Ty: c.prog.Types.Bool}
+		}
+		if name == "str_ends_with" {
+			args := make([]Expr, len(v.Args))
+			for i, a := range v.Args {
+				args[i] = c.checkExpr(a)
+			}
+			return &BuiltinExpr{SpanV: v.S, Name: "str_ends_with", Args: args, Ty: c.prog.Types.Bool}
+		}
+		if name == "str_contains" {
+			args := make([]Expr, len(v.Args))
+			for i, a := range v.Args {
+				args[i] = c.checkExpr(a)
+			}
+			return &BuiltinExpr{SpanV: v.S, Name: "str_contains", Args: args, Ty: c.prog.Types.Bool}
+		}
+		if name == "str_find" {
+			args := make([]Expr, len(v.Args))
+			for i, a := range v.Args {
+				args[i] = c.checkExpr(a)
+			}
+			return &BuiltinExpr{SpanV: v.S, Name: "str_find", Args: args, Ty: c.prog.Types.I64}
+		}
+		if name == "str_eq" {
+			args := make([]Expr, len(v.Args))
+			for i, a := range v.Args {
+				args[i] = c.checkExpr(a)
+			}
+			return &BuiltinExpr{SpanV: v.S, Name: "str_eq", Args: args, Ty: c.prog.Types.Bool}
+		}
+		if name == "str_to_lower" {
+			arg := c.checkExpr(v.Args[0])
+			return &BuiltinExpr{SpanV: v.S, Name: "str_to_lower", Args: []Expr{arg}, Ty: c.prog.Types.String}
+		}
+		if name == "str_to_upper" {
+			arg := c.checkExpr(v.Args[0])
+			return &BuiltinExpr{SpanV: v.S, Name: "str_to_upper", Args: []Expr{arg}, Ty: c.prog.Types.String}
+		}
+		if name == "str_trim" {
+			arg := c.checkExpr(v.Args[0])
+			return &BuiltinExpr{SpanV: v.S, Name: "str_trim", Args: []Expr{arg}, Ty: c.prog.Types.String}
+		}
+		if name == "str_replace" {
+			args := make([]Expr, len(v.Args))
+			for i, a := range v.Args {
+				args[i] = c.checkExpr(a)
+			}
+			return &BuiltinExpr{SpanV: v.S, Name: "str_replace", Args: args, Ty: c.prog.Types.String}
+		}
+		if name == "str_repeat" {
+			args := make([]Expr, len(v.Args))
+			for i, a := range v.Args {
+				args[i] = c.checkExpr(a)
+			}
+			return &BuiltinExpr{SpanV: v.S, Name: "str_repeat", Args: args, Ty: c.prog.Types.String}
+		}
+		if name == "str_split" {
+			args := make([]Expr, len(v.Args))
+			for i, a := range v.Args {
+				args[i] = c.checkExpr(a)
+			}
+			return &BuiltinExpr{SpanV: v.S, Name: "str_split", Args: args, Ty: c.prog.Types.makeVec(c.prog.Types.Str)}
+		}
+		// ---- std.io built-in functions ----
+		if name == "io_read_line" {
+			return &BuiltinExpr{SpanV: v.S, Name: "io_read_line", Args: nil, Ty: c.prog.Types.String}
+		}
+		// io_read_line_result() -> Result<Option<String>, i32>
+		//   Ok(Some(line)) : a line was read (may be empty)
+		//   Ok(None)       : EOF
+		//   Err(errno)     : I/O error
+		if name == "io_read_line_result" {
+			inner := c.prog.Types.makeOption(c.prog.Types.String)
+			return &BuiltinExpr{SpanV: v.S, Name: "io_read_line_result", Args: nil,
+				Ty: c.prog.Types.makeResult(inner, c.prog.Types.I32)}
+		}
+		// io_read_all() -> String — reads the entire stdin stream.
+		if name == "io_read_all" {
+			return &BuiltinExpr{SpanV: v.S, Name: "io_read_all", Args: nil, Ty: c.prog.Types.String}
+		}
+		// io_eof() -> bool — checks if stdin is at EOF (does not consume).
+		if name == "io_eof" {
+			return &BuiltinExpr{SpanV: v.S, Name: "io_eof", Args: nil, Ty: c.prog.Types.Bool}
+		}
+		// io_write_bytes(bytes: &str) -> i64 — writes raw bytes to stdout.
+		// Returns the number of bytes written (may be less than input on error).
+		if name == "io_write_bytes" {
+			arg := c.checkExpr(v.Args[0])
+			return &BuiltinExpr{SpanV: v.S, Name: "io_write_bytes", Args: []Expr{arg}, Ty: c.prog.Types.I64}
+		}
+		if name == "eprint" {
+			args := make([]Expr, len(v.Args))
+			for i, a := range v.Args {
+				args[i] = c.checkExpr(a)
+			}
+			return &BuiltinExpr{SpanV: v.S, Name: "eprint", Args: args, Ty: c.prog.Types.Unit}
+		}
+		if name == "eprintln" {
+			args := make([]Expr, len(v.Args))
+			for i, a := range v.Args {
+				args[i] = c.checkExpr(a)
+			}
+			return &BuiltinExpr{SpanV: v.S, Name: "eprintln", Args: args, Ty: c.prog.Types.Unit}
+		}
+		// ---- Byte-level built-in functions ----
+		// byte_at(s: &str, index: i64) -> u8
+		if name == "byte_at" {
+			args := make([]Expr, len(v.Args))
+			for i, a := range v.Args {
+				args[i] = c.checkExpr(a)
+			}
+			return &BuiltinExpr{SpanV: v.S, Name: "byte_at", Args: args, Ty: c.prog.Types.U8}
+		}
+		// byte_len(s: &str) -> i64
+		if name == "byte_len" {
+			arg := c.checkExpr(v.Args[0])
+			return &BuiltinExpr{SpanV: v.S, Name: "byte_len", Args: []Expr{arg}, Ty: c.prog.Types.I64}
+		}
+		// bytes_equal(a: &str, b: &str) -> bool
+		if name == "bytes_equal" {
+			args := make([]Expr, len(v.Args))
+			for i, a := range v.Args {
+				args[i] = c.checkExpr(a)
+			}
+			return &BuiltinExpr{SpanV: v.S, Name: "bytes_equal", Args: args, Ty: c.prog.Types.Bool}
+		}
+		// bytes_copy(dst: &mut [u8], src: &str, n: i64) -> ()
+		if name == "bytes_copy" {
+			args := make([]Expr, len(v.Args))
+			for i, a := range v.Args {
+				args[i] = c.checkExpr(a)
+			}
+			return &BuiltinExpr{SpanV: v.S, Name: "bytes_copy", Args: args, Ty: c.prog.Types.Unit}
+		}
+		// bytes_fill(dst: &mut [u8], n: i64, val: u8) -> ()
+		if name == "bytes_fill" {
+			args := make([]Expr, len(v.Args))
+			for i, a := range v.Args {
+				args[i] = c.checkExpr(a)
+			}
+			return &BuiltinExpr{SpanV: v.S, Name: "bytes_fill", Args: args, Ty: c.prog.Types.Unit}
+		}
+		// find_byte(s: &str, val: u8) -> i64
+		if name == "find_byte" {
+			args := make([]Expr, len(v.Args))
+			for i, a := range v.Args {
+				args[i] = c.checkExpr(a)
+			}
+			return &BuiltinExpr{SpanV: v.S, Name: "find_byte", Args: args, Ty: c.prog.Types.I64}
+		}
+		// count_byte(s: &str, val: u8) -> i64
+		if name == "count_byte" {
+			args := make([]Expr, len(v.Args))
+			for i, a := range v.Args {
+				args[i] = c.checkExpr(a)
+			}
+			return &BuiltinExpr{SpanV: v.S, Name: "count_byte", Args: args, Ty: c.prog.Types.I64}
+		}
+		// is_valid_utf8(bytes: &str) -> bool
+		// Returns true iff every byte sequence in `bytes` constitutes
+		// valid UTF-8 according to RFC 3629 (rejects overlongs,
+		// surrogates, code points > U+10FFFF, truncated sequences,
+		// and invalid continuation bytes).
+		if name == "is_valid_utf8" {
+			arg := c.checkExpr(v.Args[0])
+			return &BuiltinExpr{SpanV: v.S, Name: "is_valid_utf8", Args: []Expr{arg}, Ty: c.prog.Types.Bool}
+		}
+		// utf8_char_count(s: &str) -> i64
+		// Returns the number of Unicode scalar values in `s`, or -1
+		// if `s` is not valid UTF-8.
+		if name == "utf8_char_count" {
+			arg := c.checkExpr(v.Args[0])
+			return &BuiltinExpr{SpanV: v.S, Name: "utf8_char_count", Args: []Expr{arg}, Ty: c.prog.Types.I64}
+		}
+		// String::from_utf8(bytes: &str) -> String
+		// Returns an empty String if `bytes` is not valid UTF-8.
+		// (Caller should call is_valid_utf8 first if it needs to
+		// distinguish the error case.)
+		if name == "from_utf8" && len(id.Path) >= 2 && id.Path[len(id.Path)-2] == "String" {
+			arg := c.checkExpr(v.Args[0])
+			return &BuiltinExpr{SpanV: v.S, Name: "string_from_utf8", Args: []Expr{arg}, Ty: c.prog.Types.String}
+		}
+		// Vec::new() -> Vec<T> (requires turbofish for type inference)
+		if name == "new" && len(id.Path) >= 2 && id.Path[len(id.Path)-2] == "Vec" {
+			if len(id.TurbofishTypeArgs) > 0 {
+				elem := c.resolveType(id.TurbofishTypeArgs[0])
+				return &BuiltinExpr{SpanV: v.S, Name: "vec_new", Args: nil, Ty: c.prog.Types.makeVec(elem)}
+			}
+			c.bag.Error(v.S, "Vec::new requires turbofish: Vec::new[T]()")
+			return &UnitLit{SpanV: v.S}
+		}
+		// HashMap::new() -> HashMap<K,V> (requires turbofish)
+		if name == "new" && len(id.Path) >= 2 && id.Path[len(id.Path)-2] == "HashMap" {
+			if len(id.TurbofishTypeArgs) >= 2 {
+				key := c.resolveType(id.TurbofishTypeArgs[0])
+				val := c.resolveType(id.TurbofishTypeArgs[1])
+				return &BuiltinExpr{SpanV: v.S, Name: "hashmap_new", Args: nil, Ty: c.prog.Types.makeHashMap(key, val)}
+			}
+			c.bag.Error(v.S, "HashMap::new requires turbofish: HashMap::new[K,V]()")
+			return &UnitLit{SpanV: v.S}
+		}
+		// Set::new() -> Set<T> (requires turbofish)
+		if name == "new" && len(id.Path) >= 2 && id.Path[len(id.Path)-2] == "Set" {
+			if len(id.TurbofishTypeArgs) > 0 {
+				elem := c.resolveType(id.TurbofishTypeArgs[0])
+				return &BuiltinExpr{SpanV: v.S, Name: "set_new", Args: nil, Ty: c.prog.Types.makeSet(elem)}
+			}
+			c.bag.Error(v.S, "Set::new requires turbofish: Set::new[T]()")
+			return &UnitLit{SpanV: v.S}
+		}
+		// User function - resolve the (possibly module-relative, possibly
+		// generic) name. `wrap::shout` written in a.kova names the function of
+		// the module `a::wrap` that the inline body declares, not the
+		// enclosing module's own `shout` of the same name; see
+		// qualifiedCandidates for why the spelling has to be tried relative to
+		// the current module first.
+		var fn *Function
+		if len(id.Path) > 1 {
+			fn = c.lookupQualifiedFunction(id.Path)
+		}
+		if fn == nil {
+			if f, ok := c.prog.Symbols.Functions[name]; ok {
+				fn = f
+			}
+		}
+		if fn != nil {
+			// Validate parameter declaration ordering (defaults after required).
+			c.validateParamDefaults(fn, fn.Decl)
+			// If the function is generic, monomorphize it.
+			if fn.IsGeneric {
+				// Check for turbofish: Stack::make[i32](args) or scale[2](10)
+				var typeArgs []*Type
+				var comptimeVals map[string]int64
+				if len(id.TurbofishArgs) > 0 {
+					// Raw turbofish args: distinguish types from values.
+					for _, ta := range id.TurbofishArgs {
+						if ta.IsType {
+							typeArgs = append(typeArgs, c.resolveType(ta.Type))
+						}
+						// Comptime value args are handled below.
+					}
+					// Match comptime value args to params by position.
+					genericParams := fn.GenericParams
+					if len(genericParams) == 0 && fn.Decl != nil {
+						genericParams = fn.Decl.Generics
+					}
+					comptimeVals = make(map[string]int64)
+					valueArgIdx := 0
+					for _, gp := range genericParams {
+						if gp.IsComptimeValue {
+							// Find the i-th value arg in turbofish.
+							vi := 0
+							for _, ta := range id.TurbofishArgs {
+								if !ta.IsType {
+									if vi == valueArgIdx {
+										val, ok := c.resolveComptimeIntOk(ta.Expr)
+										if ok {
+											comptimeVals[gp.Name] = val
+										}
+										break
+									}
+									vi++
+								}
+							}
+							valueArgIdx++
+						}
+					}
+					// Also populate typeArgs from TurbofishTypeArgs (back-compat).
+					if len(typeArgs) == 0 && len(id.TurbofishTypeArgs) > 0 {
+						for _, ta := range id.TurbofishTypeArgs {
+							typeArgs = append(typeArgs, c.resolveType(ta))
+						}
+					}
+					// Bind named/positional args + defaults.
+					params := nonSelfParams(fn.Decl)
+					var args []Expr
+					if len(v.RawArgs) > 0 {
+						args = c.bindCallArgs(v.RawArgs, params, v.S, name)
+					} else {
+						args = c.checkArgs(v.Args, fn.Decl)
+					}
+					spec := c.monomorphizeWithComptime(fn, typeArgs, comptimeVals)
+					return &CallExpr{SpanV: v.S, Callee: spec, Args: args, Ty: spec.RetType}
+				}
+				if len(id.TurbofishTypeArgs) > 0 {
+					// Back-compat: explicit type args only (no comptime values).
+					for _, ta := range id.TurbofishTypeArgs {
+						typeArgs = append(typeArgs, c.resolveType(ta))
+					}
+					// Bind named/positional args + defaults.
+					params := nonSelfParams(fn.Decl)
+					var args []Expr
+					if len(v.RawArgs) > 0 {
+						args = c.bindCallArgs(v.RawArgs, params, v.S, name)
+					} else {
+						args = c.checkArgs(v.Args, fn.Decl)
+					}
+					spec := c.monomorphize(fn, typeArgs)
+					return &CallExpr{SpanV: v.S, Callee: spec, Args: args, Ty: spec.RetType}
+				}
+				// Infer from argument types
+				argsForInfer := c.checkArgs(v.Args, fn.Decl)
+				typeArgs = c.inferTypeArgs(fn, argsForInfer)
+				if typeArgs == nil {
+					c.bag.Error(v.S, "could not infer type arguments for generic function %s; use turbofish: %s[type](args)", name, name)
+					return &UnitLit{SpanV: v.S}
+				}
+				// Bind named/positional args + defaults using the
+				// monomorphized signature.
+				spec := c.monomorphize(fn, typeArgs)
+				params := nonSelfParams(spec.Decl)
+				var args []Expr
+				if len(v.RawArgs) > 0 {
+					args = c.bindCallArgs(v.RawArgs, params, v.S, name)
+				} else {
+					args = argsForInfer
+				}
+				return &CallExpr{SpanV: v.S, Callee: spec, Args: args, Ty: spec.RetType}
+			}
+			// Non-generic call: bind named/positional args + defaults.
+			params := nonSelfParams(fn.Decl)
+			var args []Expr
+			if len(v.RawArgs) > 0 {
+				args = c.bindCallArgs(v.RawArgs, params, v.S, name)
+			} else {
+				args = c.checkArgs(v.Args, fn.Decl)
+			}
+			return &CallExpr{SpanV: v.S, Callee: fn, Args: args, Ty: fn.RetType}
+		}
+		// Check if it's a local variable holding a function/closure type.
+		if sym := c.scope.Lookup(name); sym != nil {
+			if sym.Kind == SymLocal && sym.Var != nil && sym.Var.Type != nil &&
+				(sym.Var.Type.Kind == TypeFn || sym.Var.Type.Kind == TypeClosure ||
+					(sym.Var.Type.Kind == TypeTraitObj && sym.Var.Type.IsFnTraitObject())) {
+				// Indirect call through a function-typed, closure-typed,
+				// or Fn-trait-object-typed local variable.
+				callee := &VarExpr{SpanV: v.S, Var: sym.Var}
+				// The arguments have to be usable at the callable type's own
+				// parameter list; without this comparison a mismatched argument
+				// was accepted and reinterpreted by the backend.
+				args := c.checkIndirectCallArgs(name, v.Args, sym.Var.Type.Params)
+				retTy := sym.Var.Type.Ret
+				if retTy == nil {
+					retTy = c.prog.Types.Unit
+				}
+				return &CallExpr{SpanV: v.S, Callee: nil, CalleeExpr: callee, Args: args, Ty: retTy, IsFnTraitCall: sym.Var.Type.Kind == TypeTraitObj}
+			}
+		}
+		c.bag.Error(v.S, "unknown function %s", name)
+		return &UnitLit{SpanV: v.S}
+	}
+	// Indirect call (function pointer or closure)
+	callee := c.checkExpr(v.Callee)
+	var retTy *Type
+	calleeTy := callee.Type()
+	var params []*Type
+	if calleeTy != nil {
+		params = calleeTy.Params
+	}
+	args := c.checkIndirectCallArgs(calleeNameOf(v.Callee), v.Args, params)
+	if calleeTy != nil {
+		if calleeTy.Kind == TypeFn || calleeTy.Kind == TypeClosure {
+			retTy = calleeTy.Ret
+		} else if calleeTy.Kind == TypeTraitObj && calleeTy.IsFnTraitObject() {
+			retTy = calleeTy.Ret
+		} else {
+			retTy = c.prog.Types.Unit
+		}
+	} else {
+		retTy = c.prog.Types.Unit
+	}
+	// If the callee is a closure expression, store its function name
+	// so the codegen can emit a direct call to the generated function.
+	if cl, ok := callee.(*ClosureExpr); ok {
+		// Find the generated function in the symbol table.
+		if fn, ok := c.prog.Symbols.Functions[cl.FnName]; ok {
+			return &CallExpr{SpanV: v.S, Callee: fn, Args: args, Ty: retTy}
+		}
+	}
+	isFnTraitCall := calleeTy != nil && calleeTy.Kind == TypeTraitObj && calleeTy.IsFnTraitObject()
+	return &CallExpr{SpanV: v.S, Callee: nil, CalleeExpr: callee, Args: args, Ty: retTy, IsFnTraitCall: isFnTraitCall}
+}
+
+func (c *checker) checkArgs(args []ast.Expr, decl *ast.FnDecl) []Expr {
+	out := make([]Expr, len(args))
+	// Resolve param types once so we can apply tryCoerce per-arg. This is
+	// required so that a capturing-closure argument can be coerced into a
+	// fn-typed parameter (TypeClosure -> TypeFn), and similarly for trait
+	// object arguments.
+	//
+	// We use a speculative resolve: if resolving a param type would emit
+	// errors (because it references an unbound generic type parameter,
+	// e.g. `T` in a generic function or method on a generic struct), we
+	// discard those errors via Bag.DiscardAfter and skip coercion for
+	// that param. This is safe because such params are always passed the
+	// correct type (inferred from the call site) anyway.
+	allDiags := len(c.bag.All())
+	var paramTypes []*Type
+	// The argument list never contains a receiver, so the parameter list it has
+	// to line up with is the one without `self`. Indexing decl.Params directly
+	// shifted every method argument by one slot: the receiver's declared type
+	// was used for the first real argument, so the coercion below was applied
+	// against the wrong type (and the mismatch check at the end of this loop
+	// would have named it).
+	params := nonSelfParams(decl)
+	if decl != nil {
+		paramTypes = make([]*Type, len(params))
+		for i, p := range params {
+			if p.Type == nil {
+				continue
+			}
+			// Snapshot the diagnostic count; if resolving emits errors,
+			// rewind and skip this param.
+			snap := len(c.bag.All())
+			pt := c.resolveType(p.Type)
+			if len(c.bag.All()) != snap {
+				// Resolution failed (likely unbound generic type param);
+				// discard the spurious errors and skip coercion.
+				c.bag.DiscardAfter(snap)
+				continue
+			}
+			paramTypes[i] = pt
+		}
+	}
+	// If speculative resolution introduced any net new diagnostics
+	// (defensive — should not happen), rewind to the snapshot.
+	if len(c.bag.All()) != allDiags {
+		c.bag.DiscardAfter(allDiags)
+	}
+	for i, a := range args {
+		// If the argument is a closure expression and the corresponding
+		// parameter has a known callable (TypeFn / TypeClosure) type,
+		// propagate the expected parameter types so that unannotated
+		// closure parameters can be inferred from context. This is
+		// contextual (bidirectional) type checking.
+		var checked Expr
+		if i < len(paramTypes) && paramTypes[i] != nil {
+			pt := paramTypes[i]
+			// Only propagate for callable types with at least one
+			// parameter slot. TypeFn with nil Params is treated as
+			// a generic callable and falls through to plain checkExpr.
+			// Either way the argument has to be usable at the parameter's
+			// type, so a match in argument position unifies its arms there.
+			if (pt.Kind == TypeFn || pt.Kind == TypeClosure) && pt.Params != nil {
+				checked = c.checkExprAs(a, pt, pt.Params)
+			} else {
+				checked = c.checkExprAs(a, pt, nil)
+			}
+		} else {
+			checked = c.checkExpr(a)
+		}
+		if i < len(paramTypes) && paramTypes[i] != nil {
+			checked = c.tryCoerce(checked, paramTypes[i])
+			// Whatever the coercion above could not make fit is a type error:
+			// report it here rather than storing a value of the wrong type
+			// into the parameter slot.
+			c.checkArgValue(declName(decl), checked, paramTypes[i], i+1)
+		}
+		out[i] = checked
+	}
+	return out
+}
+
+// checkIndirectCallArgs checks the arguments of a call through a *value* of a
+// callable type against that type's parameter list: a closure or
+// function-pointer local (`let f = |x: i64| println(x); f("hi")`) and any other
+// expression whose type is `fn(..) -> ..`, a closure, or an `Fn`-trait object.
+//
+// Such a call reaches neither bindCallArgs nor checkArgs - the callee is not a
+// declared function - so before this helper the arguments were lowered with no
+// expectation installed and were never compared with the callable's parameters:
+// `let f = |x: i64| println(x); f("hi")` type-checked (rc=0) and printed the
+// `&str`'s pointer bits (94917825777671), and a fn-typed local whose body
+// returned its parameter failed in llc (`'%tmp.5' defined with type 'i64' but
+// expected 'i32'`) instead of at check time. `params` is the callee type's
+// parameter list (Type.Params); it may be nil or shorter than the argument list
+// when the callable type carries no parameter information, in which case the
+// arguments are checked exactly as before.
+//
+// `calleeName` names the callable in the diagnostic (the local's name, or a
+// placeholder for a computed callee).
+func (c *checker) checkIndirectCallArgs(calleeName string, rawArgs []ast.Expr, params []*Type) []Expr {
+	out := make([]Expr, len(rawArgs))
+	for i, a := range rawArgs {
+		var pt *Type
+		if i < len(params) {
+			pt = params[i]
+		}
+		// Mirror checkArgs: propagate a callable parameter's own parameter
+		// types so an unannotated closure argument can be inferred from
+		// context, then coerce and compare against the parameter type.
+		var checked Expr
+		if pt != nil {
+			checked = c.checkExprAs(a, pt, callableParams(pt))
+			checked = c.tryCoerce(checked, pt)
+		} else {
+			checked = c.checkExpr(a)
+		}
+		// A value the coercion could not make usable at the parameter type is a
+		// type error; report it here rather than letting the backend store it in
+		// the wrong LLVM type.
+		c.checkArgValue(calleeName, checked, pt, i+1)
+		out[i] = checked
+	}
+	return out
+}
+
+// calleeNameOf renders a name for an indirect callee expression, for use in an
+// argument-mismatch diagnostic. A plain identifier or a field access names the
+// value; anything else (a call result, an index, ...) has no natural name and
+// gets a placeholder.
+func calleeNameOf(e ast.Expr) string {
+	switch v := e.(type) {
+	case *ast.Ident:
+		if len(v.Path) > 0 {
+			return v.Path[len(v.Path)-1]
+		}
+	case *ast.FieldExpr:
+		return v.Field
+	}
+	return "<function value>"
+}
+
+// checkArgValue checks one call argument against the parameter type it was
+// lowered at and reports a disagreement.
+//
+// Arguments used to be typed *at* the parameter type and then stored without
+// any comparison with it, so `fn f(x: i64) { println(x) }` accepted `f("hi")`
+// and printed the string's pointer bits (100224092274695) instead of failing to
+// type-check, and a value of any unrelated scalar type was accepted in any
+// argument position just as silently (`fn f(x: f64)` called as `f(3)` printed
+// `0`).
+//
+// Everything that already denotes a supported conversion stays accepted:
+//   - assignability, which covers integer widening, concrete -> dyn Trait,
+//     closure -> fn, and the Result/Option slot rebuilds;
+//   - payloadConvertible, the struct/enum payload conversion;
+//   - a *literal* that does not fit the parameter is left to checkIntLitFits
+//     (run by tryCoerce), which names the value and the type precisely - the
+//     generic message would only repeat it;
+//   - an integer of a different width or signedness is deliberately not an
+//     error, exactly as at the return boundary and in array elements (see
+//     checkDeclaredReturn): that mix has an ordinary meaning in this language
+//     and the backend converts it at the store, so `g(n)` for `n: usize` and a
+//     parameter declared `i32` keeps working.
+//
+// One case is deliberately left alone, because the checker's own type for the
+// argument does not describe the value that is actually passed:
+//
+//   - A unit parameter. A parameter declared `Self` resolves to unit when the
+//     declaration is checked outside its own impl context - a derived method's
+//     `other: Self` (pkg/meta/derive.go) or the monomorphized `Self` slot of a
+//     generic method, which is only substituted while the body is checked.
+//     There is nothing to compare against, so no comparison is made.
+//
+// A composite *argument* for a *scalar* parameter is compared, because the two
+// sides cannot agree: a scalar parameter's LLVM representation is fully
+// determined by its type, so there is no conversion for the emitter to apply and
+// the store just reads the aggregate's first word - `struct P { a: i32, b: i32 }`
+// passed to `fn f(x: i64)` printed `7` (field `b` dropped) and `[1, 2, 3]`
+// printed `1`, both accepted at check time. Every supported conversion is still
+// consulted first, so `assignable` (closure -> fn, concrete -> `dyn Trait`,
+// `Never`) and the literal-fit check keep working.
+//
+// A composite *argument* for a *composite* parameter is compared as well, by
+// compositeArgCompatible below. That half of the check used to be skipped
+// entirely (every composite parameter was exempt), so a value of one aggregate
+// type was accepted at a parameter of another and the emitter - which passes an
+// aggregate argument through unchanged - stored it as-is and the callee read the
+// wrong fields: `struct A { x: i32 }` + `struct B { y: i32 }` accepted
+// `take(B { y: 10 })` at `fn take(a: A) -> i32 { return a.x }` and printed `10`,
+// a `(i32, i32)` argument was accepted at a `(i64, i64)` parameter, `[1, 2]` was
+// accepted at a `fn take(a: A)` parameter, and `&b` (a `&B`) was accepted at a
+// `&A` parameter. Every supported conversion is consulted first, so `&str` ->
+// `String`, concrete -> `dyn Trait`, `&[T; N]`/`&Vec[T]` -> `&[T]`, closure ->
+// `fn`, the Result/Option slot rebuilds and the integer leniency keep working.
+//
+// A generic slot (`T`) is skipped for the same reason the coercion loops skip
+// it: the argument's own type is not what that parameter denotes, and the
+// monomorphized body re-checks the call with concrete types.
+//
+// It is reached from both argument paths: bindCallArgs (the ordinary one, taken
+// whenever the call site has arguments and resolves each parameter type before
+// lowering the argument at it) and checkArgs (the fallback for a call whose
+// argument list carries no raw source form). `callee` names the function in the
+// diagnostic and `pos` is the 1-based argument position.
+func (c *checker) checkArgValue(callee string, arg Expr, pt *Type, pos int) {
+	if arg == nil || pt == nil {
+		return
+	}
+	at := arg.Type()
+	if at == nil || at.Kind == TypeTypeParam || pt.Kind == TypeTypeParam || pt.Kind == TypeFuture {
+		return
+	}
+	if pt.Kind == TypeUnit || at.Kind == TypeUnit {
+		return
+	}
+	if !scalarArgType(pt) {
+		// A composite *parameter* is an aggregate whose representation is fully
+		// determined by its type, exactly like a scalar: the emitter passes the
+		// argument through unchanged, so the two types have to agree. Compare
+		// them structurally (see compositeArgCompatible).
+		if c.compositeArgCompatible(at, pt) {
+			return
+		}
+		c.bag.Error(arg.Span(), "type mismatch in call to `%s`: argument %d has type %s, but the parameter has type %s",
+			callee, pos, at, pt)
+		return
+	}
+	switch {
+	case c.assignable(at, pt):
+		return
+	case c.payloadConvertible(at, pt):
+		return
+	case bothIntegerLike(at, pt):
+		return
+	case c.intLitDoesNotFit(arg, pt):
+		return
+	}
+	c.bag.Error(arg.Span(), "type mismatch in call to `%s`: argument %d has type %s, but the parameter has type %s",
+		callee, pos, at, pt)
+}
+
+// compositeArgCompatible reports whether an argument of type `at` can be passed
+// at a *composite* parameter of type `pt`.
+//
+// The parameter and the argument are compared structurally, one slot at a time,
+// because the emitter passes an aggregate argument through unchanged: there is
+// no conversion that would rebuild a struct, a tuple or a fixed-length array at
+// the callee's declared type, so a value of a different aggregate type is
+// stored as-is and the callee reads whatever field happens to sit at the same
+// offset. Before this predicate existed every composite parameter was exempt, so
+// `struct A { x: i32 }` + `struct B { y: i32 }` accepted `take(B { y: 10 })` at
+// `fn take(a: A) -> i32 { return a.x }` and printed `10` (B's field read as A's),
+// `fn take(t: (i64, i64))` accepted `take((1, 2))` (an i32 tuple), `fn take(a: A)`
+// accepted `take([1, 2])`, `fn take(a: [i32; 3])` accepted `take([1, 2])` and
+// read past the argument's end, and `fn take(a: &A)` accepted `take(&b)` for a
+// `b: B` and read B's memory as an A.
+//
+// Accepted, in order:
+//
+//   - the identical type, and every conversion the language already supports,
+//     consulted first through `assignable` (identical nominal types, integer
+//     widening, concrete -> `dyn Trait`, closure -> `fn`,
+//     `&[T; N]`/`&Vec[T]` -> `&[T]`) and `payloadConvertible` (`&str` <->
+//     `String`, the Result/Option slot rebuilds);
+//   - a generic slot (`T`) or a unit slot on either side, which denotes no
+//     concrete type: the monomorphized body re-checks the call with concrete
+//     types, and an unresolved constructor leaves unit behind its payload
+//     (`Ok(0)` is `Result<i32, ()>` while the parameter is
+//     `Result<i64, String>`), which the emitter rebuilds;
+//   - a callable or trait-object slot, which `assignable` has already compared
+//     (closure -> `fn`, concrete -> `dyn Trait`, `dyn Sub` -> `dyn Super`) and
+//     which is deliberately left as lenient as it was before composites were
+//     compared;
+//   - two slots of the same container kind, compared element-wise: Result,
+//     Option, Vec, slice, HashMap, Set, tuple (same arity), reference/pointer
+//     (same pointee) and array (same element type *and* the same length).
+//
+// A reference is a bare pointer, so its pointee has to agree; `assignable` on
+// its own cannot decide that, because it treats any two references as
+// compatible (neither has a named back-reference).
+//
+// Two integer-like slots, by contrast, have to have the *same* representation:
+// the integer leniency (a width or signedness difference converted at the
+// store) applies between two scalar arguments, but an aggregate argument is
+// passed through unchanged, so an `i32` element is not an `i64` element. That
+// is what makes `fn take(t: (i64, i64))` reject `take((1, 2))` instead of
+// reading the i32 pair as two i64s. The char/i32 pair shares one
+// representation, exactly as it does in `isCharI32Identity`, so it stays
+// accepted.
+//
+// Anything else - two different structs, two different enums, a tuple of
+// another arity, an array of another length, an array at a struct parameter, a
+// reference at a non-reference parameter - is a genuine mismatch and is
+// reported by checkArgValue with the argument's source span.
+func (c *checker) compositeArgCompatible(at, pt *Type) bool {
+	if at == nil || pt == nil {
+		return true
+	}
+	at = c.aliasExpandingType(at)
+	pt = c.aliasExpandingType(pt)
+	if at == pt {
+		return true
+	}
+	// A reference is passed through as a pointer, so compare the pointees.
+	// This has to happen before `assignable`, which accepts any two references
+	// (`&A` at a `&B` parameter used to read B's memory as an A).
+	if at.Kind == TypeRef && pt.Kind == TypeRef {
+		return c.compositeArgCompatible(at.Elem, pt.Elem)
+	}
+	if at.Kind == TypePtr && pt.Kind == TypePtr {
+		return c.compositeArgCompatible(at.Elem, pt.Elem)
+	}
+	// An element slot of an aggregate that is passed through unchanged has to
+	// have the same representation. (At the top level both sides cannot be
+	// integer-like: a scalar parameter takes the scalar path in checkArgValue.)
+	if intLikeType(at) && intLikeType(pt) {
+		return at.Kind == pt.Kind || isCharI32Identity(at, pt)
+	}
+	// The length of a fixed-size array is part of its value, and `assignable`
+	// compares only the element type, so `[1, 2]` was accepted at a
+	// `[i32; 3]` parameter and the third slot was read from the stack.
+	if at.Kind == TypeArray && pt.Kind == TypeArray && at.Len != pt.Len {
+		return false
+	}
+	if c.assignable(at, pt) || c.payloadConvertible(at, pt) {
+		return true
+	}
+	if at.Kind == TypeTypeParam || pt.Kind == TypeTypeParam {
+		return true
+	}
+	if at.Kind == TypeUnit || pt.Kind == TypeUnit {
+		return true
+	}
+	switch at.Kind {
+	case TypeFn, TypeClosure, TypeTraitObj, TypeFuture, TypeNever:
+		return true
+	}
+	if at.Kind != pt.Kind {
+		return false
+	}
+	switch at.Kind {
+	case TypeResult:
+		return c.payloadSlotCompatible(at.Elem, pt.Elem) &&
+			c.payloadSlotCompatible(at.Output, pt.Output)
+	case TypeOption:
+		return c.payloadSlotCompatible(at.Elem, pt.Elem)
+	case TypeArray:
+		// The length is part of the value: `[1, 2]` at a `[i32; 3]` parameter
+		// left the third slot uninitialised and the callee read the stack.
+		if at.Len != pt.Len {
+			return false
+		}
+		return c.compositeArgCompatible(at.Elem, pt.Elem)
+	case TypeTuple:
+		if len(at.Fields) != len(pt.Fields) {
+			return false
+		}
+		for i := range at.Fields {
+			if !c.compositeArgCompatible(at.Fields[i].Type, pt.Fields[i].Type) {
+				return false
+			}
+		}
+		return true
+	case TypeVec, TypeSlice:
+		return c.compositeArgCompatible(at.Elem, pt.Elem)
+	case TypeHashMap, TypeSet:
+		return c.compositeArgCompatible(at.Elem, pt.Elem) &&
+			c.compositeArgCompatible(at.Output, pt.Output)
+	}
+	// Structs and enums: a matching nominal type was accepted by `assignable`
+	// above, so two different ones are a real mismatch.
+	return false
+}
+
+// payloadSlotCompatible compares one payload slot of a Result or an Option
+// against the parameter's.
+//
+// Result and Option are the one composite the emitter can rebuild for a
+// parameter type (`IsResultOkRebuild`, `IsResultErrRebuild`,
+// `IsOptionSomeRebuild`), and their payload slots are exactly where the
+// checker's leniency is documented: `Ok(0)` is typed `Result<i32, ()>` because
+// the constructor cannot resolve its error slot, while the parameter is
+// `Result<i64, String>` - and that program has always compiled and run. The
+// integer leniency therefore applies to a payload slot exactly as it does
+// between two scalar arguments, on top of every ordinary rule.
+func (c *checker) payloadSlotCompatible(at, pt *Type) bool {
+	if c.compositeArgCompatible(at, pt) {
+		return true
+	}
+	return bothIntegerLike(at, pt)
+}
+
+// intLikeType reports whether a type is one of the integer-like scalars that
+// share the iN representation family (the integer types and `char`), which is
+// the set the language's numeric promotion and the `char`/i32 identity rule are
+// defined over.
+func intLikeType(t *Type) bool {
+	return t != nil && (t.IsInteger() || t.Kind == TypeChar)
+}
+
+// scalarArgType reports whether a type's LLVM representation is completely
+// determined by the type itself, which is what makes comparing an argument
+// against a parameter type meaningful. It gates the *parameter* side of the
+// comparison in checkArgValue: every other parameter kind is an aggregate the
+// emitter builds at the callee's declared type, or a placeholder (`T`, `Self`
+// outside its impl, the unit slot an enum constructor leaves unresolved).
+func scalarArgType(t *Type) bool {
+	if t == nil {
+		return false
+	}
+	switch t.Kind {
+	case TypeBool,
+		TypeI8, TypeI16, TypeI32, TypeI64, TypeISize,
+		TypeU8, TypeU16, TypeU32, TypeU64, TypeUSize,
+		TypeF16, TypeF32, TypeF64, TypeF128,
+		TypeChar, TypeStrRef, TypeString:
+		return true
+	}
+	return false
+}
+
+// declName returns the name of a function or method declaration for use in a
+// diagnostic, or a placeholder when there is none.
+func declName(decl *ast.FnDecl) string {
+	if decl == nil || decl.Name == "" {
+		return "<anonymous>"
+	}
+	return decl.Name
+}
+
+func (c *checker) checkMethodCall(v *ast.MethodCallExpr) Expr {
+	recv := c.checkExpr(v.Recv)
+	// Trait object dispatch: if the receiver is a dyn Trait, look up the
+	// method in the trait's method list and mark it for vtable dispatch.
+	if recv.Type() != nil && recv.Type().Kind == TypeTraitObj && recv.Type().Trait != nil {
+		trait := recv.Type().Trait
+		for _, tm := range trait.Methods {
+			if tm.Name == v.Method {
+				// Find an actual impl method with this name. The vtable dispatch
+				// uses the trait method's index, not the impl method's, so any
+				// implementor supplies the same signature; what is needed here are
+				// the resolved parameter and return types. The impl may be
+				// declared in another module (the trait is imported and the
+				// dispatch site is in the importing module), so this is a
+				// program-wide lookup.
+				implMethod := c.traitImplMethod(trait, v.Method)
+				if implMethod == nil {
+					// No impl in the program (e.g. an abstract trait with no
+					// implementor): fall back to the declaration stub, whose
+					// index still identifies the vtable slot.
+					implMethod = tm
+				}
+				var args []Expr
+				params := nonSelfParams(implMethod.Decl)
+				if len(v.RawArgs) > 0 {
+					args = c.bindCallArgs(v.RawArgs, params, v.S, v.Method)
+				} else {
+					args = c.checkArgs(v.Args, implMethod.Decl)
+				}
+				return &MethodCallExpr{
+					SpanV:       v.S,
+					Recv:        recv,
+					Method:      implMethod,
+					Args:        args,
+					Ty:          implMethod.RetType,
+					IsBuiltin:   true,
+					BuiltinName: "__vtable_dispatch",
+				}
+			}
+		}
+		c.bag.Error(v.S, "trait %s has no method %s", trait.Name, v.Method)
+		return &MethodCallExpr{SpanV: v.S, Recv: recv, Ty: c.prog.Types.Unit}
+	}
+	// Look up method on receiver's type
+	if recv.Type() != nil && recv.Type().Named != nil {
+		owner := recv.Type().Named
+		for _, m := range owner.Methods {
+			if m.Name == v.Method {
+				c.validateParamDefaults(m, m.Decl)
+				// If the method is generic, monomorphize it based on the
+				// receiver's concrete type args.
+				if m.IsGeneric {
+					spec := c.monomorphizeMethodForRecv(m, recv.Type())
+					if spec != nil {
+						var args []Expr
+						params := nonSelfParams(spec.Decl)
+						if len(v.RawArgs) > 0 {
+							args = c.bindCallArgs(v.RawArgs, params, v.S, v.Method)
+						} else {
+							args = c.checkArgs(v.Args, spec.Decl)
+						}
+						return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: spec, Args: args, Ty: spec.RetType}
+					}
+				}
+				var args []Expr
+				params := nonSelfParams(m.Decl)
+				if len(v.RawArgs) > 0 {
+					args = c.bindCallArgs(v.RawArgs, params, v.S, v.Method)
+				} else {
+					args = c.checkArgs(v.Args, m.Decl)
+				}
+				return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: m, Args: args, Ty: m.RetType}
+			}
+		}
+	}
+	// Built-in methods for String
+	if recv.Type() != nil && (recv.Type().Kind == TypeString || recv.Type().Kind == TypeStrRef) {
+		switch v.Method {
+		case "push_str":
+			args := c.checkArgs(v.Args, nil)
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: args, Ty: c.prog.Types.Unit, IsBuiltin: true, BuiltinName: "string_push_str"}
+		case "len":
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: nil, Ty: c.prog.Types.USize, IsBuiltin: true, BuiltinName: "string_len"}
+		case "is_empty":
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: nil, Ty: c.prog.Types.Bool, IsBuiltin: true, BuiltinName: "string_is_empty"}
+		case "startswith":
+			args := c.checkArgs(v.Args, nil)
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: args, Ty: c.prog.Types.Bool, IsBuiltin: true, BuiltinName: "string_starts_with"}
+		case "endswith":
+			args := c.checkArgs(v.Args, nil)
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: args, Ty: c.prog.Types.Bool, IsBuiltin: true, BuiltinName: "string_ends_with"}
+		case "contains":
+			args := c.checkArgs(v.Args, nil)
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: args, Ty: c.prog.Types.Bool, IsBuiltin: true, BuiltinName: "string_contains"}
+		case "find":
+			args := c.checkArgs(v.Args, nil)
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: args, Ty: c.prog.Types.I64, IsBuiltin: true, BuiltinName: "string_find"}
+		case "trim":
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: nil, Ty: c.prog.Types.String, IsBuiltin: true, BuiltinName: "string_trim"}
+		case "trim_start":
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: nil, Ty: c.prog.Types.String, IsBuiltin: true, BuiltinName: "string_trim_start"}
+		case "trim_end":
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: nil, Ty: c.prog.Types.String, IsBuiltin: true, BuiltinName: "string_trim_end"}
+		case "to_lower":
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: nil, Ty: c.prog.Types.String, IsBuiltin: true, BuiltinName: "string_to_lower"}
+		case "to_upper":
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: nil, Ty: c.prog.Types.String, IsBuiltin: true, BuiltinName: "string_to_upper"}
+		case "replace":
+			args := c.checkArgs(v.Args, nil)
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: args, Ty: c.prog.Types.String, IsBuiltin: true, BuiltinName: "string_replace"}
+		case "repeat":
+			args := c.checkArgs(v.Args, nil)
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: args, Ty: c.prog.Types.String, IsBuiltin: true, BuiltinName: "string_repeat"}
+		case "split":
+			args := c.checkArgs(v.Args, nil)
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: args, Ty: c.prog.Types.makeVec(c.prog.Types.Str), IsBuiltin: true, BuiltinName: "string_split"}
+		case "eq":
+			args := c.checkArgs(v.Args, nil)
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: args, Ty: c.prog.Types.Bool, IsBuiltin: true, BuiltinName: "string_eq"}
+		case "byte_at":
+			args := c.checkArgs(v.Args, nil)
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: args, Ty: c.prog.Types.U8, IsBuiltin: true, BuiltinName: "string_byte_at"}
+		case "len_bytes":
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: nil, Ty: c.prog.Types.I64, IsBuiltin: true, BuiltinName: "string_len_bytes"}
+		case "as_bytes":
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: nil, Ty: c.prog.Types.Str, IsBuiltin: true, BuiltinName: "string_as_bytes"}
+		case "is_ascii":
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: nil, Ty: c.prog.Types.Bool, IsBuiltin: true, BuiltinName: "string_is_ascii"}
+		case "bytes_eq":
+			args := c.checkArgs(v.Args, nil)
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: args, Ty: c.prog.Types.Bool, IsBuiltin: true, BuiltinName: "string_bytes_eq"}
+		case "find_byte":
+			args := c.checkArgs(v.Args, nil)
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: args, Ty: c.prog.Types.I64, IsBuiltin: true, BuiltinName: "string_find_byte"}
+		case "count_byte":
+			args := c.checkArgs(v.Args, nil)
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: args, Ty: c.prog.Types.I64, IsBuiltin: true, BuiltinName: "string_count_byte"}
+		case "is_valid_utf8":
+			// text.is_valid_utf8() -> bool
+			// Validates the bytes of the string according to RFC 3629.
+			// For a value already typed String/&str this is normally
+			// true, but the API is provided so users can validate
+			// bytes obtained from external sources and stored as &str.
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: nil, Ty: c.prog.Types.Bool, IsBuiltin: true, BuiltinName: "string_is_valid_utf8"}
+		case "chars":
+			// text.chars() -> &str (identity view, used as the
+			// iterable form of `text` in `for ch in text.chars()`).
+			// Kova's for-loop over a &str/String performs UTF-8
+			// scalar-value iteration (see emitter_statements.go).
+			// Returning the receiver itself preserves ownership
+			// and avoids an allocation.
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: nil, Ty: recv.Type(), IsBuiltin: true, BuiltinName: "string_chars"}
+		case "concat":
+			args := c.checkArgs(v.Args, nil)
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: args, Ty: c.prog.Types.String, IsBuiltin: true, BuiltinName: "string_concat"}
+		case "strip_prefix":
+			args := c.checkArgs(v.Args, nil)
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: args, Ty: c.prog.Types.String, IsBuiltin: true, BuiltinName: "string_strip_prefix"}
+		case "strip_suffix":
+			args := c.checkArgs(v.Args, nil)
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: args, Ty: c.prog.Types.String, IsBuiltin: true, BuiltinName: "string_strip_suffix"}
+		}
+	}
+	// Built-in methods for Option<T>
+	if recv.Type() != nil && recv.Type().IsOption() {
+		switch v.Method {
+		case "unwrap":
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: nil, Ty: recv.Type().Elem, IsBuiltin: true, BuiltinName: "option_unwrap"}
+		case "is_some":
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: nil, Ty: c.prog.Types.Bool, IsBuiltin: true, BuiltinName: "option_is_some"}
+		case "is_none":
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: nil, Ty: c.prog.Types.Bool, IsBuiltin: true, BuiltinName: "option_is_none"}
+		case "unwrap_or":
+			// opt.unwrap_or(default: T) -> T
+			if len(v.Args) != 1 {
+				c.bag.Error(v.S, "Option.unwrap_or expects 1 argument (default value)")
+				return &MethodCallExpr{SpanV: v.S, Recv: recv, Ty: recv.Type().Elem}
+			}
+			args := c.checkArgs(v.Args, nil)
+			// Validate that the default matches T.
+			if args[0].Type() != nil && !c.typesCompatible(args[0].Type(), recv.Type().Elem) {
+				c.bag.Error(v.S, "Option.unwrap_or default type %s does not match element type %s",
+					args[0].Type(), recv.Type().Elem)
+			}
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: args,
+				Ty: recv.Type().Elem, IsBuiltin: true, BuiltinName: "option_unwrap_or"}
+		case "unwrap_or_else":
+			// opt.unwrap_or_else(fn() -> T) -> T
+			// The closure must take no params and return T.
+			if len(v.Args) != 1 {
+				c.bag.Error(v.S, "Option.unwrap_or_else expects 1 argument (a closure)")
+				return &MethodCallExpr{SpanV: v.S, Recv: recv, Ty: recv.Type().Elem}
+			}
+			expected := []*Type{} // no params
+			arg := c.checkExprWithExpected(v.Args[0], expected)
+			argTy := arg.Type()
+			if argTy == nil || (argTy.Kind != TypeFn && argTy.Kind != TypeClosure) || len(argTy.Params) != 0 {
+				c.bag.Error(v.S, "Option.unwrap_or_else closure must take no parameters")
+			} else if !c.typesCompatible(argTy.Ret, recv.Type().Elem) {
+				c.bag.Error(v.S, "Option.unwrap_or_else closure return type %s does not match element type %s",
+					argTy.Ret, recv.Type().Elem)
+			}
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: []Expr{arg},
+				Ty: recv.Type().Elem, IsBuiltin: true, BuiltinName: "option_unwrap_or_else"}
+		case "expect":
+			// opt.expect(msg: &str) -> T: panics with msg if None.
+			if len(v.Args) != 1 {
+				c.bag.Error(v.S, "Option.expect expects 1 argument (a message string)")
+				return &MethodCallExpr{SpanV: v.S, Recv: recv, Ty: recv.Type().Elem}
+			}
+			args := c.checkArgs(v.Args, nil)
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: args,
+				Ty: recv.Type().Elem, IsBuiltin: true, BuiltinName: "option_expect"}
+		case "map":
+			// opt.map(fn(T) -> U) -> Option<U>
+			if len(v.Args) != 1 {
+				c.bag.Error(v.S, "Option.map expects 1 closure argument")
+				return &MethodCallExpr{SpanV: v.S, Recv: recv, Ty: c.prog.Types.makeOption(c.prog.Types.Unit)}
+			}
+			elemTy := recv.Type().Elem
+			expected := []*Type{elemTy}
+			arg := c.checkExprWithExpected(v.Args[0], expected)
+			argTy := arg.Type()
+			if argTy == nil || (argTy.Kind != TypeFn && argTy.Kind != TypeClosure) || len(argTy.Params) != 1 {
+				c.bag.Error(v.S, "Option.map closure must take exactly one parameter")
+				return &MethodCallExpr{SpanV: v.S, Recv: recv, Ty: c.prog.Types.makeOption(c.prog.Types.Unit)}
+			}
+			if !c.typesCompatible(argTy.Params[0], elemTy) {
+				c.bag.Error(v.S, "Option.map closure parameter type %s does not match element type %s",
+					argTy.Params[0], elemTy)
+			}
+			outTy := argTy.Ret
+			if outTy == nil {
+				outTy = c.prog.Types.Unit
+			}
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: []Expr{arg},
+				Ty: c.prog.Types.makeOption(outTy), IsBuiltin: true, BuiltinName: "option_map"}
+		case "and_then":
+			// opt.and_then(fn(T) -> Option<U>) -> Option<U>
+			if len(v.Args) != 1 {
+				c.bag.Error(v.S, "Option.and_then expects 1 closure argument")
+				return &MethodCallExpr{SpanV: v.S, Recv: recv, Ty: c.prog.Types.makeOption(c.prog.Types.Unit)}
+			}
+			elemTy := recv.Type().Elem
+			expected := []*Type{elemTy}
+			arg := c.checkExprWithExpected(v.Args[0], expected)
+			argTy := arg.Type()
+			if argTy == nil || (argTy.Kind != TypeFn && argTy.Kind != TypeClosure) || len(argTy.Params) != 1 {
+				c.bag.Error(v.S, "Option.and_then closure must take exactly one parameter")
+				return &MethodCallExpr{SpanV: v.S, Recv: recv, Ty: c.prog.Types.makeOption(c.prog.Types.Unit)}
+			}
+			if !c.typesCompatible(argTy.Params[0], elemTy) {
+				c.bag.Error(v.S, "Option.and_then closure parameter type %s does not match element type %s",
+					argTy.Params[0], elemTy)
+			}
+			if argTy.Ret == nil || !argTy.Ret.IsOption() {
+				c.bag.Error(v.S, "Option.and_then closure must return Option<U>")
+				return &MethodCallExpr{SpanV: v.S, Recv: recv, Ty: c.prog.Types.makeOption(c.prog.Types.Unit)}
+			}
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: []Expr{arg},
+				Ty: argTy.Ret, IsBuiltin: true, BuiltinName: "option_and_then"}
+		case "or_else":
+			// opt.or_else(fn() -> Option<T>) -> Option<T>
+			if len(v.Args) != 1 {
+				c.bag.Error(v.S, "Option.or_else expects 1 closure argument")
+				return &MethodCallExpr{SpanV: v.S, Recv: recv, Ty: recv.Type()}
+			}
+			expected := []*Type{}
+			arg := c.checkExprWithExpected(v.Args[0], expected)
+			argTy := arg.Type()
+			if argTy == nil || (argTy.Kind != TypeFn && argTy.Kind != TypeClosure) || len(argTy.Params) != 0 {
+				c.bag.Error(v.S, "Option.or_else closure must take no parameters")
+			} else if !c.typesCompatible(argTy.Ret, recv.Type()) {
+				c.bag.Error(v.S, "Option.or_else closure return type %s does not match Option type %s",
+					argTy.Ret, recv.Type())
+			}
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: []Expr{arg},
+				Ty: recv.Type(), IsBuiltin: true, BuiltinName: "option_or_else"}
+		}
+	}
+	// Built-in methods for Result<T,E>
+	if recv.Type() != nil && recv.Type().IsResult() {
+		switch v.Method {
+		case "unwrap":
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: nil, Ty: recv.Type().Elem, IsBuiltin: true, BuiltinName: "result_unwrap"}
+		case "is_ok":
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: nil, Ty: c.prog.Types.Bool, IsBuiltin: true, BuiltinName: "result_is_ok"}
+		case "is_err":
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: nil, Ty: c.prog.Types.Bool, IsBuiltin: true, BuiltinName: "result_is_err"}
+		case "unwrap_or":
+			// res.unwrap_or(default: T) -> T
+			if len(v.Args) != 1 {
+				c.bag.Error(v.S, "Result.unwrap_or expects 1 argument (default value)")
+				return &MethodCallExpr{SpanV: v.S, Recv: recv, Ty: recv.Type().Elem}
+			}
+			args := c.checkArgs(v.Args, nil)
+			if args[0].Type() != nil && !c.typesCompatible(args[0].Type(), recv.Type().Elem) {
+				c.bag.Error(v.S, "Result.unwrap_or default type %s does not match Ok type %s",
+					args[0].Type(), recv.Type().Elem)
+			}
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: args,
+				Ty: recv.Type().Elem, IsBuiltin: true, BuiltinName: "result_unwrap_or"}
+		case "unwrap_or_else":
+			// res.unwrap_or_else(fn(E) -> T) -> T
+			if len(v.Args) != 1 {
+				c.bag.Error(v.S, "Result.unwrap_or_else expects 1 argument (a closure)")
+				return &MethodCallExpr{SpanV: v.S, Recv: recv, Ty: recv.Type().Elem}
+			}
+			errTy := recv.Type().Output
+			expected := []*Type{errTy}
+			arg := c.checkExprWithExpected(v.Args[0], expected)
+			argTy := arg.Type()
+			if argTy == nil || (argTy.Kind != TypeFn && argTy.Kind != TypeClosure) || len(argTy.Params) != 1 {
+				c.bag.Error(v.S, "Result.unwrap_or_else closure must take exactly one parameter (the error)")
+			} else if !c.typesCompatible(argTy.Params[0], errTy) {
+				c.bag.Error(v.S, "Result.unwrap_or_else closure parameter type %s does not match Err type %s",
+					argTy.Params[0], errTy)
+			} else if !c.typesCompatible(argTy.Ret, recv.Type().Elem) {
+				c.bag.Error(v.S, "Result.unwrap_or_else closure return type %s does not match Ok type %s",
+					argTy.Ret, recv.Type().Elem)
+			}
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: []Expr{arg},
+				Ty: recv.Type().Elem, IsBuiltin: true, BuiltinName: "result_unwrap_or_else"}
+		case "expect":
+			// res.expect(msg: &str) -> T: panics with msg if Err.
+			if len(v.Args) != 1 {
+				c.bag.Error(v.S, "Result.expect expects 1 argument (a message string)")
+				return &MethodCallExpr{SpanV: v.S, Recv: recv, Ty: recv.Type().Elem}
+			}
+			args := c.checkArgs(v.Args, nil)
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: args,
+				Ty: recv.Type().Elem, IsBuiltin: true, BuiltinName: "result_expect"}
+		case "ok":
+			// res.ok() -> Option<T>: Some(T) if Ok, None if Err.
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: nil,
+				Ty: c.prog.Types.makeOption(recv.Type().Elem), IsBuiltin: true, BuiltinName: "result_ok"}
+		case "err":
+			// res.err() -> Option<E>: Some(E) if Err, None if Ok.
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: nil,
+				Ty: c.prog.Types.makeOption(recv.Type().Output), IsBuiltin: true, BuiltinName: "result_err"}
+		case "map":
+			// res.map(fn(T) -> U) -> Result<U, E>
+			if len(v.Args) != 1 {
+				c.bag.Error(v.S, "Result.map expects 1 closure argument")
+				return &MethodCallExpr{SpanV: v.S, Recv: recv, Ty: c.prog.Types.makeResult(c.prog.Types.Unit, recv.Type().Output)}
+			}
+			okTy := recv.Type().Elem
+			errTy := recv.Type().Output
+			expected := []*Type{okTy}
+			arg := c.checkExprWithExpected(v.Args[0], expected)
+			argTy := arg.Type()
+			if argTy == nil || (argTy.Kind != TypeFn && argTy.Kind != TypeClosure) || len(argTy.Params) != 1 {
+				c.bag.Error(v.S, "Result.map closure must take exactly one parameter")
+				return &MethodCallExpr{SpanV: v.S, Recv: recv, Ty: c.prog.Types.makeResult(c.prog.Types.Unit, errTy)}
+			}
+			if !c.typesCompatible(argTy.Params[0], okTy) {
+				c.bag.Error(v.S, "Result.map closure parameter type %s does not match Ok type %s",
+					argTy.Params[0], okTy)
+			}
+			outTy := argTy.Ret
+			if outTy == nil {
+				outTy = c.prog.Types.Unit
+			}
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: []Expr{arg},
+				Ty: c.prog.Types.makeResult(outTy, errTy), IsBuiltin: true, BuiltinName: "result_map"}
+		case "map_err":
+			// res.map_err(fn(E) -> F) -> Result<T, F>
+			if len(v.Args) != 1 {
+				c.bag.Error(v.S, "Result.map_err expects 1 closure argument")
+				return &MethodCallExpr{SpanV: v.S, Recv: recv, Ty: c.prog.Types.makeResult(recv.Type().Elem, c.prog.Types.Unit)}
+			}
+			okTy := recv.Type().Elem
+			errTy := recv.Type().Output
+			expected := []*Type{errTy}
+			arg := c.checkExprWithExpected(v.Args[0], expected)
+			argTy := arg.Type()
+			if argTy == nil || (argTy.Kind != TypeFn && argTy.Kind != TypeClosure) || len(argTy.Params) != 1 {
+				c.bag.Error(v.S, "Result.map_err closure must take exactly one parameter")
+				return &MethodCallExpr{SpanV: v.S, Recv: recv, Ty: c.prog.Types.makeResult(okTy, c.prog.Types.Unit)}
+			}
+			if !c.typesCompatible(argTy.Params[0], errTy) {
+				c.bag.Error(v.S, "Result.map_err closure parameter type %s does not match Err type %s",
+					argTy.Params[0], errTy)
+			}
+			outErrTy := argTy.Ret
+			if outErrTy == nil {
+				outErrTy = c.prog.Types.Unit
+			}
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: []Expr{arg},
+				Ty: c.prog.Types.makeResult(okTy, outErrTy), IsBuiltin: true, BuiltinName: "result_map_err"}
+		case "and_then":
+			// res.and_then(fn(T) -> Result<U, E>) -> Result<U, E>
+			if len(v.Args) != 1 {
+				c.bag.Error(v.S, "Result.and_then expects 1 closure argument")
+				return &MethodCallExpr{SpanV: v.S, Recv: recv, Ty: c.prog.Types.makeResult(c.prog.Types.Unit, recv.Type().Output)}
+			}
+			okTy := recv.Type().Elem
+			errTy := recv.Type().Output
+			expected := []*Type{okTy}
+			arg := c.checkExprWithExpected(v.Args[0], expected)
+			argTy := arg.Type()
+			if argTy == nil || (argTy.Kind != TypeFn && argTy.Kind != TypeClosure) || len(argTy.Params) != 1 {
+				c.bag.Error(v.S, "Result.and_then closure must take exactly one parameter")
+				return &MethodCallExpr{SpanV: v.S, Recv: recv, Ty: c.prog.Types.makeResult(c.prog.Types.Unit, errTy)}
+			}
+			if !c.typesCompatible(argTy.Params[0], okTy) {
+				c.bag.Error(v.S, "Result.and_then closure parameter type %s does not match Ok type %s",
+					argTy.Params[0], okTy)
+			}
+			if argTy.Ret == nil || !argTy.Ret.IsResult() {
+				c.bag.Error(v.S, "Result.and_then closure must return Result<U, E>")
+				return &MethodCallExpr{SpanV: v.S, Recv: recv, Ty: c.prog.Types.makeResult(c.prog.Types.Unit, errTy)}
+			}
+			// The closure returns Result<U, E2>. E2 must be compatible with E.
+			if !c.typesCompatible(argTy.Ret.Output, errTy) {
+				c.bag.Error(v.S, "Result.and_then closure error type %s does not match receiver error type %s",
+					argTy.Ret.Output, errTy)
+			}
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: []Expr{arg},
+				Ty: argTy.Ret, IsBuiltin: true, BuiltinName: "result_and_then"}
+		case "or_else":
+			// res.or_else(fn(E) -> Result<T, F>) -> Result<T, F>
+			if len(v.Args) != 1 {
+				c.bag.Error(v.S, "Result.or_else expects 1 closure argument")
+				return &MethodCallExpr{SpanV: v.S, Recv: recv, Ty: recv.Type()}
+			}
+			okTy := recv.Type().Elem
+			errTy := recv.Type().Output
+			expected := []*Type{errTy}
+			arg := c.checkExprWithExpected(v.Args[0], expected)
+			argTy := arg.Type()
+			if argTy == nil || (argTy.Kind != TypeFn && argTy.Kind != TypeClosure) || len(argTy.Params) != 1 {
+				c.bag.Error(v.S, "Result.or_else closure must take exactly one parameter")
+			} else if !c.typesCompatible(argTy.Params[0], errTy) {
+				c.bag.Error(v.S, "Result.or_else closure parameter type %s does not match Err type %s",
+					argTy.Params[0], errTy)
+			}
+			if argTy.Ret == nil || !argTy.Ret.IsResult() {
+				c.bag.Error(v.S, "Result.or_else closure must return Result<T, F>")
+				return &MethodCallExpr{SpanV: v.S, Recv: recv, Ty: recv.Type()}
+			}
+			// The closure returns Result<T2, F>. T2 must be compatible with T.
+			if !c.typesCompatible(argTy.Ret.Elem, okTy) {
+				c.bag.Error(v.S, "Result.or_else closure ok type %s does not match receiver ok type %s",
+					argTy.Ret.Elem, okTy)
+			}
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: []Expr{arg},
+				Ty: argTy.Ret, IsBuiltin: true, BuiltinName: "result_or_else"}
+		case "inspect":
+			// res.inspect(fn(T) -> ()) -> Result<T, E>: calls fn on Ok, preserves original.
+			if len(v.Args) != 1 {
+				c.bag.Error(v.S, "Result.inspect expects 1 closure argument")
+				return &MethodCallExpr{SpanV: v.S, Recv: recv, Ty: recv.Type()}
+			}
+			okTy := recv.Type().Elem
+			expected := []*Type{okTy}
+			arg := c.checkExprWithExpected(v.Args[0], expected)
+			argTy := arg.Type()
+			if argTy == nil || (argTy.Kind != TypeFn && argTy.Kind != TypeClosure) || len(argTy.Params) != 1 {
+				c.bag.Error(v.S, "Result.inspect closure must take exactly one parameter")
+			} else if !c.typesCompatible(argTy.Params[0], okTy) {
+				c.bag.Error(v.S, "Result.inspect closure parameter type %s does not match Ok type %s",
+					argTy.Params[0], okTy)
+			}
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: []Expr{arg},
+				Ty: recv.Type(), IsBuiltin: true, BuiltinName: "result_inspect"}
+		case "inspect_err":
+			// res.inspect_err(fn(E) -> ()) -> Result<T, E>: calls fn on Err, preserves original.
+			if len(v.Args) != 1 {
+				c.bag.Error(v.S, "Result.inspect_err expects 1 closure argument")
+				return &MethodCallExpr{SpanV: v.S, Recv: recv, Ty: recv.Type()}
+			}
+			errTy := recv.Type().Output
+			expected := []*Type{errTy}
+			arg := c.checkExprWithExpected(v.Args[0], expected)
+			argTy := arg.Type()
+			if argTy == nil || (argTy.Kind != TypeFn && argTy.Kind != TypeClosure) || len(argTy.Params) != 1 {
+				c.bag.Error(v.S, "Result.inspect_err closure must take exactly one parameter")
+			} else if !c.typesCompatible(argTy.Params[0], errTy) {
+				c.bag.Error(v.S, "Result.inspect_err closure parameter type %s does not match Err type %s",
+					argTy.Params[0], errTy)
+			}
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: []Expr{arg},
+				Ty: recv.Type(), IsBuiltin: true, BuiltinName: "result_inspect_err"}
+		}
+	}
+	// Built-in methods for Vec<T>
+	if recv.Type() != nil && recv.Type().IsVec() {
+		switch v.Method {
+		case "push":
+			args := c.checkArgs(v.Args, nil)
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: args, Ty: c.prog.Types.Unit, IsBuiltin: true, BuiltinName: "vec_push"}
+		case "pop":
+			args := c.checkArgs(v.Args, nil)
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: args, Ty: recv.Type().Elem, IsBuiltin: true, BuiltinName: "vec_pop"}
+		case "len":
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: nil, Ty: c.prog.Types.USize, IsBuiltin: true, BuiltinName: "vec_len"}
+		case "is_empty":
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: nil, Ty: c.prog.Types.Bool, IsBuiltin: true, BuiltinName: "vec_is_empty"}
+		case "get":
+			args := c.checkArgs(v.Args, nil)
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: args, Ty: recv.Type().Elem, IsBuiltin: true, BuiltinName: "vec_get"}
+		case "contains":
+			args := c.checkArgs(v.Args, nil)
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: args, Ty: c.prog.Types.Bool, IsBuiltin: true, BuiltinName: "vec_contains"}
+		case "index_of":
+			args := c.checkArgs(v.Args, nil)
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: args, Ty: c.prog.Types.I64, IsBuiltin: true, BuiltinName: "vec_index_of"}
+		case "first":
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: nil, Ty: c.prog.Types.makeOption(recv.Type().Elem), IsBuiltin: true, BuiltinName: "vec_first"}
+		case "last":
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: nil, Ty: c.prog.Types.makeOption(recv.Type().Elem), IsBuiltin: true, BuiltinName: "vec_last"}
+		case "map":
+			// vec.map(|x: T| U) -> Vec<U>
+			// The closure must accept the element type and return
+			// any type U. The output is a fresh Vec<U>.
+			// Contextual inference: if the closure's parameter
+			// type is omitted, it is inferred from the Vec's
+			// element type (e.g. Vec<i32>.map(|x| x * 2) infers x: i32).
+			if len(v.Args) != 1 {
+				c.bag.Error(v.S, "Vec.map expects exactly one closure argument")
+				return &MethodCallExpr{SpanV: v.S, Recv: recv, Ty: c.prog.Types.Unit}
+			}
+			elemTy := recv.Type().Elem
+			expected := []*Type{elemTy}
+			arg := c.checkExprWithExpected(v.Args[0], expected)
+			argTy := arg.Type()
+			if argTy == nil || (argTy.Kind != TypeFn && argTy.Kind != TypeClosure) || len(argTy.Params) != 1 {
+				c.bag.Error(v.S, "Vec.map closure must take exactly one parameter (the element)")
+				return &MethodCallExpr{SpanV: v.S, Recv: recv, Ty: c.prog.Types.makeVec(c.prog.Types.Unit)}
+			}
+			// Validate / coerce the closure parameter type matches elemTy.
+			// (For TypeClosure the param types are already concrete; for
+			// TypeFn they are too. We just check compat.)
+			if !c.typesCompatible(argTy.Params[0], elemTy) {
+				c.bag.Error(v.S, "Vec.map closure parameter type %s does not match element type %s",
+					argTy.Params[0], elemTy)
+			}
+			outElemTy := argTy.Ret
+			if outElemTy == nil {
+				outElemTy = c.prog.Types.Unit
+			}
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: []Expr{arg},
+				Ty:        c.prog.Types.makeVec(outElemTy),
+				IsBuiltin: true, BuiltinName: "vec_map"}
+		case "filter":
+			// vec.filter(|x: T| bool) -> Vec<T>
+			// Contextual inference: x's type comes from Vec's elemTy.
+			if len(v.Args) != 1 {
+				c.bag.Error(v.S, "Vec.filter expects exactly one closure argument")
+				return &MethodCallExpr{SpanV: v.S, Recv: recv, Ty: c.prog.Types.Unit}
+			}
+			elemTy := recv.Type().Elem
+			expected := []*Type{elemTy}
+			arg := c.checkExprWithExpected(v.Args[0], expected)
+			argTy := arg.Type()
+			if argTy == nil || (argTy.Kind != TypeFn && argTy.Kind != TypeClosure) || len(argTy.Params) != 1 {
+				c.bag.Error(v.S, "Vec.filter closure must take exactly one parameter (the element)")
+				return &MethodCallExpr{SpanV: v.S, Recv: recv, Ty: c.prog.Types.makeVec(c.prog.Types.Unit)}
+			}
+			if !c.typesCompatible(argTy.Params[0], elemTy) {
+				c.bag.Error(v.S, "Vec.filter closure parameter type %s does not match element type %s",
+					argTy.Params[0], elemTy)
+			}
+			if argTy.Ret == nil || argTy.Ret.Kind != TypeBool {
+				c.bag.Error(v.S, "Vec.filter closure must return bool, got %s", argTy.Ret)
+			}
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: []Expr{arg},
+				Ty:        c.prog.Types.makeVec(elemTy),
+				IsBuiltin: true, BuiltinName: "vec_filter"}
+		case "fold":
+			// vec.fold(init: A, |acc: A, x: T| A) -> A
+			// Contextual inference: acc's type comes from init's type,
+			// x's type comes from Vec's elemTy.
+			if len(v.Args) != 2 {
+				c.bag.Error(v.S, "Vec.fold expects an initial value and a closure")
+				return &MethodCallExpr{SpanV: v.S, Recv: recv, Ty: c.prog.Types.Unit}
+			}
+			initArg := c.checkExpr(v.Args[0])
+			initTy := initArg.Type()
+			elemTy := recv.Type().Elem
+			expected := []*Type{initTy, elemTy}
+			closureArg := c.checkExprWithExpected(v.Args[1], expected)
+			closureTy := closureArg.Type()
+			if closureTy == nil || (closureTy.Kind != TypeFn && closureTy.Kind != TypeClosure) || len(closureTy.Params) != 2 {
+				c.bag.Error(v.S, "Vec.fold closure must take (acc, x) parameters")
+				return &MethodCallExpr{SpanV: v.S, Recv: recv, Ty: c.prog.Types.Unit}
+			}
+			// closure param 0 = acc type (matches init), param 1 = elem type.
+			if !c.typesCompatible(closureTy.Params[0], initTy) {
+				c.bag.Error(v.S, "Vec.fold closure's accumulator type %s does not match initial value type %s",
+					closureTy.Params[0], initTy)
+			}
+			if !c.typesCompatible(closureTy.Params[1], elemTy) {
+				c.bag.Error(v.S, "Vec.fold closure's element parameter type %s does not match element type %s",
+					closureTy.Params[1], elemTy)
+			}
+			retTy := closureTy.Ret
+			if retTy == nil {
+				retTy = initTy
+			}
+			if !c.typesCompatible(retTy, initTy) {
+				c.bag.Error(v.S, "Vec.fold closure's return type %s does not match accumulator type %s",
+					retTy, initTy)
+			}
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: []Expr{initArg, closureArg},
+				Ty:        retTy,
+				IsBuiltin: true, BuiltinName: "vec_fold"}
+		}
+	}
+	// Built-in methods for HashMap<K,V>
+	if recv.Type() != nil && recv.Type().IsHashMap() {
+		switch v.Method {
+		case "insert":
+			args := c.checkArgs(v.Args, nil)
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: args, Ty: c.prog.Types.Unit, IsBuiltin: true, BuiltinName: "hashmap_insert"}
+		case "get":
+			args := c.checkArgs(v.Args, nil)
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: args, Ty: recv.Type().Output, IsBuiltin: true, BuiltinName: "hashmap_get"}
+		case "contains":
+			args := c.checkArgs(v.Args, nil)
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: args, Ty: c.prog.Types.Bool, IsBuiltin: true, BuiltinName: "hashmap_contains"}
+		case "remove":
+			args := c.checkArgs(v.Args, nil)
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: args, Ty: c.prog.Types.Bool, IsBuiltin: true, BuiltinName: "hashmap_remove"}
+		case "len":
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: nil, Ty: c.prog.Types.USize, IsBuiltin: true, BuiltinName: "hashmap_len"}
+		case "is_empty":
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: nil, Ty: c.prog.Types.Bool, IsBuiltin: true, BuiltinName: "hashmap_is_empty"}
+		}
+	}
+	// Built-in methods for Set<T>
+	if recv.Type() != nil && recv.Type().IsSet() {
+		switch v.Method {
+		case "insert":
+			args := c.checkArgs(v.Args, nil)
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: args, Ty: c.prog.Types.Unit, IsBuiltin: true, BuiltinName: "set_insert"}
+		case "contains":
+			args := c.checkArgs(v.Args, nil)
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: args, Ty: c.prog.Types.Bool, IsBuiltin: true, BuiltinName: "set_contains"}
+		case "remove":
+			args := c.checkArgs(v.Args, nil)
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: args, Ty: c.prog.Types.Bool, IsBuiltin: true, BuiltinName: "set_remove"}
+		case "len":
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: nil, Ty: c.prog.Types.USize, IsBuiltin: true, BuiltinName: "hashmap_len"}
+		case "is_empty":
+			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: nil, Ty: c.prog.Types.Bool, IsBuiltin: true, BuiltinName: "hashmap_is_empty"}
+		}
+	}
+	// Built-in methods
+	switch v.Method {
+	case "to_string":
+		_ = recv
+		return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: nil, Ty: c.prog.Types.String, IsBuiltin: true, BuiltinName: "to_string"}
+	case "len":
+		return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: nil, Ty: c.prog.Types.USize, IsBuiltin: true, BuiltinName: "len"}
+	case "push", "pop", "insert", "remove":
+		args := c.checkArgs(v.Args, nil)
+		return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: args, Ty: c.prog.Types.Unit, IsBuiltin: true, BuiltinName: v.Method}
+	}
+	c.bag.Error(v.S, "unknown method %s on type %s", v.Method, recv.Type())
+	return &MethodCallExpr{SpanV: v.S, Recv: recv, Ty: c.prog.Types.Unit}
+}
+
+func (c *checker) checkField(v *ast.FieldExpr) Expr {
+	recv := c.checkExpr(v.Recv)
+	if recv.Type() == nil {
+		c.bag.Error(v.S, "type %s has no field %s", recv.Type(), v.Field)
+		return &UnitLit{SpanV: v.S}
+	}
+	// Auto-deref: if the receiver is a reference (&T or &mut T), look at
+	// the pointed-to type T for field access.
+	recvTy := recv.Type()
+	if recvTy.Kind == TypeRef && recvTy.Elem != nil {
+		recvTy = recvTy.Elem
+	}
+	// Look up the field in the concrete type's Fields first (which has
+	// substituted types for monomorphized generics), then fall back to
+	// Named.Fields (for non-generic types).
+	for i := range recvTy.Fields {
+		if recvTy.Fields[i].Name == v.Field {
+			f := recvTy.Fields[i]
+			return &FieldExpr{SpanV: v.S, Recv: recv, Field: &f, Ty: f.Type}
+		}
+	}
+	if recvTy.Named != nil {
+		for _, f := range recvTy.Named.Fields {
+			if f.Name == v.Field {
+				return &FieldExpr{SpanV: v.S, Recv: recv, Field: &f, Ty: f.Type}
+			}
+		}
+		c.bag.Error(v.S, "no field %s on type %s", v.Field, recvTy.Named.Name)
+	} else {
+		c.bag.Error(v.S, "type %s has no field %s", recvTy, v.Field)
+	}
+	return &UnitLit{SpanV: v.S}
+}
+
+func (c *checker) checkIndex(v *ast.IndexExpr) Expr {
+	recv := c.checkExpr(v.Recv)
+	idx := c.checkExpr(v.Idx)
+	if recv.Type() == nil {
+		return &IndexExpr{SpanV: v.S, Recv: recv, Idx: idx, Ty: c.prog.Types.Unit}
+	}
+	// A receiver that is a reference is dereferenced first - the same
+	// DerefExpr, one per reference level, that the explicit spelling
+	// `(*r)[i]` names - so `r[i]` on a `&[i32; 3]`, a `&[i32]` or a `&str`
+	// reads the element of the value the reference points at. Struct fields
+	// and tuple fields already work that way (checkField,
+	// checkTupleFieldExpr); indexing was the one receiver position that
+	// accepted only the bare type, so an array one dereference away was
+	// reported as `cannot index type &[i32; 3]`.
+	//
+	// The dereference lives in the HIR rather than being guessed by the
+	// backend, so the checker sees the plain array/slice/string it is about
+	// to index and the emitter lowers the inserted node exactly like an
+	// explicit `*` - on the value path and on the address path behind
+	// `r[i] = x`, at any depth. A receiver whose type is unknown was already
+	// returned above, so this never adds a second diagnostic.
+	recv = c.derefReceiver(recv)
+	// The index must be an integer. An index of any integer width is accepted
+	// and widened to the pointer-index type by codegen (an i32 index - the
+	// default integer type - used to be emitted as an i32 register into an i64
+	// getelementptr operand, which llc rejected); anything else has no meaning
+	// and must be diagnosed here instead of being lowered.
+	if it := idx.Type(); it != nil && !it.IsInteger() {
+		c.bag.Error(v.S, "index must be an integer, but got %s", it)
+		return &IndexExpr{SpanV: v.S, Recv: recv, Idx: idx, Ty: c.prog.Types.Unit}
+	}
+	switch recv.Type().Kind {
+	case TypeArray, TypeSlice:
+		return &IndexExpr{SpanV: v.S, Recv: recv, Idx: idx, Ty: recv.Type().Elem}
+	case TypeStrRef, TypeString:
+		// A string is indexed by *byte offset*: `s[i]` is the byte at offset
+		// `i`, widened by the backend to the declared result type `char`
+		// (i32). It is a byte view, not a Unicode scalar: on a multibyte
+		// string an offset may land on a continuation byte, and the `char`
+		// is then that byte's value rather than a character - `chars()`
+		// iterates scalars and `byte_at` is the named byte accessor. An
+		// offset at or past `byte_len(s)` is a runtime panic (the lowering
+		// emits the bounds check), never a read past the string's buffer.
+		return &IndexExpr{SpanV: v.S, Recv: recv, Idx: idx, Ty: c.prog.Types.Char}
+	}
+	c.bag.Error(v.S, "cannot index type %s", recv.Type())
+	return &IndexExpr{SpanV: v.S, Recv: recv, Idx: idx, Ty: c.prog.Types.Unit}
+}
+
+// maxArrayRepeatCount bounds the length a `[val; count]` literal may declare.
+//
+// The array is a value type allocated inline, so the length is part of its
+// storage: a count in the billions is a well-formed type but an unusable
+// program, and the backend would be asked for an alloca of gigabytes whose
+// every element the lowering then fills. The limit is reported like any other
+// unsupported count instead of being silently accepted.
+const maxArrayRepeatCount = 1 << 20
+
+// arrayRepeatCount evaluates the count of the repeat form `[val; count]`.
+//
+// The count must be an integer literal constant: the length of `[T; count]` is
+// part of the array's type, so it has to be known while type-checking, and this
+// language has neither const evaluation in the checker nor runtime-sized
+// arrays. A variable, an arithmetic expression or a call therefore cannot
+// supply it; each rejection is reported at the count's own source position, and
+// the caller falls back to the length the surrounding position declares so the
+// program does not also collect an assignability error for the array itself.
+func (c *checker) arrayRepeatCount(cnt ast.Expr, ce Expr) (int, bool) {
+	if cnt == nil {
+		return 0, true
+	}
+	mag, ok := intLitMagOf(ce)
+	if !ok {
+		got := ce.Type()
+		if got == nil {
+			got = c.prog.Types.Unit
+		}
+		c.bag.Error(cnt.Span(), "array repeat count must be an integer literal constant, but got %s", got)
+		return 0, false
+	}
+	if mag.Neg {
+		c.bag.Error(cnt.Span(), "array repeat count must not be negative")
+		return 0, false
+	}
+	if mag.M > maxArrayRepeatCount {
+		c.bag.Error(cnt.Span(), "array repeat count %s is too large (maximum %d)", mag, maxArrayRepeatCount)
+		return 0, false
+	}
+	return int(mag.M), true
+}
+
+func (c *checker) checkArrayLit(v *ast.ArrayLit, expected *Type) Expr {
+	if v.RepeatVal != nil {
+		// `[val; count]` is the repeat form: an array of `count` copies of
+		// `val`. The count is part of the array's *type* (`[T; count]`), so it
+		// must be a constant the checker can evaluate - an integer literal,
+		// optionally signed. Anything else has no length to give the array and
+		// is rejected here instead of being typed as a zero-length one, which
+		// is what used to happen: `let r = [7; k]` became a `[i32; 0]` whose
+		// every read went past the array, and the annotated spelling
+		// `let r: [i32; 3] = [7; 2 + 1]` reached llc with "'%arrval.3' defined
+		// with type '[0 x i32]' but expected '[3 x i32]'".
+		//
+		// Like a non-repeat element, the repeated value is lowered at the
+		// element type the surrounding position declares when there is one, so
+		// `let r: [u8; 2] = [7; 2]` stores bytes rather than i32s.
+		var want *Type
+		if expected != nil && (expected.Kind == TypeArray || expected.Kind == TypeSlice) && expected.Elem != nil {
+			want = expected.Elem
+		}
+		var val Expr
+		if want != nil {
+			val = c.tryCoerce(c.expectExpr(v.RepeatVal, want), want)
+		} else {
+			val = c.checkExpr(v.RepeatVal)
+		}
+		cnt := c.checkExpr(v.RepeatCnt)
+		n, ok := c.arrayRepeatCount(v.RepeatCnt, cnt)
+		if !ok && expected != nil && expected.Kind == TypeArray && expected.Elem != nil {
+			// The count itself is already reported; adopting the declared
+			// length keeps the rejection from cascading into a second,
+			// unrelated assignability error at the enclosing `let`.
+			n = expected.Len
+		}
+		elemTy := val.Type()
+		if elemTy == nil {
+			elemTy = c.prog.Types.Unit
+		}
+		c.checkIntLitFits(val, elemTy)
+		// `[value; count]` lowers `value` once and stores that one
+		// representation into every slot, which is correct for a Copy element
+		// and makes an owning element's slots share a single heap buffer.
+		// Reject the duplication instead of emitting the aliasing array; see
+		// checker_repeat_copy.go for the rule and why a per-slot deep copy was
+		// not chosen.
+		if n > 1 && repeatElementOwnsHeap(elemTy) {
+			c.bag.Error(v.RepeatVal.Span(), "cannot repeat a non-Copy element %d times: the element type %s owns heap storage, so every slot would share it; write the elements out explicitly (e.g. `[a, b, c]`) or use a count of 1", n, elemTy)
+		}
+		ty := c.prog.Types.makeArray(elemTy, n)
+		return &ArrayLit{SpanV: v.S, RepeatVal: val, RepeatCnt: cnt, Ty: ty}
+	}
+	// The position an array literal lands in may fix its element type (`let a:
+	// [T; n]`, a parameter slot, a return type), exactly like a tuple literal's
+	// annotation. When it does, each element is lowered at that type and
+	// coerced to it, so `let a: [String; 2] = ["a", "b"]` allocates the owned
+	// Strings instead of storing two &str views in String slots (llc: "'%arrval.11'
+	// defined with type '[2 x { ptr, i64 }]' but expected '[2 x { ptr, i64, i64 }]'").
+	var want *Type
+	if expected != nil && (expected.Kind == TypeArray || expected.Kind == TypeSlice) && expected.Elem != nil {
+		want = expected.Elem
+	}
+	elems := make([]Expr, len(v.Elems))
+	var elemTy *Type
+	for i, e := range v.Elems {
+		if want != nil {
+			elems[i] = c.tryCoerce(c.expectExpr(e, want), want)
+		} else {
+			elems[i] = c.checkExpr(e)
+		}
+		et := elems[i].Type()
+		if et == nil {
+			continue
+		}
+		if elemTy == nil {
+			elemTy = et
+			continue
+		}
+		// The element type of an array literal is the widest integer type of
+		// its elements, widened by the same lossless numeric join the
+		// arithmetic operators use (f32 -> f64 as well, so `[1.5f32, 2.5]` is
+		// a [f64; 2] rather than "element 2 has type f64, but the array's
+		// element type is f32"). Inferring it from the first element alone
+		// meant the rest of `[1, 9000000000]` was stored in an i32 slot and
+		// printed 410065408, while the same literal spelled first
+		// (`[9000000000, 1]`) was a [i64; 2] - the printed value depended on
+		// the element order.
+		if w := widerArrayElemType(elemTy, et); w != nil {
+			elemTy = w
+		}
+	}
+	if elemTy == nil {
+		elemTy = c.prog.Types.Unit
+	}
+	// The elements must also agree with one another, not just with the widest
+	// integer element. An element's type comes from the element itself, so
+	// without this check the array's element type is simply the first
+	// element's and every later element of a different type is stored into a
+	// slot of the wrong LLVM type: `let a = [1, "x"]` type-checked and then
+	// failed in llc with "'%sval2.6' defined with type '{ ptr, i64 }' but
+	// expected 'i32'", `[1, 2.5]` printed the wrong value, and
+	// `[A { x: 1 }, B { y: 2 }]` (two same-size structs) built and read a
+	// field of the wrong variant. An element that is usable at the element
+	// type is coerced to it (`[String::from("a"), "b"]` allocates both);
+	// one that is not is reported at its own span.
+	for i, el := range elems {
+		et := el.Type()
+		if et == nil || c.assignable(et, elemTy) {
+			continue
+		}
+		// Two integer-like elements always agree. An integer width or
+		// signedness mix has an ordinary meaning in this language - it is what
+		// `u32 + i64` and `usize - 1` do, typed as one operand and converted at
+		// the store - and the backend coerces integer widths when a value is
+		// stored into a typed slot (see Emitter.coerce), so `[1, 2u8]`,
+		// `[1, 2u32]`, `[1, 2usize]`, `[1u8, 2]` and `[2u8, 1]` stay accepted
+		// and print the right value. Only genuinely unrelated element types -
+		// an integer beside a string, a float, a bool or another struct - reach
+		// the diagnostic below.
+		if bothIntegerLike(et, elemTy) {
+			continue
+		}
+		// The same lossless widening applies to two float elements: f32
+		// extends to f64 (CommonNumericType), and the store converts the
+		// narrower element (`Emitter.coerce` emits `fpext`), so
+		// `[1.5f32, 2.5]` is a [f64; 2] whose two elements print as written.
+		// An integer beside a float is not covered: it has no common numeric
+		// type and keeps the diagnostic below.
+		if et.IsFloat() && elemTy.IsFloat() && et.CanBeLosslesslyConverted(elemTy) {
+			continue
+		}
+		if c.intLitDoesNotFit(el, elemTy) {
+			// A literal that does not fit the element type gets the precise
+			// "integer literal ... does not fit in ..." diagnostic below
+			// instead of this one.
+			continue
+		}
+		if co := c.tryCoerce(el, elemTy); co.Type() != nil && c.assignable(co.Type(), elemTy) {
+			elems[i] = co
+			continue
+		}
+		c.bag.Error(el.Span(), "type mismatch in array literal: element %d has type %s, but the array's element type is %s", i+1, et, elemTy)
+	}
+	// Every element must be representable by the element type. A literal that
+	// is not is reported here, so `let a: [i32; 2] = [1, 9000000000]` gets the
+	// precise "integer literal ... does not fit in i32" diagnostic instead of
+	// a truncated element.
+	for _, el := range elems {
+		c.checkIntLitFits(el, elemTy)
+	}
+	ty := c.prog.Types.makeArray(elemTy, len(elems))
+	return &ArrayLit{SpanV: v.S, Elems: elems, Ty: ty}
+}
+
+func (c *checker) checkTupleLit(v *ast.TupleLit, expected *Type) Expr {
+	// The position a tuple literal lands in may fix its element types: a `let`
+	// annotation, a parameter slot, a return type or an initialiser. When it
+	// does, each element is lowered at its slot type and coerced to it, exactly
+	// like a struct-field initialiser, so `let t: (i32, String) = (1, "x")`
+	// allocates the String instead of storing the &str view in a String slot
+	// (which llc rejected with "'%tupval.8' defined with type
+	// '{ i32, { ptr, i64 } }' but expected '{ i64, { ptr, i64, i64 } }'").
+	//
+	// Element types that really disagree are deliberately left alone here: the
+	// enclosing assignability check now compares tuple element types the same
+	// way it compares array element types, so the program is rejected at check
+	// time with a source-spanned "cannot assign (i64, i32) to (i32, i32)"
+	// instead of emitting invalid IR.
+	var want *Type
+	if expected != nil && expected.Kind == TypeTuple && len(expected.Fields) == len(v.Elems) {
+		want = expected
+	}
+	elems := make([]Expr, len(v.Elems))
+	var fields []Field
+	for i, e := range v.Elems {
+		if want != nil {
+			elems[i] = c.tryCoerce(c.expectExpr(e, want.Fields[i].Type), want.Fields[i].Type)
+		} else {
+			elems[i] = c.checkExpr(e)
+		}
+		fields = append(fields, Field{Name: strconv.Itoa(i), Type: elems[i].Type(), Index: i})
+	}
+	return &TupleLit{SpanV: v.S, Elems: elems, Ty: &Type{Kind: TypeTuple, Fields: fields, Size: 0, Align: 1}}
+}
+
+func (c *checker) checkInterp(v *ast.InterpString) Expr {
+	parts := make([]InterpPart, len(v.Parts))
+	for i, p := range v.Parts {
+		if p.IsExpr {
+			ex := c.checkExpr(p.Expr)
+			parts[i] = InterpPart{IsExpr: true, Expr: ex, Format: p.Format}
+		} else {
+			parts[i] = InterpPart{Text: p.Text}
+		}
+	}
+	return &InterpExpr{SpanV: v.S, Parts: parts, Ty: c.prog.Types.String}
+}
+
+// checkPatternTypeArgs validates the explicit type arguments written on an
+// enum-variant pattern. A pattern has no indexing, so the parser only records
+// arguments when a `[` followed a path segment; the scrutinee remains the
+// authority for the variant's field types. An unknown type name is reported by
+// resolveType, and a generic enum with the wrong number of arguments is
+// reported here.
+func (c *checker) checkPatternTypeArgs(v *ast.EnumPattern, nt *NamedType) {
+	if nt == nil || (len(v.TurbofishArgs) == 0 && len(v.TurbofishTypeArgs) == 0) {
+		return
+	}
+	var astTypes []ast.Type
+	for _, a := range v.TurbofishArgs {
+		if a.IsType && a.Type != nil {
+			astTypes = append(astTypes, a.Type)
+		}
+	}
+	if len(astTypes) == 0 {
+		astTypes = v.TurbofishTypeArgs
+	}
+	if len(nt.Generics) > 0 && len(astTypes) != len(nt.Generics) {
+		c.bag.Error(v.S, "enum `%s` expects %d type argument(s), got %d", nt.Name, len(nt.Generics), len(astTypes))
+		return
+	}
+	for _, t := range astTypes {
+		c.resolveType(t) // reports an unknown/invalid type name itself
+	}
+}
+
+func (c *checker) checkPattern(p ast.Pattern, ty *Type) Pattern {
+	switch v := p.(type) {
+	case *ast.IdentPattern:
+		if v.IsWild {
+			return &WildPat{}
+		}
+		// A bare identifier that names one of the scrutinee's variants is a
+		// *variant pattern*, not a binding:
+		//
+		//     match s { Circle => ... }   // tests Shape::Circle
+		//     match o { None => ... }     // tests Option::None
+		//
+		// Only the parenthesised spellings (`Circle(r)`, `Some(x)`) reach the
+		// *ast.EnumPattern branch above, so the bare forms are lowered here.
+		// This is the form the language documentation and examples/enums.kova
+		// use, and it is what makes unqualified patterns participate in
+		// exhaustiveness checking instead of silently binding every value.
+		// Payload variants are matched on the discriminant alone; write
+		// `Shape::Circle(r)` to bind a payload. Every other identifier — and
+		// every identifier when the scrutinee is not an enum/Option/Result —
+		// stays an irrefutable binding.
+		if pat, ok := c.bareVariantPattern(ty, v.Name); ok {
+			return pat
+		}
+		lv := &LocalVar{Name: v.Name, Type: ty, IsMut: v.IsMut, IsRef: v.IsRef, Index: c.scope.NewSlot(), Span: v.S}
+		c.scope.Define(v.Name, &Symbol{Kind: SymLocal, Name: v.Name, Typ: ty, Var: lv, IsMut: v.IsMut, Span: v.S})
+		return &IdentPat{Name: v.Name, Var: lv, IsMut: v.IsMut, IsRef: v.IsRef}
+	case *ast.WildPattern:
+		return &WildPat{}
+	case *ast.LitPattern:
+		return &LitPat{Value: c.checkExpr(v.Value)}
+	case *ast.TuplePattern:
+		return c.checkTuplePattern(v, ty)
+	case *ast.EnumPattern:
+		// First check if this is a built-in Result/Option variant.
+		name := v.Path[len(v.Path)-1]
+		switch name {
+		case "Ok":
+			// Ok(x) matches Result<T, E> with is_ok=1, binding x: T
+			if ty == nil || !ty.IsResult() {
+				c.bag.Error(v.S, "Ok pattern requires a Result<T, E> scrutinee, got %s", ty)
+				return &WildPat{Rejected: true}
+			}
+			var subs []Pattern
+			okTy := ty.Elem
+			if okTy == nil {
+				okTy = c.prog.Types.Unit
+			}
+			for _, s := range v.Subs {
+				subs = append(subs, c.checkPattern(s, okTy))
+			}
+			return &BuiltinVariantPat{Variant: "Ok", Subs: subs}
+		case "Err":
+			// Err(e) matches Result<T, E> with is_ok=0, binding e: E
+			if ty == nil || !ty.IsResult() {
+				c.bag.Error(v.S, "Err pattern requires a Result<T, E> scrutinee, got %s", ty)
+				return &WildPat{Rejected: true}
+			}
+			var subs []Pattern
+			errTy := ty.Output
+			if errTy == nil {
+				errTy = c.prog.Types.Unit
+			}
+			for _, s := range v.Subs {
+				subs = append(subs, c.checkPattern(s, errTy))
+			}
+			return &BuiltinVariantPat{Variant: "Err", Subs: subs}
+		case "Some":
+			// Some(x) matches Option<T> with is_some=1, binding x: T
+			if ty == nil || !ty.IsOption() {
+				c.bag.Error(v.S, "Some pattern requires an Option<T> scrutinee, got %s", ty)
+				return &WildPat{Rejected: true}
+			}
+			var subs []Pattern
+			someTy := ty.Elem
+			if someTy == nil {
+				someTy = c.prog.Types.Unit
+			}
+			for _, s := range v.Subs {
+				subs = append(subs, c.checkPattern(s, someTy))
+			}
+			return &BuiltinVariantPat{Variant: "Some", Subs: subs}
+		case "None":
+			// None matches Option<T> with is_some=0
+			if ty == nil || !ty.IsOption() {
+				c.bag.Error(v.S, "None pattern requires an Option<T> scrutinee, got %s", ty)
+				return &WildPat{Rejected: true}
+			}
+			return &BuiltinVariantPat{Variant: "None"}
+		}
+		// Fall through to user-defined enum lookup. The pattern must
+		// belong to the scrutinee's enum when the scrutinee type is
+		// known; the matched variant's field list then drives the
+		// sub-pattern types and the binding arity.
+		info, ok := c.resolveEnumScrutinee(v.S, v.Path, ty)
+		if !ok {
+			if ty == nil || ty.Kind == TypeEnum {
+				c.bag.Error(v.S, "unknown enum variant %s", joinPath(v.Path))
+			}
+			return &WildPat{Rejected: true}
+		}
+		// A pattern may carry a turbofish (`Shape::Circle[i32](r)`,
+		// `Maybe::Just[i32](x)`). The scrutinee's type already determines the
+		// variant's field types, so the arguments are validated (count for a
+		// generic enum, resolvable type names) but do not drive the match.
+		c.checkPatternTypeArgs(v, info.nt)
+		vi := variantIndexByName(info.nt, name)
+		if vi < 0 || vi >= len(info.variants) {
+			c.bag.Error(v.S, "enum %s has no variant %s", info.nt.Name, name)
+			return &WildPat{Rejected: true}
+		}
+		variant := info.variants[vi]
+		if !restArityOK(len(v.Subs), len(variant.Fields), v.HasRest) {
+			c.bag.Error(v.S, "enum variant %s::%s binds %d field(s), but the pattern has %d",
+				info.nt.Name, variant.Name, len(variant.Fields), len(v.Subs))
+			return &WildPat{Rejected: true}
+		}
+		var subs []Pattern
+		for i, sub := range v.Subs {
+			fi := RestFieldIndex(i, len(v.Subs), len(variant.Fields), v.HasRest, v.RestIndex)
+			var ft *Type
+			if fi >= 0 && fi < len(variant.Fields) {
+				ft = variant.Fields[fi].Type
+			}
+			if ft == nil {
+				ft = c.prog.Types.Unit
+			}
+			subs = append(subs, c.checkPattern(sub, ft))
+		}
+		return &EnumPat{Named: info.nt, Variant: vi, Subs: subs, IsUnit: v.IsUnit,
+			HasRest: v.HasRest, RestIndex: v.RestIndex}
+	case *ast.StructPattern:
+		name := v.Path[len(v.Path)-1]
+		if nt := c.lookupNamedType(v.Path); nt != nil {
+			// A struct pattern must name every field, or say `..` to stand for
+			// the ones it does not. Silently accepting a short pattern bound
+			// nothing for the omitted fields, which is the same "accepted but
+			// meaningless" shape as the missing tuple rest.
+			if !v.HasRest && len(v.Fields) != len(nt.Fields) {
+				c.bag.Error(v.S, "struct pattern %s binds %d field(s), but %s has %d (use `..` to ignore the rest)",
+					name, len(v.Fields), name, len(nt.Fields))
+				return &WildPat{Rejected: true}
+			}
+			if v.HasRest && len(v.Fields) > len(nt.Fields) {
+				c.bag.Error(v.S, "struct pattern %s binds %d field(s), but %s has only %d",
+					name, len(v.Fields), name, len(nt.Fields))
+				return &WildPat{Rejected: true}
+			}
+			var fields []StructPatField
+			for _, f := range v.Fields {
+				var sub Pattern
+				var lv *LocalVar
+				if f.IsShorthand {
+					// Bind a variable with the same name as the field
+					ty := c.prog.Types.Unit
+					for _, ff := range nt.Fields {
+						if ff.Name == f.Name {
+							ty = ff.Type
+							break
+						}
+					}
+					lv = &LocalVar{Name: f.Name, Type: ty, Index: c.scope.NewSlot(), Span: f.Span}
+					c.scope.Define(f.Name, &Symbol{Kind: SymLocal, Name: f.Name, Typ: ty, Var: lv, Span: f.Span})
+					sub = &IdentPat{Name: f.Name, Var: lv}
+				} else {
+					ty := c.prog.Types.Unit
+					for _, ff := range nt.Fields {
+						if ff.Name == f.Name {
+							ty = ff.Type
+							break
+						}
+					}
+					sub = c.checkPattern(f.Sub, ty)
+				}
+				fields = append(fields, StructPatField{Name: f.Name, Sub: sub, Var: lv})
+			}
+			return &StructPat{Named: nt, Fields: fields, HasRest: v.HasRest}
+		}
+		c.bag.Error(v.S, "unknown type %s", name)
+		return &WildPat{Rejected: true}
+	case *ast.OrPattern:
+		var subs []Pattern
+		for _, a := range v.Alts {
+			subs = append(subs, c.checkPattern(a, ty))
+		}
+		return &OrPat{Alts: subs}
+	default:
+		// No other ast.Pattern kind is lowered. This branch used to be a
+		// silent `return &WildPat{}`, which turned every *unhandled* pattern
+		// kind into an irrefutable wildcard with no diagnostic at all: the arm
+		// then matched every value and swallowed all the arms after it at run
+		// time, while the exhaustiveness pass counted it as a catch-all. That
+		// is the same defect goal #18 removed from the other side, where a
+		// *rejected* pattern was read as a catch-all.
+		//
+		// The only kind that can reach this branch today is *ast.RangePattern
+		// (`1..=5 => ...`), which the parser does not produce, so the guard is
+		// defensive: it exists so a future pattern form cannot be accepted
+		// silently. Report the form instead, and hand back the same
+		// `WildPat{Rejected: true}` placeholder the enum/builtin/struct
+		// rejections above use, so the rest of the arm is still checked and
+		// the placeholder is never mistaken for a catch-all.
+		return c.unsupportedPattern(p)
+	}
+}
+
+// RestFieldIndex maps the i-th sub-pattern of a rest-aware sequence pattern
+// (a tuple pattern or an enum payload pattern) to the index of the field it
+// binds. Without a rest the mapping is the identity. With a rest at position
+// restIdx, the sub-patterns written before it bind the leading fields and the
+// ones written after it bind the trailing fields, so
+//
+//	(a, ..)        // i=0 -> field 0
+//	(.., b)        // i=0 -> field n-1
+//	(a, .., b)     // i=0 -> field 0, i=1 -> field n-1
+//
+// nFields is the scrutinee's field count and nSubs the number of sub-patterns
+// written (the rest is not one of them).
+func RestFieldIndex(i, nSubs, nFields int, hasRest bool, restIdx int) int {
+	if !hasRest {
+		return i
+	}
+	if i < restIdx {
+		return i
+	}
+	// A sub-pattern written after the rest binds one of the trailing fields:
+	// the last sub binds the last field, the one before it the second-to-last,
+	// and so on.
+	return nFields - (nSubs - i)
+}
+
+// restArityOK reports whether a rest-aware sequence pattern binds a
+// representable number of fields: a pattern without a rest must spell every
+// field, while one with a rest may spell any subset (the rest stands for the
+// remainder, including none).
+func restArityOK(nSubs, nFields int, hasRest bool) bool {
+	if hasRest {
+		return nSubs-1 <= nFields
+	}
+	return nSubs == nFields
+}
+
+// checkTuplePattern checks a tuple pattern against its scrutinee type, honouring
+// an optional `..` rest element.
+//
+// Before this, a tuple pattern was checked by passing the *whole tuple type* to
+// every sub-pattern (so `(a, b)` typed `a` as the tuple itself) and the emitter
+// never bound anything: the arm matched and then read `undef`. A tuple behind a
+// reference is dereferenced here, exactly like struct field access, so
+// `match &t { (a, b) => ... }` binds the fields of the pointed-to tuple.
+func (c *checker) checkTuplePattern(v *ast.TuplePattern, ty *Type) Pattern {
+	// An unknown scrutinee type (a nested pattern whose outer type could not be
+	// resolved) stays lenient: check the sub-patterns and report nothing more.
+	if ty == nil {
+		var subs []Pattern
+		for _, sub := range v.Subs {
+			subs = append(subs, c.checkPattern(sub, nil))
+		}
+		return &TuplePat{Subs: subs, HasRest: v.HasRest, RestIndex: v.RestIndex}
+	}
+	for ty.Kind == TypeRef && ty.Elem != nil {
+		ty = ty.Elem
+	}
+	if ty.Kind != TypeTuple {
+		c.bag.Error(v.S, "tuple pattern requires a tuple scrutinee, got %s", ty)
+		return &WildPat{Rejected: true}
+	}
+	nFields := len(ty.Fields)
+	if !restArityOK(len(v.Subs), nFields, v.HasRest) {
+		if v.HasRest {
+			c.bag.Error(v.S, "tuple pattern binds %d element(s), but the scrutinee is a %d-tuple (the `..` stands for the remaining element(s))",
+				len(v.Subs)-1, nFields)
+		} else {
+			c.bag.Error(v.S, "tuple pattern binds %d element(s), but the scrutinee is a %d-tuple (use `..` to ignore the tail)",
+				len(v.Subs), nFields)
+		}
+		return &WildPat{Rejected: true}
+	}
+	var subs []Pattern
+	for i, sub := range v.Subs {
+		fi := RestFieldIndex(i, len(v.Subs), nFields, v.HasRest, v.RestIndex)
+		var ft *Type
+		if fi >= 0 && fi < nFields {
+			ft = ty.Fields[fi].Type
+		}
+		if ft == nil {
+			ft = c.prog.Types.Unit
+		}
+		subs = append(subs, c.checkPattern(sub, ft))
+	}
+	return &TuplePat{Subs: subs, HasRest: v.HasRest, RestIndex: v.RestIndex}
+}
+
+// unsupportedPattern reports a pattern form that checkPattern does not handle
+// at the pattern's own span and returns the `WildPat{Rejected: true}`
+// placeholder used for every other rejected pattern.
+func (c *checker) unsupportedPattern(p ast.Pattern) Pattern {
+	var sp diagnostics.Span
+	form := "unknown"
+	if p != nil {
+		sp = p.Span()
+		form = patternFormName(p)
+	}
+	c.bag.Error(sp, "unsupported pattern form %s", form)
+	return &WildPat{Rejected: true}
+}
+
+// patternFormName names a pattern kind for the "unsupported pattern form"
+// diagnostic and, for the kinds the language deliberately does not have, says
+// what to write instead. A range pattern is the one form the checker does not
+// lower; a range is expressed with an arm guard.
+func patternFormName(p ast.Pattern) string {
+	switch p.(type) {
+	case *ast.RangePattern:
+		return "`lo..=hi` range pattern; match a range with an arm guard such as `n if n >= lo && n <= hi`"
+	}
+	return fmt.Sprintf("%T", p)
+}
+
+// checkComprehension lowers [expr for x in iter if cond] to a Vec<T>.
+// The result is a ComprehensionExpr HIR node that codegen lowers to
+// a Vec::new + loop + push.
+func (c *checker) checkComprehension(v *ast.ComprehensionExpr) Expr {
+	// Check the iterable
+	iter := c.checkExpr(v.Iter)
+	iterTy := iter.Type()
+	// Determine the element type
+	var elemTy *Type
+	if iterTy != nil {
+		switch iterTy.Kind {
+		case TypeArray, TypeSlice:
+			elemTy = iterTy.Elem
+		case TypeVec:
+			elemTy = iterTy.Elem
+		case TypeStrRef, TypeString:
+			elemTy = c.prog.Types.Char
+		}
+	}
+	if elemTy == nil {
+		c.bag.Error(v.S, "comprehension requires an iterable type (array, Vec, or string)")
+		return &UnitLit{SpanV: v.S}
+	}
+	// Bind the pattern variable
+	var lv *LocalVar
+	if ip, ok := v.Pattern.(*ast.IdentPattern); ok {
+		lv = &LocalVar{Name: ip.Name, Type: elemTy, Index: c.scope.NewSlot(), Span: ip.S}
+		c.scope.Define(ip.Name, &Symbol{Kind: SymLocal, Name: ip.Name, Typ: elemTy, Var: lv, Span: ip.S})
+	}
+	// Check the value expression
+	val := c.checkExpr(v.Expr)
+	valTy := val.Type()
+	if valTy == nil {
+		valTy = c.prog.Types.Unit
+	}
+	// Check the filter if present
+	var filter Expr
+	if v.Filter != nil {
+		filter = c.checkExpr(v.Filter)
+	}
+	// Result type is Vec<valTy>
+	resultTy := c.prog.Types.makeVec(valTy)
+	return &ComprehensionExpr{
+		SpanV:  v.S,
+		Expr:   val,
+		Iter:   iter,
+		Var:    lv,
+		Filter: filter,
+		Ty:     resultTy,
+	}
+}
+
+// selfOwnerNamed returns the NamedType that the `Self` spelling denotes in the
+// current context: the monomorphised owner recorded by curSelfTy while a
+// generic method's body is checked, else the enclosing function's impl owner.
+// It returns nil outside an impl block (and for a free function), which is what
+// lets `Self { .. }` outside an impl be rejected with one clear diagnostic.
+func (c *checker) selfOwnerNamed() *NamedType {
+	if c.curSelfTy != nil && c.curSelfTy.Named != nil {
+		return c.curSelfTy.Named
+	}
+	if c.curFn != nil && c.curFn.Owner != nil {
+		return c.curFn.Owner
+	}
+	return nil
+}
+
+// selfQualifiedPath rewrites a path whose leading segment is the `Self` keyword
+// (`Self::assoc`, `Self::CONST`) to name the current impl owner, so it resolves
+// exactly like the `Owner::assoc` spelling that the impl's associated items are
+// registered under. The parser keeps the literal head segment "Self" (it cannot
+// know the owner type), and this rewrite is what makes `Self::make()` reach the
+// same `Symbols.Functions["Owner::make"]` entry as `Owner::make()`.
+//
+// A path that does not begin with `Self`, a one-segment `Self`, or a `Self`
+// outside an impl (no owner in scope) is returned unchanged, so the ordinary
+// resolution path - and its diagnostic - still applies. The rewrite is
+// idempotent (after it the head segment is the owner name, never "Self"), so a
+// body re-checked during monomorphization rewrites to the same path.
+func (c *checker) selfQualifiedPath(path []string) []string {
+	if len(path) < 2 || path[0] != "Self" {
+		return path
+	}
+	nt := c.selfOwnerNamed()
+	if nt == nil || nt.Name == "" {
+		return path
+	}
+	out := make([]string, len(path))
+	copy(out, path)
+	out[0] = nt.Name
+	return out
+}
+
+// checkStructLit lowers a struct literal like `Point { x: 3, y: 4 }`.
+// explicitTypeArgsOrNil resolves the explicit turbofish type arguments of a
+// struct literal (`Box2[i32] { v: 1 }`) against a generic declaration. It
+// returns nil when the literal carries no turbofish, and also when the
+// turbofish is unusable (a count mismatch or an unknown type is reported once
+// here) so the caller simply falls back to inference.
+func (c *checker) explicitTypeArgsOrNil(nt *NamedType, v *ast.StructLit, name string) []*Type {
+	if len(v.TurbofishArgs) == 0 && len(v.TurbofishTypeArgs) == 0 {
+		return nil
+	}
+	// Prefer the raw list (it keeps types and comptime values apart); fall back
+	// to the type-only list for producers that populate only that one.
+	var astTypes []ast.Type
+	for _, a := range v.TurbofishArgs {
+		if a.IsType && a.Type != nil {
+			astTypes = append(astTypes, a.Type)
+		}
+	}
+	if len(astTypes) == 0 {
+		astTypes = v.TurbofishTypeArgs
+	}
+	if len(astTypes) != len(nt.Generics) {
+		c.bag.Error(v.S, "struct `%s` expects %d type argument(s), got %d", name, len(nt.Generics), len(astTypes))
+		return nil
+	}
+	errsBefore := len(c.bag.Errors())
+	out := make([]*Type, len(astTypes))
+	for i, t := range astTypes {
+		out[i] = c.resolveType(t)
+	}
+	if len(c.bag.Errors()) > errsBefore {
+		return nil
+	}
+	return out
+}
+
+func (c *checker) checkStructLit(v *ast.StructLit) Expr {
+	name := v.Path[len(v.Path)-1]
+	var nt *NamedType
+	if name == "Self" {
+		// `Self { .. }` names the impl's owner type. The parser cannot know which
+		// type that is, so it emits the literal path "Self" and the resolution
+		// happens here, mirroring the `*ast.SelfType` case of resolveType: prefer
+		// the monomorphised owner recorded in curSelfTy (set while a generic
+		// method's body is checked, e.g. `Wrapper$i32` for `impl[T] Wrapper[T]`)
+		// and fall back to the enclosing function's impl owner. Resolving to the
+		// *generic* owner NamedType is what makes the generic-inference path below
+		// work exactly as it does for the explicit `Wrapper[T] { .. }` spelling.
+		nt = c.selfOwnerNamed()
+		if nt == nil {
+			c.bag.Error(v.S, "`Self { .. }` is only valid inside an impl block")
+			return &UnitLit{SpanV: v.S}
+		}
+		name = nt.Name
+	} else {
+		nt = c.lookupNamedType(v.Path)
+		if nt == nil {
+			c.bag.Error(v.S, "unknown type %s", name)
+			return &UnitLit{SpanV: v.S}
+		}
+	}
+	if nt.Kind != NamedStruct {
+		c.bag.Error(v.S, "%s is not a struct", name)
+		return &UnitLit{SpanV: v.S}
+	}
+	// If the struct is generic, infer type args from the type env or
+	// from field values, then monomorphize.
+	var ty *Type
+	if len(nt.Generics) > 0 {
+		// First try to get type args from the current type env.
+		var typeArgs []*Type
+		envHasAll := true
+		for _, gp := range nt.Generics {
+			t := c.lookupTypeParam(gp.Name)
+			if t != nil && t.Kind != TypeTypeParam {
+				typeArgs = append(typeArgs, t)
+			} else {
+				envHasAll = false
+				break
+			}
+		}
+		if ta := c.explicitTypeArgsOrNil(nt, v, name); ta != nil {
+			// An explicit turbofish on the literal (`Box2[i32] { v: 1 }`) names the
+			// type arguments directly, so it wins over inference from the env or
+			// from the field values.
+			env := make(map[string]*Type)
+			for i, gp := range nt.Generics {
+				env[gp.Name] = ta[i]
+			}
+			ty = c.monomorphizeStructWithEnv(nt, env, ta)
+		} else if envHasAll {
+			env := make(map[string]*Type)
+			for i, gp := range nt.Generics {
+				env[gp.Name] = typeArgs[i]
+			}
+			ty = c.monomorphizeStructWithEnv(nt, env, typeArgs)
+		} else {
+			// Infer type args from field values.
+			checkedValues := make(map[string]Expr)
+			for _, f := range v.Fields {
+				checkedValues[f.Name] = c.checkExpr(f.Value)
+			}
+			// The struct's declaration may live in another module, so the
+			// lookup is program-wide (see structDeclFor).
+			var astFields []ast.FieldDecl
+			if sd := c.structDeclFor(nt); sd != nil {
+				astFields = sd.Fields
+			}
+			env := make(map[string]*Type)
+			for _, gp := range nt.Generics {
+				for _, af := range astFields {
+					if pt, ok := af.Type.(*ast.PrimitiveType); ok && pt.Name == gp.Name {
+						if val, ok := checkedValues[af.Name]; ok && val.Type() != nil {
+							env[gp.Name] = val.Type()
+							break
+						}
+					}
+					if nt2, ok := af.Type.(*ast.NamedType); ok && len(nt2.Path) == 1 && nt2.Path[0] == gp.Name {
+						if val, ok := checkedValues[af.Name]; ok && val.Type() != nil {
+							env[gp.Name] = val.Type()
+							break
+						}
+					}
+				}
+			}
+			typeArgs = nil
+			allInferred := true
+			for _, gp := range nt.Generics {
+				if t, ok := env[gp.Name]; ok {
+					typeArgs = append(typeArgs, t)
+				} else {
+					allInferred = false
+					break
+				}
+			}
+			if allInferred {
+				ty = c.monomorphizeStructWithEnv(nt, env, typeArgs)
+			} else {
+				ty = c.namedType(nt)
+			}
+		}
+	} else {
+		ty = c.namedType(nt)
+	}
+	var fields []StructLitField
+	for _, f := range v.Fields {
+		// Find the field before the value is lowered, so the value can be
+		// checked against the declared field type (see the retyping note below).
+		var fld *Field
+		for i := range nt.Fields {
+			if nt.Fields[i].Name == f.Name {
+				fld = &nt.Fields[i]
+				break
+			}
+		}
+		if fld == nil {
+			c.bag.Error(f.Span, "no field %s on %s", f.Name, name)
+			continue
+		}
+		// If the struct was monomorphized, find the corresponding field
+		// in the monomorphized type so the field type is concrete.
+		if ty != nil && ty != c.namedType(nt) {
+			for i := range ty.Fields {
+				if ty.Fields[i].Name == f.Name {
+					fld2 := ty.Fields[i]
+					fld = &fld2
+					break
+				}
+			}
+		}
+		// The field's declared type is the type the value must have, so it is
+		// threaded into the value exactly the way a `let` annotation is (see
+		// expectExpr). Without it an unsuffixed integer literal kept its i32
+		// default, so `Box { v: 7 }` with `v: u8` was rejected with "type
+		// mismatch in `Box`: field `v` has type u8, but the value has type i32"
+		// even though the same literal is accepted in every other annotated
+		// position (`let v: u8 = 7`, a `u8` call argument, an element of
+		// `[u8; 2]`); the suffixed `Box { v: 7u8 }` worked, which is what
+		// pinned the disagreement with the documented rule. The comparison and
+		// coercion in checkStructFieldValue are unchanged and still report a
+		// value that genuinely does not fit (an out-of-range literal through
+		// checkIntLitFits, a value of another type through the generic
+		// mismatch).
+		val := c.expectExpr(f.Value, fld.Type)
+		val = c.checkStructFieldValue(name, f.Span, fld, val)
+		fields = append(fields, StructLitField{Field: fld, Value: val})
+	}
+	return &StructLit{SpanV: v.S, Named: nt, Fields: fields, Ty: ty}
+}
+
+// checkStructFieldValue checks one struct-literal initialiser against the
+// declared type of the field it fills and returns the value to store.
+//
+// Field values used to be stored without being compared with the field type at
+// all, so `P { n: 9000000000 }` with `n: i32` type-checked cleanly and the
+// backend put the constant into an i32 slot: it printed 410065408, the low 32
+// bits of 0x218711A00 - exactly the truncation the literal typing rule removes
+// in every other position. An out-of-range literal now gets the precise
+// diagnostic, a value that needs a supported conversion (integer widening,
+// &str -> String, concrete -> dyn Trait) is coerced the same way a call
+// argument is, and any other mismatch is reported here instead of reaching the
+// backend as ill-typed LLVM IR (`P { n: x }` with `x: i64` used to fail in llc
+// with "'%ld.4' defined with type 'i64' but expected 'i32'").
+func (c *checker) checkStructFieldValue(structName string, span diagnostics.Span, fld *Field, val Expr) Expr {
+	if fld == nil || fld.Type == nil || val == nil {
+		return val
+	}
+	ft := fld.Type
+	c.checkIntLitFits(val, ft)
+	at := val.Type()
+	switch {
+	case at == nil:
+		// error recovery: accept
+	case c.assignable(at, ft):
+		return c.tryCoerce(val, ft)
+	case c.payloadConvertible(at, ft):
+		return c.tryCoerce(val, ft)
+	case c.intLitDoesNotFit(val, ft):
+		// checkIntLitFits already reported this literal against this field
+		// type; the generic message would only repeat it.
+	default:
+		c.bag.Error(span, "type mismatch in `%s`: field `%s` has type %s, but the value has type %s",
+			structName, fld.Name, ft, at)
+	}
+	return val
+}
+
+func (c *checker) checkMacro(v *ast.MacroCallExpr) Expr {
+	// First, try @func_macro functions (user-defined function-like proc macros).
+	// These are compile-time callable and substitute a generated expression
+	// at the call site. They take precedence over built-in macros so users
+	// can override or extend the macro set without modifying the compiler.
+	if c.prog.UserMacros != nil && c.prog.UserMacros.LookupFunc(v.Name) != nil {
+		// Render the args as source text. For v1 we only support
+		// single-string-literal args.
+		argsText := renderMacroArgs(v.Args)
+		expanded, errMsg := meta.InvokeUserFuncMacro(c.prog.UserMacros, c.prog.ProcMacros, v.Name, argsText, c.bag)
+		if errMsg != "" {
+			c.bag.Error(v.S, "%s", errMsg)
+			return &UnitLit{SpanV: v.S}
+		}
+		if expanded != nil {
+			return c.checkExpr(expanded)
+		}
+	}
+	// Next, try @proc_macro functions (legacy, literal-returning).
+	if c.prog.ProcMacros != nil && c.prog.ProcMacros.Lookup(v.Name) != nil {
+		expanded, errMsg := meta.ExpandProcMacro(c.prog.ProcMacros, v.Name, v.Args, c.bag)
+		if errMsg != "" {
+			c.bag.Error(v.S, "%s", errMsg)
+			return &UnitLit{SpanV: v.S}
+		}
+		if expanded != nil {
+			return c.checkExpr(expanded)
+		}
+	}
+	// Next try user-defined declarative macros from the macro table
+	if c.prog.Macros != nil {
+		if md := c.prog.Macros.Lookup(v.Name); md != nil {
+			expanded, errMsg := meta.ExpandMacro(md, v.Args)
+			if errMsg != "" {
+				c.bag.Error(v.S, "%s", errMsg)
+				return &UnitLit{SpanV: v.S}
+			}
+			// Recursively check the expanded expression
+			return c.checkExpr(expanded)
+		}
+	}
+	// Built-in macros
+	switch v.Name {
+	case "println", "print", "eprintln", "eprint":
+		// equivalent to built-in
+		args := make([]Expr, len(v.Args))
+		for i, a := range v.Args {
+			args[i] = c.checkExpr(a)
+		}
+		return &BuiltinExpr{SpanV: v.S, Name: v.Name, Args: args, Ty: c.prog.Types.Unit}
+	case "vec":
+		// Build an array literal from the args
+		elems := make([]Expr, len(v.Args))
+		var elemTy *Type
+		for i, a := range v.Args {
+			elems[i] = c.checkExpr(a)
+			if elemTy == nil {
+				elemTy = elems[i].Type()
+			}
+		}
+		if elemTy == nil {
+			elemTy = c.prog.Types.Unit
+		}
+		return &ArrayLit{SpanV: v.S, Elems: elems, Ty: c.prog.Types.makeArray(elemTy, len(elems))}
+	case "format":
+		// Same as f-string: returns a String
+		if len(v.Args) > 0 {
+			first := c.checkExpr(v.Args[0])
+			if is, ok := first.(*StringLit); ok {
+				return &StringLit{SpanV: v.S, Val: is.Val, Ty: c.prog.Types.String, Index: is.Index}
+			}
+		}
+	}
+	c.bag.Error(v.S, "unknown macro %s", v.Name)
+	return &UnitLit{SpanV: v.S}
+}

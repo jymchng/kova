@@ -1,0 +1,29 @@
+// test_from_builtin_str.kova - the built-in &str -> String conversion at `?`.
+//
+// The compiler ships a built-in error conversion from &str to the owned
+// String type, so a fallible function returning Result<_, &str> can be used
+// with `?` inside a function declared Result<_, String>. This test makes sure
+// adding user-defined `From` conversions did not break the built-in one.
+
+fn read(fail: bool) -> Result<i32, &str> {
+    if fail {
+        return Err("bad");
+    }
+    return Ok(3);
+}
+
+fn run(fail: bool) -> Result<i32, String> {
+    let v: i32 = read(fail)?;
+    return Ok(v * 2);
+}
+
+fn main() {
+    match run(false) {
+        Ok(v) => println(f"ok={v}"),
+        Err(e) => println(f"err={e}"),
+    }
+    match run(true) {
+        Ok(v) => println(f"ok={v}"),
+        Err(e) => println(f"err={e}"),
+    }
+}

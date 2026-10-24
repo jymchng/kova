@@ -1,0 +1,31 @@
+// test_trait_basic_dispatch.kova - basic trait object dispatch
+trait Drawable {
+    fn draw(self) -> i32;
+}
+
+struct Circle {
+    radius: i32,
+}
+
+impl Drawable for Circle {
+    fn draw(self) -> i32 {
+        return self.radius * 2;
+    }
+}
+
+struct Square {
+    side: i32,
+}
+
+impl Drawable for Square {
+    fn draw(self) -> i32 {
+        return self.side * 4;
+    }
+}
+
+fn main() {
+    let c: dyn Drawable = Circle { radius: 5 };
+    let s: dyn Drawable = Square { side: 3 };
+    println(f"circle = {c.draw()}");
+    println(f"square = {s.draw()}");
+}

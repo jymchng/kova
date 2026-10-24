@@ -1,0 +1,38 @@
+// e2e_ascii_validation.kova - End-to-end program A: ASCII validation.
+//
+// Creates an ASCII string and verifies is_ascii() returns true.
+// Creates a non-ASCII UTF-8 string and verifies is_ascii() returns false.
+
+fn main() {
+    // ASCII string: every byte in 0x00..0x7F.
+    let ascii_text = "Hello, Kova!"
+    assert(ascii_text.is_ascii())
+    println(f"'{ascii_text}' is ASCII: {ascii_text.is_ascii()}")
+
+    // Mixed ASCII + tab/newline (still ASCII).
+    let ascii_with_ctrl = "line1\n\tline2"
+    assert(ascii_with_ctrl.is_ascii())
+    println(f"control chars ASCII: {ascii_with_ctrl.is_ascii()}")
+
+    // Non-ASCII: 'café' contains é (U+00E9, 2 bytes).
+    let utf8_text = "café"
+    assert(!utf8_text.is_ascii())
+    println(f"'{utf8_text}' is ASCII: {utf8_text.is_ascii()}")
+
+    // Non-ASCII: Japanese hiragana.
+    let japanese = "こんにちは"
+    assert(!japanese.is_ascii())
+    println(f"'{japanese}' is ASCII: {japanese.is_ascii()}")
+
+    // Non-ASCII: emoji (4 bytes per char).
+    let emoji = "😀"
+    assert(!emoji.is_ascii())
+    println(f"'{emoji}' is ASCII: {emoji.is_ascii()}")
+
+    // Empty string is ASCII (vacuously true).
+    let empty = ""
+    assert(empty.is_ascii())
+    println(f"empty is ASCII: {empty.is_ascii()}")
+
+    println("End-to-end ASCII validation: PASS")
+}

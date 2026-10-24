@@ -1,0 +1,14 @@
+// tests/integration/test_const_private_qualified/m.kova
+//
+// A module with a private constant and a private function, for the negative
+// visibility fixture.
+
+const SECRET: i32 = 7
+
+fn hidden() -> i32 {
+    return 8
+}
+
+pub fn ok() -> i32 {
+    return 1
+}

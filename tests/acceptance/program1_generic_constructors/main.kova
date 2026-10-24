@@ -1,0 +1,93 @@
+// tests/acceptance/program1_generic_constructors/main.kova
+//
+// Acceptance Program 1 - explicit generic enum constructors.
+//
+// The built-in constructors `Ok`, `Err`, `Some` and `None` accept an explicit
+// type-argument list (the Kova turbofish). The written arguments describe the
+// value that is built and must be honoured, not discarded:
+//
+//   Ok[i32, String](42)                      -> Result<i32, String>
+//   Err[i32, String]("bad")                  -> the error half of that type
+//   Some[i32](7) / None[i32]                 -> Option<i32>
+//   Ok[Option<i32>, String](Some[i32](5))    -> nested generic payload
+//   Ok[String, String]("owned")              -> a non-scalar payload
+//
+// The inferred forms (`Ok(42)`, `Err("oops")`, `Some(2)`, `None`) and a
+// constructor returned from a function whose declared type supplies the
+// arguments must keep working exactly as before.
+//
+// Rejections live in the companion cases:
+//   program1_generic_constructors_arity     wrong number of type arguments
+//   program1_generic_constructors_unknown   unknown type name in the list
+//   program1_generic_constructors_payload   payload does not match the list
+//   program1_generic_constructors_infer     nothing to infer the arguments from
+
+use std::io
+
+fn ok_from_function() -> Result<i32, String> {
+    return Ok[i32, String](42)
+}
+
+fn show_result(label: &str, r: Result<i32, String>) {
+    match r {
+        Ok(v) => io::println(f"{label}: ok {v}"),
+        Err(m) => io::println(f"{label}: err {m}"),
+    }
+}
+
+fn show_option(label: &str, o: Option<i32>) {
+    match o {
+        Some(v) => io::println(f"{label}: some {v}"),
+        None => io::println(f"{label}: none"),
+    }
+}
+
+fn main() {
+    let explicit_ok: Result<i32, String> = Ok[i32, String](42)
+    let explicit_err: Result<i32, String> = Err[i32, String]("bad")
+    let explicit_some: Option<i32> = Some[i32](7)
+    let explicit_none: Option<i32> = None[i32]
+    let nested: Result<Option<i32>, String> = Ok[Option<i32>, String](Some[i32](5))
+    let owned: Result<String, String> = Ok[String, String]("owned")
+    let from_function: Result<i32, String> = ok_from_function()
+
+    let inferred_ok: Result<i32, String> = Ok(1)
+    let inferred_err: Result<i32, String> = Err("oops")
+    let inferred_some: Option<i32> = Some(2)
+    let inferred_none: Option<i32> = None
+
+    show_result("explicit ok", explicit_ok)
+    show_result("explicit err", explicit_err)
+    show_option("explicit some", explicit_some)
+    show_option("explicit none", explicit_none)
+    show_result("inferred ok", inferred_ok)
+    show_result("inferred err", inferred_err)
+    show_option("inferred some", inferred_some)
+    show_option("inferred none", inferred_none)
+    show_result("from function", from_function)
+
+    match nested {
+        Ok(o) => match o {
+            Some(v) => io::println(f"nested: ok some {v}"),
+            None => io::println("nested: ok none"),
+        },
+        Err(m) => io::println(f"nested: err {m}"),
+    }
+
+    match owned {
+        Ok(s) => {
+            let n: i64 = byte_len(s)
+            io::println(f"owned: ok {s} ({n} bytes)")
+        },
+        Err(m) => io::println(f"owned: err {m}"),
+    }
+
+    // The payload really carries the constructed value: unwrapping the
+    // honoured payload returns it unchanged.
+    let unwrapped: i32 = explicit_ok.unwrap()
+    io::println(f"unwrapped ok payload: {unwrapped}")
+    let some_value: i32 = explicit_some.unwrap_or(0 - 1)
+    io::println(f"unwrapped some payload: {some_value}")
+    let none_value: i32 = explicit_none.unwrap_or(0 - 1)
+    io::println(f"unwrapped none payload: {none_value}")
+}

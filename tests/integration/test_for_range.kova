@@ -1,0 +1,70 @@
+// test_for_range.kova - runtime `for` loop over a numeric range.
+//
+// `for i in lo..hi` iterates over lo, lo+1, ..., hi-1 and `lo..=hi` includes
+// the upper bound. The bounds are ordinary runtime expressions, evaluated once
+// before the loop, and the loop variable takes their common numeric type. This
+// is the runtime counterpart of `comptime for i in 0..N` (which is unrolled).
+fn main() -> i32 {
+    // Exclusive range: 0 + 1 + ... + 9.
+    let sum = 0
+    for i in 0..10 {
+        sum = sum + i
+    }
+    println(sum)
+
+    // Inclusive range: 0 + 1 + 2 + 3 + 4.
+    let inc = 0
+    for i in 0..=4 {
+        inc = inc + i
+    }
+    println(inc)
+
+    // `continue` still advances the induction variable; `break` leaves early.
+    let part = 0
+    for i in 0..6 {
+        if i == 2 { continue }
+        if i == 4 { break }
+        part = part + i
+    }
+    println(part)
+
+    // The upper bound may be a runtime value.
+    let n = 5
+    let count = 0
+    for i in 0..n {
+        count = count + 1
+    }
+    println(count)
+
+    // An empty range runs the body zero times.
+    let empty = 0
+    for i in 3..3 {
+        empty = empty + 1
+    }
+    println(empty)
+
+    // A wider bound widens the loop variable.
+    let limit: i64 = 4
+    let wide: i64 = 0
+    for i in 0..limit {
+        wide = wide + i
+    }
+    println(wide)
+
+    // Nested range loops.
+    let cells = 0
+    for i in 0..3 {
+        for j in 0..3 {
+            cells = cells + 1
+        }
+    }
+    println(cells)
+
+    // An unsigned element type keeps its own comparison.
+    let u = 0u8
+    for i in 0u8..4u8 {
+        u = u + i
+    }
+    println(u)
+    return 0
+}

@@ -1,0 +1,17 @@
+// Part of test_annotated_int_literals - Negative test: an unsuffixed literal
+// whose value the declared type cannot represent.
+//
+// Retyping the literal from the annotation must not become a licence to narrow
+// it: 256 fits an i32 but not a u8, so the precise range diagnostic is reported
+// at the literal instead of storing the low 8 bits (0). checkIntLitFits keeps
+// the message per source position, and the general "cannot assign i32 to u8"
+// message is suppressed for a literal that already got the precise one.
+//
+// The unary spelling is the same case on the other side of zero
+// (`-1` is representable by i32 but not by u8), and a signed target has its own
+// bound (`200` does not fit an i8).
+fn main() -> i32 {
+    let u: u8 = 256
+    println(u)
+    return 0
+}

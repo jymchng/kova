@@ -1,0 +1,45 @@
+// test_from_duplicate_impl.kova - Negative test: conflicting error conversions.
+//
+// Two `impl From<IoErr> for AppErr` blocks implement the same trait for the
+// same source and target type. Both used to be registered (the second silently
+// overwriting the first), so the `?` operator could not decide which conversion
+// to run and the problem only surfaced later as a `?`-site ambiguity error.
+// The duplicate declaration itself is now rejected: the conflict is named where
+// it is written, so a user does not have to trace it back from the `?` site.
+
+struct AppErr {
+    code: i32,
+}
+
+struct IoErr {
+    code: i32,
+}
+
+trait From[T] {
+    fn from(v: T) -> Self;
+}
+
+impl From<IoErr> for AppErr {
+    fn from(v: IoErr) -> Self {
+        return AppErr { code: v.code };
+    }
+}
+
+impl From<IoErr> for AppErr {
+    fn from(v: IoErr) -> Self {
+        return AppErr { code: v.code * 2 };
+    }
+}
+
+fn read() -> Result<i32, IoErr> {
+    return Err(IoErr { code: 5 });
+}
+
+fn run() -> Result<i32, AppErr> {
+    let v: i32 = read()?;
+    return Ok(v);
+}
+
+fn main() {
+    println("x");
+}

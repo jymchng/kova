@@ -1,0 +1,8 @@
+// hello.kova - first Kova program
+fn main() {
+    println("Hello, Kova!");
+    let x: i32 = 10;
+    let y: i32 = 20;
+    let z = x + y;
+    println(f"Sum: {z}");
+}

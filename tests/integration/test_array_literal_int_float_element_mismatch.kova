@@ -1,0 +1,16 @@
+// An integer element beside a float element is still rejected: the two have no
+// common numeric type, so the array's element type is the first element's (i32)
+// and the f64 element disagrees with it. This is the diagnostic the float join
+// must NOT swallow - an f32 element beside an f64 element widens
+// (test_array_literal_mixed_float_elements.kova), an integer beside a float does
+// not, the same answer `n + x` gets for `n: i32, x: f64`
+// (test_mixed_width_arith_float.kova).
+//
+// The float-first spelling is reported at the integer element instead, with the
+// array's element type f64 (see pkg/sema/checker_arraylit_test.go,
+// TestArrayLitElementMismatch).
+
+fn main() {
+    let a = [1, 2.5]
+    println(a[0])
+}

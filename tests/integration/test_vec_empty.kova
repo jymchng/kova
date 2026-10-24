@@ -1,0 +1,11 @@
+// test_vec_empty.kova - empty Vec operations
+fn main() {
+    let v = Vec::new[i32]();
+    println(f"len = {v.len()}");
+    let e = v.is_empty();
+    println(f"is_empty = {e}");
+    v.push(42);
+    println(f"len after push = {v.len()}");
+    let e2 = v.is_empty();
+    println(f"is_empty after push = {e2}");
+}

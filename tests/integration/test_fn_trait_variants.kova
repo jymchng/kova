@@ -1,0 +1,34 @@
+// test_fn_trait_variants.kova - dyn FnMut and dyn FnOnce trait objects
+//
+// FnMut and FnOnce are callable trait variants recognized by the compiler.
+// Like Fn, any callable can be coerced into a dyn FnMut(...) or dyn
+// FnOnce(...). The dispatch mechanism is identical (vtable with a single
+// "call" entry); the variants exist primarily as documentation of the
+// callable's capture semantics.
+fn make_adder() -> dyn Fn(i32) -> i32 {
+    let bias = 100
+    return move |x: i32| x + bias
+}
+
+fn apply_fnmut(op: dyn FnMut(i32) -> i32, v: i32) -> i32 {
+    return op(v)
+}
+
+fn apply_fnonce(op: dyn FnOnce(i32) -> i32, v: i32) -> i32 {
+    return op(v)
+}
+
+fn main() {
+    // Returning a capturing closure as a dyn Fn trait object.
+    let add100 = make_adder()
+    let r1 = add100(7)
+    println(f"add100(7) = {r1}")
+
+    // Coerce a closure to dyn FnMut.
+    let r2 = apply_fnmut(|x: i32| x * x, 9)
+    println(f"apply_fnmut(9) = {r2}")
+
+    // Coerce a closure to dyn FnOnce.
+    let r3 = apply_fnonce(|x: i32| x - 1, 50)
+    println(f"apply_fnonce(50) = {r3}")
+}

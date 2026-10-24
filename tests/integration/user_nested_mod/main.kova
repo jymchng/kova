@@ -1,0 +1,9 @@
+// tests/integration/user_nested_mod/main.kova - User-defined nested module test.
+mod utils
+
+fn main() {
+    let r = utils::add(2, 3)
+    println(f"utils::add(2, 3) = {r}")
+    let s = utils::sub::do_sub(10, 4)
+    println(f"utils::sub::do_sub(10, 4) = {s}")
+}

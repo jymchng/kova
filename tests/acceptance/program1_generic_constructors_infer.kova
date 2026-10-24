@@ -1,0 +1,9 @@
+// program1_generic_constructors_infer.kova (negative)
+//
+// `Ok()` with neither a type argument list nor an expected type leaves the
+// generic parameters unconstrained; the compiler must ask for the turbofish
+// form instead of defaulting them silently.
+fn main() {
+    let x = Ok()
+    println(x.is_ok())
+}

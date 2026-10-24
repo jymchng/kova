@@ -1,0 +1,46 @@
+// e2e_utf8_validation.kova - End-to-end program C: UTF-8 validation.
+//
+// Validates a valid UTF-8 byte sequence, rejects an invalid sequence,
+// and verifies the conversion to String follows the defined safety rules.
+
+fn main() {
+    // ---- Valid UTF-8 ----
+    let valid_bytes = "Hello, 世界! 🌍"
+    assert(is_valid_utf8(valid_bytes))
+    println(f"is_valid_utf8(valid) = {is_valid_utf8(valid_bytes)}")
+
+    // Construct a String from valid bytes.
+    // "Hello, " (7 bytes) + "世" (3) + "界" (3) + "! " (2) + "🌍" (4) = 19 bytes.
+    let s = String::from_utf8(valid_bytes)
+    assert(s.len_bytes() == 19)
+    println(f"from_utf8(valid).len_bytes() = {s.len_bytes()}")
+
+    // ---- Invalid UTF-8 ----
+    // Lone continuation byte 0x80.
+    let invalid_bytes = "\x80"
+    assert(!is_valid_utf8(invalid_bytes))
+    println(f"is_valid_utf8(invalid) = {is_valid_utf8(invalid_bytes)}")
+
+    // Truncated 2-byte sequence.
+    let truncated = "\xc2"
+    assert(!is_valid_utf8(truncated))
+    println(f"is_valid_utf8(truncated) = {is_valid_utf8(truncated)}")
+
+    // Overlong encoding (0xC0 0x80 = U+0000, but should be 1-byte ASCII).
+    let overlong = "\xc0\x80"
+    assert(!is_valid_utf8(overlong))
+    println(f"is_valid_utf8(overlong) = {is_valid_utf8(overlong)}")
+
+    // UTF-16 surrogate (U+D800).
+    let surrogate = "\xed\xa0\x80"
+    assert(!is_valid_utf8(surrogate))
+    println(f"is_valid_utf8(surrogate) = {is_valid_utf8(surrogate)}")
+
+    // ---- Safe conversion follows safety rules ----
+    // from_utf8 of invalid bytes returns an empty String.
+    let failed = String::from_utf8(invalid_bytes)
+    assert(failed.len_bytes() == 0)
+    println(f"from_utf8(invalid).len_bytes() = {failed.len_bytes()}")
+
+    println("End-to-end UTF-8 validation: PASS")
+}

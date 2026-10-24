@@ -1,0 +1,8 @@
+ch is 65
+ch is not 66
+ch >= 65
+ch <= 90
+ch > 64
+ch < 91
+newline is 10
+zero char is 48

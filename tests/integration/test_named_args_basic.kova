@@ -1,0 +1,9 @@
+// test_named_args_basic.kova - basic named arguments
+fn create_user(name: &str, age: i32, active: bool) -> i32 {
+    return age
+}
+
+fn main() {
+    let u = create_user(name: "Alice", age: 25, active: true)
+    println(f"age = {u}")
+}

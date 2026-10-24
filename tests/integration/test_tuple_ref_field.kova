@@ -1,0 +1,105 @@
+// Tuple field access through a reference receiver: `r.0` on a `&(i32, i32)`.
+//
+// A tuple behind a reference could not be read at all. The checker's
+// tuple-field case accepted only a `TypeTuple` receiver, so the single-level
+// spelling
+//
+//     fn single(r: &(i32, i32)) -> i32 { return r.0 }
+//     error: tuple index out of range
+//
+// and the nested one failed the same way, even though the receiver is one
+// dereference away from a tuple and `*r` on a `&i32` always worked. The
+// diagnostic also blamed the index, which was in range (a `&((i32, i32), i32)`
+// is simply not a tuple).
+//
+// A reference receiver is now dereferenced first - the same `DerefExpr` the
+// explicit spelling `(*r).0` inserts - so a `&T`/`&mut T` receiver behaves
+// exactly as if the value had been written out. Struct field access already
+// worked that way (`r.b` on a `&P`), which is why only tuples were affected.
+
+struct Holder {
+    pair: &(i32, i32),
+}
+
+struct Box2 {
+    v: &(i32, i32),
+}
+
+impl Box2 {
+    fn get(self) -> i32 {
+        return self.v.1
+    }
+}
+
+fn first(r: &(i32, i32)) -> i32 {
+    return r.0
+}
+
+fn second(r: &(i32, i32)) -> i32 {
+    return r.1
+}
+
+// The outer field is itself a tuple, so the second index reaches *through* the
+// dereference: the reference is to ((i32, i32), i32).
+fn innerLeft(r: &((i32, i32), i32)) -> i32 {
+    return r.0.1
+}
+
+fn innerRight(r: &((i32, i32), i32)) -> i32 {
+    return r.1
+}
+
+fn deep(r: &(((i32, i32), i32), i32)) -> i32 {
+    return r.0.0.0
+}
+
+// The mirrored spelling of the nested access: here the tuple is the *second*
+// element, so the same dereference-then-index rule is reached through `r.1.0`.
+fn rightInner(r: &(i32, (i32, i32))) -> i32 {
+    return r.1.0
+}
+
+fn main() {
+    let t = (1, 2)
+    println(first(&t))
+    println(second(&t))
+
+    let u = ((3, 4), 5)
+    println(innerLeft(&u))
+    println(innerRight(&u))
+
+    let d = (((6, 7), 8), 9)
+    println(deep(&d))
+
+    // A `&mut` receiver behaves the same way.
+    let mut m = (10, 20)
+    let mr = &mut m
+    println(mr.0)
+    println(mr.1)
+
+    // A reference local, and the explicit `*` spelling it stands for.
+    let r = &t
+    println(r.0 + r.1)
+    println((*r).0)
+
+    // A reference stored in a struct field.
+    let h = Holder { pair: &t }
+    println(h.pair.1)
+
+    // The access is an ordinary expression: a condition, an arithmetic
+    // operand, and a call argument that is itself a reference.
+    if r.0 == 1 {
+        println(111)
+    }
+    println(r.0 * 10 + r.1)
+    println(first(r))
+
+    // ... and inside an impl method, through `self`.
+    let g = Box2 { v: &t }
+    println(g.get())
+
+    // The mirrored nested spelling: the tuple is the second element, so the
+    // access is `r.1.0` rather than `r.0.1`.
+    let v = (11, (12, 13))
+    println(rightInner(&v))
+}

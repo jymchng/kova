@@ -1,0 +1,24 @@
+// test_match_arm_result_slots.kova - the arms of a match are joined and
+// coerced to one result type. `Ok(1)` alone leaves the error slot at the
+// `()` placeholder and `Err("bad")` alone leaves the ok slot there, so the
+// match only type-checks as Result<i32, String> if the arms are joined; the
+// bound payloads must then be readable at runtime.
+fn classify(n: i32) -> Result<i32, String> {
+    return match n {
+        0 => Ok(1),
+        _ => Err("bad"),
+    }
+}
+
+fn main() {
+    let r = classify(0)
+    match r {
+        Ok(v) => println(v),
+        Err(e) => println(e),
+    }
+    let r2 = classify(7)
+    match r2 {
+        Ok(v) => println(v),
+        Err(e) => println(e),
+    }
+}

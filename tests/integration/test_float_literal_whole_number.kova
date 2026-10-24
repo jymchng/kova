@@ -1,0 +1,65 @@
+// test_float_literal_whole_number.kova
+//
+// A float literal whose value is a whole number used to be emitted as an LLVM
+// *integer* constant, because the emitter formatted it with
+// `fmt.Sprintf("%v", v.Val)` and `%v` prints 0.0 as "0" and 1.0 as "1". LLVM
+// lexes "0"/"1" as integer constants, so `store double 0, double* %v.1` made
+// llc reject the whole module with
+//
+//     error: integer constant must have integer type
+//     store double 0, double* %v.1
+//
+// and a program as simple as `let z: f64 = 0.0; print(z)` could not be built
+// at all (a non-whole literal such as 0.5 was fine, which is why the existing
+// float fixtures never caught it).
+//
+// The emitter now renders every float literal as an LLVM floating-point
+// constant: it always keeps a '.', and an f32 literal is emitted with the
+// float32 value's double precision (`0.1f32` -> `0.10000000149011612`) because
+// LLVM parses the decimal as a double and requires the conversion to `float` to
+// be exact ("floating point constant invalid for type" otherwise). The same
+// formatter handles a whole number in exponent range (1000000.0 -> 1.0e+06),
+// and `1e400` (which parses to +Inf) is emitted in the hexadecimal form LLVM
+// accepts.
+//
+// pkg/codegen/llvm/emitter_floatlit_test.go pins the formatter and the IR text
+// for 0.0/1.0/0.0f32/1.0f32.
+fn main() {
+    // The four spellings from the goal.
+    let zf: f64 = 0.0
+    let of: f64 = 1.0
+    let z32: f32 = 0.0f32
+    let o32: f32 = 1.0f32
+    print(zf); println("")
+    print(of); println("")
+    print(z32); println("")
+    print(o32); println("")
+
+    // A whole number whose `%v` spelling is exponent-only ("1e+06", no '.').
+    let million: f64 = 1000000.0
+    print(million); println("")
+
+    // An f32 value that is not exactly representable as a float32 in double
+    // precision: the emitted decimal must be the float32 value.
+    let tenth: f32 = 0.1f32
+    print(tenth); println("")
+
+    // Whole-number literals in the positions that store a float: a struct
+    // field, an array element and an arithmetic operand.
+    let arr = [0.0, 1.0, 2.0]
+    print(arr[0]); println("")
+    print(arr[2]); println("")
+
+    // A whole-number literal as a comparison operand (the goal's
+    // `fcmp ogt float %ld.2, 0` shape).
+    let z: f32 = 0.0f32
+    if z > 0.0f32 {
+        println("gt")
+    } else {
+        println("le")
+    }
+
+    // Mixing widths still promotes (f32 + f64 -> f64) with the new spellings.
+    let sum = 1.5f32 + 2.5
+    print(sum); println("")
+}

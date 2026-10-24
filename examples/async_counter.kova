@@ -1,0 +1,31 @@
+// async_counter.kova - basic async fn with await
+//
+// Demonstrates the state-machine lowering. `compute_value` is a real async
+// fn whose body contains an `await` of a real Future<i32> (constructed via
+// `make_future`). The compiler emits a state struct + an init function +
+// a poll function for `compute_value`. Calling it returns a Future<i32>;
+// `block_on` drives the state machine to completion and extracts the result.
+
+async fn compute_value(start: i32) -> i32 {
+    // `make_future(x)` constructs an immediately-Ready Future<i32> wrapping x.
+    // Awaiting it is a "real" await (the inner expression has type Future<i32>),
+    // so compute_value is lowered as a state machine, not a sync fn.
+    let v = await make_future(start * 2);
+    return v + 100;
+}
+
+async fn double_chain(x: i32) -> i32 {
+    // Two awaits in sequence: each becomes a state transition.
+    let a = await make_future(x + 1);
+    let b = await make_future(a + 1);
+    return b;
+}
+
+fn main() {
+    let fut = compute_value(21);   // returns Future<i32>
+    let result = block_on(fut);    // drives the state machine, returns i32
+    println(f"compute_value(21) = {result}");
+
+    let r2 = block_on(double_chain(10));
+    println(f"double_chain(10) = {r2}");
+}

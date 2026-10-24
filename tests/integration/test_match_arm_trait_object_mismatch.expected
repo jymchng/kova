@@ -1,0 +1,1 @@
+error: match arm result type .::Square does not match the other arms' type .::Circle

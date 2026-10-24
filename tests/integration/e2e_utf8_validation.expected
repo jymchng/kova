@@ -1,0 +1,8 @@
+is_valid_utf8(valid) = true
+from_utf8(valid).len_bytes() = 19
+is_valid_utf8(invalid) = false
+is_valid_utf8(truncated) = false
+is_valid_utf8(overlong) = false
+is_valid_utf8(surrogate) = false
+from_utf8(invalid).len_bytes() = 0
+End-to-end UTF-8 validation: PASS

@@ -1,0 +1,28 @@
+// e2e_io_rlr_nul.kova - embedded NUL bytes.
+//
+// std::io documents that the returned String preserves embedded NUL bytes and
+// that the byte length is always explicit. Only the length is printed, because
+// the fixture intentionally contains a raw NUL byte.
+
+use std::io
+
+fn main() {
+    let lines = 0
+    let bytes: i64 = 0
+    loop {
+        let r = io::read_line_result()
+        if r.is_err() {
+            io::println("status=err")
+            break
+        }
+        let opt = r.unwrap()
+        if opt.is_none() {
+            io::println(f"status=eof lines={lines} bytes={bytes}")
+            break
+        }
+        let line = opt.unwrap()
+        lines = lines + 1
+        bytes = bytes + byte_len(line)
+        io::println(f"line {lines}: len={byte_len(line)}")
+    }
+}

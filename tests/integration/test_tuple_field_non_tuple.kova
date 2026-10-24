@@ -1,0 +1,13 @@
+// A numeric field on a receiver that is not a tuple names the receiver type.
+//
+// `x.0` on an `i32` used to be reported as `tuple index out of range`, which
+// blamed the one part of the expression that was fine: the index exists, it is
+// the *receiver* that is not a tuple. The diagnostic now says so and names the
+// type, while a genuine out-of-range index on a real tuple keeps the
+// `tuple index out of range` message
+// (test_tuple_ref_field_out_of_range.kova, test_tuple_nested_field_range.kova).
+
+fn main() {
+    let x = 5
+    println(x.0)
+}

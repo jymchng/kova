@@ -1,0 +1,6 @@
+// program5_cycle_self/a.kova (negative)
+mod a;
+
+pub fn fa() -> i32 {
+    return 1;
+}

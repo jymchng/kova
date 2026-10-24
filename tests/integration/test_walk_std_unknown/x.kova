@@ -1,0 +1,13 @@
+// Part of test_walk_std_unknown - Negative test: an unknown standard-library
+// module in the directory-walk entry mode.
+//
+// The walk resolves `use std.X;` exactly as the entry-file loader does, so a
+// typo like `std::nope` is reported with the same source-spanned
+// "standard-library module 'std::nope' not found" diagnostic in both entry
+// modes, instead of the walk accepting the file and the type checker failing
+// later on `unresolved module path: std`.
+use std::nope;
+
+pub fn f() -> i32 {
+    return 0;
+}

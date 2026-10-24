@@ -1,0 +1,48 @@
+// e2e_io_read_line_result.kova - EOF and stream semantics tests.
+//
+// Verifies that io::read_line_result correctly distinguishes:
+//   - A successfully read line, including an empty line
+//   - End-of-file
+//   - (I/O errors are not reproducible in a unit test)
+//
+// Test cases (driven by a .stdin file):
+//   - Input containing several lines
+//   - Input ending with a newline
+//   - Input without a final newline
+//   - An empty input stream (immediate EOF)
+//   - An empty line followed by nonempty input
+//   - EOF after the final line
+//   - Repeated reads after EOF (must keep returning Ok(None))
+
+use std::io
+
+fn main() {
+    let line_no = 0
+    loop {
+        let r = io::read_line_result()
+        if r.is_err() {
+            io::println("error")
+            break
+        }
+        let opt = r.unwrap()
+        if opt.is_none() {
+            io::println(f"EOF after {line_no} lines")
+            // Verify repeated reads after EOF return Ok(None) again.
+            let r2 = io::read_line_result()
+            if r2.is_ok() {
+                let opt2 = r2.unwrap()
+                if opt2.is_none() {
+                    io::println("repeat read after EOF: Ok(None) (correct)")
+                } else {
+                    io::println("repeat read after EOF: got Some (BUG)")
+                }
+            } else {
+                io::println("repeat read after EOF: Err (BUG)")
+            }
+            break
+        }
+        let line = opt.unwrap()
+        line_no = line_no + 1
+        io::println(f"line {line_no}: {line}")
+    }
+}

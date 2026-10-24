@@ -1,0 +1,55 @@
+// test_turbofish_struct_lit_arg.kova (positive) - a generic struct literal with
+// a turbofish works everywhere, including as a call argument.
+//
+// `Box2[i32] { v: 1 }` used to be a parse error in every position:
+//
+//   error: expected ')', found {
+//     |     println(take(Box2[i32] { v: 1 }))
+//     |                             ^
+//   error: expected expression, found :
+//
+// because the turbofish was only committed when the bracket was followed by a
+// call `(`, not by the `{` of a struct literal. It is now also accepted when
+// the bracket is followed by the start of a struct literal, so the value can be
+// built in place instead of being hoisted into a local first.
+
+struct Box2[T] {
+    v: T,
+}
+
+enum Shape {
+    Circle(i32),
+    Point,
+}
+
+fn take_i(b: Box2[i32]) -> i32 {
+    return b.v
+}
+
+fn take_b(b: Box2[bool]) -> bool {
+    return b.v
+}
+
+// A box whose payload is a nested generic enum carried by an explicit turbofish.
+fn take_shape(b: Box2[Shape]) -> i32 {
+    return match b.v {
+        Shape::Circle(r) => r,
+        Shape::Point => 0,
+    }
+}
+
+fn main() {
+    // Statement position (annotation + turbofish on the constructor).
+    let a: Box2[i32] = Box2[i32] { v: 7 }
+    println(a.v)
+
+    // Call-argument position, several instantiations.
+    println(take_i(Box2[i32] { v: 5 }))
+    println(take_b(Box2[bool] { v: true }))
+
+    // A turbofish'd struct literal whose field is a turbofish'd enum value.
+    println(take_shape(Box2[Shape] { v: Shape::Circle(6) }))
+    println(take_shape(Box2[Shape] { v: Shape::Point }))
+
+    println("turbofish struct literals OK")
+}

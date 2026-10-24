@@ -1,0 +1,8 @@
+// test_exhaustive_missing_result.kova (negative) - Result matches must cover
+// Ok and Err unless a catch-all is present.
+fn main() {
+    let r: Result<i32, String> = Ok(1)
+    match r {
+        Ok(v) => println(v),
+    }
+}

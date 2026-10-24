@@ -1,0 +1,9 @@
+--- std::io ---
+hello from io!
+--- std::net::tcp ---
+tcp::default_port() = 80
+tcp::describe() = TCP socket
+--- std::crypto::hash::sha256 ---
+sha256::block_size() = 64
+sha256::output_size() = 32
+done

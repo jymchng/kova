@@ -1,0 +1,38 @@
+// test_builtin_and_custom.kova - built-in derives and user-defined
+// derives coexist on the same struct. The user-defined derive uses
+// the structured TokenStream builder API.
+@derive_macro
+fn derive_Greet(input: DeriveInput) -> TokenStream {
+    let ts = TokenStream::new()
+    ts.push_keyword("impl")
+    ts.push_ident(input.name)
+    let body = TokenStream::new()
+    body.push_keyword("fn")
+    body.push_ident("greet")
+    body.push_punct("(")
+    body.push_ident("self")
+    body.push_punct(")")
+    body.push_punct("->")
+    body.push_ident("str")
+    let fbody = TokenStream::new()
+    fbody.push_keyword("return")
+    fbody.push_string_literal("hi from " + input.name)
+    fbody.push_punct(";")
+    body.push_group(Braces, fbody)
+    ts.push_group(Braces, body)
+    return ts
+}
+
+@derive(Debug, Clone, Greet)
+struct Point {
+    x: i32,
+    y: i32,
+}
+
+fn main() {
+    let p = Point { x: 5, y: 10 }
+    let q = p.clone()
+    println(p.debug())
+    println(q.debug())
+    println(p.greet())
+}

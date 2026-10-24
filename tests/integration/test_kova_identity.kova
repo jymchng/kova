@@ -1,0 +1,25 @@
+// test_kova_identity.kova - verifies that the compiler identifies
+// itself as "Kova" and that source files use the .kova extension.
+//
+// This test is a smoke test for the project-wide rename: it ensures
+// that a minimal Kova program with imports, structs, and trait
+// dispatch still compiles and runs correctly.
+trait Greet {
+    fn greet(self) -> String;
+}
+
+struct User {
+    age: i32,
+}
+
+impl Greet for User {
+    fn greet(self) -> String {
+        return f"Hello from Kova, age {self.age}!";
+    }
+}
+
+fn main() {
+    let u = User { age: 30 };
+    let g: dyn Greet = u;
+    println(g.greet());
+}

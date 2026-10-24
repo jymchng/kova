@@ -1,0 +1,10 @@
+// test_named_args_pos_after_named.kova - positional argument after
+// a named argument must produce a compile-time error.
+fn create_user(name: &str, age: i32, active: bool) -> i32 {
+    return age
+}
+
+fn main() {
+    let u = create_user(name: "Alice", 25, true)
+    println(u)
+}

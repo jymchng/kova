@@ -1,0 +1,29 @@
+// test_if_value_literal_fit.kova - negative test.
+//
+// An `if`/`else` used as a value lands its branch's value in the surrounding
+// slot exactly like a `match` arm does, so the *literal*-fit rule applies to a
+// branch too: a literal whose value cannot be represented by the declared type
+// is still `integer literal N does not fit in T`, even though a *value* of the
+// wrong integer width at a declared boundary is deliberately accepted (see
+// README "Declared return boundaries" and test_return_value_conversion_rule).
+//
+// Until the value form was walked, both spellings below were wrong in different
+// ways: in the `let` the branches joined at the wider i64 and the user was told
+// `cannot assign i64 to i32` (naming no literal), and at the `-> i32` return the
+// if was accepted and silently truncated the literal - while the `match`
+// spelling of the same program already reported the literal. The diagnostic now
+// points at the literal's own source position.
+
+fn pick(c: bool) -> i32 {
+    let x: i32 = if c { 9000000000 } else { 1 }
+    return x
+}
+
+fn direct(c: bool) -> i32 {
+    return if c { 9000000000 } else { 1 }
+}
+
+fn main() {
+    println(pick(true))
+    println(direct(true))
+}

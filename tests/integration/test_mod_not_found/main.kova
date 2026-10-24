@@ -1,0 +1,19 @@
+// Part of test_mod_not_found - Negative test: a `mod` declaration whose file is
+// absent is a broken reference and must be reported at the declaration itself.
+//
+// The directory has a main.kova, so the compiler loads it through the
+// entry-file loader (pkg/modloader.Loader.loadModule). That loader used to
+// swallow this failure: pkg/parser stored the module name itself in
+// ModDecl.Path (`mod nope;` -> Path = "nope") and loadModule read any non-empty
+// Path as "this import is resolved elsewhere, skip it", which made the
+// `module '%s' not found` branch unreachable for every ordinary `mod`
+// declaration. The crate therefore type-checked "successfully"
+// (`OK: 1 file(s) type-checked`, exit 0) with an import that does not exist.
+//
+// The entry file itself is still loaded -- only the unresolvable import is
+// dropped -- and the error carries the `mod` declaration's own source span.
+mod nope;
+
+fn main() -> i32 {
+    return 0;
+}

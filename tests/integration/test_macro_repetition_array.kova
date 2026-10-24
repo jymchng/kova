@@ -1,0 +1,9 @@
+// test_macro_repetition_array.kova - repetition inside array literal
+macro my_arr($($x:expr),*) {
+    [$($x),*]
+}
+
+fn main() {
+    let a = my_arr!(10, 20, 30);
+    println(f"a[0] = {a[0]}");
+}

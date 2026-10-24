@@ -1,0 +1,84 @@
+// test_std_string_edge.kova - String method edge cases
+fn main() {
+    // Empty string edge cases
+    let empty = ""
+    assert(empty.is_empty())
+    assert(empty.len() == 0)
+    assert(empty.startswith(""))
+    assert(empty.endswith(""))
+    assert(empty.contains(""))
+    assert(!empty.startswith("a"))
+    assert(!empty.endswith("a"))
+    assert(!empty.contains("a"))
+    let epos = empty.find("a")
+    assert(epos == -1)
+
+    // Single character string
+    let single = "X"
+    assert(!single.is_empty())
+    assert(single.len() == 1)
+    assert(single.startswith("X"))
+    assert(single.endswith("X"))
+    assert(single.contains("X"))
+    assert(!single.startswith("XY"))
+    assert(!single.endswith("XY"))
+
+    // Prefix longer than input
+    let short = "hi"
+    assert(!short.startswith("hello"))
+    assert(!short.endswith("hello"))
+
+    // Exact match
+    let exact = "hello"
+    assert(exact.startswith("hello"))
+    assert(exact.endswith("hello"))
+    assert(exact.contains("hello"))
+
+    // No match
+    assert(!exact.contains("xyz"))
+    assert(!exact.startswith("xyz"))
+    assert(!exact.endswith("xyz"))
+
+    // Repeated substrings
+    let repeated = "ababab"
+    assert(repeated.contains("ab"))
+    assert(repeated.startswith("ab"))
+    assert(repeated.endswith("ab"))
+    let rpos = repeated.find("ba")
+    assert(rpos == 1)
+
+    // trim on empty string
+    let empty_trimmed = "".trim()
+    assert(empty_trimmed.is_empty())
+
+    // trim on all-whitespace
+    let ws = "   "
+    let ws_trimmed = ws.trim()
+    assert(ws_trimmed.is_empty())
+
+    // replace with no matches
+    let no_replace = "hello".replace("xyz", "abc")
+    assert(no_replace.contains("hello"))
+
+    // replace all occurrences
+    let multi_replace = "aaa".replace("a", "b")
+    assert(multi_replace.contains("bbb"))
+
+    // split on empty delimiter (splits by character)
+    let chars = "abc".split("")
+    assert(chars.len() == 3)
+
+    // split with no delimiter found
+    let no_split = "hello".split(",")
+    assert(no_split.len() == 1)
+
+    // to_lower on already lowercase
+    let already_lower = "hello".to_lower()
+    assert(already_lower.eq("hello"))
+
+    // to_upper on already uppercase
+    let already_upper = "HELLO".to_upper()
+    assert(already_upper.eq("HELLO"))
+
+    println("All edge-case tests passed!")
+}

@@ -1,0 +1,26 @@
+// tests/integration/test_const_private_same_module/m.kova
+//
+// A module's own private constant is in scope inside that module - by its short
+// name and through its module path alike - and a `pub` constant stays usable
+// from every module.
+
+const PRIV: i32 = 3
+pub const SHARED: i32 = 5
+
+// The module reads its own private constant by its *short* name. A bare
+// constant name is resolved module-scoped first, so the declaring module's own
+// list wins before the program-wide short-name slot (which holds only `pub`
+// constants and the root module's). Before this, a non-`pub` constant of a child
+// module was registered only under its module path, so this spelling reported
+// `undefined name PRIV` plus a cascading
+// `cannot apply '*' to ? and i32: the operands have no common numeric type`.
+pub fn use_priv() -> i32 {
+    return PRIV * 2
+}
+
+// The module-qualified spelling reaches the same declaration, and the constant
+// is usable as a compile-time array length inside its own module too.
+pub fn use_priv_qualified() -> i32 {
+    let a: [i32; PRIV] = [1, 2, 3]
+    return m::PRIV + a[2]
+}

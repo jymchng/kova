@@ -1,0 +1,12 @@
+// test_missing_generic_arg.kova - missing required type argument
+// must produce a compile-time error. Entry has K (required) and V
+// (defaulted), so omitting K is an error.
+struct Entry[K, V = i32] {
+    key: K,
+    value: V,
+}
+
+fn main() {
+    let a: Entry = Entry { key: true, value: 42 }
+    println(f"key = {a.key}")
+}

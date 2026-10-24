@@ -1,0 +1,13 @@
+// A genuine float after a dot is still rejected, not reinterpreted as two tuple
+// indexes.
+//
+// Only a FLOAT whose text is exactly `<digits>.<digits>` can be the two indexes
+// of a nested tuple access, so the parser leaves anything else - here `0.5f32`,
+// and likewise `0.0e3` - to the ordinary field-access diagnostic instead of
+// guessing. The message keeps naming the token, so the user sees that a float
+// literal is not a field name.
+
+fn main() {
+    let x = (1.5, 2.0)
+    println(x.0.5f32)
+}

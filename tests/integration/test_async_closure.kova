@@ -1,0 +1,21 @@
+// test_async_closure.kova - non-capturing async closure
+//
+// An async closure (async |args| -> body) is lowered into an async state
+// machine just like a top-level async fn. Calling the closure produces a
+// Future<T>, which the caller can `await` or `block_on`.
+async fn double(x: i32) -> i32 {
+    let v = await make_future(x)
+    return v * 2
+}
+
+fn main() {
+    // Async closure that awaits another async fn.
+    let async_double = async |y: i32| await double(y)
+    let fut = async_double(21)
+    let result = block_on(fut)
+    println(f"async_double(21) = {result}")
+
+    // Also usable via block_on directly without intermediate var.
+    let r2 = block_on(async_double(100))
+    println(f"async_double(100) = {r2}")
+}

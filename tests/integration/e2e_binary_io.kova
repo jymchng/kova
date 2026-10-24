@@ -1,0 +1,40 @@
+// e2e_binary_io.kova - End-to-end test of binary byte I/O.
+//
+// Verifies that Kova's String/&str representation tracks explicit length
+// and that byte_at / byte_len correctly handle embedded NUL bytes.
+//
+// We avoid printing a string with embedded NUL bytes directly (bash
+// command substitution strips NUL bytes), so the test focuses on the
+// byte-level access and length computations.
+
+use std::io
+
+fn main() {
+    // A 5-byte string with an embedded NUL byte at position 2.
+    // Bytes: A, B, \0, C, D
+    let s = "AB\x00CD"
+    let n = byte_len(s)
+    io::println(f"byte_len: {n}")
+
+    // Verify each byte.
+    let b0 = byte_at(s, 0 as i64) as i32
+    let b1 = byte_at(s, 1 as i64) as i32
+    let b2 = byte_at(s, 2 as i64) as i32
+    let b3 = byte_at(s, 3 as i64) as i32
+    let b4 = byte_at(s, 4 as i64) as i32
+    io::println(f"bytes: {b0} {b1} {b2} {b3} {b4}")
+
+    // Verify NUL byte is at position 2 and that the byte count is 5,
+    // not 2 (which would be the case if we relied on strlen).
+    if b2 == 0 {
+        io::println("nul byte at position 2: ok")
+    }
+    if n == 5 {
+        io::println("explicit length preserved: ok")
+    }
+
+    // write_bytes returns the number of bytes written; we do not print
+    // the string itself (bash strips NUL bytes from captured output).
+    let written = io::write_bytes("no_nul_here")
+    io::println(f"written_no_nul: {written}")
+}

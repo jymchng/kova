@@ -1,0 +1,18 @@
+// test_int_assoc_const_operand_out_of_range.kova - Negative test: a literal
+// operand is range-checked against the type the two operands are computed in
+// (the promoted operand type), and the promotion never rescues a value that the
+// promoted type really cannot hold.
+//
+// `let small: i32 = 5; println(small < i64::MAX)` is accepted now, because i32
+// and i64 share the lossless common type i64 and the comparison is made in i64 -
+// see test_int_assoc_const_operand.kova. `i32` and `u64` share *no* lossless
+// common type, though, so the arithmetic falls back to the left operand's type
+// and the wide constant would really be truncated. The sibling rule keeps its
+// precise range diagnostic at the literal's own position instead of silently
+// comparing a truncated value. This is the deliberate boundary of the promotion
+// rule.
+fn main() -> i32 {
+    let small: i32 = 5
+    println(small + u64::MAX)
+    return 0
+}

@@ -1,0 +1,10 @@
+// A body that needs a coercion the annotation promises is coerced rather than
+// rejected: `|| -> String { "x" }` allocates the owned String. This used to
+// type-check and then die in llc on the '{ ptr, i64 }' vs '{ ptr, i64, i64 }'
+// store of the &str view into the String slot.
+
+fn main() {
+    let g = || -> String { "x" }
+    let s = g()
+    println(s)
+}

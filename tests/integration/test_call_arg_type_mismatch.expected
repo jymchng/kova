@@ -1,0 +1,1 @@
+error: type mismatch in call to `f`: argument 1 has type &str, but the parameter has type i64

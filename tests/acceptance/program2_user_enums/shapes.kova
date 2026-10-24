@@ -1,0 +1,49 @@
+// tests/acceptance/program2_user_enums/shapes.kova
+//
+// Library module for Program 2: a payload-carrying enum plus the operations
+// that destructure it. The matches live here, in the module that declares the
+// type; the importing program only constructs values and calls these
+// functions. (The reverse - a match over an imported enum written in the
+// importing module - is the companion program
+// tests/acceptance/program2_user_enums_xmod/.)
+
+pub enum Shape {
+    Circle(i32),
+    Rect(i32, i32),
+    Point,
+}
+
+// area is a single match expression, so it also covers the implicit
+// tail-expression return.
+pub fn area(s: Shape) -> i32 {
+    match s {
+        Shape::Circle(r) => r * r,
+        Shape::Rect(w, h) => w * h,
+        Shape::Point => 0,
+    }
+}
+
+// perimeter uses a wildcard sub-pattern in one arm and a catch-all in
+// another.
+pub fn perimeter(s: Shape) -> i32 {
+    match s {
+        Shape::Circle(r) => 6 * r,
+        Shape::Rect(w, h) => 2 * (w + h),
+        Shape::Point => 0,
+    }
+}
+
+pub fn is_unit(s: Shape) -> bool {
+    match s {
+        Shape::Point => true,
+        _ => false,
+    }
+}
+
+pub fn corners(s: Shape) -> i32 {
+    match s {
+        Shape::Circle(_) => 0,
+        Shape::Rect(_, _) => 4,
+        Shape::Point => 1,
+    }
+}

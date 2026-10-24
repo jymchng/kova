@@ -1,0 +1,52 @@
+// test_interp_qualified_call.kova - positive test.
+//
+// A module-qualified or nested call written directly inside an f-string
+// interpolation.
+//
+// The interpolation body was split into "expression" and "format spec" at its
+// FIRST colon, but ':' is also the module path separator, so `f"{io::eof()}"`
+// became the expression `io` plus the format spec `:eof()`:
+//
+//     <interp>:1:1: error: undefined name io
+//
+// and `f"len={byte_len(io::read_line())}"` did not even parse:
+//
+//     <interp>:1:12: error: expected ')', found EOF
+//
+// The only workaround was to hoist the call into a local first (see the note in
+// e2e_io_legacy.kova). The separator is now the first colon that is not part of
+// a '::', not nested inside brackets, and not inside a string or char literal
+// (pkg/parser/parser_interp_test.go pins the rule).
+//
+// The empty .stdin file puts stdin at EOF, so io::read_line() returns an empty
+// String and the following io::eof() is true on every machine (the order the
+// legacy peek requires: eof() only reports true once a read has hit the end).
+
+use std::io
+
+// desc wraps a module-qualified call in a user call - the nested shape that
+// used to fail to parse.
+fn desc(n: i64) -> i64 {
+    return n + 1
+}
+
+fn main() {
+    let s = "hello"
+    // A '::' nested inside a call's argument list.
+    io::println(f"read={byte_len(io::read_line())}")
+    // A module-qualified call, directly in the interpolation.
+    io::println(f"eof now: {io::eof()}")
+    // Another module-qualified call, this one on std::string.
+    io::println(f"utf8={string::is_valid_utf8(s)}")
+    io::println(f"chars={string::utf8_char_count(s)}")
+    // Nested: a user call wrapping a module-qualified call.
+    io::println(f"chars+1={desc(string::utf8_char_count(s))}")
+    // A ':' inside a char literal is not a format spec.
+    let c = ':'
+    io::println(f"colon={c == ':'}")
+    // A real format spec is still separated from the expression.
+    let n = 7
+    io::println(f"spec={n:5}")
+    // And so is one that follows a module-qualified call.
+    io::println(f"spec after path={io::eof():5}")
+}

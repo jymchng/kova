@@ -1,0 +1,23 @@
+// test_exhaustive_bare_variants.kova - unqualified variant names in patterns
+// are variant tests, not bindings. Before Feature 3 every bare arm matched the
+// whole value, so the first arm always won and this program printed
+// "1 1 1"; now it selects the real variant.
+enum Shape {
+    Circle,
+    Rect,
+    Empty,
+}
+
+fn area(s: Shape) -> i32 {
+    return match s {
+        Circle => 1,
+        Rect => 2,
+        Empty => 0,
+    }
+}
+
+fn main() {
+    println(area(Shape::Circle))
+    println(area(Shape::Rect))
+    println(area(Shape::Empty))
+}

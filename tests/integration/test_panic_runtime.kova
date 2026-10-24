@@ -1,0 +1,8 @@
+// test_panic_runtime.kova - panic terminates the process with a
+// diagnostic message and a non-zero exit code.
+fn main() {
+    println("before panic")
+    panic("something went wrong")
+    // This line is unreachable.
+    println("after panic")
+}

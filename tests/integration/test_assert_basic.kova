@@ -1,0 +1,7 @@
+// test_assert_basic.kova - assert passes when condition is true.
+fn main() {
+    let x = 10
+    assert(x > 0)
+    assert(x < 100, "x must be less than 100")
+    println("assertions passed")
+}

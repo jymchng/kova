@@ -1,0 +1,46 @@
+// dyn_dispatch.kova - dynamic dispatch with trait objects
+//
+// Demonstrates storing different types in a single collection via
+// dyn Trait, then calling methods through the vtable.
+
+trait Animal {
+    fn sound(self) -> i32;
+    fn legs(self) -> i32;
+}
+
+struct Dog {
+    weight: i32,
+}
+
+impl Animal for Dog {
+    fn sound(self) -> i32 {
+        return self.weight + 1;
+    }
+    fn legs(self) -> i32 {
+        return 4;
+    }
+}
+
+struct Spider {
+    fangs: i32,
+}
+
+impl Animal for Spider {
+    fn sound(self) -> i32 {
+        return self.fangs + 2;
+    }
+    fn legs(self) -> i32 {
+        return 8;
+    }
+}
+
+fn describe(a: dyn Animal) -> () {
+    println(f"sound={a.sound()} legs={a.legs()}");
+}
+
+fn main() {
+    let d: dyn Animal = Dog { weight: 10 };
+    let s: dyn Animal = Spider { fangs: 2 };
+    describe(d);
+    describe(s);
+}

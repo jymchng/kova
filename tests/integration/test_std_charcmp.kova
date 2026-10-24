@@ -1,0 +1,39 @@
+// test_std_charcmp.kova - Test char comparison with integers
+fn main() {
+    let ch = 'A'
+
+    if ch == 65 {
+        println("ch is 65")
+    }
+
+    if ch != 66 {
+        println("ch is not 66")
+    }
+
+    if ch >= 65 {
+        println("ch >= 65")
+    }
+
+    if ch <= 90 {
+        println("ch <= 90")
+    }
+
+    if ch > 64 {
+        println("ch > 64")
+    }
+
+    if ch < 91 {
+        println("ch < 91")
+    }
+
+    // Test with different values
+    let newline = '\n'
+    if newline == 10 {
+        println("newline is 10")
+    }
+
+    let zero = '0'
+    if zero == 48 {
+        println("zero char is 48")
+    }
+}

@@ -1,0 +1,49 @@
+// test_dyn_trait_xmod/main.kova - positive test: `dyn Trait` works for a trait
+// declared in another module, in every position the importing module can write
+// it, and with the qualified spelling of the trait path.
+//
+// Before goal #50 only the forms that kept the coercion inside the owning module
+// worked (`area_of(make())`, or passing a concrete Circle to an imported
+// `fn area_of(s: dyn Shape)`). A local annotated `dyn Shape` in the importing
+// module was rejected with `cannot assign shape::Circle to dyn Shape` because
+// the concrete -> dyn coercion scanned only `c.cur.Impls` (this module), and
+// the qualified spelling `dyn shape::Shape` was rejected with
+// `:0:0: error: unknown trait shape for dyn` because the dyn-trait lookup used
+// the *first* path segment (the module name) instead of the last (the trait).
+
+mod shape
+use shape::Shape
+use shape::Circle
+use shape::Square
+use shape::make_shape
+
+// A trait-object parameter declared in the importing module.
+fn area_of(s: dyn Shape) -> i32 { return s.area(); }
+
+// A trait-object return type declared in the importing module.
+fn make() -> dyn Shape { return Circle { r: 4 }; }
+
+fn main() {
+    // Unqualified `dyn Shape` local initialised from an imported concrete type.
+    let c = Circle { r: 2 };
+    let d: dyn Shape = c;
+    println(d.area());              // 12
+
+    // Qualified spelling of the same trait.
+    let e: dyn shape::Shape = Circle { r: 3 };
+    println(e.area());              // 27
+
+    // Concrete argument coerced at a `dyn Shape` parameter.
+    println(area_of(Square { s: 4 }));  // 16
+
+    // `dyn Shape` returned from a function of the importing module.
+    println(make().area());         // 48
+
+    // `dyn Shape` built by the owning module.
+    println(make_shape().area());   // 75
+
+    // Re-assigning a different implementor to a `dyn Shape` local.
+    let mut m: dyn Shape = Circle { r: 1 };
+    m = Square { s: 3 };
+    println(m.area());              // 9
+}

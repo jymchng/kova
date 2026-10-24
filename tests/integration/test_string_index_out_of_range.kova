@@ -1,0 +1,17 @@
+// test_string_index_out_of_range.kova (runtime panic) - an offset at the byte
+// length is out of range.
+//
+// A string is a borrowed buffer whose length is known where `s[i]` is lowered,
+// so the index is checked against `byte_len(s)` before the load: an offset at
+// or past the length panics loudly instead of reading the byte that happens to
+// follow the buffer and handing it to the rest of the program as a `char`.
+// `check` still succeeds - this is a run-time failure, not a type error.
+//
+// Before the bounds check existed this program printed whatever byte followed
+// "hello" in memory (and could read past the end of the allocation).
+
+fn main() {
+    let s = "hello"
+    let k = byte_len(s)   // 5, one past the last valid offset (0..4)
+    println(s[k])
+}

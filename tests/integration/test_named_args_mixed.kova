@@ -1,0 +1,10 @@
+// test_named_args_mixed.kova - mixed positional and named arguments.
+// Positional args must precede named args.
+fn create_user(name: &str, age: i32, active: bool) -> &str {
+    return name
+}
+
+fn main() {
+    let u = create_user("Alice", age: 25, active: true)
+    println(u)
+}

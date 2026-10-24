@@ -1,0 +1,71 @@
+// test_static_overload_dispatch.kova - positive test.
+//
+// When several impls of one trait for one owner type declare a method of the
+// same name (here `C::conv` for `Conv[A]`, `Conv[B]` and `Conv[D]`), a static
+// call such as `C::conv(A { x: 10 })` has to run the impl whose parameter type
+// matches the argument. `Symbols.Functions["C::conv"]` is a single slot, so the
+// last-registered impl used to win every call: both `C::conv(A { x: 10 })` and
+// `C::conv(B { x: 10 })` printed the `Conv[B]` result. The call site now
+// selects the candidate by argument type, and each spelling returns its own
+// value.
+//
+// A distinct method name that has only one candidate (`C::scale`, and the
+// `Render` impls below) still resolves through the ordinary path, so this also
+// pins that the overload handling does not disturb single-candidate calls.
+
+trait Conv[T] {
+    fn conv(v: T) -> i32;
+}
+
+trait Render[T] {
+    fn render(v: T) -> &str;
+}
+
+struct A { x: i32 }
+struct B { x: i32 }
+struct D { x: i32 }
+struct C { n: i32 }
+
+impl Conv[A] for C {
+    fn conv(v: A) -> i32 { return v.x + 1; }
+}
+impl Conv[B] for C {
+    fn conv(v: B) -> i32 { return v.x + 2; }
+}
+impl Conv[D] for C {
+    fn conv(v: D) -> i32 { return v.x + 3; }
+}
+
+// A second overloaded trait on the same owner: two `render` impls, a &str
+// result, to show the selection is not specific to a single trait or an i32
+// return type.
+impl Render[A] for C {
+    fn render(v: A) -> &str { return "A"; }
+}
+impl Render[B] for C {
+    fn render(v: B) -> &str { return "B"; }
+}
+
+// An inherent method with a unique name, unaffected by overload resolution.
+impl C {
+    fn scale(self, k: i32) -> i32 { return self.n * k; }
+}
+
+fn main() {
+    println(C::conv(A { x: 10 }))   // 11 (Conv[A])
+    println(C::conv(B { x: 10 }))   // 12 (Conv[B])
+    println(C::conv(D { x: 10 }))   // 13 (Conv[D])
+
+    // Through locals, so the argument type comes from a variable, not a
+    // literal struct expression.
+    let a = A { x: 20 }
+    let b = B { x: 20 }
+    println(C::conv(a))             // 21
+    println(C::conv(b))             // 22
+
+    println(C::render(A { x: 0 }))  // A
+    println(C::render(B { x: 0 }))  // B
+
+    let c = C { n: 3 }
+    println(c.scale(4))             // 12
+}

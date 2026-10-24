@@ -1,0 +1,23 @@
+// e2e_io_eof.kova - End-to-end test: EOF detection via io::eof().
+//
+// When stdin is empty, io::eof() must return true and io::read_line()
+// must return an empty String. We distinguish an empty line (which
+// would yield a 0-length String after newline stripping) from EOF
+// using io::eof().
+
+use std::io
+
+fn main() {
+    if io::eof() {
+        io::println("stdin is at EOF on entry")
+    } else {
+        io::println("stdin has data; reading one line")
+        let line = io::read_line()
+        io::println(f"line bytes: {byte_len(line)}")
+        if io::eof() {
+            io::println("now at EOF")
+        } else {
+            io::println("more data remains")
+        }
+    }
+}

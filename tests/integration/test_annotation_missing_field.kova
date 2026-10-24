@@ -1,0 +1,15 @@
+// test_annotation_missing_field.kova - annotation with missing required field
+@annotation
+struct Deprecated {
+    since: i32,
+    reason: &str,
+}
+
+@Deprecated(since: 2025)
+fn old_function() {
+    println("missing reason");
+}
+
+fn main() {
+    old_function();
+}

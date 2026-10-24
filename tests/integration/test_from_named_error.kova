@@ -1,0 +1,33 @@
+// test_from_named_error.kova - named error types flow through Err() and `?`.
+//
+// `Err(IoErr { .. })` has to be rebuilt into the declared `Result<i32, IoErr>`
+// even though the Ok slot of the constructor is unresolved, and a `?` with
+// *identical* error types must propagate the error unchanged (no `From` impl
+// needed at all).
+
+struct IoErr {
+    code: i32,
+}
+
+fn read(mode: i32) -> Result<i32, IoErr> {
+    if mode == 0 {
+        return Ok(41);
+    }
+    return Err(IoErr { code: mode });
+}
+
+fn run(mode: i32) -> Result<i32, IoErr> {
+    let v: i32 = read(mode)?;
+    return Ok(v + 1);
+}
+
+fn main() {
+    match run(0) {
+        Ok(v) => println(f"ok={v}"),
+        Err(e) => println(f"err={e.code}"),
+    }
+    match run(9) {
+        Ok(v) => println(f"ok={v}"),
+        Err(e) => println(f"err={e.code}"),
+    }
+}

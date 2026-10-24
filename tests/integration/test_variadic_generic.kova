@@ -1,0 +1,14 @@
+// test_variadic_generic.kova - variadic type parameter `...T` absorbs
+// zero or more type arguments. The function accepts any number of
+// type args via the variadic parameter.
+struct Tuple[...T] {
+    // Variadic struct: accepts any number of type args.
+    // v1: just parses and type-checks.
+}
+
+fn main() {
+    let a: Tuple = Tuple {}
+    let b: Tuple[i32] = Tuple {}
+    let c: Tuple[i32, bool] = Tuple {}
+    println("variadic OK")
+}

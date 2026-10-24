@@ -1,0 +1,6 @@
+// test_generic_ctor_payload.kova - NEGATIVE: the payload type does not match
+// the explicit type argument. Before Feature 1 this compiled and ran with a
+// silently rebuilt (zero-initialised) payload field.
+fn main() {
+    let x: Result<String, String> = Ok[String, String](42)
+}

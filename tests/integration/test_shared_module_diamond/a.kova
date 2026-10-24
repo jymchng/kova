@@ -1,0 +1,9 @@
+mod shared
+
+use shared::Pair
+use shared::sum
+
+pub fn total() -> i32 {
+    let p = Pair { x: 1, y: 2 }
+    return sum(p);
+}

@@ -1,0 +1,10 @@
+// test_borrow_reassign_after_move.kova - can re-assign after move
+struct Point { x: i32, y: i32 }
+
+fn main() {
+    let mut p = Point { x: 1, y: 2 };
+    let q = p;
+    p = Point { x: 10, y: 20 };
+    println(f"q.x = {q.x}");
+    println(f"p.x = {p.x}");
+}

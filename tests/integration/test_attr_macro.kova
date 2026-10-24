@@ -1,0 +1,35 @@
+// test_attr_macro.kova - @attr_macro transforms an annotated function
+// using the structured TokenStream builder API.
+//
+// The macro generates a function `say_hello` that prints "before" then
+// "hello". The generated code is built via push_keyword/push_ident/etc.
+@attr_macro
+fn add_print(args: &str, input: TokenStream) -> TokenStream {
+    let ts = TokenStream::new()
+    ts.push_keyword("fn")
+    ts.push_ident("say_hello")
+    ts.push_punct("(")
+    ts.push_punct(")")
+    let body = TokenStream::new()
+    body.push_ident("println")
+    body.push_punct("(")
+    body.push_string_literal("before")
+    body.push_punct(")")
+    body.push_punct(";")
+    body.push_ident("println")
+    body.push_punct("(")
+    body.push_string_literal("hello")
+    body.push_punct(")")
+    body.push_punct(";")
+    ts.push_group(Braces, body)
+    return ts
+}
+
+@add_print
+fn say_hello() {
+    println("hello")
+}
+
+fn main() {
+    say_hello()
+}

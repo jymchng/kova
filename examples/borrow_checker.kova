@@ -1,0 +1,40 @@
+// borrow_checker.kova - demonstrates ownership and borrowing rules
+//
+// This example shows valid borrow patterns that the borrow checker accepts:
+//   - Multiple shared borrows (&T) of the same value
+//   - A single mutable borrow (&mut T)
+//   - Moves (non-Copy values are moved on assignment)
+//   - Re-assignment after a move
+
+struct Point {
+    x: i32,
+    y: i32,
+}
+
+fn main() {
+    let p = Point { x: 10, y: 20 };
+
+    // Multiple shared borrows are OK
+    let r1 = &p;
+    let r2 = &p;
+    println(f"r1.x = {r1.x}");
+    println(f"r2.y = {r2.y}");
+
+    // Copy types (i32) are never moved
+    let a = 42;
+    let b = a;
+    println(f"a = {a}, b = {b}");
+
+    // Non-Copy types are moved
+    let p2 = Point { x: 1, y: 2 };
+    let p3 = p2;
+    // p2 is now moved — using it would be a compile error:
+    //   println(f"{p2.x}");  // error: use of moved value: `p2`
+    println(f"p3.x = {p3.x}");
+
+    // Re-assignment after move is OK
+    let mut p4 = Point { x: 100, y: 200 };
+    let _ = p4;
+    p4 = Point { x: 1, y: 2 };
+    println(f"p4.x = {p4.x}");
+}

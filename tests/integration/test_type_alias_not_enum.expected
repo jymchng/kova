@@ -1,0 +1,1 @@
+error: pattern `Shape::Circle` is an enum variant, but the scrutinee has type i32

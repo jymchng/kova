@@ -1,0 +1,26 @@
+// test_assign_dyn_trait_mismatch.kova - negative test.
+//
+// An assignment target is a declared type, so a value that is not the target
+// type and has no conversion to it must be reported at the assignment instead
+// of being handed to the backend. `v = 5` on a `dyn Shape` local used to
+// type-check cleanly (only checkIntLitFits ran on the assignment) and then
+// store an i32 into the fat-pointer slot.
+//
+// Before the fix the program compiled as far as llc, which rejected the module:
+//   '%sval.9' defined with type 'i32' but expected '{ ptr, ptr }'
+// Now the assignment reports the same "cannot assign X to Y" diagnostic the
+// `let` spelling of the same statement already reported.
+
+trait Shape { fn area(self) -> i32; }
+
+struct Circle { r: i32 }
+
+impl Shape for Circle {
+    fn area(self) -> i32 { return self.r * self.r * 3; }
+}
+
+fn main() {
+    let mut v: dyn Shape = Circle { r: 1 }
+    v = 5
+    println(v.area())
+}

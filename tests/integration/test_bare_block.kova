@@ -1,0 +1,128 @@
+// A bare block statement `{ ... }`.
+//
+// A bare block was type-checked and then thrown away: `checkStmt`'s
+// `case *ast.Block` called `checkBlock` and returned nil, so the block never
+// reached the HIR and the emitter never saw it. Every statement inside was
+// silently skipped -
+//
+//     fn main() {
+//         println(1)
+//         { println(2) }
+//         println(4)
+//     }
+//
+// printed `1` and `4` - and a trailing `{ 5 }` made the enclosing function
+// return 0 with no diagnostic at all.
+//
+// The statement is now checked into an `ExprStmt` wrapping the block's
+// `BlockExpr`: its body is lowered in order, it keeps its own scope, and in
+// trailing position it is promoted to the enclosing block's value, exactly like
+// a trailing expression statement or a trailing `match` statement. The value of
+// a bare block that is *not* in trailing position is discarded (the body still
+// runs), the same way the value of an `if` or `match` statement is.
+//
+// See test_bare_block_scope.kova for the negative half (the block's `let` does
+// not escape it).
+
+struct P {
+    v: i32,
+}
+
+// The reported reproduction: a bare block between two statements.
+fn reported() {
+    println(1)
+    {
+        println(2)
+        println(3)
+    }
+    println(4)
+}
+
+// A trailing bare block is the function's value - a literal, a computed value,
+// and a struct.
+fn literal() -> i32 {
+    {
+        5
+    }
+}
+
+fn computed(n: i32) -> i32 {
+    {
+        n + 1
+    }
+}
+
+fn structured() -> P {
+    {
+        P { v: 7 }
+    }
+}
+
+// A `return` inside a bare block leaves the function.
+fn early() -> i32 {
+    {
+        return 42
+    }
+    return 0
+}
+
+fn main() {
+    reported()
+
+    println(literal())
+    println(computed(41))
+    println(structured().v)
+    println(early())
+
+    // A write inside a bare block lands in the enclosing local.
+    let mut m = [7, 8, 9]
+    {
+        m[0] = 99
+    }
+    println(m[0])
+
+    // The value of a non-trailing bare block is discarded, but its body runs.
+    {
+        1 + 2
+    }
+    println(3)
+
+    // Nested bare blocks.
+    {
+        {
+            println(11)
+        }
+        println(12)
+    }
+
+    // A bare block inside a loop body, with `continue` and `break` still
+    // leaving the loop rather than the block.
+    let i = 0
+    while i < 4 {
+        {
+            i = i + 1
+        }
+        if i == 2 {
+            continue
+        }
+        println(i)
+        if i == 3 {
+            break
+        }
+    }
+
+    // A bare block inside an `if` body.
+    if m[0] == 99 {
+        {
+            println(77)
+        }
+    }
+
+    // Shadowing: the inner `let` is scoped to the block and does not escape.
+    let y = 5
+    {
+        let y = 6
+        println(y)
+    }
+    println(y)
+}

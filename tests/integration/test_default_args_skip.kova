@@ -1,0 +1,11 @@
+// test_default_args_skip.kova - skip an intermediate defaulted parameter
+// by supplying later arguments as named.
+fn configure(host: &str, port: i32 = 8080, timeout: i32 = 5000) -> i32 {
+    return timeout
+}
+
+fn main() {
+    // Use default port (8080) but supply timeout explicitly.
+    let t = configure("example.com", timeout: 10000)
+    println(f"timeout = {t}")
+}

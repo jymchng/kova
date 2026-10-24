@@ -1,0 +1,13 @@
+// test_enum_payload_arity.kova (negative) - the number of constructor
+// arguments must match the variant's declared field list.
+enum Message {
+    Quit,
+    Number(i32),
+    Pair(i32, i32),
+}
+
+fn main() {
+    let a = Message::Number(1, 2)
+    let b = Message::Pair(3)
+    println(0)
+}

@@ -1,0 +1,63 @@
+// test_static_overload_inherent.kova - positive test.
+//
+// When an owner type has both an inherent method and a trait-impl method of the
+// same name and the same declared parameter type, the inherent (non-trait)
+// method wins at a static call site, matching Rust:
+//
+//     impl C       { fn conv(v: A) -> i32 { ... } }   // inherent
+//     impl Conv[A] for C { fn conv(v: A) -> i32 { ... } }   // trait impl
+//     C::conv(A { x: 10 })   // runs the inherent method
+//
+// Both declare the same parameter type, so argument-type matching alone cannot
+// tell them apart and the call used to be rejected as ambiguous. The two
+// candidates are registered under the same `C::conv` key and
+// `Symbols.Functions["C::conv"]` holds whichever impl was declared *last*, so
+// the inherent method is selected explicitly rather than by registration order:
+// below, `C` declares the inherent method first (so the trait impl is the
+// last-registered one) and `D` declares it last, and both must run the inherent
+// method.
+//
+// A unique inherent method name (`C::scale`) still resolves through the
+// ordinary single-candidate path, and a trait-only overload still selects by
+// argument type - see test_static_overload_dispatch.kova.
+
+trait Conv[T] {
+    fn conv(v: A) -> i32;
+}
+
+struct A { x: i32 }
+struct C { n: i32 }
+struct D { n: i32 }
+
+// Inherent impl declared FIRST: the trait impl below is registered last, so a
+// fix that merely skipped the overload resolver would still dispatch to the
+// trait impl through Symbols.Functions["C::conv"].
+impl C {
+    fn conv(v: A) -> i32 { return v.x + 100; }
+    fn scale(self, k: i32) -> i32 { return self.n * k; }
+}
+impl Conv[A] for C {
+    fn conv(v: A) -> i32 { return v.x + 1; }
+}
+
+// The other declaration order: the inherent impl is registered last.
+impl Conv[A] for D {
+    fn conv(v: A) -> i32 { return v.x + 1; }
+}
+impl D {
+    fn conv(v: A) -> i32 { return v.x + 100; }
+}
+
+fn main() {
+    // Inherent method wins for both declaration orders.
+    println(C::conv(A { x: 10 }))   // 110 (inherent), not 11 (Conv[A])
+    println(D::conv(A { x: 10 }))   // 110 (inherent), not 11 (Conv[A])
+
+    // Through a local, so the argument type comes from a variable.
+    let a = A { x: 20 }
+    println(C::conv(a))             // 120 (inherent)
+
+    // A unique inherent name is unaffected by the overload resolver.
+    let c = C { n: 3 }
+    println(c.scale(4))             // 12
+}

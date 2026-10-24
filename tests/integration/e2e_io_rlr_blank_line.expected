@@ -1,0 +1,4 @@
+line 1: 
+line 2: hello
+EOF after 2 lines
+repeat read after EOF: Ok(None) (correct)

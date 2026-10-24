@@ -1,0 +1,14 @@
+// test_const_item_not_constant.kova - negative test.
+//
+// A `const` initializer must be a constant expression. The declaration is the
+// one place that can explain the problem, so the rejection happens there, with
+// the initializer's span, instead of the declaration being accepted and every
+// *use* of the name then being reported as `undefined name`.
+
+const N: i32 = f()
+
+fn f() -> i32 { return 1 }
+
+fn main() {
+    println(N)
+}

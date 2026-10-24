@@ -1,0 +1,24 @@
+// loops.kova - iteration and conditionals
+fn main() {
+    // A runtime `for` loop over a numeric range: sums the values 0..10.
+    let mut sum: i32 = 0;
+    for i in 0..10 {
+        sum = sum + i;
+    }
+    println(f"Sum of 0..10 = {sum}");
+
+    // FizzBuzz
+    let mut n = 1;
+    while n <= 15 {
+        if n % 15 == 0 {
+            println("FizzBuzz");
+        } else if n % 3 == 0 {
+            println("Fizz");
+        } else if n % 5 == 0 {
+            println("Buzz");
+        } else {
+            println(f"{n}");
+        }
+        n = n + 1;
+    }
+}

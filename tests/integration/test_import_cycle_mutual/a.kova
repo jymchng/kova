@@ -1,0 +1,5 @@
+mod b;
+
+pub fn fa() -> i32 {
+    return b::fb();
+}

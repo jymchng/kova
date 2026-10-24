@@ -1,0 +1,14 @@
+// A struct pattern that names only some fields and does not say `..` is
+// rejected instead of silently binding nothing for the omitted fields.
+
+struct P {
+    a: i32,
+    b: i32,
+}
+
+fn main() {
+    let p = P { a: 1, b: 2 }
+    match p {
+        P { a: x } => println(x),
+    }
+}

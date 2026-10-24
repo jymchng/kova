@@ -1,0 +1,10 @@
+// test_int_literal_enum_payload_annotated_mismatch.kova - negative test.
+//
+// The enum-payload counterpart of the genuine-mismatch check.
+enum E { A(u8) }
+
+fn main() {
+    let x: i32 = 5
+    let e = E::A(x)
+    match e { E::A(y) => println(y) }
+}
