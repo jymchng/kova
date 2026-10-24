@@ -1,1 +1,1 @@
-error[E-BORROW-001]: cannot borrow `p` as immutable because it is also borrowed as mutable
+error[E-BORROW-CONFLICT]: cannot borrow `p` as immutable because it is also borrowed as mutable

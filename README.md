@@ -279,24 +279,30 @@ current areas and their entry counts:
 
 | Area | Codes | Covers |
 | :--- | ---: | :--- |
-| `E-CALL` | 119 | calls, arguments, overloads, arity, argument types |
-| `E-TYPE` | 42 | type checking, inference, assignment, generics arity |
+| `E-CALL` | 118 | calls, arguments, overloads, arity, argument types |
+| `E-TYPE` | 41 | type checking, inference, assignment, generics arity |
 | `E-PARSE` | 27 | syntax and parser recovery |
 | `E-CONV` | 13 | `?`/`From` error conversion |
 | `E-ENUM` | 13 | enum declarations, payloads, constructors |
 | `E-META` | 13 | derive macros and `TokenStream` |
-| `E-BORROW` | 12 | borrow and move checking |
 | `E-LEX` | 11 | literal and token lexing |
 | `E-NAME` | 7 | name resolution and trait lookup |
+| `E-BORROW` | 6 | borrow and move checking |
 | `E-CLI` | 6 | command line, input/output files, toolchain, program exit |
-| `E-CONST` | 6 | `const`, `comptime`, associated constants |
+| `E-CONST` | 5 | `const`, `comptime`, associated constants |
 | `E-CTOR` | 5 | struct/enum constructor fields |
 | `E-MOD` | 5 | module graph and imports |
 | `E-DIAG` | 3 | the registry itself |
 | `E-MATCH` | 3 | match compilation |
 | `W-MATCH` | 2 | unreachable match arms |
+| `E-USE` | 1 | private item access across modules |
 | `W-CALL` | 1 | `spawn` on a non-`Future` |
 | `W-DIAG` | 1 | an unregistered/unused registry entry |
+
+That is 281 codes in total: 277 errors and 4 warnings. The counts are a snapshot,
+not a contract — `TestEveryRegisteredCodeIsEmitted` fails the build if a
+registered code has no call site, so this table can only go stale by
+under-reporting a code that was just added.
 
 **Rules.** One code per condition a user can act on differently; the same code
 may be emitted from several call sites, because it identifies the condition and
@@ -384,6 +390,89 @@ byte-identical apart from the prefix.
 | 🚧 | **Procedural macros** — `@proc_macro` attribute is recognized but compile-time execution is limited |
 
 ---
+
+## Ownership and Borrow Checking
+
+Kova tracks moves and borrows at compile time. The analysis runs as a post-pass
+over the HIR, once per function, in `pkg/sema/borrow.go`.
+
+### What is checked
+
+- **Moves.** Assigning, returning, or binding a non-`Copy` value moves it. `Copy`
+  types — all scalars, `bool`, `char`, references, pointers, and arrays of `Copy`
+  elements — are copied instead and never invalidated.
+- **Use after move.** Reading a moved value is an error. Rebinding it with `=` or
+  a fresh `let` makes it usable again.
+- **One mutable XOR many shared.** A shared borrow (`&x`) may be taken many
+  times; a mutable borrow (`&mut x`) requires that no other borrow is live.
+- **Borrow while moved, and move while borrowed.** Both directions are rejected.
+- **Borrows end with their scope.** A reference that dies releases its borrow, so
+  the next block may borrow the same owner differently:
+
+  ```kova
+  fn main() {
+      let p = Point { x: 1, y: 2 }
+      {
+          let r = &p          // shared borrow, scoped to this block
+          println(f"r.x = {r.x}")
+      }
+      let s = &mut p          // legal: no borrow is live here
+      s.x = 9
+      println(f"s.x = {s.x}")
+  }
+  ```
+
+  Ending a borrow at its *last use* rather than at scope end is the NLL
+  refinement the PRD lists as a non-goal, so this program is still rejected:
+
+  ```kova
+  let r = &p
+  println(f"r.x = {r.x}")     // r is finished here…
+  let s = &mut p              // …but the borrow lasts to the end of the block
+  ```
+
+### Diagnostics point at both spans
+
+A borrow error names the offending use *and* the move or borrow that caused it,
+so the reader does not have to search for the second line:
+
+```text
+demo.kova:6:13: error[E-BORROW-MOVED]: cannot borrow `p` as immutable because it was moved
+  |     let r = &p;
+  |             ^
+  note: `p` was moved here
+  |     let q = p;
+  |     ^
+```
+
+### Codes
+
+| Code | Condition |
+| :--- | :--- |
+| `E-BORROW-MOVE` | use of moved value |
+| `E-BORROW-MOVED` | borrow of a value that was moved |
+| `E-BORROW-CONFLICT` | overlapping borrows: shared with mutable, two mutable, or a move/use that overlaps a borrow |
+| `E-BORROW-002` | immutable borrow of a value that may not be initialised |
+| `E-BORROW-005` | mutable borrow of a value that may not be initialised |
+| `E-BORROW-012` | use of a possibly-uninitialised value |
+
+The last three cover definite initialisation. PRD p1-02 section 12 does not name
+a code for that condition, so they keep their original numeric identities rather
+than being folded into a condition they are not — the same treatment
+`E-CONST-001/002/004/005/006` already gets.
+
+Two conditions the PRD names are deliberately **not** implemented:
+`E-BORROW-ESCAPE` (borrow outliving its owner) needs the lifetime inference
+section 5 lists as a non-goal, and `W-BORROW-UNUSED` (an unnecessary borrow)
+needs last-use tracking for the same reason. Registering either without an emit
+site would fail the `W-DIAG-UNUSED` invariant, so neither is registered.
+
+### One mistake, one error
+
+A diagnostic that is a consequence of another is suppressed rather than
+repeated. Taking `&p` of a moved `p` reports the borrow (`E-BORROW-MOVED`), not
+also `E-BORROW-MOVE` for the inner expression.
+
 
 ## Integer Literals
 

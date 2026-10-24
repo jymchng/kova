@@ -67,17 +67,18 @@ type Entry struct {
 
 // The registry. Every code the compiler can emit appears here exactly once.
 const (
-	EBorrow001     Code = "E-BORROW-001"
+	// The three conditions PRD p1-02 section 12 names. Several emit sites share
+	// a code because they are one condition with several call sites: every way of
+	// overlapping a mutable borrow with anything else is EConflict, whether the
+	// overlap is a shared borrow, a second mutable borrow, a move, or a use.
+	EConflict Code = "E-BORROW-CONFLICT"
+	EMove     Code = "E-BORROW-MOVE"
+	EMoved    Code = "E-BORROW-MOVED"
+	// Definite initialisation: reading or borrowing a variable that may not have
+	// been written yet. Section 12 names no code for it, so it keeps its own
+	// identities instead of being folded into a condition it is not.
 	EBorrow002     Code = "E-BORROW-002"
-	EBorrow003     Code = "E-BORROW-003"
-	EBorrow004     Code = "E-BORROW-004"
 	EBorrow005     Code = "E-BORROW-005"
-	EBorrow006     Code = "E-BORROW-006"
-	EBorrow007     Code = "E-BORROW-007"
-	EBorrow008     Code = "E-BORROW-008"
-	EBorrow009     Code = "E-BORROW-009"
-	EBorrow010     Code = "E-BORROW-010"
-	EBorrow011     Code = "E-BORROW-011"
 	EBorrow012     Code = "E-BORROW-012"
 	ECall001       Code = "E-CALL-001"
 	ECall002       Code = "E-CALL-002"
@@ -360,17 +361,11 @@ const (
 // slice rather than a map so that a duplicate code value is a *detected* error
 // (E-DIAG-DUP) instead of being silently collapsed by a map literal.
 var registryEntries = []Entry{
-	{Code: EBorrow001, Severity: SeverityError, Summary: "cannot borrow `<text>` as immutable because it is also borrowed as mutable"},
+	{Code: EConflict, Severity: SeverityError, Summary: "conflicting borrow of `<text>`: a mutable and a shared borrow, or a move, overlap"},
+	{Code: EMove, Severity: SeverityError, Summary: "use of moved value: `<text>`"},
+	{Code: EMoved, Severity: SeverityError, Summary: "borrow of `<text>` after it was moved"},
 	{Code: EBorrow002, Severity: SeverityError, Summary: "cannot borrow `<text>` as immutable because it is not initialized"},
-	{Code: EBorrow003, Severity: SeverityError, Summary: "cannot borrow `<text>` as immutable because it was moved"},
-	{Code: EBorrow004, Severity: SeverityError, Summary: "cannot borrow `<text>` as mutable because it is also borrowed as immutable"},
 	{Code: EBorrow005, Severity: SeverityError, Summary: "cannot borrow `<text>` as mutable because it is not initialized"},
-	{Code: EBorrow006, Severity: SeverityError, Summary: "cannot borrow `<text>` as mutable because it was moved"},
-	{Code: EBorrow007, Severity: SeverityError, Summary: "cannot borrow `<text>` as mutable more than once"},
-	{Code: EBorrow008, Severity: SeverityError, Summary: "cannot move out of `<text>` because it is borrowed"},
-	{Code: EBorrow009, Severity: SeverityError, Summary: "cannot move out of `<text>` because it is mutably borrowed"},
-	{Code: EBorrow010, Severity: SeverityError, Summary: "cannot use `<text>` because it is mutably borrowed"},
-	{Code: EBorrow011, Severity: SeverityError, Summary: "use of moved value: `<text>`"},
 	{Code: EBorrow012, Severity: SeverityError, Summary: "use of possibly-uninitialized value: `<text>`"},
 	{Code: ECall001, Severity: SeverityError, Summary: "<text>"},
 	{Code: ECall002, Severity: SeverityError, Summary: "<text> is not a struct"},

@@ -29,6 +29,13 @@ const (
         stateBorrowedMut    // has 1 active mutable borrow
 )
 
+// borrowedRef records that a reference variable borrows another variable, so
+// the borrow can be released when the reference goes out of scope.
+type borrowedRef struct {
+        target *LocalVar
+        isMut  bool
+}
+
 // borrowChecker tracks move and borrow state for local variables within
 // a single function body. It's created per-function and discarded after.
 type borrowChecker struct {
@@ -42,6 +49,14 @@ type borrowChecker struct {
         mutBorrower map[*LocalVar]bool
         // scopeStack tracks which variables are in scope for cleanup on scope exit.
         scopeStack [][]*LocalVar
+        // borrowOf maps a reference variable to the variable it borrows, so
+        // popScope can release exactly the borrows that scope created.
+        borrowOf map[*LocalVar]borrowedRef
+        // moveSite and borrowSite remember where the state a later error
+        // complains about was established, so the diagnostic can point at both
+        // the offending use and the move or borrow that caused it.
+        moveSite   map[*LocalVar]diagnostics.Span
+        borrowSite map[*LocalVar]diagnostics.Span
 }
 
 // newBorrowChecker creates a borrow checker for a function.
@@ -53,6 +68,9 @@ func newBorrowChecker(prog *Program, bag *diagnostics.Bag, fn *Function) *borrow
                 states:      make(map[*LocalVar]varState),
                 borrowCount: make(map[*LocalVar]int),
                 mutBorrower: make(map[*LocalVar]bool),
+                borrowOf:    make(map[*LocalVar]borrowedRef),
+                moveSite:    make(map[*LocalVar]diagnostics.Span),
+                borrowSite:  make(map[*LocalVar]diagnostics.Span),
         }
 }
 
@@ -70,15 +88,22 @@ func (bc *borrowChecker) popScope() {
         scope := bc.scopeStack[len(bc.scopeStack)-1]
         bc.scopeStack = bc.scopeStack[:len(bc.scopeStack)-1]
         for _, lv := range scope {
-                // When a borrowed reference goes out of scope, release the borrow
-                // on the variable it was borrowing from. For v1, we don't track
-                // which variable each borrow references, so we just clear all
-                // borrow state when the scope exits. This is conservative but safe.
-                _ = lv
+                // A reference that dies here releases the borrow it held. Without
+                // this, a borrow would last until the end of the function, so
+                // `{ let r = &p; }` followed by `&mut p` would be rejected even
+                // though no borrow is live at the second site. Releasing at scope
+                // exit is the documented rule (PRD p1-02 section 8); releasing at
+                // last use is the NLL refinement section 5 lists as a non-goal.
+                ref, ok := bc.borrowOf[lv]
+                if !ok {
+                        continue
+                }
+                if ref.isMut {
+                        bc.releaseBorrowMut(ref.target)
+                } else {
+                        bc.releaseBorrowShared(ref.target)
+                }
         }
-        // Actually, we need to release borrows created in this scope.
-        // For v1, we track borrows at the function level (not per-scope).
-        // A more precise implementation would track borrow lifetimes.
 }
 
 // declareVar registers a new local variable in the current scope.
@@ -121,10 +146,12 @@ func (bc *borrowChecker) useVar(lv *LocalVar, span diagnostics.Span) bool {
         }
         switch state {
         case stateMoved:
-                bc.bag.Error(diagnostics.EBorrow011, span, "use of moved value: `%s`", lv.Name)
+                bc.errorAtMove(diagnostics.EMove, span, lv,
+                        "use of moved value: `%s`", lv.Name)
                 return false
         case stateBorrowedMut:
-                bc.bag.Error(diagnostics.EBorrow010, span, "cannot use `%s` because it is mutably borrowed", lv.Name)
+                bc.errorAtBorrow(diagnostics.EConflict, span, lv,
+                        "cannot use `%s` because it is mutably borrowed", lv.Name)
                 return false
         case stateUninitialized:
                 bc.bag.Error(diagnostics.EBorrow012, span, "use of possibly-uninitialized value: `%s`", lv.Name)
@@ -133,6 +160,29 @@ func (bc *borrowChecker) useVar(lv *LocalVar, span diagnostics.Span) bool {
                 return true
         }
         return true
+}
+
+// errorAtMove reports an error whose cause is an earlier move, pointing at both
+// the offending use (span) and the move that invalidated the value.
+//
+// The pair of spans is the whole point: "use of moved value" without saying
+// where it moved sends the reader hunting through the function for the line
+// that did it.
+func (bc *borrowChecker) errorAtMove(code diagnostics.Code, span diagnostics.Span, lv *LocalVar, format string, args ...any) {
+        if at, ok := bc.moveSite[lv]; ok {
+                bc.bag.ErrorRelated(code, span, at, "`"+lv.Name+"` was moved here", format, args...)
+                return
+        }
+        bc.bag.Error(code, span, format, args...)
+}
+
+// errorAtBorrow is errorAtMove for an earlier borrow.
+func (bc *borrowChecker) errorAtBorrow(code diagnostics.Code, span diagnostics.Span, lv *LocalVar, format string, args ...any) {
+        if at, ok := bc.borrowSite[lv]; ok {
+                bc.bag.ErrorRelated(code, span, at, "`"+lv.Name+"` was mutably borrowed here", format, args...)
+                return
+        }
+        bc.bag.Error(code, span, format, args...)
 }
 
 // moveVar marks a variable as moved (if non-Copy type).
@@ -148,14 +198,15 @@ func (bc *borrowChecker) moveVar(lv *LocalVar, span diagnostics.Span) {
         // Only non-Copy types are moved
         if !bc.isCopyType(lv.Type) {
                 if state == stateBorrowedMut {
-                        bc.bag.Error(diagnostics.EBorrow009, span, "cannot move out of `%s` because it is mutably borrowed", lv.Name)
+                        bc.bag.Error(diagnostics.EConflict, span, "cannot move out of `%s` because it is mutably borrowed", lv.Name)
                         return
                 }
                 if state == stateBorrowedShared {
-                        bc.bag.Error(diagnostics.EBorrow008, span, "cannot move out of `%s` because it is borrowed", lv.Name)
+                        bc.bag.Error(diagnostics.EConflict, span, "cannot move out of `%s` because it is borrowed", lv.Name)
                         return
                 }
                 bc.states[lv] = stateMoved
+                bc.moveSite[lv] = span
         }
 }
 
@@ -167,10 +218,11 @@ func (bc *borrowChecker) borrowShared(lv *LocalVar, span diagnostics.Span) bool 
         }
         switch state {
         case stateMoved:
-                bc.bag.Error(diagnostics.EBorrow003, span, "cannot borrow `%s` as immutable because it was moved", lv.Name)
+                bc.errorAtMove(diagnostics.EMoved, span, lv,
+                        "cannot borrow `%s` as immutable because it was moved", lv.Name)
                 return false
         case stateBorrowedMut:
-                bc.bag.Error(diagnostics.EBorrow001, span, "cannot borrow `%s` as immutable because it is also borrowed as mutable", lv.Name)
+                bc.bag.Error(diagnostics.EConflict, span, "cannot borrow `%s` as immutable because it is also borrowed as mutable", lv.Name)
                 return false
         case stateUninitialized:
                 bc.bag.Error(diagnostics.EBorrow002, span, "cannot borrow `%s` as immutable because it is not initialized", lv.Name)
@@ -178,6 +230,7 @@ func (bc *borrowChecker) borrowShared(lv *LocalVar, span diagnostics.Span) bool 
         case stateAlive:
                 bc.states[lv] = stateBorrowedShared
                 bc.borrowCount[lv]++
+                bc.borrowSite[lv] = span
         case stateBorrowedShared:
                 bc.borrowCount[lv]++ // additional shared borrow is fine
         }
@@ -192,13 +245,14 @@ func (bc *borrowChecker) borrowMut(lv *LocalVar, span diagnostics.Span) bool {
         }
         switch state {
         case stateMoved:
-                bc.bag.Error(diagnostics.EBorrow006, span, "cannot borrow `%s` as mutable because it was moved", lv.Name)
+                bc.errorAtMove(diagnostics.EMoved, span, lv,
+                        "cannot borrow `%s` as mutable because it was moved", lv.Name)
                 return false
         case stateBorrowedMut:
-                bc.bag.Error(diagnostics.EBorrow007, span, "cannot borrow `%s` as mutable more than once", lv.Name)
+                bc.bag.Error(diagnostics.EConflict, span, "cannot borrow `%s` as mutable more than once", lv.Name)
                 return false
         case stateBorrowedShared:
-                bc.bag.Error(diagnostics.EBorrow004, span, "cannot borrow `%s` as mutable because it is also borrowed as immutable", lv.Name)
+                bc.bag.Error(diagnostics.EConflict, span, "cannot borrow `%s` as mutable because it is also borrowed as immutable", lv.Name)
                 return false
         case stateUninitialized:
                 bc.bag.Error(diagnostics.EBorrow005, span, "cannot borrow `%s` as mutable because it is not initialized", lv.Name)
@@ -206,6 +260,7 @@ func (bc *borrowChecker) borrowMut(lv *LocalVar, span diagnostics.Span) bool {
         case stateAlive:
                 bc.states[lv] = stateBorrowedMut
                 bc.mutBorrower[lv] = true
+                bc.borrowSite[lv] = span
         }
         return true
 }
@@ -238,6 +293,124 @@ func (bc *borrowChecker) assignVar(lv *LocalVar) {
                 return
         }
         bc.states[lv] = stateAlive
+}
+
+// bstate is a snapshot of the ownership state. A branch is checked from the
+// state that precedes it, and the states of the two arms are then combined:
+// walking the else arm from the then arm's state would report a use in else as
+// "use of moved value" when the value was only moved on the other path.
+type bstate struct {
+        states      map[*LocalVar]varState
+        borrowCount map[*LocalVar]int
+        mutBorrower map[*LocalVar]bool
+        moveSite    map[*LocalVar]diagnostics.Span
+        borrowSite  map[*LocalVar]diagnostics.Span
+}
+
+// snapshot copies the current state so it can be restored.
+func (bc *borrowChecker) snapshot() bstate {
+        out := bstate{
+                states:      make(map[*LocalVar]varState, len(bc.states)),
+                borrowCount: make(map[*LocalVar]int, len(bc.borrowCount)),
+                mutBorrower: make(map[*LocalVar]bool, len(bc.mutBorrower)),
+                moveSite:    make(map[*LocalVar]diagnostics.Span, len(bc.moveSite)),
+                borrowSite:  make(map[*LocalVar]diagnostics.Span, len(bc.borrowSite)),
+        }
+        for k, v := range bc.states {
+                out.states[k] = v
+        }
+        for k, v := range bc.borrowCount {
+                out.borrowCount[k] = v
+        }
+        for k, v := range bc.mutBorrower {
+                out.mutBorrower[k] = v
+        }
+        for k, v := range bc.moveSite {
+                out.moveSite[k] = v
+        }
+        for k, v := range bc.borrowSite {
+                out.borrowSite[k] = v
+        }
+        return out
+}
+
+// restore installs a previously taken snapshot.
+func (bc *borrowChecker) restore(s bstate) {
+        bc.states = s.states
+        bc.borrowCount = s.borrowCount
+        bc.mutBorrower = s.mutBorrower
+        bc.moveSite = s.moveSite
+        bc.borrowSite = s.borrowSite
+}
+
+// mergeStates combines the state after two alternative paths.
+//
+// A value moved on either path counts as moved afterwards: the compiler does not
+// know which path ran, so using it would be unsafe on at least one of them. A
+// borrow that outlived its branch is kept for the same reason. This is the
+// conservative direction — it may reject a program whose use is only reachable
+// on the path where the value is still owned, never accept one where it is not.
+func mergeStates(a, b bstate) bstate {
+        out := b
+        for lv, sa := range a.states {
+                sb, ok := out.states[lv]
+                if !ok {
+                        out.states[lv] = sa
+                        continue
+                }
+                switch {
+                case sa == stateMoved || sb == stateMoved:
+                        out.states[lv] = stateMoved
+                        if at, ok := a.moveSite[lv]; ok {
+                                if _, ok2 := out.moveSite[lv]; !ok2 {
+                                        out.moveSite[lv] = at
+                                }
+                        }
+                case sa == stateBorrowedMut || sb == stateBorrowedMut:
+                        out.states[lv] = stateBorrowedMut
+                case sa == stateBorrowedShared || sb == stateBorrowedShared:
+                        out.states[lv] = stateBorrowedShared
+                }
+                if a.borrowCount[lv] > out.borrowCount[lv] {
+                        out.borrowCount[lv] = a.borrowCount[lv]
+                }
+                if a.mutBorrower[lv] {
+                        out.mutBorrower[lv] = true
+                }
+        }
+        return out
+}
+
+// checkBranches checks two alternative arms from the same state and leaves the
+// checker in their merge.
+func (bc *borrowChecker) checkBranches(then, els *Block) {
+        before := bc.snapshot()
+        bc.checkBlock(then)
+        afterThen := bc.snapshot()
+        bc.restore(before)
+        bc.checkBlock(els)
+        afterElse := bc.snapshot()
+        bc.restore(mergeStates(afterThen, afterElse))
+}
+
+// checkArms does the same for match arms, which are equally exclusive.
+func (bc *borrowChecker) checkArms(arms []MatchArm) {
+        before := bc.snapshot()
+        merged := bstate{}
+        for i, arm := range arms {
+                bc.restore(before)
+                bc.checkBlock(arm.Body)
+                if i == 0 {
+                        merged = bc.snapshot()
+                        continue
+                }
+                merged = mergeStates(merged, bc.snapshot())
+        }
+        if len(arms) > 0 {
+                bc.restore(merged)
+        } else {
+                bc.restore(before)
+        }
 }
 
 // checkBlock walks a HIR block and validates borrow rules.
@@ -275,6 +448,13 @@ func (bc *borrowChecker) checkStmt(s Stmt) {
                                         bc.moveVar(ve.Var, v.SpanV)
                                 }
                         }
+                        // `let r = &x` binds a reference: remember what it borrows
+                        // so the borrow is released when r goes out of scope.
+                        if re, ok := v.Init.(*RefExpr); ok && v.Var != nil {
+                                if ve, ok := re.Inner.(*VarExpr); ok && ve.Var != nil {
+                                        bc.borrowOf[v.Var] = borrowedRef{target: ve.Var, isMut: re.IsMut}
+                                }
+                        }
                 }
         case *ExprStmt:
                 bc.checkExpr(v.X)
@@ -300,8 +480,7 @@ func (bc *borrowChecker) checkStmt(s Stmt) {
                 }
         case *IfStmt:
                 bc.checkExpr(v.Cond)
-                bc.checkBlock(v.Then)
-                bc.checkBlock(v.Else)
+                bc.checkBranches(v.Then, v.Else)
         case *WhileStmt:
                 bc.checkExpr(v.Cond)
                 bc.checkBlock(v.Body)
@@ -317,9 +496,7 @@ func (bc *borrowChecker) checkStmt(s Stmt) {
                 bc.checkBlock(v.Body)
         case *MatchStmt:
                 bc.checkExpr(v.Scrutinee)
-                for _, arm := range v.Arms {
-                        bc.checkBlock(arm.Body)
-                }
+                bc.checkArms(v.Arms)
         }
 }
 
@@ -357,14 +534,20 @@ func (bc *borrowChecker) checkExpr(e Expr) {
                 bc.checkExpr(v.Recv)
                 bc.checkExpr(v.Idx)
         case *RefExpr:
-                bc.checkExpr(v.Inner)
-                // Record the borrow
+                // A reference to a plain variable is judged by the borrow itself,
+                // not by useVar first: useVar would report "use of moved value"
+                // and then the borrow would report "cannot borrow because it was
+                // moved", two errors for one mistake (PRD section 9 asks for
+                // cascades to be suppressed). borrowShared/borrowMut already
+                // cover every state a use could complain about.
                 if ve, ok := v.Inner.(*VarExpr); ok && ve.Var != nil {
                         if v.IsMut {
                                 bc.borrowMut(ve.Var, v.SpanV)
                         } else {
                                 bc.borrowShared(ve.Var, v.SpanV)
                         }
+                } else {
+                        bc.checkExpr(v.Inner)
                 }
         case *DerefExpr:
                 bc.checkExpr(v.Inner)
@@ -384,15 +567,12 @@ func (bc *borrowChecker) checkExpr(e Expr) {
                 bc.checkExpr(v.X)
         case *IfExpr:
                 bc.checkExpr(v.Cond)
-                bc.checkBlock(v.Then)
-                bc.checkBlock(v.Else)
+                bc.checkBranches(v.Then, v.Else)
         case *BlockExpr:
                 bc.checkBlock(v.Block)
         case *MatchExpr:
                 bc.checkExpr(v.Scrutinee)
-                for _, arm := range v.Arms {
-                        bc.checkBlock(arm.Body)
-                }
+                bc.checkArms(v.Arms)
         case *InterpExpr:
                 for _, p := range v.Parts {
                         if p.IsExpr {

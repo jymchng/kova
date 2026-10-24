@@ -1,0 +1,18 @@
+// test_borrow_branch_else_ok.kova - the else arm is checked from the state
+// that precedes the if, not from the state the then arm left behind.
+//
+// PRD p1-02 section 9 asks for states to be merged at joins. Before that merge
+// existed, `p` was marked moved by the then arm and the else arm inherited it,
+// so this valid program was rejected as a use of a moved value.
+struct Point { x: i32, y: i32 }
+
+fn main() {
+    let p = Point { x: 1, y: 2 };
+    let c = false;
+    if c {
+        let q = p;
+        println(f"q.x = {q.x}");
+    } else {
+        println(f"p.x = {p.x}");
+    }
+}

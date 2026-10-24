@@ -2,6 +2,8 @@ package e2e
 
 import (
         "testing"
+
+        "github.com/kova/kova-compiler/pkg/diagnostics"
 )
 
 // Tests targeting the borrow checker paths in borrow.go.
@@ -221,4 +223,110 @@ fn main() {
 }
 `, true)
         _ = r
+}
+
+// TestBorrowUseAfterMovePointsAtBothSpans covers acceptance criterion 5 of
+// PRD p1-02 ("diagnostics point at both relevant spans") for use-after-move.
+// The shell harness only greps the first line of a .expected file, so the
+// second span has to be asserted here, on the Diagnostic itself.
+func TestBorrowUseAfterMovePointsAtBothSpans(t *testing.T) {
+        r := CompileFail(t, `
+struct Point {
+    x: i32,
+    y: i32,
+}
+
+fn main() {
+    let p = Point { x: 1, y: 2 }
+    let q = p
+    let x = p.x
+    let _ = q
+    let _ = x
+}
+`)
+        found := false
+        for _, d := range r.Bag.Errors() {
+                if d.Code != diagnostics.EMove {
+                        continue
+                }
+                found = true
+                if d.Related == nil {
+                        t.Fatalf("%s carries no related span; want the move location", d.Code)
+                }
+                if got, want := d.Related.Start.Line, 9; got != want {
+                        t.Errorf("related span line = %d, want %d (`let q = p` is the move)", got, want)
+                }
+                if got, want := d.Span.Start.Line, 10; got != want {
+                        t.Errorf("primary span line = %d, want %d (`let x = p.x` is the use)", got, want)
+                }
+        }
+        if !found {
+                t.Fatalf("no %s diagnostic reported: %v", diagnostics.EMove, r.Bag.Errors())
+        }
+}
+
+// TestBorrowWhileMovedPointsAtBothSpans covers acceptance criteria 3 and 5
+// together: borrowing a moved value is diagnosed, and the diagnostic points at
+// the move as well as at the borrow.
+func TestBorrowWhileMovedPointsAtBothSpans(t *testing.T) {
+        r := CompileFail(t, `
+struct Point {
+    x: i32,
+    y: i32,
+}
+
+fn main() {
+    let p = Point { x: 1, y: 2 }
+    let q = p
+    let r = &p
+    let _ = q
+    let _ = r
+}
+`)
+        found := false
+        for _, d := range r.Bag.Errors() {
+                if d.Code != diagnostics.EMoved {
+                        continue
+                }
+                found = true
+                if d.Related == nil {
+                        t.Fatalf("%s carries no related span; want the move location", d.Code)
+                }
+                if got, want := d.Related.Start.Line, 9; got != want {
+                        t.Errorf("related span line = %d, want %d (`let q = p` is the move)", got, want)
+                }
+        }
+        if !found {
+                t.Fatalf("no %s diagnostic reported: %v", diagnostics.EMoved, r.Bag.Errors())
+        }
+        // One mistake must produce one error: the old traversal reported both
+        // "use of moved value" and "cannot borrow ... because it was moved".
+        for _, d := range r.Bag.Errors() {
+                if d.Code == diagnostics.EMove {
+                        t.Errorf("cascade: %s also reported for the same borrow", d.Code)
+                }
+        }
+}
+
+// TestBorrowScopeExitReleasesBorrow covers acceptance criterion 4 for the case
+// that used to be rejected: a borrow confined to an inner block must not block
+// a later borrow once that block has ended.
+func TestBorrowScopeExitReleasesBorrow(t *testing.T) {
+        CompileOK(t, `
+struct Point {
+    x: i32,
+    y: i32,
+}
+
+fn main() {
+    let p = Point { x: 1, y: 2 }
+    {
+        let r = &p
+        let _ = r
+    }
+    let s = &mut p
+    s.x = 9
+    let _ = s
+}
+`, true)
 }

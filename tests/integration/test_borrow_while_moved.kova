@@ -1,0 +1,13 @@
+// test_borrow_while_moved.kova - cannot borrow a value that was moved away
+//
+// Acceptance criterion 3 of PRD p1-02: "borrow-while-moved is diagnosed".
+// The borrow and the move are deliberately on different lines so the expected
+// output can be checked against both spans.
+struct Point { x: i32, y: i32 }
+
+fn main() {
+    let p = Point { x: 1, y: 2 };
+    let q = p;
+    let r = &p;
+    println(f"r.x = {r.x}");
+}

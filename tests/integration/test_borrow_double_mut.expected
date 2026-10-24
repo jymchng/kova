@@ -1,1 +1,1 @@
-error[E-BORROW-007]: cannot borrow `p` as mutable more than once
+error[E-BORROW-CONFLICT]: cannot borrow `p` as mutable more than once

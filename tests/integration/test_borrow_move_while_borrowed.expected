@@ -1,1 +1,1 @@
-error[E-BORROW-008]: cannot move out of `p` because it is borrowed
+error[E-BORROW-CONFLICT]: cannot move out of `p` because it is borrowed

@@ -1,0 +1,14 @@
+// test_borrow_mut_scope_release_ok.kova - a mutable borrow dies with its scope
+//
+// The counterpart of test_borrow_scope_release_ok for &mut: once the block that
+// took the mutable borrow is done, the owner is usable again.
+struct Point { x: i32, y: i32 }
+
+fn main() {
+    let mut p = Point { x: 1, y: 2 };
+    {
+        let s = &mut p;
+        s.x = 9;
+    }
+    println(f"p.x = {p.x}");
+}

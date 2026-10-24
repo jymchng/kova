@@ -57,6 +57,13 @@ type Diagnostic struct {
 	Span     Span
 	Message  string
 	Notes    []string
+	// Related, when non-nil, is a second source location the diagnostic points
+	// at, and RelatedNote says what the reader will find there. A borrow error
+	// needs two: the use that broke the rule, and the move or borrow that
+	// established it. One span alone leaves the reader to find the other
+	// themselves, which is exactly the burden the diagnostic exists to remove.
+	Related     *Span
+	RelatedNote string
 }
 
 // Bag collects diagnostics emitted during a compilation phase.
@@ -86,8 +93,20 @@ func (b *Bag) Warning(code Code, span Span, format string, args ...any) {
 	b.add(SeverityWarning, code, span, fmt.Sprintf(format, args...))
 }
 
+// ErrorRelated reports an error at span that also points at a second source
+// location. relatedNote is rendered next to the second location, so it should
+// say what happened there ("`p` was moved here"), not repeat the message.
+func (b *Bag) ErrorRelated(code Code, span Span, related Span, relatedNote string, format string, args ...any) {
+	b.addAt(SeverityError, code, span, fmt.Sprintf(format, args...), &related, relatedNote)
+}
+
 // add records one diagnostic, checking the code against the registry first.
 func (b *Bag) add(sev Severity, code Code, span Span, msg string) {
+	b.addAt(sev, code, span, msg, nil, "")
+}
+
+// addAt is add with an optional second span.
+func (b *Bag) addAt(sev Severity, code Code, span Span, msg string, related *Span, relatedNote string) {
 	if _, ok := Lookup(code); !ok {
 		b.Add(Diagnostic{
 			Severity: SeverityError,
@@ -97,7 +116,7 @@ func (b *Bag) add(sev Severity, code Code, span Span, msg string) {
 		})
 		return
 	}
-	b.Add(Diagnostic{Severity: sev, Code: code, Span: span, Message: msg})
+	b.Add(Diagnostic{Severity: sev, Code: code, Span: span, Message: msg, Related: related, RelatedNote: relatedNote})
 }
 
 // Note adds a note to the most recent diagnostic.
@@ -161,20 +180,40 @@ func (b *Bag) Render(w io.Writer, sourceFetcher func(string) (string, error)) {
 			d.Span.Start.File, d.Span.Start.Line, d.Span.Start.Column,
 			severityLabel(d), d.Message)
 		if sourceFetcher != nil {
-			if src, err := sourceFetcher(d.Span.Start.File); err == nil {
-				lines := strings.Split(src, "\n")
-				if d.Span.Start.Line >= 1 && d.Span.Start.Line <= len(lines) {
-					line := lines[d.Span.Start.Line-1]
-					fmt.Fprintf(w, "  | %s\n", line)
-					pad := strings.Repeat(" ", d.Span.Start.Column-1)
-					fmt.Fprintf(w, "  | %s^\n", pad)
-				}
-			}
+			renderSnippet(w, d.Span, sourceFetcher)
 		}
 		for _, n := range d.Notes {
 			fmt.Fprintf(w, "  note: %s\n", n)
 		}
+		if d.Related != nil {
+			note := d.RelatedNote
+			if note == "" {
+				note = "related location"
+			}
+			fmt.Fprintf(w, "  note: %s\n", note)
+			if sourceFetcher != nil {
+				renderSnippet(w, *d.Related, sourceFetcher)
+			}
+		}
 	}
+}
+
+// renderSnippet prints the source line a span starts on, with a caret under the
+// span's first column. A source file that cannot be fetched, or a line that
+// does not exist, is skipped rather than reported: the location on the header
+// line already identifies the span, and a diagnostic must never fail because
+// the source it describes moved.
+func renderSnippet(w io.Writer, span Span, sourceFetcher func(string) (string, error)) {
+	src, err := sourceFetcher(span.Start.File)
+	if err != nil {
+		return
+	}
+	lines := strings.Split(src, "\n")
+	if span.Start.Line < 1 || span.Start.Line > len(lines) {
+		return
+	}
+	fmt.Fprintf(w, "  | %s\n", lines[span.Start.Line-1])
+	fmt.Fprintf(w, "  | %s^\n", strings.Repeat(" ", span.Start.Column-1))
 }
 
 // severityLabel renders the severity word with the code attached, e.g.

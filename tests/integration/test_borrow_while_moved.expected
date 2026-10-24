@@ -1,0 +1,1 @@
+error[E-BORROW-MOVED]: cannot borrow `p` as immutable because it was moved

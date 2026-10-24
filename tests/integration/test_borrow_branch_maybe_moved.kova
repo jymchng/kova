@@ -1,0 +1,16 @@
+// test_borrow_branch_maybe_moved.kova - a value moved on either path is not
+// safe to use after the join.
+//
+// The conservative half of the merge rule: merging must not become so precise
+// that it accepts a use that is reached on the path where the value is gone.
+struct Point { x: i32, y: i32 }
+
+fn main() {
+    let p = Point { x: 1, y: 2 };
+    let c = false;
+    if c {
+        let q = p;
+        println(f"q.x = {q.x}");
+    }
+    println(f"p.x = {p.x}");
+}
