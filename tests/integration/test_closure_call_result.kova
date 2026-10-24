@@ -1,0 +1,34 @@
+// test_closure_call_result.kova (positive) - PRD p1-07 section 13:
+// "capturing closures return and execute".
+//
+// The callee of a call may itself be a call: `pick()(41)` calls the function
+// value that pick returned, without binding it first. Codegen knew only the
+// *local binding* spelling of an indirect call and emitted `undef` for every
+// other callee expression, so these programs compiled and then printed whatever
+// bits sat in the return register - `pick()(41)` printed 1222745576 and
+// `make()()` printed 10 where 42 and 5 were expected. The bound spellings were
+// always correct, which is why the test asserts both: the two must agree.
+fn inc(x: i32) -> i32 { return x + 1 }
+
+fn pick() -> fn(i32) -> i32 { return inc }
+
+fn make() -> fn() -> i32 {
+    let x = 5
+    return move || x
+}
+
+fn twice(g: fn(i32) -> i32, v: i32) -> i32 {
+    return g(g(v))
+}
+
+fn main() {
+    // callee is a call whose result is a plain fn value
+    println(pick()(41))
+    // the same value bound first - this spelling always worked
+    let f = pick()
+    println(f(41))
+    // callee is a call whose result is a coerced capturing closure
+    println(make()())
+    // a fn value passed on as an argument still calls the same way
+    println(twice(pick(), 40))
+}

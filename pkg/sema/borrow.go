@@ -56,6 +56,14 @@ type borrowChecker struct {
         // closure escaping through a binding is recognised as the same escape
         // as one returned directly (see recordLocalClosure).
         closureOf map[*LocalVar][]*ClosureExpr
+        // closureIn maps a local to the closures carried by *individual fields*
+        // of the value it was built from, keyed by field name. closureOf answers
+        // "does this local hold a closure anywhere?", which is what `return h`
+        // needs, but it cannot answer `return h.f`: it knows only that *some*
+        // field holds a closure, not which one. A field absent from the map
+        // carries no closure, which is what keeps `return h.pad` accepted so the
+        // per-field precision does not become a new false positive.
+        closureIn map[*LocalVar]map[string][]*ClosureExpr
         // moveSite and borrowSite remember where the state a later error
         // complains about was established, so the diagnostic can point at both
         // the offending use and the move or borrow that caused it.
@@ -74,6 +82,7 @@ func newBorrowChecker(prog *Program, bag *diagnostics.Bag, fn *Function) *borrow
                 mutBorrower: make(map[*LocalVar]bool),
                 borrowOf:    make(map[*LocalVar]borrowedRef),
                 closureOf:   make(map[*LocalVar][]*ClosureExpr),
+                closureIn:   make(map[*LocalVar]map[string][]*ClosureExpr),
                 moveSite:    make(map[*LocalVar]diagnostics.Span),
                 borrowSite:  make(map[*LocalVar]diagnostics.Span),
         }
@@ -722,6 +731,16 @@ func (bc *borrowChecker) walkReturnedValue(e Expr, found func(*ClosureExpr)) {
                                 found(cl)
                         }
                 }
+        case *FieldExpr:
+                // `return h.f`: the closure was built into a field of a local,
+                // so the projection carries it out. Before this case the pass
+                // knew only that the local held *some* closure, could not say
+                // which field, and let `return h.f` compile to a read of a dead
+                // stack slot (it printed 157392360 instead of 5). A field that
+                // carries no closure stays accepted - see closureFieldsOf.
+                for _, cl := range bc.closureValues(v) {
+                        found(cl)
+                }
         case *CoerceExpr:
                 bc.walkReturnedValue(v.Inner, found)
         case *RefExpr:
@@ -792,9 +811,52 @@ func (bc *borrowChecker) recordLocalClosure(lv *LocalVar, init Expr) {
         }
         if cls := bc.closureValues(init); len(cls) > 0 {
                 bc.closureOf[lv] = cls
+        } else {
+                delete(bc.closureOf, lv)
+        }
+        bc.recordLocalClosureFields(lv, init)
+}
+
+// recordLocalClosureFields remembers which fields of a local's value carry a
+// closure, so that a field projection out of the local can be resolved to the
+// closure the field was built with (`return h.f`). It is the per-field companion
+// of recordLocalClosure: that map answers "does this local carry a closure?" for
+// a whole-value return, this one answers "does *this field* carry one?", which is
+// the only precision that lets `return h.f` be rejected while `return h.pad`
+// keeps compiling.
+func (bc *borrowChecker) recordLocalClosureFields(lv *LocalVar, init Expr) {
+        if in := bc.closureFieldsOf(init); len(in) > 0 {
+                bc.closureIn[lv] = in
                 return
         }
-        delete(bc.closureOf, lv)
+        delete(bc.closureIn, lv)
+}
+
+// closureFieldsOf maps field name -> the closures that field's value carries, for
+// a struct literal and for a local that was itself built from one (so an alias,
+// `let h2 = h; return h2.f`, is not a way around the check). Fields whose value
+// carries no closure are absent from the map.
+func (bc *borrowChecker) closureFieldsOf(e Expr) map[string][]*ClosureExpr {
+        switch v := e.(type) {
+        case *StructLit:
+                out := make(map[string][]*ClosureExpr, len(v.Fields))
+                for _, f := range v.Fields {
+                        if f.Field == nil {
+                                continue
+                        }
+                        if cls := bc.closureValues(f.Value); len(cls) > 0 {
+                                out[f.Field.Name] = cls
+                        }
+                }
+                return out
+        case *CoerceExpr:
+                return bc.closureFieldsOf(v.Inner)
+        case *VarExpr:
+                if v.Var != nil {
+                        return bc.closureIn[v.Var]
+                }
+        }
+        return nil
 }
 
 // closureValues returns the closures an expression's value carries: the closure
@@ -811,6 +873,14 @@ func (bc *borrowChecker) closureValues(e Expr) []*ClosureExpr {
         case *VarExpr:
                 if v.Var != nil {
                         return bc.closureOf[v.Var]
+                }
+        case *FieldExpr:
+                // The field a closure was built into, if the struct value is one
+                // this frame assembled into a local (`let h = Holder { f: || x }`).
+                // A projection out of anything else - a call result, a parameter -
+                // names a value this frame did not create, so it carries none.
+                if ve, ok := v.Recv.(*VarExpr); ok && ve.Var != nil && v.Field != nil {
+                        return bc.closureIn[ve.Var][v.Field.Name]
                 }
         case *TupleLit:
                 return bc.closureValuesIn(v.Elems)

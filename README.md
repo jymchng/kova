@@ -3581,6 +3581,11 @@ built from, whether that closure actually leaves the frame with it:
   (the aggregate leaves with the closure inside it); and a **local the closure was
   bound to**, so `let g = || x; return g` is caught too — through a plain alias
   (`let h = g`) and through a later assignment as well;
+- **carried out through a field:** a projection out of a local aggregate is
+  resolved to the field the closure was built into, so `return h.f` on
+  `let h = Holder { f: || x, pad: 7 }` is rejected. The map is per field, not per
+  local, so a projection that carries *no* closure (`return h.pad`) still
+  compiles — over-approximating here would reject a working program;
 - **carried out only if the callee can hand it back:** a closure passed as a call
   argument is judged by the call's own type. `return id(|| x)` is rejected because
   `id` returns `fn() -> i32`; `return apply_n(|| x)` is accepted because
@@ -3591,8 +3596,9 @@ built from, whether that closure actually leaves the frame with it:
 
 Only captures of variables the returning function declares are reported, so a
 closure over a global is untouched. Reference fixtures:
-`tests/integration/test_closure_return_byref_capture` and
-`test_closure_return_bound_var` (negative: direct, and through a binding),
+`tests/integration/test_closure_return_byref_capture`,
+`test_closure_return_bound_var` and `test_closure_return_field_projection`
+(negative: direct, through a binding, and through a struct field),
 `test_closure_arg_not_escaping` (positive: higher-order callee, method callee,
 bound-and-called), `test_closure_return_fn_type` and `test_closures_combined`
 (positive, `move`), and `pkg/sema/checker_closure_capture_borrow_test.go`
@@ -3600,6 +3606,30 @@ bound-and-called), `test_closure_return_fn_type` and `test_closures_combined`
 `TestClosureEscapesThroughABinding`,
 `TestClosureConsumedInReturnExpressionIsAccepted`,
 `TestClosureCarriedByReturnedValueIsRejected`, `TestMoveClosureMayBeReturned`).
+
+A field projection used to slip through this walk: `closureOf` answered "does
+this local hold a closure anywhere?", which is enough for `return h` but cannot
+say *which* field, so
+
+```kova
+struct Holder { f: fn() -> i32, pad: i32 }
+fn make() -> fn() -> i32 {
+    let x = 5
+    let h = Holder { f: || x, pad: 7 }
+    return h.f          // was accepted, and printed 157392360 instead of 5
+}
+```
+
+compiled and read a dead stack slot. The pass now keeps a per-local, per-field map
+(`closureIn`, fed by the same `recordLocalClosure` that records a whole value),
+so the projection resolves to the closure the field was built with.
+`pkg/sema/checker_closure_capture_borrow_test.go` pins both directions:
+`TestClosureEscapesThroughAFieldProjection` (direct, through a binding, through an
+alias of the struct) and `TestFieldProjectionThatCarriesNoClosureIsAccepted`
+(`return h.pad`, a `move` closure in the field, a closure field only called inside
+the frame), plus the fixtures
+`tests/integration/test_closure_return_field_projection` (negative) and
+`test_closure_field_projection_ok` (positive).
 
 Getting that boundary wrong fails in two directions, and both drafts did: the
 first version walked every expression a `return` mentions, so it rejected
@@ -3612,10 +3642,6 @@ only at a `return`, and only when the closure is reachable from the returned val
 by the rules above. These still reach the caller unjudged, and each one reads a
 dead slot at call time:
 
-- a **field projection** of the returned value: with
-  `let h = Holder { f: || x }`, `return h` is rejected but `return h.f` is not
-  (`24311` in the run that found it), because the walk does not know which field
-  of a local aggregate holds which closure;
 - a closure **handed to a callee that stows it away** instead of returning it: the
   argument check reads the callee's *type*, not what its body does with the value;
 - a closure kept in a **container or a global** that outlives the frame, and the
@@ -3623,6 +3649,33 @@ dead slot at call time:
 
 Write `move` whenever a closure leaves the function that creates it; that spelling
 is correct in all of the cases above and is what the diagnostic asks for.
+
+#### Calling a callable value, not just a callable variable
+
+An indirect call may have any expression as its callee, and the two spellings of
+the same call must agree:
+
+```kova
+fn inc(x: i32) -> i32 { return x + 1 }
+fn pick() -> fn(i32) -> i32 { return inc }
+
+println(pick()(41))     // 42 - callee is the result of a call
+let f = pick()
+println(f(41))          // 42 - callee is a local binding
+```
+
+`lowerCall` knew only the local-binding spelling: it looked the callee up in the
+current frame's slots and, for every other callee expression, returned `undef`.
+`pick()(41)` therefore compiled and printed whatever bits sat in the return
+register (`1222745576`), and `make()()` on a returned capturing closure printed
+`10` instead of `5`. Any callee that is not a local now goes through
+`lowerCallThroughValue`, which lowers the callee to its value and hands it to
+`emitClosureCall` — the helper that already owns both callable ABIs (the
+`{ i8* fn_ptr, i8* env_ptr }` fat pointer of a capturing closure and the plain
+function pointer of a non-capturing one). The bound and the unbound spellings share one code path
+again, and `tests/integration/test_closure_call_result` asserts both, plus a
+returned capturing closure called immediately and a fn value passed on as an
+argument.
 
 ### Returning capturing closures from functions
 
@@ -4915,7 +4968,7 @@ Reproducing the whole checklist takes four commands:
 
 ```sh
 go test ./...                    # Go unit tests, all packages
-./tests/run_integration.sh       # 474 passed, 0 failed (0 skipped)
+./tests/run_integration.sh       # 477 passed, 0 failed (0 skipped)
 ./tests/run_acceptance.sh        # 27 passed, 0 failed (the programs below)
 make examples                    # 20 example programs (single-file + multi-file crates)
 ```
@@ -5298,7 +5351,7 @@ e2e_io_read_all, e2e_io_eof, e2e_io_rlr_*, and e2e_wordcount tests.
 The current pass count is shown at the end of the integration run:
 
 ```
-Results: 474 passed, 0 failed (0 skipped)
+Results: 477 passed, 0 failed (0 skipped)
 All tests passed!
 ```
 

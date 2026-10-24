@@ -151,6 +151,16 @@ func (e *Emitter) lowerCall(v *sema.CallExpr) string {
                                 }
                         }
                 }
+                // Any other callee expression - a call result (`pick()(41)`),
+                // a field projection (`h.callback()`), an indexed element, an
+                // `if` expression - produces the callable as a *value*, so the
+                // call goes through that value. Before this existed every one of
+                // these fell through to `return "undef"`, which compiled: the
+                // program called whatever bits sat in the return register and
+                // printed garbage (1222745576 for `pick()(41)` instead of 42).
+                if v.CalleeExpr != nil {
+                        return e.lowerCallThroughValue(v)
+                }
                 return "undef"
         }
         // Async fn calls dispatch to the *_create init function, which returns
@@ -185,6 +195,36 @@ func (e *Emitter) lowerCall(v *sema.CallExpr) string {
         }
         e.emitf("%s = call %s @%s(%s)", reg, retTy, name, strings.Join(args, ", "))
         return reg
+}
+
+// lowerCallThroughValue emits an indirect call whose callee is not a local
+// binding: the callee expression is lowered to the callable *value* first and the
+// call is emitted through it.
+//
+// Both callable representations are handled by emitClosureCall, which owns the
+// two ABIs - fat pointer `{ fn_ptr, env_ptr }` for a capturing closure and a plain
+// function pointer for a non-capturing closure, a `fn` value or a coercion thunk.
+// Splitting the two here again would duplicate that knowledge, which is how the
+// callee paths drifted apart in the first place.
+//
+// Args are lowered after the callee so the source order of side effects is kept.
+func (e *Emitter) lowerCallThroughValue(v *sema.CallExpr) string {
+	calleeTy := v.CalleeExpr.Type()
+	if calleeTy == nil {
+		// Nothing is known about the callable, so nothing can be emitted
+		// correctly. Staying with undef keeps the old behaviour for a shape the
+		// type checker has already rejected; it is not a silent fallback for a
+		// well-typed program.
+		return "undef"
+	}
+	calleeVal := e.lowerExpr(v.CalleeExpr)
+	argVals := make([]string, 0, len(v.Args))
+	argTys := make([]*sema.Type, 0, len(v.Args))
+	for _, a := range v.Args {
+		argVals = append(argVals, e.lowerExpr(a))
+		argTys = append(argTys, a.Type())
+	}
+	return e.emitClosureCall(calleeVal, calleeTy, argVals, argTys, v.Ty)
 }
 
 func (e *Emitter) lowerMethodCall(v *sema.MethodCallExpr) string {

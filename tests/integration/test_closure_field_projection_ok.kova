@@ -1,0 +1,28 @@
+// test_closure_field_projection_ok.kova (positive) - the false-positive guard for
+// PRD p1-07 section 16's escape rule.
+//
+// Resolving `return h.f` to the closure built into that field must not turn into
+// "any projection out of a struct that holds a closure is an escape": reading a
+// field that carries no closure still leaves the frame safely, and a field holding
+// a `move` closure owns what it captured.
+struct Holder { f: fn() -> i32, pad: i32 }
+
+// h.f captures by reference but is only *called* here, and h.pad is what leaves.
+fn pad_of_holder() -> i32 {
+    let x = 5
+    let h = Holder { f: || x, pad: 7 }
+    let g = h.f
+    return g() + h.pad
+}
+
+// a move closure owns x, so the field can be returned
+fn make() -> fn() -> i32 {
+    let x = 5
+    let h = Holder { f: move || x, pad: 7 }
+    return h.f
+}
+
+fn main() {
+    println(pad_of_holder())
+    println(make()())
+}

@@ -624,3 +624,132 @@ fn main() {
 		})
 	}
 }
+
+// TestClosureEscapesThroughAFieldProjection covers the spelling the per-local map
+// could not see. `closureOf` answers "does this local hold a closure anywhere?",
+// which is enough for `return h` but not for `return h.f`: the pass knew that
+// *some* field of `h` held a closure, not which one, so the projection fell
+// through the walk and compiled to a read of a dead stack slot -
+//
+//	struct Holder { f: fn() -> i32, pad: i32 }
+//	fn make() -> fn() -> i32 {
+//	    let x = 5
+//	    let h = Holder { f: || x, pad: 7 }
+//	    return h.f            // printed 157392360 instead of 5
+//	}
+//
+// The fix is a per-local, per-field map (closureIn) fed by recordLocalClosure, so
+// the walk can resolve a projection to the closure the field was built with. The
+// accepted half below is what keeps that precision honest: `return h.pad` reads a
+// field with no closure and must keep compiling, or the fix would reject working
+// programs instead of protecting them.
+func TestClosureEscapesThroughAFieldProjection(t *testing.T) {
+	cases := []struct {
+		name    string
+		src     string
+		closure string // the line the diagnostic must point at
+	}{
+		{
+			name: "returned directly through the field",
+			src: `struct Holder { f: fn() -> i32, pad: i32 }
+fn make() -> fn() -> i32 {
+    let x = 5
+    let h = Holder { f: || x, pad: 7 }
+    return h.f
+}
+fn main() { println(make()()) }
+`,
+			closure: "let h = Holder { f: || x, pad: 7 }",
+		},
+		{
+			name: "bound from the field, then returned",
+			src: `struct Holder { f: fn() -> i32, pad: i32 }
+fn make() -> fn() -> i32 {
+    let x = 5
+    let h = Holder { f: || x, pad: 7 }
+    let g = h.f
+    return g
+}
+fn main() { println(make()()) }
+`,
+			closure: "let h = Holder { f: || x, pad: 7 }",
+		},
+		{
+			name: "through an alias of the struct",
+			src: `struct Holder { f: fn() -> i32, pad: i32 }
+fn make() -> fn() -> i32 {
+    let x = 5
+    let h = Holder { f: || x, pad: 7 }
+    let h2 = h
+    return h2.f
+}
+fn main() { println(make()()) }
+`,
+			closure: "let h = Holder { f: || x, pad: 7 }",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			bag := checkCtorSrc(t, c.src)
+			d, ok := findDiagnostic(bag, diagnostics.SeverityError, "captures")
+			if !ok {
+				t.Fatalf("expected a capture-escapes error, got: %v", bag.All())
+			}
+			if d.Code != diagnostics.EBorrow013 {
+				t.Errorf("diagnostic code = %s, want %s", d.Code, diagnostics.EBorrow013)
+			}
+			assertLocatedOnLine(t, c.src, d, c.closure)
+		})
+	}
+}
+
+// TestFieldProjectionThatCarriesNoClosureIsAccepted is the false-positive guard
+// for the per-field rule: reading a field that holds no closure out of a struct
+// whose *other* field does must keep compiling, and a field holding a `move`
+// closure is owned by the value it was moved into, so returning it is fine.
+func TestFieldProjectionThatCarriesNoClosureIsAccepted(t *testing.T) {
+	cases := []struct{ name, src string }{
+		{
+			name: "field with no closure on a struct that has one",
+			src: `struct Holder { f: fn() -> i32, pad: i32 }
+fn make() -> i32 {
+    let x = 5
+    let h = Holder { f: || x, pad: 7 }
+    return h.pad
+}
+fn main() { println(make()) }
+`,
+		},
+		{
+			name: "field holding a move closure",
+			src: `struct Holder { f: fn() -> i32, pad: i32 }
+fn make() -> fn() -> i32 {
+    let x = 5
+    let h = Holder { f: move || x, pad: 7 }
+    return h.f
+}
+fn main() { println(make()()) }
+`,
+		},
+		{
+			name: "closure field only called inside the frame",
+			src: `struct Holder { f: fn() -> i32, pad: i32 }
+fn make() -> i32 {
+    let x = 5
+    let h = Holder { f: || x, pad: 7 }
+    let g = h.f
+    return g() + h.pad
+}
+fn main() { println(make()) }
+`,
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			bag := checkCtorSrc(t, c.src)
+			if d, ok := findDiagnostic(bag, diagnostics.SeverityError, "captures"); ok {
+				t.Fatalf("unexpected capture-escapes error: %s: %s", d.Code, d.Message)
+			}
+		})
+	}
+}
