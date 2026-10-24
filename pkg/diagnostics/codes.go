@@ -168,7 +168,6 @@ const (
 	ECall087       Code = "E-CALL-087"
 	ECall088       Code = "E-CALL-088"
 	ECall089       Code = "E-CALL-089"
-	ECall090       Code = "E-CALL-090"
 	ECall091       Code = "E-CALL-091"
 	ECall092       Code = "E-CALL-092"
 	ECall093       Code = "E-CALL-093"
@@ -206,7 +205,6 @@ const (
 	ECliToolchain  Code = "E-CLI-004"
 	EConst001      Code = "E-CONST-001"
 	EConst002      Code = "E-CONST-002"
-	EConst003      Code = "E-CONST-003"
 	EConst004      Code = "E-CONST-004"
 	EConst005      Code = "E-CONST-005"
 	EConst006      Code = "E-CONST-006"
@@ -273,9 +271,10 @@ const (
 	EMeta013       Code = "E-META-013"
 	EMod001        Code = "E-MOD-001"
 	EMod002        Code = "E-MOD-002"
-	EMod003        Code = "E-MOD-003"
-	EMod004        Code = "E-MOD-004"
-	EMod005        Code = "E-MOD-005"
+	EModCycle      Code = "E-MOD-CYCLE"
+	EModDup        Code = "E-MOD-DUP"
+	EModNotFound   Code = "E-MOD-NOTFOUND"
+	EUsePrivate    Code = "E-USE-PRIVATE"
 	EName001       Code = "E-NAME-001"
 	EName002       Code = "E-NAME-002"
 	EName003       Code = "E-NAME-003"
@@ -328,7 +327,6 @@ const (
 	EType016       Code = "E-TYPE-016"
 	EType017       Code = "E-TYPE-017"
 	EType018       Code = "E-TYPE-018"
-	EType019       Code = "E-TYPE-019"
 	EType020       Code = "E-TYPE-020"
 	EType021       Code = "E-TYPE-021"
 	EType022       Code = "E-TYPE-022"
@@ -463,7 +461,6 @@ var registryEntries = []Entry{
 	{Code: ECall087, Severity: SeverityError, Summary: "fs_read_file takes exactly 1 argument (path)"},
 	{Code: ECall088, Severity: SeverityError, Summary: "fs_read_to_string_result takes exactly 1 argument (path)"},
 	{Code: ECall089, Severity: SeverityError, Summary: "fs_write_string_result takes 2 arguments (path, data)"},
-	{Code: ECall090, Severity: SeverityError, Summary: "function <text> is private and cannot be accessed from module <text>"},
 	{Code: ECall091, Severity: SeverityError, Summary: "index must be an integer, but got <text>"},
 	{Code: ECall092, Severity: SeverityError, Summary: "len() takes exactly one argument"},
 	{Code: ECall093, Severity: SeverityError, Summary: "make_future takes exactly one argument"},
@@ -501,7 +498,6 @@ var registryEntries = []Entry{
 	{Code: ECliRun, Severity: SeverityError, Summary: "the compiled program could not be executed"},
 	{Code: EConst001, Severity: SeverityError, Summary: "constant <text> has no initializer"},
 	{Code: EConst002, Severity: SeverityError, Summary: "constant <text> is defined in terms of itself"},
-	{Code: EConst003, Severity: SeverityError, Summary: "constant <text> is private and cannot be accessed from module <text>"},
 	{Code: EConst004, Severity: SeverityError, Summary: "constant <text> must be initialised with a constant expression: a literal, another constant, or arithmetic or comparison on those"},
 	{Code: EConst005, Severity: SeverityError, Summary: "constant expression value <text> does not fit in <text>"},
 	{Code: EConst006, Severity: SeverityError, Summary: "division by zero in constant expression"},
@@ -568,9 +564,10 @@ var registryEntries = []Entry{
 	{Code: EMeta013, Severity: SeverityError, Summary: "unknown derive target (no user-defined or built-in derive matches)"},
 	{Code: EMod001, Severity: SeverityError, Summary: "failed to load module '<text>': <value>"},
 	{Code: EMod002, Severity: SeverityError, Summary: "failed to load standard-library module 'std::<text>': <value>"},
-	{Code: EMod003, Severity: SeverityError, Summary: "import cycle detected: <text>"},
-	{Code: EMod004, Severity: SeverityError, Summary: "module '<text>' not found: <value>"},
-	{Code: EMod005, Severity: SeverityError, Summary: "standard-library module 'std::<text>' not found: <value>"},
+	{Code: EModCycle, Severity: SeverityError, Summary: "import cycle detected: <text>"},
+	{Code: EModDup, Severity: SeverityError, Summary: "duplicate module <quoted>: a module of that name is already declared"},
+	{Code: EModNotFound, Severity: SeverityError, Summary: "module <text> not found: <value>"},
+	{Code: EUsePrivate, Severity: SeverityError, Summary: "private item <text> is not accessible from module <text>"},
 	{Code: EName001, Severity: SeverityError, Summary: "`<text>` is not a trait, so `impl <text><text>` cannot be checked"},
 	{Code: EName002, Severity: SeverityError, Summary: "conflicting implementations of trait `<text>` for type `<text>`"},
 	{Code: EName003, Severity: SeverityError, Summary: "duplicate type <text>"},
@@ -623,7 +620,6 @@ var registryEntries = []Entry{
 	{Code: EType016, Severity: SeverityError, Summary: "comptime for loop bounds could not be evaluated at compile time"},
 	{Code: EType017, Severity: SeverityError, Summary: "comptime for loop exceeds 1024 iterations (limit)"},
 	{Code: EType018, Severity: SeverityError, Summary: "comptime if condition could not be evaluated at compile time"},
-	{Code: EType019, Severity: SeverityError, Summary: "duplicate module <quoted>: a module of that name is already declared"},
 	{Code: EType020, Severity: SeverityError, Summary: "for loop range bounds must be integers, but they have types <text> and <text>"},
 	{Code: EType021, Severity: SeverityError, Summary: "if condition must be bool, got <text>"},
 	{Code: EType022, Severity: SeverityError, Summary: "if/else <text> branch yields no value, but the other branch yields <text>"},

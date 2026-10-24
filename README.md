@@ -3690,6 +3690,107 @@ Done
 
 ---
 
+## Modules and Crates
+
+A program is a tree of modules rooted at the entry file. The module graph is
+resolved before type checking, so a missing file, a duplicate name or an import
+cycle is reported as a module error rather than as a confusing cascade of
+"undefined type" diagnostics later.
+
+### Declaring modules
+
+`mod name;` loads a file. `mod name { ... }` declares the module inline, in the
+same file it is used from:
+
+```kova
+mod math {
+    pub fn add(a: i32, b: i32) -> i32 {
+        return a + b
+    }
+}
+
+use math;
+
+fn main() {
+    println(math::add(2, 3))
+}
+```
+
+`mod name;` searches, in this order:
+
+1. `name.kova` next to the declaring file,
+2. `name/mod.kova` (the directory-and-`mod.kova` layout).
+
+The first hit wins, so a file module is preferred over a directory module when
+both exist, and module identity is the resolved path: two modules that resolve to
+the same file are one module, loaded once, however many `mod` declarations name
+it.
+
+Inline modules nest to any depth and get dotted paths: `mod outer { mod inner {
+... } }` declares both `outer` and `outer::inner`, and `outer::inner::f` reaches
+a function in the inner one. A module name may be declared only once — a second
+`mod tools { ... }` in the same file is rejected with `E-MOD-DUP` at the second
+`mod`, because the two bodies would claim the same dotted path.
+
+### Visibility
+
+An item declared without `pub` is private to its module. Reaching it from a
+*different* module is rejected, whether it is a function, a constant or a type:
+
+```kova
+mod hidden {
+    struct Secret {          // no `pub`: private to `hidden`
+        value: i32
+    }
+    pub fn make() -> i32 {
+        return 42
+    }
+}
+
+fn main() {
+    // error[E-USE-PRIVATE]: type hidden::Secret is private ...
+    //   let s: hidden::Secret = ...
+    println(hidden::make())   // fine: `pub fn`
+}
+```
+
+The rule is enforced on **qualified** paths (`m::item`). A bare name is shared
+across modules — the root module's declaration wins a name collision — so
+`use m;` plus a bare `item` is not the way to cross a module boundary; write
+`m::item` and the visibility check applies. Struct *fields* are public by
+default in Kova v1: field-level `pub` is accepted and recorded, but the checker
+does not yet restrict field access across modules.
+
+### Cycles
+
+An import cycle is rejected with the whole chain, at the `mod` declaration that
+closes it:
+
+```
+error[E-MOD-CYCLE]: import cycle detected: a.kova -> b.kova -> a.kova
+```
+
+The chain names every file on the cycle, starting and ending at the same file,
+so the import to break is visible without instrumenting the loader.
+
+### Flat walk mode
+
+For a directory of loose files with no `mod` declarations, `kova check <dir>` and
+`kova run <dir>` compile every `.kova` file in the directory as one crate, in
+sorted order. `std` imports resolve in this mode too, which is how the
+integration suite compiles its mixed-file fixtures.
+
+### Module diagnostics
+
+| Code | Raised when |
+| :--- | :--- |
+| `E-MOD-NOTFOUND` | `mod name;` resolves to no file, or `use std::name` resolves to no std module |
+| `E-MOD-DUP` | two modules claim the same dotted path |
+| `E-MOD-CYCLE` | the module graph contains an import cycle (the message carries the chain) |
+| `E-USE-PRIVATE` | a private function, constant or type is reached from another module |
+| `E-MOD-001` | a module file was found but could not be loaded (I/O or parse failure) |
+| `E-MOD-002` | a standard-library module was found but could not be loaded |
+
 ## Standard Library
 
 Kova's standard library is split between **compiler built-ins** (lowered

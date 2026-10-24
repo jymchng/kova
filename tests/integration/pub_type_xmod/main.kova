@@ -1,0 +1,13 @@
+// tests/integration/pub_type_xmod/main.kova - Positive near-miss for the
+// private-type rule (PRD p1-01).
+//
+// The same shape as private_type_xmod, with `pub struct`: a public type is
+// reachable by its qualified path from another module, and a module may still
+// name its own private type by that same qualified path.
+
+mod types
+
+fn main() {
+    let s: types::Point = types::origin()
+    println(s.x)
+}

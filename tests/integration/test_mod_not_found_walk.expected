@@ -1,1 +1,1 @@
-error[E-MOD-004]: module 'nope' not found: no nope.kova or nope/mod.kova found
+error[E-MOD-NOTFOUND]: module 'nope' not found: no nope.kova or nope/mod.kova found

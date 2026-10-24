@@ -562,7 +562,7 @@ func (c *checker) constAccessible(con *Const, name string, span diagnostics.Span
 		c.constPrivateReported = make(map[constUseKey]bool)
 	}
 	c.constPrivateReported[key] = true
-	c.bag.Error(diagnostics.EConst003, span, "constant %s is private and cannot be accessed from module %s",
+	c.bag.Error(diagnostics.EUsePrivate, span, "constant %s is private and cannot be accessed from module %s",
 		name, c.cur.FullPath)
 	return false
 }

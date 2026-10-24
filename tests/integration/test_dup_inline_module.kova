@@ -1,0 +1,22 @@
+// tests/integration/test_dup_inline_module.kova - Negative test for duplicate
+// module registration (PRD p1-01, E-MOD-DUP).
+//
+// Two inline modules may not share one dotted path: the second would collide
+// with the first's declarations, so the duplicate is rejected at its `mod`
+// declaration instead of being silently merged.
+
+mod tools {
+    pub fn first() -> i32 {
+        return 1
+    }
+}
+
+mod tools {
+    pub fn second() -> i32 {
+        return 2
+    }
+}
+
+fn main() {
+    println(tools::first())
+}

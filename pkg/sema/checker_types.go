@@ -50,6 +50,13 @@ func (c *checker) resolveType(t ast.Type) *Type {
 		// declaration, so resolve it module-aware before falling back to a
 		// last-segment match.
 		if nt := c.lookupNamedType(v.Path); nt != nil {
+			// A qualified path reaches into another module's namespace, which
+			// is exactly what a private declaration forbids: `m::Secret` must
+			// be rejected when `Secret` is not `pub`, the same rule the
+			// function and constant paths already apply.
+			if !c.typeAccessible(nt, v.Span()) {
+				return c.prog.Types.Unit
+			}
 			return c.namedWithArgs(nt, v.Args)
 		}
 		return c.resolveNamed(v.Path[len(v.Path)-1], v.Args)
@@ -373,6 +380,36 @@ func (c *checker) resolveNamed(name string, args []ast.Type) *Type {
 	return c.prog.Types.Unit
 }
 
+
+// moduleOfTypePath returns the module-path prefix of a fully qualified type
+// path ("m::inner::Secret" -> "m::inner"); a type declared in the root module
+// has no prefix and yields "".
+func moduleOfTypePath(path string) string {
+	if i := strings.LastIndex(path, "::"); i >= 0 {
+		return path[:i]
+	}
+	return ""
+}
+
+// typeAccessible reports whether a *qualified* use of nt from the module being
+// checked is allowed, and reports E-USE-PRIVATE at span when it is not.
+//
+// The rule is the one private functions and constants already follow: a private
+// declaration is unreachable from a different module, and reachable inside its
+// own module. An unqualified use is not routed through here: the bare name of a
+// type is shared across modules by design (see resolver.resolveStruct), so only
+// an explicit `m::T` claims the right to cross a module boundary.
+func (c *checker) typeAccessible(nt *NamedType, span diagnostics.Span) bool {
+	if nt == nil || nt.Visibility == ast.VisPub || c.cur == nil {
+		return true
+	}
+	if moduleOfTypePath(nt.Path) == c.cur.FullPath {
+		return true
+	}
+	c.bag.Error(diagnostics.EUsePrivate, span,
+		"type %s is private and cannot be accessed from module %s", nt.Path, c.cur.FullPath)
+	return false
+}
 // lookupNamedType resolves a (possibly module-qualified) type name against the
 // symbol table, preferring the innermost module scope.
 //

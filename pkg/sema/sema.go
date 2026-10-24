@@ -641,7 +641,7 @@ func expandInlineModules(files []*ast.File, modulePaths []string, bag *diagnosti
 				// dotted path, and the second one's declarations would collide
 				// with the first's. Report it at the `mod` declaration instead.
 				if seen[full] {
-					bag.Error(diagnostics.EType019, md.S, "duplicate module %q: a module of that name is already declared", md.Name)
+					bag.Error(diagnostics.EModDup, md.S, "duplicate module %q: a module of that name is already declared", md.Name)
 					continue
 				}
 				seen[full] = true

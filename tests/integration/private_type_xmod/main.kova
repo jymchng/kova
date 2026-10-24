@@ -1,0 +1,12 @@
+// tests/integration/private_type_xmod/main.kova - Negative test for a private
+// type reached across a module boundary (PRD p1-01, E-USE-PRIVATE).
+//
+// `types::Secret` is declared without `pub`, so naming it from the root module
+// is rejected exactly like a private function or constant.
+
+mod types
+
+fn main() {
+    let s: types::Secret = types::make()
+    println(s.value)
+}

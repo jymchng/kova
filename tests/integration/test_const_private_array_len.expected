@@ -1,1 +1,1 @@
-error[E-CONST-003]: constant m::SECRET is private and cannot be accessed from module
+error[E-USE-PRIVATE]: constant m::SECRET is private and cannot be accessed from module

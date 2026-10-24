@@ -1,1 +1,1 @@
-error[E-MOD-004]: module 'missing' not found: no missing.kova or missing/mod.kova found
+error[E-MOD-NOTFOUND]: module 'missing' not found: no missing.kova or missing/mod.kova found

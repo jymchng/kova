@@ -1,1 +1,1 @@
-error[E-MOD-003]: import cycle detected: a.kova -> b.kova -> a.kova
+error[E-MOD-CYCLE]: import cycle detected: a.kova -> b.kova -> a.kova

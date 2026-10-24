@@ -1,0 +1,1 @@
+error[E-USE-PRIVATE]: type types::Secret is private and cannot be accessed from module

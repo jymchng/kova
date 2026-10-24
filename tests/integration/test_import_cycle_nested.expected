@@ -1,1 +1,1 @@
-error[E-MOD-003]: import cycle detected: sub/helper.kova -> sub/helper.kova
+error[E-MOD-CYCLE]: import cycle detected: sub/helper.kova -> sub/helper.kova

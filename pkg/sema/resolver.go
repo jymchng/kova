@@ -172,11 +172,12 @@ func (r *resolver) resolveStruct(m *Module, sd *ast.StructDecl) {
                 }
         }
         nt := &NamedType{
-                Kind:   NamedStruct,
-                Name:   sd.Name,
-                Path:   mangleName(m, sd.Name),
-                IsAttr: sd.IsAttribute,
-                Span:   sd.S,
+                Kind:       NamedStruct,
+                Name:       sd.Name,
+                Path:       mangleName(m, sd.Name),
+                IsAttr:     sd.IsAttribute,
+                Visibility: sd.Visibility,
+                Span:       sd.S,
         }
         if sd.IsAttribute {
                 nt.Kind = NamedAttribute
@@ -211,10 +212,11 @@ func (r *resolver) resolveEnum(m *Module, ed *ast.EnumDecl) {
                 return
         }
         nt := &NamedType{
-                Kind: NamedEnum,
-                Name: ed.Name,
-                Path: mangleName(m, ed.Name),
-                Span: ed.S,
+                Kind:       NamedEnum,
+                Name:       ed.Name,
+                Path:       mangleName(m, ed.Name),
+                Visibility: ed.Visibility,
+                Span:       ed.S,
         }
         // Pre-register generic params, exactly like structs: without them a
         // generic enum is indistinguishable from a non-generic one, so
@@ -245,10 +247,11 @@ func (r *resolver) resolveTrait(m *Module, td *ast.TraitDecl) {
                 return
         }
         nt := &NamedType{
-                Kind: NamedTrait,
-                Name: td.Name,
-                Path: mangleName(m, td.Name),
-                Span: td.S,
+                Kind:       NamedTrait,
+                Name:       td.Name,
+                Path:       mangleName(m, td.Name),
+                Visibility: td.Visibility,
+                Span:       td.S,
         }
         // Resolve supertraits
         for _, st := range td.Supertraits {
@@ -619,10 +622,11 @@ func (r *resolver) resolveTypeAlias(m *Module, td *ast.TypeAliasDecl) {
                 return
         }
         nt := &NamedType{
-                Kind: NamedAlias,
-                Name: td.Name,
-                Path: mangleName(m, td.Name),
-                Span: td.S,
+                Kind:       NamedAlias,
+                Name:       td.Name,
+                Path:       mangleName(m, td.Name),
+                Visibility: td.Visibility,
+                Span:       td.S,
                 // Remember both the alias's own generic parameters and its
                 // (unresolved) right-hand side. Without the target an alias name
                 // is an opaque nominal type: nothing can expand it, so

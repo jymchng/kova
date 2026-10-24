@@ -45,7 +45,7 @@ func (c *checker) checkCall(v *ast.CallExpr) Expr {
 				// to the type's own visibility rules; the current model
 				// treats struct methods as accessible.
 				if f.Visibility == ast.VisPrivate && !f.IsMethod && c.cur != nil && c.cur.FullPath != f.ModulePath() {
-					c.bag.Error(diagnostics.ECall090, v.S, "function %s is private and cannot be accessed from module %s",
+					c.bag.Error(diagnostics.EUsePrivate, v.S, "function %s is private and cannot be accessed from module %s",
 						fullPath, c.cur.FullPath)
 					return &UnitLit{SpanV: v.S}
 				}

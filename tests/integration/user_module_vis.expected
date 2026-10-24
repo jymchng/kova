@@ -1,1 +1,1 @@
-error[E-CALL-090]: function helper::private_func is private and cannot be accessed from module
+error[E-USE-PRIVATE]: function helper::private_func is private and cannot be accessed from module

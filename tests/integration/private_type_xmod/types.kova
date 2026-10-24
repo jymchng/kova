@@ -1,0 +1,9 @@
+// tests/integration/private_type_xmod/types.kova - Module with a private type.
+
+struct Secret {
+    value: i32
+}
+
+pub fn make() -> Secret {
+    return Secret { value: 7 }
+}

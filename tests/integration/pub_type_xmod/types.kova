@@ -1,0 +1,20 @@
+// tests/integration/pub_type_xmod/types.kova - Module with a public type and a
+// private one, each named by its qualified path from inside the module itself.
+
+pub struct Point {
+    x: i32
+}
+
+struct Hidden {
+    y: i32
+}
+
+pub fn origin() -> Point {
+    return Point { x: 5 }
+}
+
+pub fn hidden_y() -> i32 {
+    // A private type is still reachable from its own module by qualified path.
+    let h: types::Hidden = types::Hidden { y: 9 }
+    return h.y
+}

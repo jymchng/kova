@@ -299,7 +299,7 @@ func (l *Loader) loadModule(modPath, filePath string, declSpan diagnostics.Span)
 			}
 			subFile, err := l.findModuleFile(md.Name, filePath)
 			if err != nil {
-				l.bag.Error(diagnostics.EMod004, md.S, "module '%s' not found: %v", md.Name, err)
+				l.bag.Error(diagnostics.EModNotFound, md.S, "module '%s' not found: %v", md.Name, err)
 				complete = false
 				if failedChild == nil {
 					failedChild = newReportedError("module '%s' not found: %v", md.Name, err)
@@ -361,7 +361,7 @@ func (l *Loader) reportCycle(cycleFile string, declSpan diagnostics.Span) {
 	l.reportedCycles[signature] = true
 	// declSpan is the zero span for the entry file itself; the message then
 	// simply has no source location to point at, but the chain is still exact.
-	l.bag.Error(diagnostics.EMod003, declSpan, "import cycle detected: %s", signature)
+	l.bag.Error(diagnostics.EModCycle, declSpan, "import cycle detected: %s", signature)
 }
 
 // cycleChain returns the cycle as a list of display paths, starting at the
@@ -463,7 +463,7 @@ func (l *Loader) loadStdUse(ud *ast.UseDecl) {
 		}
 		stdFile, err := l.findStdModuleFile(subPath)
 		if err != nil {
-			l.bag.Error(diagnostics.EMod005, up.Span,
+			l.bag.Error(diagnostics.EModNotFound, up.Span,
 				"standard-library module 'std::%s' not found: %v",
 				subPath, err)
 			continue
@@ -840,7 +840,7 @@ func (l *Loader) checkWalkImports(key string, parsed map[string]*ast.File, fileO
 			// traverse.
 			subFile, err := l.findModuleFile(md.Name, fileOf[key])
 			if err != nil {
-				l.bag.Error(diagnostics.EMod004, md.S, "module '%s' not found: %v", md.Name, err)
+				l.bag.Error(diagnostics.EModNotFound, md.S, "module '%s' not found: %v", md.Name, err)
 				complete = false
 				continue
 			}

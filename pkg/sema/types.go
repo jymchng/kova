@@ -114,6 +114,13 @@ type NamedType struct {
         Symbol     *Symbol
         IsAttr     bool // declared with @attribute struct
 
+        // Visibility is the declared visibility of the type. A private type is
+        // not reachable from a *different* module by its qualified path, the
+        // same rule private functions and constants already follow; it stays
+        // reachable inside its own module and through its bare name (see
+        // resolver.resolveStruct for why the bare name is shared).
+        Visibility ast.Visibility
+
         // AliasTarget is the right-hand side of a `type A = B` declaration and
         // is nil for every other kind. It is stored unresolved, in the AST form
         // of the declaring module, and substituted by the checker's resolveNamed
