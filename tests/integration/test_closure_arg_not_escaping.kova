@@ -1,0 +1,43 @@
+// test_closure_arg_not_escaping.kova (positive) - PRD p1-07 sections 6 and 16.
+//
+// The escape check must not reject a closure that is only *called* inside the
+// callee. `apply_n` returns an i32, so the closure passed to it cannot be the
+// value that comes back, and the program is safe: `x` is still alive for every
+// call.
+//
+// This is the shape a first draft of the check rejected - it walked every
+// expression a `return` mentions, so passing a closure to any function in a
+// return expression was reported as "returned from the function that owns `x`".
+// That would have made the higher-order helper unusable, which is precisely the
+// use case PRD section 6 names.
+fn apply_n(g: fn() -> i32) -> i32 {
+    return g() + g()
+}
+
+struct Runner { pad: i32 }
+
+impl Runner {
+    fn twice(self, g: fn() -> i32) -> i32 {
+        return g() + g()
+    }
+}
+
+fn via_fn(x: i32) -> i32 {
+    return apply_n(|| x)
+}
+
+fn via_method(x: i32) -> i32 {
+    let r = Runner { pad: 0 }
+    return r.twice(|| x)
+}
+
+fn bound_then_called(x: i32) -> i32 {
+    let g = || x
+    return g()
+}
+
+fn main() {
+    println(via_fn(5))
+    println(via_method(7))
+    println(bound_then_called(9))
+}

@@ -1,0 +1,18 @@
+// test_closure_move_copy_type.kova (positive) - PRD p1-07 section 8.
+//
+// The other half of the rule: a `move` capture of a Copy value is a copy, like
+// `let q = x`, so the source stays usable; and a plain capture is a read, so it
+// does not take the value either. Neither may be reported as a move.
+struct P { x: i32 }
+
+fn main() {
+    let x = 5
+    let add = move || x + 1
+    println(add())
+
+    let p = P { x: 7 }
+    let read = || p.x
+    println(p.x)
+    println(read())
+    println(p.x)
+}

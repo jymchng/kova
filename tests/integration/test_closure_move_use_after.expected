@@ -1,0 +1,1 @@
+error[E-BORROW-MOVE]: use of moved value: `p`

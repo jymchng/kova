@@ -80,6 +80,11 @@ const (
 	EBorrow002     Code = "E-BORROW-002"
 	EBorrow005     Code = "E-BORROW-005"
 	EBorrow012     Code = "E-BORROW-012"
+	// A closure that captures by reference cannot outlive the frame that owns
+	// the captured variable (PRD p1-07 section 16), so returning one from that
+	// frame is rejected. The env struct is GC-allocated and survives, but a
+	// by-reference capture stores a pointer to the declaring frame's slot.
+	EBorrow013     Code = "E-BORROW-013"
 	ECall001       Code = "E-CALL-001"
 	ECall002       Code = "E-CALL-002"
 	ECall003       Code = "E-CALL-003"
@@ -371,6 +376,7 @@ var registryEntries = []Entry{
 	{Code: EBorrow002, Severity: SeverityError, Summary: "cannot borrow `<text>` as immutable because it is not initialized"},
 	{Code: EBorrow005, Severity: SeverityError, Summary: "cannot borrow `<text>` as mutable because it is not initialized"},
 	{Code: EBorrow012, Severity: SeverityError, Summary: "use of possibly-uninitialized value: `<text>`"},
+	{Code: EBorrow013, Severity: SeverityError, Summary: "closure captures `<text>` by reference, but it is returned from the function that owns `<text>`: use `move` to capture it by value"},
 	{Code: ECall001, Severity: SeverityError, Summary: "<text>"},
 	{Code: ECall002, Severity: SeverityError, Summary: "<text> is not a struct"},
 	{Code: ECall003, Severity: SeverityError, Summary: "Err pattern requires a Result<T, E> scrutinee, got <text>"},

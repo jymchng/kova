@@ -1,0 +1,14 @@
+// test_closure_capture_after_move.kova (negative) - PRD p1-07 section 16.
+//
+// A closure without `move` captures by reference, which is a read: reading a
+// binding that was already moved into another variable must be reported at the
+// capture, not silently read at call time.
+struct P { x: i32 }
+
+fn main() {
+    let p = P { x: 1 }
+    let q = p
+    let f = || p.x
+    println(f())
+    println(q.x)
+}

@@ -1,0 +1,21 @@
+// test_closure_return_bound_var.kova (negative) - PRD p1-07 section 16:
+// "captured references must not outlive their source".
+//
+// The same escape as test_closure_return_byref_capture, spelled with one more
+// binding. Bind the closure to a local and return the local, and a check that
+// only looks at the returned *expression* sees a variable, not a closure - so
+// this compiled and printed garbage (25351 in the run that found it) while the
+// direct `return || x` was already rejected.
+//
+// `move` is still the fix: `let g = move || x` returns a closure that owns the
+// value and prints 5.
+fn make() -> fn() -> i32 {
+    let x = 5
+    let g = || x
+    return g
+}
+
+fn main() {
+    let f = make()
+    println(f())
+}

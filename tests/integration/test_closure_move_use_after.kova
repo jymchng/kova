@@ -1,0 +1,15 @@
+// test_closure_move_use_after.kova (negative) - PRD p1-07 sections 8 and 16.
+//
+// `move |..|` takes each captured non-Copy value out of the enclosing scope,
+// exactly as `let q = p` does, so using `p` afterwards is a use of a moved
+// value. Before this was enforced the borrow pass never visited a closure at
+// all, so this program compiled and printed 1 - while the identical
+// `let q = p; println(p.x)` was rejected.
+struct P { x: i32 }
+
+fn main() {
+    let p = P { x: 1 }
+    let f = move || p.x
+    println(f())
+    println(p.x)
+}

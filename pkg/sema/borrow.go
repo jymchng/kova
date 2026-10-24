@@ -52,6 +52,10 @@ type borrowChecker struct {
         // borrowOf maps a reference variable to the variable it borrows, so
         // popScope can release exactly the borrows that scope created.
         borrowOf map[*LocalVar]borrowedRef
+        // closureOf maps a local to the closures its value carries, so that a
+        // closure escaping through a binding is recognised as the same escape
+        // as one returned directly (see recordLocalClosure).
+        closureOf map[*LocalVar][]*ClosureExpr
         // moveSite and borrowSite remember where the state a later error
         // complains about was established, so the diagnostic can point at both
         // the offending use and the move or borrow that caused it.
@@ -69,6 +73,7 @@ func newBorrowChecker(prog *Program, bag *diagnostics.Bag, fn *Function) *borrow
                 borrowCount: make(map[*LocalVar]int),
                 mutBorrower: make(map[*LocalVar]bool),
                 borrowOf:    make(map[*LocalVar]borrowedRef),
+                closureOf:   make(map[*LocalVar][]*ClosureExpr),
                 moveSite:    make(map[*LocalVar]diagnostics.Span),
                 borrowSite:  make(map[*LocalVar]diagnostics.Span),
         }
@@ -448,6 +453,10 @@ func (bc *borrowChecker) checkStmt(s Stmt) {
                                         bc.moveVar(ve.Var, v.SpanV)
                                 }
                         }
+                        // Remember the closure this variable holds, so that
+                        // `return g` returning it is checked as returning the
+                        // closure itself.
+                        bc.recordLocalClosure(v.Var, v.Init)
                         // `let r = &x` binds a reference: remember what it borrows
                         // so the borrow is released when r goes out of scope.
                         if re, ok := v.Init.(*RefExpr); ok && v.Var != nil {
@@ -465,6 +474,7 @@ func (bc *borrowChecker) checkStmt(s Stmt) {
                         if ve, ok := v.Value.(*VarExpr); ok && ve.Var != nil {
                                 bc.moveVar(ve.Var, v.SpanV)
                         }
+                        bc.checkReturnedClosureCaptures(v.Value)
                 }
         case *AssignStmt:
                 bc.checkExpr(v.Value)
@@ -477,6 +487,7 @@ func (bc *borrowChecker) checkStmt(s Stmt) {
                 // Re-initialize the target
                 if ve, ok := v.Target.(*VarExpr); ok && ve.Var != nil {
                         bc.assignVar(ve.Var)
+                        bc.recordLocalClosure(ve.Var, v.Value)
                 }
         case *IfStmt:
                 bc.checkExpr(v.Cond)
@@ -585,14 +596,297 @@ func (bc *borrowChecker) checkExpr(e Expr) {
                 for _, a := range v.Args {
                         bc.checkExpr(a)
                 }
+        case *ClosureExpr:
+                bc.checkClosureCaptures(v)
         case *CoerceExpr:
                 // Don't check the inner expression for moves — coercion boxes a
-                // copy of the value, the original remains usable.
+                // copy of the value, the original remains usable. A closure is
+                // the exception: `let f: fn() -> i32 = move || p.x` coerces the
+                // closure fat pointer, but the `move` still took `p`.
+                if cl, ok := v.Inner.(*ClosureExpr); ok {
+                        bc.checkClosureCaptures(cl)
+                }
         case *EnumLit:
                 for _, a := range v.Args {
                         bc.checkExpr(a)
                 }
         }
+}
+
+// checkClosureCaptures applies PRD p1-07 section 8 ("`move` captures by value;
+// default captures by reference") and section 16 ("`move` must transfer
+// ownership exactly once") to a closure's captures. `move |..|` takes each
+// captured non-Copy value out of the enclosing scope exactly like `let q = p`
+// does, so a later use is E-BORROW-MOVE with the note pointing at the closure
+// that took it; a closure without `move` only reads its captures, so capturing
+// an already-moved binding is reported at the closure instead of silently
+// reading a dead binding at call time.
+//
+// The borrow pass had no *ClosureExpr case at all before this, so neither rule
+// was enforced: `let f = move || p.x; println(p.x)` compiled and printed 1,
+// while the identical `let q = p; println(p.x)` was rejected with
+// E-BORROW-MOVE.
+func (bc *borrowChecker) checkClosureCaptures(cl *ClosureExpr) {
+        if cl == nil {
+                return
+        }
+        for _, cap := range cl.Captures {
+                if cap.Var == nil {
+                        continue
+                }
+                if cap.Mode == CaptureByValue {
+                        // A Copy capture (`move || x` on an i32) is a copy, so
+                        // moveVar leaves it usable - the same rule `let q = x`
+                        // follows.
+                        bc.moveVar(cap.Var, cl.SpanV)
+                        continue
+                }
+                // By-reference captures read the variable; reading a moved or
+                // uninitialized binding is an error everywhere else, and it is
+                // one here too.
+                bc.useVar(cap.Var, cl.SpanV)
+        }
+}
+
+// checkReturnedClosureCaptures enforces PRD p1-07 section 16's "captured
+// references must not outlive their source" for the escapes this pass can see
+// without lifetime inference: a closure that leaves the function owning the
+// variables it captured by reference.
+//
+// The environment struct is GC-allocated and does survive the return, but a
+// by-reference capture stores a pointer to the *declaring frame's* slot
+// (emitter_expressions.go, CaptureByRef), so such a closure reads a dead stack
+// slot. Before this check the program below compiled and printed garbage
+// (22404 in the run that found it) instead of 5:
+//
+//	fn make() -> fn() -> i32 {
+//	    let x = 5
+//	    return || x          // capture by reference, then return
+//	}
+//
+// `move` fixes it, which is why the diagnostic names the fix.
+//
+// What counts as "leaving" is decided by walkReturnedValue, which walks the
+// positions a returned value is assembled from and no others. The distinction is
+// not cosmetic: an earlier draft walked every expression a `return` mentions, so
+// it rejected `return apply_n(|| x)` even though apply_n only calls the closure
+// and returns an i32. A closure a local was bound to is followed as well, because
+// `let g = || x; return g` is the same escape spelled with one more binding and
+// used to compile to the same garbage.
+func (bc *borrowChecker) checkReturnedClosureCaptures(e Expr) {
+        bc.walkReturnedValue(e, func(cl *ClosureExpr) {
+                for _, cap := range cl.Captures {
+                        if cap.Var == nil || cap.Mode == CaptureByValue {
+                                continue
+                        }
+                        if _, local := bc.states[cap.Var]; !local {
+                                continue
+                        }
+                        bc.bag.Error(diagnostics.EBorrow013, cl.SpanV,
+                                "closure captures `%s` by reference, but it is returned from the function that owns `%s`: use `move` to capture it by value",
+                                cap.Var.Name, cap.Var.Name)
+                }
+        })
+}
+
+// walkReturnedValue calls found for every closure that may leave the frame as
+// part of the value of e, and only for those.
+//
+// The question is "does this position carry the value out?", not "does this
+// position mention a closure":
+//
+//   - carried: the expression itself; the coercions and casts wrapped around it;
+//     the branches of an `if` and the arms of a `match`; a block's trailing
+//     expression; the elements of a tuple, array, struct or enum literal (the
+//     aggregate is returned with the closure inside it); and a local the value
+//     was bound to (see recordLocalClosure);
+//   - carried only if the callee can hand it back: a call argument, decided by
+//     the call's own type - `return id(|| x)` escapes because id returns a
+//     callable, `return apply_n(|| x)` does not because apply_n returns an i32;
+//   - consumed: a call's callee and receiver, an `if` condition, a `match`
+//     scrutinee, and a returned block's statements. A closure in one of those
+//     positions is called, tested or discarded, so it never leaves with the
+//     value and reporting it would reject working programs.
+func (bc *borrowChecker) walkReturnedValue(e Expr, found func(*ClosureExpr)) {
+        switch v := e.(type) {
+        case nil:
+                return
+        case *ClosureExpr:
+                found(v)
+        case *VarExpr:
+                // `let g = || x; return g`: the same escape one binding later.
+                // Without this it evaded the check completely and read a dead
+                // slot at call time.
+                if v.Var != nil {
+                        for _, cl := range bc.closureOf[v.Var] {
+                                found(cl)
+                        }
+                }
+        case *CoerceExpr:
+                bc.walkReturnedValue(v.Inner, found)
+        case *RefExpr:
+                bc.walkReturnedValue(v.Inner, found)
+        case *DerefExpr:
+                bc.walkReturnedValue(v.Inner, found)
+        case *CastExpr:
+                bc.walkReturnedValue(v.X, found)
+        case *BlockExpr:
+                bc.walkReturnedBlockTail(v.Block, found)
+        case *IfExpr:
+                bc.walkReturnedBlockTail(v.Then, found)
+                bc.walkReturnedBlockTail(v.Else, found)
+        case *MatchExpr:
+                for _, arm := range v.Arms {
+                        bc.walkReturnedBlockTail(arm.Body, found)
+                }
+        case *TupleLit:
+                for _, el := range v.Elems {
+                        bc.walkReturnedValue(el, found)
+                }
+        case *ArrayLit:
+                for _, el := range v.Elems {
+                        bc.walkReturnedValue(el, found)
+                }
+        case *StructLit:
+                for _, f := range v.Fields {
+                        bc.walkReturnedValue(f.Value, found)
+                }
+        case *EnumLit:
+                for _, a := range v.Args {
+                        bc.walkReturnedValue(a, found)
+                }
+        case *CallExpr:
+                if typeMayCarryClosure(v.Type()) {
+                        for _, a := range v.Args {
+                                bc.walkReturnedValue(a, found)
+                        }
+                }
+        case *MethodCallExpr:
+                if typeMayCarryClosure(v.Type()) {
+                        for _, a := range v.Args {
+                                bc.walkReturnedValue(a, found)
+                        }
+                }
+        }
+}
+
+// walkReturnedBlockTail walks a block's trailing expression only. Its statements
+// run before the value is produced, are already checked as statements by
+// checkStmt (including any `return` in them), and cannot carry a closure out
+// through this value.
+func (bc *borrowChecker) walkReturnedBlockTail(b *Block, found func(*ClosureExpr)) {
+        if b == nil {
+                return
+        }
+        bc.walkReturnedValue(b.Expr, found)
+}
+
+// recordLocalClosure remembers the closures a local's value carries, following a
+// plain re-binding (`let h = g`) and an aggregate literal (`let h = Holder { f:
+// || x }`), so a binding is not a way out of checkReturnedClosureCaptures.
+// Binding a value with no closure in it clears the entry, because the variable no
+// longer holds one.
+func (bc *borrowChecker) recordLocalClosure(lv *LocalVar, init Expr) {
+        if lv == nil {
+                return
+        }
+        if cls := bc.closureValues(init); len(cls) > 0 {
+                bc.closureOf[lv] = cls
+                return
+        }
+        delete(bc.closureOf, lv)
+}
+
+// closureValues returns the closures an expression's value carries: the closure
+// itself, the same value behind a trait-object coercion, a plain re-binding of a
+// local, or the elements of an aggregate literal. Anything else - a call, a
+// field read, a literal without a closure - carries none, and a closure reached
+// that way was not created in this frame.
+func (bc *borrowChecker) closureValues(e Expr) []*ClosureExpr {
+        switch v := e.(type) {
+        case *ClosureExpr:
+                return []*ClosureExpr{v}
+        case *CoerceExpr:
+                return bc.closureValues(v.Inner)
+        case *VarExpr:
+                if v.Var != nil {
+                        return bc.closureOf[v.Var]
+                }
+        case *TupleLit:
+                return bc.closureValuesIn(v.Elems)
+        case *ArrayLit:
+                return bc.closureValuesIn(v.Elems)
+        case *EnumLit:
+                return bc.closureValuesIn(v.Args)
+        case *StructLit:
+                out := make([]*ClosureExpr, 0, len(v.Fields))
+                for _, f := range v.Fields {
+                        out = append(out, bc.closureValues(f.Value)...)
+                }
+                return out
+        }
+        return nil
+}
+
+// closureValuesIn concatenates closureValues over a list of elements.
+func (bc *borrowChecker) closureValuesIn(elems []Expr) []*ClosureExpr {
+        var out []*ClosureExpr
+        for _, el := range elems {
+                out = append(out, bc.closureValues(el)...)
+        }
+        return out
+}
+
+// typeMayCarryClosure reports whether a value of type t can be, or contain, a
+// closure - that is, whether returning it could carry a closure out of the
+// frame. It is what separates `return id(|| x)` (id returns fn() -> i32, so the
+// argument may be the value that comes back) from `return apply_n(|| x)`
+// (apply_n returns i32, so it cannot). An unknown type stays conservative: a
+// missing diagnostic here would be a silent read of freed memory.
+func typeMayCarryClosure(t *Type) bool {
+        if t == nil {
+                return true
+        }
+        switch t.Kind {
+        case TypeFn, TypeClosure, TypeTypeParam:
+                return true
+        case TypeTraitObj:
+                return t.IsFnTraitObject()
+        case TypeTuple:
+                for _, f := range t.Fields {
+                        if typeMayCarryClosure(f.Type) {
+                                return true
+                        }
+                }
+                return false
+        case TypeArray:
+                if t.Elem != nil && typeMayCarryClosure(t.Elem) {
+                        return true
+                }
+                for _, f := range t.Fields {
+                        if typeMayCarryClosure(f.Type) {
+                                return true
+                        }
+                }
+                return false
+        case TypeStruct:
+                for _, f := range t.Fields {
+                        if typeMayCarryClosure(f.Type) {
+                                return true
+                        }
+                }
+                return false
+        case TypeEnum:
+                for _, va := range t.Variants {
+                        for _, f := range va.Fields {
+                                if typeMayCarryClosure(f.Type) {
+                                        return true
+                                }
+                        }
+                }
+                return false
+        }
+        return false
 }
 
 // checkFunction runs the borrow checker on a function's body.

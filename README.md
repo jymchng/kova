@@ -287,7 +287,7 @@ current areas and their entry counts:
 | `E-META` | 13 | derive macros and `TokenStream` |
 | `E-LEX` | 11 | literal and token lexing |
 | `E-NAME` | 7 | name resolution and trait lookup |
-| `E-BORROW` | 6 | borrow and move checking |
+| `E-BORROW` | 7 | borrow and move checking |
 | `E-CLI` | 6 | command line, input/output files, toolchain, program exit |
 | `E-CONST` | 5 | `const`, `comptime`, associated constants |
 | `E-CTOR` | 5 | struct/enum constructor fields |
@@ -299,7 +299,7 @@ current areas and their entry counts:
 | `W-CALL` | 1 | `spawn` on a non-`Future` |
 | `W-DIAG` | 1 | an unregistered/unused registry entry |
 
-That is 285 codes in total: 281 errors and 4 warnings. The counts are a snapshot,
+That is 286 codes in total: 282 errors and 4 warnings. The counts are a snapshot,
 not a contract — `TestEveryRegisteredCodeIsEmitted` fails the build if a
 registered code has no call site, so this table can only go stale by
 under-reporting a code that was just added.
@@ -3529,6 +3529,101 @@ across function returns. The closure value is a 16-byte fat pointer:
 The closure function itself takes `i8* env` as its first parameter;
 captures are accessed via GEP into the env struct.
 
+#### Capture ownership
+
+A capture is an ownership event, not a copy of the variable's name:
+
+- `move |..|` **takes** each captured non-Copy value, exactly like `let q = p`
+  does, so a later use of that value is `E-BORROW-MOVE` and the note points at
+  the closure that took it. A captured **Copy** value (an `i32`, a reference, a
+  `bool`, …) is copied, so the source stays usable — the same rule `let q = x`
+  follows.
+- A closure **without** `move` captures by reference, which is a *read*: it does
+  not take the value, so the variable stays usable afterwards, and capturing a
+  binding that was already moved is reported at the closure
+  (`E-BORROW-MOVE`) instead of being read at call time.
+- The move is recorded through a `fn` coercion too: in
+  `let f: fn() -> i32 = move || p.x` the coercion itself is a copy, but the
+  `move` still took `p`.
+
+Before these rules were enforced the borrow pass had no `*ClosureExpr` case at
+all, so `let f = move || p.x; println(p.x)` compiled and printed `1` while the
+identical `let q = p; println(p.x)` was rejected. Reference fixtures:
+`tests/integration/test_closure_move_use_after` and
+`test_closure_capture_after_move` (negative),
+`tests/integration/test_closure_move_copy_type` (positive: the Copy exemption and
+the non-moving by-reference capture), and
+`pkg/sema/checker_closure_capture_borrow_test.go`.
+
+#### A capture may not outlive the frame that owns it
+
+The environment struct is GC-allocated and survives a return, but a capture
+**without** `move` stores a pointer to the *declaring frame's* slot, so a
+closure returned from that frame would read a dead stack slot. That is now
+rejected rather than left to produce garbage:
+
+```kova
+fn make() -> fn() -> i32 {
+    let x = 5
+    return || x        // error[E-BORROW-013]: closure captures `x` by reference,
+}                      // but it is returned from the function that owns `x`:
+                       // use `move` to capture it by value
+                       //
+                       // `return move || x` is the fix, and prints 5.
+```
+
+The check runs at a `return` and decides, for each closure the returned value is
+built from, whether that closure actually leaves the frame with it:
+
+- **carried out:** the closure expression itself; the `fn`/`dyn Fn` coercions and
+  casts around it; the branches of an `if` and the arms of a `match`; a block's
+  trailing expression; the elements of a tuple, array, struct or enum literal
+  (the aggregate leaves with the closure inside it); and a **local the closure was
+  bound to**, so `let g = || x; return g` is caught too — through a plain alias
+  (`let h = g`) and through a later assignment as well;
+- **carried out only if the callee can hand it back:** a closure passed as a call
+  argument is judged by the call's own type. `return id(|| x)` is rejected because
+  `id` returns `fn() -> i32`; `return apply_n(|| x)` is accepted because
+  `apply_n` returns `i32` and only *calls* the closure;
+- **not carried out:** a call's callee and receiver, an `if` condition, a `match`
+  scrutinee, and a returned block's statements. The closure there is called,
+  tested or discarded, so nothing is reported.
+
+Only captures of variables the returning function declares are reported, so a
+closure over a global is untouched. Reference fixtures:
+`tests/integration/test_closure_return_byref_capture` and
+`test_closure_return_bound_var` (negative: direct, and through a binding),
+`test_closure_arg_not_escaping` (positive: higher-order callee, method callee,
+bound-and-called), `test_closure_return_fn_type` and `test_closures_combined`
+(positive, `move`), and `pkg/sema/checker_closure_capture_borrow_test.go`
+(`TestReturnedClosureCannotCaptureByReference`,
+`TestClosureEscapesThroughABinding`,
+`TestClosureConsumedInReturnExpressionIsAccepted`,
+`TestClosureCarriedByReturnedValueIsRejected`, `TestMoveClosureMayBeReturned`).
+
+Getting that boundary wrong fails in two directions, and both drafts did: the
+first version walked every expression a `return` mentions, so it rejected
+`return apply_n(|| x)` — a working program, in the higher-order shape PRD section 6
+names as its target user — and it looked only at the returned expression itself, so
+`let g = || x; return g` compiled and printed `25351`.
+
+**What is still not detected:** Kova has no lifetimes, so an escape is diagnosed
+only at a `return`, and only when the closure is reachable from the returned value
+by the rules above. These still reach the caller unjudged, and each one reads a
+dead slot at call time:
+
+- a **field projection** of the returned value: with
+  `let h = Holder { f: || x }`, `return h` is rejected but `return h.f` is not
+  (`24311` in the run that found it), because the walk does not know which field
+  of a local aggregate holds which closure;
+- a closure **handed to a callee that stows it away** instead of returning it: the
+  argument check reads the callee's *type*, not what its body does with the value;
+- a closure kept in a **container or a global** that outlives the frame, and the
+  equivalent non-closure `return &x`, which is PRD p1-02's scope.
+
+Write `move` whenever a closure leaves the function that creates it; that spelling
+is correct in all of the cases above and is what the diagnostic asks for.
+
 ### Returning capturing closures from functions
 
 A capturing closure can be returned from a function declared with a
@@ -4820,7 +4915,7 @@ Reproducing the whole checklist takes four commands:
 
 ```sh
 go test ./...                    # Go unit tests, all packages
-./tests/run_integration.sh       # 468 passed, 0 failed (0 skipped)
+./tests/run_integration.sh       # 474 passed, 0 failed (0 skipped)
 ./tests/run_acceptance.sh        # 27 passed, 0 failed (the programs below)
 make examples                    # 20 example programs (single-file + multi-file crates)
 ```
@@ -5203,7 +5298,7 @@ e2e_io_read_all, e2e_io_eof, e2e_io_rlr_*, and e2e_wordcount tests.
 The current pass count is shown at the end of the integration run:
 
 ```
-Results: 468 passed, 0 failed (0 skipped)
+Results: 474 passed, 0 failed (0 skipped)
 All tests passed!
 ```
 
