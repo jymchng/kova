@@ -68,6 +68,22 @@ import (
 // left-to-right as written, and that defaults fill in the gaps
 // afterwards in the order the parameters were declared.
 func (c *checker) bindCallArgs(rawArgs []ast.CallArg, params []ast.Param, callSpan diagnostics.Span, calleeName string) []Expr {
+        return c.bindCallArgsAt(rawArgs, params, nil, callSpan, calleeName)
+}
+
+// bindCallArgsAt is bindCallArgs with the parameters' *resolved* types supplied
+// by the caller. When a generic function has just been instantiated, those types
+// are the instantiated ones; resolving the parameter type expressions again here
+// would substitute the generic parameter from whatever type environment happens
+// to be current, i.e. from the *caller's* one. Inside another generic function
+// that is a different type: `fn id[T](x: T) -> T` called as `id[Box[T]](...)`
+// from `fn wrap[T](x: T)` was checked against the caller's `T` (i32) instead of
+// `Box[i32]`, and a correct program was rejected with
+// `argument 1 has type Box, but the parameter has type i32`.
+//
+// paramTypes may be nil or shorter than params, in which case the declared type
+// expression is resolved exactly as before.
+func (c *checker) bindCallArgsAt(rawArgs []ast.CallArg, params []ast.Param, paramTypes []*Type, callSpan diagnostics.Span, calleeName string) []Expr {
         // 1. Validate ordering: positional args must precede named args.
         seenNamed := false
         for _, a := range rawArgs {
@@ -105,6 +121,26 @@ func (c *checker) bindCallArgs(rawArgs []ast.CallArg, params []ast.Param, callSp
                         paramIdx[p.Name] = i
                 }
         }
+        // paramTypeAt returns the type an argument for parameter i must be
+        // usable at: the pre-resolved instantiated type when the caller supplied
+        // one, otherwise the declared type expression resolved speculatively
+        // (errors from an unbound generic parameter are discarded, and the
+        // argument is then left unchecked, as before).
+        paramTypeAt := func(i int) *Type {
+                if i < len(paramTypes) && paramTypes[i] != nil {
+                        return paramTypes[i]
+                }
+                if i >= len(params) || params[i].Type == nil {
+                        return nil
+                }
+                snap := len(c.bag.All())
+                pt := c.resolveType(params[i].Type)
+                if len(c.bag.All()) != snap {
+                        c.bag.DiscardAfter(snap)
+                        return nil
+                }
+                return pt
+        }
         // Positional binding: walk args in order, assign to the i-th
         // unbound param.
         posIdx := 0
@@ -123,15 +159,7 @@ func (c *checker) bindCallArgs(rawArgs []ast.CallArg, params []ast.Param, callSp
                 // only afterwards. The speculative resolve discards errors
                 // emitted for unbound generic type params (the same approach
                 // used in checkArgs).
-                var pt *Type
-                if params[posIdx].Type != nil {
-                        snap := len(c.bag.All())
-                        pt = c.resolveType(params[posIdx].Type)
-                        if len(c.bag.All()) != snap {
-                                c.bag.DiscardAfter(snap)
-                                pt = nil
-                        }
-                }
+                pt := paramTypeAt(posIdx)
                 // Contextual closure-parameter inference: if the argument is a
                 // closure expression (or move-wrapped closure) and the parameter
                 // has a callable (TypeFn / TypeClosure) type, propagate the
@@ -175,15 +203,7 @@ func (c *checker) bindCallArgs(rawArgs []ast.CallArg, params []ast.Param, callSp
                 // Same as the positional case: resolve the parameter's
                 // declared type before lowering the argument, so the argument
                 // is checked against the type it has to be usable at.
-                var pt *Type
-                if params[idx].Type != nil {
-                        snap := len(c.bag.All())
-                        pt = c.resolveType(params[idx].Type)
-                        if len(c.bag.All()) != snap {
-                                c.bag.DiscardAfter(snap)
-                                pt = nil
-                        }
-                }
+                pt := paramTypeAt(idx)
                 checked := c.checkExprAs(a.Expr, pt, callableParams(pt))
                 // Apply tryCoerce for named args too (same logic as positional).
                 if pt != nil {

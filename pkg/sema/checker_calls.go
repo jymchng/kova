@@ -567,15 +567,17 @@ func (c *checker) checkCall(v *ast.CallExpr) Expr {
 							typeArgs = append(typeArgs, c.resolveType(ta))
 						}
 					}
-					// Bind named/positional args + defaults.
+					// Instantiate *first*: the arguments have to be checked
+					// against the instantiated parameter types, not against the
+					// declaration's own `T` (see bindCallArgsAt).
+					spec := c.monomorphizeWithComptime(fn, typeArgs, comptimeVals)
 					params := nonSelfParams(fn.Decl)
 					var args []Expr
 					if len(v.RawArgs) > 0 {
-						args = c.bindCallArgs(v.RawArgs, params, v.S, name)
+						args = c.bindCallArgsAt(v.RawArgs, params, paramTypesOf(spec), v.S, name)
 					} else {
 						args = c.checkArgs(v.Args, fn.Decl)
 					}
-					spec := c.monomorphizeWithComptime(fn, typeArgs, comptimeVals)
 					return &CallExpr{SpanV: v.S, Callee: spec, Args: args, Ty: spec.RetType}
 				}
 				if len(id.TurbofishTypeArgs) > 0 {
@@ -583,15 +585,15 @@ func (c *checker) checkCall(v *ast.CallExpr) Expr {
 					for _, ta := range id.TurbofishTypeArgs {
 						typeArgs = append(typeArgs, c.resolveType(ta))
 					}
-					// Bind named/positional args + defaults.
+					// Instantiate first, for the same reason as above.
+					spec := c.monomorphize(fn, typeArgs)
 					params := nonSelfParams(fn.Decl)
 					var args []Expr
 					if len(v.RawArgs) > 0 {
-						args = c.bindCallArgs(v.RawArgs, params, v.S, name)
+						args = c.bindCallArgsAt(v.RawArgs, params, paramTypesOf(spec), v.S, name)
 					} else {
 						args = c.checkArgs(v.Args, fn.Decl)
 					}
-					spec := c.monomorphize(fn, typeArgs)
 					return &CallExpr{SpanV: v.S, Callee: spec, Args: args, Ty: spec.RetType}
 				}
 				// Infer from argument types
@@ -607,7 +609,9 @@ func (c *checker) checkCall(v *ast.CallExpr) Expr {
 				params := nonSelfParams(spec.Decl)
 				var args []Expr
 				if len(v.RawArgs) > 0 {
-					args = c.bindCallArgs(v.RawArgs, params, v.S, name)
+					// Bind against the inferred instantiation's parameter types
+					// rather than re-resolving `T` from the caller's environment.
+					args = c.bindCallArgsAt(v.RawArgs, params, paramTypesOf(spec), v.S, name)
 				} else {
 					args = argsForInfer
 				}
@@ -1104,6 +1108,25 @@ func declName(decl *ast.FnDecl) string {
 		return "<anonymous>"
 	}
 	return decl.Name
+}
+
+// paramTypesOf returns the resolved, already-substituted parameter types of an
+// instantiated function, in declaration order and without the receiver. It is
+// what a call's arguments must be checked against once the callee has been
+// monomorphized: the declaration's own type expressions still mention the
+// generic parameters, and resolving those again picks up whoever else binds the
+// same name.
+func paramTypesOf(fn *Function) []*Type {
+	if fn == nil {
+		return nil
+	}
+	out := make([]*Type, len(fn.Params))
+	for i, p := range fn.Params {
+		if p != nil {
+			out[i] = p.Type
+		}
+	}
+	return out
 }
 
 func (c *checker) checkMethodCall(v *ast.MethodCallExpr) Expr {

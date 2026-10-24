@@ -1,0 +1,30 @@
+// test_generic_nested_type_arg.kova - a turbofish whose type argument is built
+// from the enclosing generic function's own type parameter, instantiated at two
+// different concrete types.
+//
+// Covers two p1-03 requirements at once:
+//   - the argument of `id[Box[T]](...)` is checked against the instantiation
+//     (`Box[i32]`), not against the caller's `T`;
+//   - each instantiation mangles to its own symbol, so `id[Box[i32]]` and
+//     `id[Box[f64]]` are both emitted instead of collapsing into one.
+struct Box[T] {
+    v: T,
+}
+
+fn id[T](x: T) -> T {
+    return x
+}
+
+fn wrap[T](x: T) -> Box[T] {
+    return id[Box[T]](Box[T] { v: x })
+}
+
+fn main() {
+    let a = wrap[i32](7)
+    let b = wrap[f64](2.5)
+    println(f"a = {a.v}")
+    // Printed directly, not through an f-string: interpolating an f64 is a
+    // separate, pre-existing formatting gap (p2-03) that has nothing to do with
+    // monomorphization. `println` of the field value works.
+    println(b.v)
+}

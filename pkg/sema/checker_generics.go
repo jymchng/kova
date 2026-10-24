@@ -588,12 +588,20 @@ func sanitizeTypeName(t *Type) string {
 		return "ptr_" + sanitizeTypeName(t.Elem)
 	case TypeStruct, TypeEnum:
 		if t.Named != nil {
-			suffix := ""
-			if len(t.Named.Generics) > 0 {
-				// shouldn't happen for monomorphized types, but be safe
-				_ = suffix
+			// A monomorphized struct/enum keeps its declaration's name but
+			// carries its concrete arguments in Path ("Box$i32"). Dropping
+			// them made every instantiation of one generic type mangle
+			// identically, so `id[Box[i32]]` and `id[Box[f64]]` both became
+			// `id$Box`: the second instantiation was never emitted and the
+			// call to it returned the first one's value, which llc rejected
+			// ("'%call.12' defined with type '{ i32 }' but expected
+			// '{ double }'"). The arguments are part of the symbol because
+			// they are part of the type.
+			name := sanitize(t.Named.Name)
+			if i := strings.LastIndex(t.Path, "$"); i >= 0 && i+1 < len(t.Path) {
+				return name + "_" + sanitize(t.Path[i+1:])
 			}
-			return sanitize(t.Named.Name)
+			return name
 		}
 		return "anon"
 	case TypeTypeParam:
