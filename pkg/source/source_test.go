@@ -243,3 +243,48 @@ func TestNewSubChainsThroughNestedBodies(t *testing.T) {
 		t.Fatalf("nested Resolve(0) = %d:%d, want 1:27", line, col)
 	}
 }
+
+// TestOriginOffsetIndexesTheFileItNames pins the invariant that makes
+// Position.Offset usable: the offset must index the file Path names, for an
+// ordinary file and for an interpolation body alike.
+func TestOriginOffsetIndexesTheFileItNames(t *testing.T) {
+	const src = "let s = f\"x = {p.x}\"\nlet t = 2\n"
+	parent := New("a.kova", src)
+
+	if got := parent.OriginOffset(0); got != 0 {
+		t.Errorf("OriginOffset(0) on a plain file = %d, want 0 (a no-op)", got)
+	}
+	if got := parent.OriginOffset(15); got != 15 {
+		t.Errorf("OriginOffset(15) on a plain file = %d, want 15 (a no-op)", got)
+	}
+
+	// The body "p.x" begins at byte 15, so body offset 0 is file offset 15.
+	sub := NewSub(parent, 15, "p.x")
+	if got := sub.OriginOffset(0); got != 15 {
+		t.Errorf("OriginOffset(0) in a sub-source = %d, want 15", got)
+	}
+	if got := sub.OriginOffset(2); got != 17 {
+		t.Errorf("OriginOffset(2) in a sub-source = %d, want 17", got)
+	}
+	if got := src[sub.OriginOffset(0)]; got != 'p' {
+		t.Errorf("src[OriginOffset(0)] = %q, want 'p'", got)
+	}
+
+	// Offsets are clamped to the text, so a span that ends past the body cannot
+	// walk outside the parent.
+	if got := sub.OriginOffset(99); got != 15+3 {
+		t.Errorf("OriginOffset(past the end) = %d, want %d (clamped to the body)", got, 15+3)
+	}
+
+	// Chained: a body inside a body still reaches the real file.
+	nested := "let s = f\"outer {f\"inner {q}\"} tail\"\n"
+	nparent := New("b.kova", nested)
+	outer := NewSub(nparent, 17, "f\"inner {q}\"")
+	inner := NewSub(outer, len("f\"inner {"), "q")
+	if got, want := inner.OriginOffset(0), 26; got != want {
+		t.Fatalf("nested OriginOffset(0) = %d, want %d", got, want)
+	}
+	if got := nested[inner.OriginOffset(0)]; got != 'q' {
+		t.Errorf("nested src[OriginOffset(0)] = %q, want 'q'", got)
+	}
+}

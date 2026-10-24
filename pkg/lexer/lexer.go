@@ -286,7 +286,11 @@ func New(src *source.SourceFile, bag *diagnostics.Bag) *Lexer {
 
 func (l *Lexer) here(start int) diagnostics.Position {
         line, col := l.src.Resolve(start)
-        return diagnostics.Position{File: l.src.Path, Line: line, Column: col, Offset: start}
+        // Offset is mapped into the origin file's coordinates so that it indexes
+        // the same file Path names. For an ordinary file that is a no-op; for an
+        // f-string interpolation body it turns a body-relative offset into one
+        // that can be used to slice the real file.
+        return diagnostics.Position{File: l.src.Path, Line: line, Column: col, Offset: l.src.OriginOffset(start)}
 }
 
 func (l *Lexer) span(start, end int) diagnostics.Span {

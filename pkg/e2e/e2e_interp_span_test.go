@@ -96,3 +96,106 @@ func TestBorrowUseAfterMoveInsideInterpolationPointsAtTheUse(t *testing.T) {
 	}
 	t.Fatalf("no %s diagnostic reported: %v", diagnostics.EMove, r.Bag.Errors())
 }
+
+// TestInterpSpanOffsetIndexesTheFileItNames is the guard for the half of span
+// fidelity a rendered line cannot show. The renderer needs File/Line/Column, so a
+// body-relative Offset stayed invisible in the output while contradicting the
+// file the diagnostic named. Any reader that slices File at Offset - an editor
+// jumping to a span, a dedupe key of (File, Offset) - would have landed
+// elsewhere, so the contract is asserted directly for the three shapes that
+// motivated the fix.
+func TestInterpSpanOffsetIndexesTheFileItNames(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+		code diagnostics.Code
+		// want is the text the span must point at.
+		want string
+	}{
+		{
+			name: "use of moved value inside interpolation",
+			src: "struct Point {\n    x: i32,\n    y: i32,\n}\n\n" +
+				"fn main() {\n    let p = Point { x: 1, y: 2 }\n    let q = p\n" +
+				"    println(f\"x = {p.x}\")\n    let _ = q\n}\n",
+			code: diagnostics.EMove,
+			want: "p.x",
+		},
+		{
+			name: "undefined name inside interpolation",
+			src:  "fn main() {\n    println(f\"n = {nope}\")\n}\n",
+			code: diagnostics.EType035,
+			want: "nope",
+		},
+		{
+			name: "bad operand type inside interpolation",
+			src:  "fn main() {\n    let s = \"x\"\n    println(f\"v = {s + 1}\")\n}\n",
+			code: diagnostics.EType009,
+			want: "s + 1",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			r := CompileFail(t, c.src)
+			for _, d := range r.Bag.Errors() {
+				if d.Code != c.code {
+					continue
+				}
+				if d.Span.Start.File != "<e2e>" {
+					t.Fatalf("File = %q, want <e2e>", d.Span.Start.File)
+				}
+				got := c.src[d.Span.Start.Offset:]
+				if !strings.HasPrefix(got, c.want) {
+					t.Fatalf("source at Offset %d = %q, want it to start with %q "+
+						"(the offset must index the file File names)",
+						d.Span.Start.Offset, truncate(got, 20), c.want)
+				}
+				// Line/Column and Offset must describe the same point.
+				if line, col := lineColOf(c.src, d.Span.Start.Offset); line != d.Span.Start.Line || col != d.Span.Start.Column {
+					t.Fatalf("Offset %d is %d:%d but the span says %d:%d",
+						d.Span.Start.Offset, line, col, d.Span.Start.Line, d.Span.Start.Column)
+				}
+				return
+			}
+			t.Fatalf("no %s diagnostic reported: %v", c.code, r.Bag.Errors())
+		})
+	}
+}
+
+// TestPlainSpanOffsetStillIndexesTheFile keeps the re-basing honest in the other
+// direction: an ordinary (non-interpolated) span must keep its original offset.
+func TestPlainSpanOffsetStillIndexesTheFile(t *testing.T) {
+	const src = "fn main() {\n    let s = \"x\"\n    println(s + 1)\n}\n"
+	r := CompileFail(t, src)
+	for _, d := range r.Bag.Errors() {
+		if d.Code != diagnostics.EType009 {
+			continue
+		}
+		if got := src[d.Span.Start.Offset:]; !strings.HasPrefix(got, "s + 1") {
+			t.Fatalf("source at Offset %d = %q, want it to start with %q",
+				d.Span.Start.Offset, truncate(got, 20), "s + 1")
+		}
+		return
+	}
+	t.Fatalf("no %s diagnostic reported: %v", diagnostics.EType009, r.Bag.Errors())
+}
+
+// lineColOf resolves a byte offset to a 1-based line and column, independently
+// of the compiler's own resolution.
+func lineColOf(src string, offset int) (line, col int) {
+	line = 1
+	last := 0
+	for i := 0; i < offset && i < len(src); i++ {
+		if src[i] == '\n' {
+			line++
+			last = i + 1
+		}
+	}
+	return line, offset - last + 1
+}
+
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n]
+}

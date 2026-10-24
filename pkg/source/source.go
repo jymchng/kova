@@ -106,6 +106,29 @@ func (s *SourceFile) LineText(line int) string {
 	return strings.TrimRight(s.Content[start:end], "\n\r")
 }
 
+// OriginOffset maps a byte offset in this file onto the file that owns the text:
+// the offset itself for an ordinary file, and the parent's offset for a
+// sub-source (recursively, so a body inside a body still resolves).
+//
+// This is what keeps Position.Offset in the same coordinate space as
+// Position.File. A span inside an f-string interpolation reports the enclosing
+// file's name and line/column; if its Offset still counted from the start of the
+// body, the offset would index bytes of a text that File does not contain, and
+// any reader that slices File at Offset -- an editor jumping to a span, a
+// dedupe key built from (File, Offset) -- would land somewhere unrelated.
+func (s *SourceFile) OriginOffset(offset int) int {
+	if offset < 0 {
+		offset = 0
+	}
+	if offset > len(s.Content) {
+		offset = len(s.Content)
+	}
+	if s.origin != nil {
+		return s.origin.OriginOffset(s.originOffset + offset)
+	}
+	return offset
+}
+
 // Resolve converts a byte offset into a 1-indexed line/column pair.
 //
 // An offset into a sub-source is first clamped to the sub-source, then handed to
