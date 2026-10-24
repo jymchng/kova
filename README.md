@@ -2740,6 +2740,33 @@ selects the conversion matching its own function's declared error type
 | a generic `impl[T] From[T] for X` whose *implementing* type is itself generic (`impl[T] From<T> for Wrap[T]`) | **supported**: the conversion is instantiated for the concrete source type, and its monomorphised `from` returns the substituted owner (`Wrap$i32`), so `?` into `Result<i32, Wrap[i32]>` calls it and `err.value` prints the converted payload (`tests/integration/test_from_generic_owner`) |
 | a generic `impl[T] From[i32] for Wrap[T]` whose `T` only appears in the target (not derivable from the source type) | ``? operator error type i32 does not match the enclosing function's error type .::Wrap and no `impl From<i32> for .::Wrap` conversion is declared`` — reported at the `?` site |
 
+When several conversions apply to one `?` site the program is **rejected**, never
+resolved by picking one: ``? operator error conversion from .::IoErr to .::AppErr
+is ambiguous: 2 `impl From` conversions match`` (`E-CONV-001`), reported at the
+`?` operator and naming both types and the number of matching impls
+(`tests/integration/test_from_ambiguous_xmod`,
+`pkg/sema/checker_from_ambiguity_test.go`). The two impls there live in
+different modules, which is why the ambiguity is reachable at all: two impls of
+one trait for one type declared in the *same* module are rejected earlier, at the
+second impl (`E-NAME-002`). A concrete `impl From[X] for Y` and a generic
+`impl[T] From[T] for Y` are **not** ambiguous — the directly declared impl is
+selected, the generic one is not consulted, and the rule is pinned rather than
+left to registry order (`TestFromConversionConcreteImplWinsOverGeneric`). When
+the inner and outer error types are the same type, no conversion is selected at
+all: the lowered `TryExpr` carries no `Conv`, so the value is propagated
+untouched even if the program happens to declare `impl From[E] for E`
+(`TestFromConversionNotSelectedForIdenticalTypes`).
+
+PRD p1-06 section 12 names these diagnostics symbolically
+(`E-FROM-MISSING`, `E-FROM-AMBIG`, `E-FROM-DUP`, `E-FROM-SIG`, `E-TRY-TYPE`);
+the shipped registry keeps the established per-area spelling instead — a missing
+conversion is `E-CONV-002`, ambiguity `E-CONV-001`, the malformed-`from`
+signature cases `E-CONV-003` … `E-CONV-013`, a duplicate impl `E-NAME-002` (the
+same conflicting-impl check every trait impl goes through), and `?` on a
+non-`Result` / in a function that does not return `Result` are `E-TYPE-002` /
+`E-TYPE-003`. The code is part of the contract — every negative test above asserts
+the code, not just the message.
+
 > **Constraints.** The `From` trait must be declared in the program (or imported)
 > for an impl to register. `impl From<IoErr> for AppErr` in a program that never
 > declares `trait From[T] { fn from(v: T) -> Self; }` is rejected **at the impl**
@@ -4793,7 +4820,7 @@ Reproducing the whole checklist takes four commands:
 
 ```sh
 go test ./...                    # Go unit tests, all packages
-./tests/run_integration.sh       # 436 passed, 0 failed (0 skipped)
+./tests/run_integration.sh       # 468 passed, 0 failed (0 skipped)
 ./tests/run_acceptance.sh        # 27 passed, 0 failed (the programs below)
 make examples                    # 20 example programs (single-file + multi-file crates)
 ```
@@ -4803,7 +4830,7 @@ make examples                    # 20 example programs (single-file + multi-file
 | 1 | Explicit generic enum constructors (`Ok[i32, String](42)`, `Some[i32](7)`, `None[i32]`) | ✅ | `tests/acceptance/program1_*`, `pkg/sema` unit tests | — |
 | 2 | User-defined enum payloads (unit / 1-field / multi-field / nested / generic / imported) | ✅ | `tests/acceptance/program2_*` (match in the owner module and in the importing module), `test_enum_payload_*` | recursive payloads must be indirected; a type that stores itself by value is rejected at check time (see the inline-recursion row below) |
 | 3 | Match exhaustiveness over finite enum/`Option`/`Result` scrutinees | ✅ | `tests/acceptance/program3_*`, `test_exhaustive_*`, `test_match_arity_no_cascade` | dead-arm diagnostics are warnings; a rejected pattern suppresses the derived warnings for its whole match; a pattern form the checker does not implement is reported as `unsupported pattern form` and never treated as a catch-all, and a *range* (`1..=5`) is not a pattern form at all — it is rejected at its span (`expected '=>', found ..=`, since `..`/`..=` in pattern position is only the rest element of a tuple/enum-variant pattern) — so write `n if n >= 1 && n <= 5` instead |
-| 4 | User-defined error conversion (`?` + `trait From[T]` / `impl From<E> for E2`) | ✅ | `tests/acceptance/program4_*` | generic `From` impls are not selected at `?` |
+| 4 | User-defined error conversion (`?` + `trait From[T]` / `impl From<E> for E2`) | ✅ | `tests/acceptance/program4_*`, `tests/integration/test_from_*` (positive and negative), `pkg/sema/checker_from*_test.go`, `pkg/e2e/e2e_from_test.go` | generic `From` impls **are** selected at `?` (instantiated per concrete source type — see the constraints below), and the one rule that looks like a limit is deliberate: when two equally specific conversions match one `?` site the program is rejected (`E-CONV-001`) instead of picking one |
 | 5 | Import cycle detection (direct / 2-module / 3-module, with chain + location) | ✅ | `tests/acceptance/program5_*`, `pkg/modloader` unit tests | only imports *between the files the walk found* are followed, so a `mod` resolving outside the walked directory is not part of that crate (such a `mod` is still *reported* as `module 'x' not found` at its declaration, in both entry modes — see the missing-`mod` row below — it is just never followed) |
 | 6 | Reliable EOF semantics (`io::read_line_result()`) | ✅ | `tests/acceptance/program6_*`, `e2e_io_rlr_*` | `read_line()` / `eof()` remain legacy |
 | — | The directory-walk entry mode (`kova check <dir>`, i.e. a crate with no `main.kova`/`lib.kova`) resolves the standard library: a `use std.X;` in a walked file loads `std/X.kova` (or `std/X/mod.kova`) as the module `std::X`, so a library-style crate can use `std` instead of failing with `unresolved module path: std`; an unknown `std.nope` gets the same source-spanned `standard-library module 'std::nope' not found: …` diagnostic as in entry-file mode, and the resolution stays bounded (a std module that `mod`-imports a name only the crate has invents no cycle; a cyclic pair inside the `std` directory is reported as an ordinary `import cycle detected: …`; two walked files importing one std module add it once) | ✅ | `tests/integration/test_walk_std_use` (positive: checked, linked and run), `tests/integration/test_walk_std_unknown` (negative), `pkg/modloader/walk_std_test.go`, `pkg/modloader/std_search_test.go` | the *search path* for the std directory is independent of the cwd (see the standard-library search row below); `KOVA_STD` still overrides every candidate |
@@ -5176,7 +5203,7 @@ e2e_io_read_all, e2e_io_eof, e2e_io_rlr_*, and e2e_wordcount tests.
 The current pass count is shown at the end of the integration run:
 
 ```
-Results: 436 passed, 0 failed (0 skipped)
+Results: 468 passed, 0 failed (0 skipped)
 All tests passed!
 ```
 

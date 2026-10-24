@@ -1,0 +1,49 @@
+// test_from_ambiguous_xmod.kova (negative) - PRD p1-06 section 12's E-FROM-AMBIG.
+//
+// One `impl From<IoErr> for AppErr` is declared in module `a` and another in
+// module `b`. Both apply to the `?` on line 30 and neither is more specific, so
+// the conversion is genuinely ambiguous and the program must be rejected rather
+// than quietly calling one of them (section 16: "ambiguity must never pick an
+// arbitrary impl").
+//
+// The duplicate has to be cross-module to reach the `?` site at all: two impls
+// in the *same* module are caught earlier, at their declaration, as
+// E-NAME-002 "conflicting implementations of trait". resolver.resolveImpl only
+// compares an impl against the ones in its own module, so these two both enter
+// the conversion registry.
+//
+// If the checker ever resolved this by picking the first match, this program
+// would compile and print 105 or 205.
+
+struct AppErr { code: i32 }
+struct IoErr  { code: i32 }
+
+trait From[T] { fn from(v: T) -> Self; }
+
+mod a {
+    impl From<IoErr> for AppErr {
+        fn from(v: IoErr) -> Self { return AppErr { code: v.code + 100 }; }
+    }
+}
+
+mod b {
+    impl From<IoErr> for AppErr {
+        fn from(v: IoErr) -> Self { return AppErr { code: v.code + 200 }; }
+    }
+}
+
+fn read() -> Result<i32, IoErr> {
+    return Err(IoErr { code: 5 })
+}
+
+fn run() -> Result<i32, AppErr> {
+    let x: i32 = read()?
+    return Ok(x)
+}
+
+fn main() {
+    match run() {
+        Ok(v) => println(v),
+        Err(e) => println(e.code),
+    }
+}

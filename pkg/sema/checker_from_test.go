@@ -334,3 +334,48 @@ func findTryExpr(prog *Program) *TryExpr {
 	}
 	return nil
 }
+
+// TestFromConversionNotSelectedForIdenticalTypes pins PRD p1-06 section 8's
+// "if inner and outer error types match, no conversion is needed" and the
+// matching acceptance criterion, at the HIR level rather than by "it compiles".
+//
+// A program in which the two error types are the same type is not enough on its
+// own: the same `?` site would also accept a conversion and still type-check, so
+// "no errors" cannot tell the two behaviours apart. The program below therefore
+// declares a conversion that *would* apply if the types differed
+// (`impl From<IoErr> for IoErr`) and the test asserts the lowered TryExpr carries
+// no conversion at all. If the checker ever started calling a self-conversion,
+// the error value would take an extra trip through a user function for a
+// same-type propagation - observable behaviour change, silent - and this test
+// fails with "Conv is not nil" instead of passing on "it compiled".
+func TestFromConversionNotSelectedForIdenticalTypes(t *testing.T) {
+	const src = `
+struct IoErr { code: i32 }
+
+trait From[T] { fn from(v: T) -> Self; }
+
+impl From[IoErr] for IoErr {
+    fn from(v: IoErr) -> Self { return IoErr { code: v.code + 100 }; }
+}
+
+fn read() -> Result<i32, IoErr> { return Err(IoErr { code: 5 }); }
+
+fn run() -> Result<i32, IoErr> {
+    let x: i32 = read()?;
+    return Ok(x);
+}
+
+fn main() { println("x"); }
+`
+	prog := mustCheckProgram(t, src)
+	try := findTryExpr(prog)
+	if try == nil {
+		t.Fatalf("no TryExpr in the lowered program")
+	}
+	if try.Conv != nil {
+		t.Fatalf("TryExpr.Conv = %+v, want nil: identical error types need no conversion", try.Conv)
+	}
+	if try.ErrType == nil || try.ErrType.Name != "IoErr" {
+		t.Errorf("TryExpr.ErrType = %v, want IoErr", try.ErrType)
+	}
+}
