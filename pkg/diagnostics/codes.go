@@ -260,6 +260,7 @@ const (
 	EMatch001      Code = "E-MATCH-001"
 	EMatch002      Code = "E-MATCH-002"
 	EMatch003      Code = "E-MATCH-003"
+	EMatch004      Code = "E-MATCH-004"
 	EMeta001       Code = "E-META-001"
 	EMeta002       Code = "E-META-002"
 	EMeta003       Code = "E-META-003"
@@ -550,6 +551,7 @@ var registryEntries = []Entry{
 	{Code: EMatch001, Severity: SeverityError, Summary: "match arm result type <text> does not match the other arms' type <text>"},
 	{Code: EMatch002, Severity: SeverityError, Summary: "match arm yields no value, but the other arms yield <text>"},
 	{Code: EMatch003, Severity: SeverityError, Summary: "non-exhaustive match on <text>: <text>; add the missing arm(s) or a wildcard (`_`) arm"},
+	{Code: EMatch004, Severity: SeverityError, Summary: "match guard must be bool, got <text>"},
 	{Code: EMeta001, Severity: SeverityError, Summary: "<text>"},
 	{Code: EMeta002, Severity: SeverityError, Summary: "<text> macro <text> generated <number> bytes of source (limit <number>)"},
 	{Code: EMeta003, Severity: SeverityError, Summary: "<text> macro <text> generated <number> declarations (limit <number>)"},

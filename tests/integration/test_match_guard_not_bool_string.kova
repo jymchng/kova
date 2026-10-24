@@ -1,0 +1,16 @@
+// test_match_guard_not_bool_string.kova (negative) - a string guard must be a
+// type error, not a backend failure.
+//
+// This is the case that used to leak the code generator to the user: the guard
+// was lowered into `br i1 %sval`, llc rejected the module with
+//   '%sval' defined with type '{ ptr, i64 }' but expected 'i1'
+// and the CLI reported it as `error[E-CLI-004]: llc: exit status 1` - a broken
+// toolchain rather than a bug in this program. It is now diagnosed in sema.
+fn main() {
+    let n = 5
+    let v = match n {
+        x if "yes" => 1,
+        _ => 0,
+    }
+    println(v)
+}

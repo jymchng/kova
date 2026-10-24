@@ -282,8 +282,8 @@ current areas and their entry counts:
 | `E-CALL` | 118 | calls, arguments, overloads, arity, argument types |
 | `E-TYPE` | 41 | type checking, inference, assignment, generics arity |
 | `E-PARSE` | 27 | syntax and parser recovery |
+| `E-ENUM` | 16 | enum declarations, payloads, constructors |
 | `E-CONV` | 13 | `?`/`From` error conversion |
-| `E-ENUM` | 13 | enum declarations, payloads, constructors |
 | `E-META` | 13 | derive macros and `TokenStream` |
 | `E-LEX` | 11 | literal and token lexing |
 | `E-NAME` | 7 | name resolution and trait lookup |
@@ -293,13 +293,13 @@ current areas and their entry counts:
 | `E-CTOR` | 5 | struct/enum constructor fields |
 | `E-MOD` | 5 | module graph and imports |
 | `E-DIAG` | 3 | the registry itself |
-| `E-MATCH` | 3 | match compilation |
+| `E-MATCH` | 4 | match compilation |
 | `W-MATCH` | 2 | unreachable match arms |
 | `E-USE` | 1 | private item access across modules |
 | `W-CALL` | 1 | `spawn` on a non-`Future` |
 | `W-DIAG` | 1 | an unregistered/unused registry entry |
 
-That is 281 codes in total: 277 errors and 4 warnings. The counts are a snapshot,
+That is 285 codes in total: 281 errors and 4 warnings. The counts are a snapshot,
 not a contract — `TestEveryRegisteredCodeIsEmitted` fails the build if a
 registered code has no call site, so this table can only go stale by
 under-reporting a code that was just added.
@@ -2437,7 +2437,15 @@ error: non-exhaustive match on E: missing variants `B`, `C`, `D`; add the missin
 ```
 
 Scrutinees without a finite variant set (`i32`, `bool`, `&str`, …) are **not**
-required to be exhaustive. Bare variant names (`Some`, `None`, `Ok`, `Err`, and
+required to be exhaustive. This is a deliberate deviation from PRD p1-05
+section 12's `E-MATCH-OPEN` ("non-finite type requires a catch-all"): Kova has no
+open-enum concept to be open *about*, section 5 lists "full totality for
+integers or strings" as a non-goal, and section 20 leaves "should open enums
+require a wildcard?" as an open question. Requiring a catch-all on every
+`i32`/`&str` match would reject programs that are legal today without making any
+match safer, so the check traps on the no-arm-matched path at run time instead
+(shown below). `E-MATCH-OPEN` is therefore intentionally absent from the code
+registry rather than registered and dead. Bare variant names (`Some`, `None`, `Ok`, `Err`, and
 unqualified user-enum variants) are variant tests, not bindings, so
 `match o { Some => 1, None => 0 }` selects the real variant.
 
@@ -2558,10 +2566,31 @@ worth relying on:
   every following arm at run time while the dead-arm analysis counted it as a
   catch-all.
 
+* A guard must be a `bool`. A guard is a run-time condition exactly like an
+  `if` condition, so a non-`bool` guard is rejected with `E-MATCH-004` instead
+  of being lowered anyway:
+
+  ```
+  error[E-MATCH-004]: match guard must be bool, got i32
+  ```
+
+  The rule is not cosmetic. Before it existed, a non-`bool` guard either
+  miscompiled silently or surfaced a backend failure as if the compiler were
+  broken:
+
+  | Guard | What used to happen |
+  | --- | --- |
+  | `x if 42` | compiled and evaluated as false, so the arm was skipped for every value |
+  | `x if "yes"` | reached `llc`, which rejected `br i1 %sval` (`'{ ptr, i64 }' but expected 'i1'`), reported as `E-CLI-004: llc: exit status 1` |
+  | `x if 1.5` | emitted `br i1 1.5`, rejected by `llc` with "floating point constant invalid for type" |
+
 Fixtures: `tests/integration/test_match_guards.kova` (every assertion in it
-fails if a guard is ignored or evaluated before the bindings) and
+fails if a guard is ignored or evaluated before the bindings),
 `tests/integration/test_match_guards_unmatched.kova` (all arms guarded, none
-holds, so the match traps).
+holds, so the match traps), and the two negatives
+`tests/integration/test_match_guard_not_bool.kova` /
+`test_match_guard_not_bool_string.kova` (an `i32` and a `&str` guard, asserting
+`E-MATCH-004`; the second one is the case that used to leak an `llc` error).
 
 ### Tuple and struct rest patterns
 

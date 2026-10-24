@@ -1,0 +1,15 @@
+// test_match_guard_not_bool.kova (negative) - an arm's `if` guard is a
+// run-time condition, so it must be a `bool` like an `if` condition. This
+// integer guard is rejected with E-MATCH-004.
+//
+// Before the check existed this program compiled and printed 0: the guard was
+// lowered to `br i1 42`, the integer was truncated to its low bit, and the arm
+// was silently skipped for every value.
+fn main() {
+    let n = 5
+    let v = match n {
+        x if 42 => 1,
+        _ => 0,
+    }
+    println(v)
+}

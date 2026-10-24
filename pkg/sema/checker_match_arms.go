@@ -383,6 +383,19 @@ func (c *checker) checkMatchArms(span diagnostics.Span, scrutTy *Type, aarms []a
 		var guard Expr
 		if a.Guard != nil {
 			guard = c.checkExpr(a.Guard)
+			// A guard is a run-time condition, so it must be a `bool` like an
+			// `if` condition. This was unchecked: `n if 42 => ..` was accepted
+			// and the backend then truncated or mis-typed the value, so a
+			// string or float guard reached `llc` and failed there with a raw
+			// backend error (`'%sval' defined with type '{ ptr, i64 }' but
+			// expected 'i1'`, `br i1 1.5`) instead of a type diagnostic. An
+			// integer guard was worse: `x if 42` compiled and silently
+			// evaluated as false, so the arm was skipped. Reported here because
+			// both the expression and the statement form of `match` lower their
+			// arms through this function.
+			if gt := guard.Type(); gt != nil && !gt.IsBool() {
+				c.bag.Error(diagnostics.EMatch004, a.Guard.Span(), "match guard must be bool, got %s", gt)
+			}
 		}
 		// The arm's body value must be usable at the match's declared type
 		// too, so a nested match (or a match in trailing position of the arm's
