@@ -1,4 +1,11 @@
 // test_borrow_use_after_move.kova - use-after-move detection
+//
+// The use that breaks the rule sits inside an f-string interpolation, which is
+// worth keeping: until the parser re-based interpolation bodies onto the real
+// file, this diagnostic pointed at "<interp>:1:1" and this test still passed,
+// because run_integration.sh matches the code and message text and never looks
+// at the file:line:col prefix. The location for this shape is asserted in
+// pkg/e2e/e2e_interp_span_test.go, which renders the diagnostic.
 struct Point {
     x: i32,
     y: i32,

@@ -987,6 +987,9 @@ func (p *Parser) parseInterpString(tok lexer.Token) ast.Expr {
         parts := []ast.InterpPart{}
         var lit strings.Builder
         i := 0
+        // bodyIdx counts the interpolation bodies consumed so far, indexing
+        // tok.BodyOffsets in step with the brace scan below.
+        bodyIdx := 0
         for i < len(raw) {
                 c := raw[i]
                 if c == '{' && i+1 < len(raw) && raw[i+1] == '{' {
@@ -1037,8 +1040,15 @@ func (p *Parser) parseInterpString(tok lexer.Token) ast.Expr {
                         // separator (`{io::eof()}`) and not nested inside
                         // brackets or a string/char literal.
                         exprText, formatSpec := splitInterpFormat(exprText)
-                        // Sub-lex+parse exprText
-                        subSrc := source.New("<interp>", exprText)
+                        // Sub-lex+parse exprText. The body is a range of this
+                        // file, not a compilation unit of its own, so the
+                        // sub-source keeps this file as its origin: a
+                        // diagnostic raised inside the body then names the
+                        // real line and column. Built detached (as
+                        // source.New("<interp>", ...) once did) every such
+                        // error reported "<interp>:1:1" with no source line.
+                        subSrc := p.subSourceFor(tok, bodyIdx, exprText)
+                        bodyIdx++
                         subParser := New(subSrc, p.bag)
                         // Skip leading whitespace
                         expr := subParser.parseExpr()
@@ -1053,6 +1063,26 @@ func (p *Parser) parseInterpString(tok lexer.Token) ast.Expr {
                 parts = append(parts, ast.InterpPart{Span: tok.Span, Text: lit.String()})
         }
         return &ast.InterpString{Base: ast.Base{S: tok.Span}, Parts: parts}
+}
+
+// subSourceFor builds the source that the interpolation body exprText is
+// re-read from, positioned where the body actually starts in the file.
+//
+// The offset comes from the lexer (Token.BodyOffsets) rather than from an index
+// into tok.Value, because Value is escape-processed: a `\n` earlier in the
+// literal occupies two bytes in the file and one in Value, so Value indices
+// drift away from file offsets. Inside a body the text is verbatim, so knowing
+// where the body starts is enough to place every span in it.
+//
+// A body the lexer did not record (which should not happen) falls back to the
+// token's start. That position is approximate, but it is still a position in
+// this file rather than one no file has.
+func (p *Parser) subSourceFor(tok lexer.Token, bodyIdx int, exprText string) *source.SourceFile {
+        origin := tok.Span.Start.Offset
+        if bodyIdx < len(tok.BodyOffsets) {
+                origin = tok.BodyOffsets[bodyIdx] + 1 // skip the opening '{'
+        }
+        return source.NewSub(p.src, origin, exprText)
 }
 
 // skipQuotedLiteral returns the index just past the string or char literal

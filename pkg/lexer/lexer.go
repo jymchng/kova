@@ -260,6 +260,13 @@ type Token struct {
         Value string // raw lexeme (or processed string literal value for STRING)
         // For interpolation strings, Value holds the raw f"..." text and the parser
         // re-lexes it into segments.
+        //
+        // BodyOffsets holds, for an f-string, the source byte offset of each
+        // interpolation body's opening '{'. Value is escape-processed, so an
+        // index into it is not an offset into the file and cannot be used to
+        // point a diagnostic at the expression the reader wrote; these offsets
+        // can. See parseInterpString.
+        BodyOffsets []int
 }
 
 // Lexer scans a SourceFile.
@@ -288,6 +295,12 @@ func (l *Lexer) span(start, end int) diagnostics.Span {
 
 func (l *Lexer) emit(kind TokenKind, start, end int, val string) {
         l.tokens = append(l.tokens, Token{Kind: kind, Span: l.span(start, end), Value: val})
+}
+
+// emitInterp is emit for an f-string token, which also carries the source
+// offsets of its interpolation bodies (see Token.BodyOffsets).
+func (l *Lexer) emitInterp(kind TokenKind, start, end int, val string, bodies []int) {
+        l.tokens = append(l.tokens, Token{Kind: kind, Span: l.span(start, end), Value: val, BodyOffsets: bodies})
 }
 
 func (l *Lexer) errorf(code diagnostics.Code, start, end int, format string, args ...any) {
@@ -520,6 +533,11 @@ func (l *Lexer) lexString(start int, raw, interp bool) {
         // On entry: l.pos points just past the opening quote (or r"/f").
         // start is the position of r/f/".
         var sb strings.Builder
+        // bodies records the source offset of each interpolation body's opening
+        // '{' (see Token.BodyOffsets) so the parser can give the re-read
+        // expression a position in this file rather than one in a detached
+        // copy of the text.
+        var bodies []int
         // depth counts the braces of an f-string interpolation body. The quote
         // that ends an f-string is the one at depth 0; a quote deeper inside a
         // `{...}` body opens a string literal nested in the body, so
@@ -551,6 +569,14 @@ func (l *Lexer) lexString(start int, raw, interp bool) {
                                 }
                         }
                         if c == '{' {
+                                if depth == 0 {
+                                        // Opening brace of an interpolation body. The `{{`
+                                        // escape was consumed above, so a depth-0 brace here
+                                        // always starts a real body; remember where it is in
+                                        // the file so the expression re-read from it can
+                                        // report its real position.
+                                        bodies = append(bodies, l.pos)
+                                }
                                 depth++
                         } else if c == '}' && depth > 0 {
                                 depth--
@@ -564,7 +590,11 @@ func (l *Lexer) lexString(start int, raw, interp bool) {
                         } else if interp {
                                 kind = TokenInterpLit
                         }
-                        l.emit(kind, start, l.pos, sb.String())
+                        if interp {
+                                l.emitInterp(kind, start, l.pos, sb.String(), bodies)
+                        } else {
+                                l.emit(kind, start, l.pos, sb.String())
+                        }
                         return
                 }
                 if c == '\n' {

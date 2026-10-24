@@ -193,3 +193,53 @@ func TestReadMissingFile(t *testing.T) {
                 t.Fatalf("PathError.Op = %q, want %q", pe.Op, "open")
         }
 }
+
+// TestNewSubResolvesInParentCoordinates pins the contract that makes an
+// f-string interpolation body reportable: a sub-source shares the parent's file
+// and resolves offsets in the parent's coordinates, so a position inside the
+// body is where the reader can see it.
+func TestNewSubResolvesInParentCoordinates(t *testing.T) {
+	//            0123456789...
+	const src = "let s = f\"x = {p.x}\"\nlet t = 2\n"
+	// `p` is at offset 15, on line 1, column 16.
+	const bodyOffset = 15
+	parent := New("a.kova", src)
+	sub := NewSub(parent, bodyOffset, "p.x")
+
+	if sub.Path != "a.kova" {
+		t.Errorf("Path = %q, want the parent's file a.kova", sub.Path)
+	}
+	if line, col := sub.Resolve(0); line != 1 || col != 16 {
+		t.Errorf("Resolve(0) = %d:%d, want 1:16 (the `p` the reader sees)", line, col)
+	}
+	if line, col := sub.Resolve(2); line != 1 || col != 18 {
+		t.Errorf("Resolve(2) = %d:%d, want 1:18 (the `x`)", line, col)
+	}
+	// Line-level accessors answer for the parent, because sub-source line
+	// numbers are parent line numbers.
+	if sub.LineCount() != parent.LineCount() {
+		t.Errorf("LineCount = %d, want the parent's %d", sub.LineCount(), parent.LineCount())
+	}
+	if got, want := sub.LineText(1), parent.LineText(1); got != want {
+		t.Errorf("LineText(1) = %q, want %q", got, want)
+	}
+
+	// A body on a later line resolves to that later line, not to line 1.
+	secondLineBody := NewSub(parent, len("let s = f\"x = {p.x}\"\n"), "let t = 2")
+	if line, _ := secondLineBody.Resolve(0); line != 2 {
+		t.Errorf("Resolve(0) for a body on line 2 = line %d, want 2", line)
+	}
+}
+
+// TestNewSubChainsThroughNestedBodies covers an f-string inside an f-string: the
+// inner body's sub-source has a sub-source parent, and the position must still
+// reach the real file.
+func TestNewSubChainsThroughNestedBodies(t *testing.T) {
+	const src = "let s = f\"outer {f\"inner {q}\"} tail\"\n"
+	parent := New("a.kova", src)
+	outer := NewSub(parent, 17, "f\"inner {q}\"")
+	inner := NewSub(outer, len("f\"inner {"), "q")
+	if line, col := inner.Resolve(0); line != 1 || col != 27 {
+		t.Fatalf("nested Resolve(0) = %d:%d, want 1:27", line, col)
+	}
+}
