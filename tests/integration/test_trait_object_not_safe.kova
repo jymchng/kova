@@ -1,0 +1,24 @@
+// test_trait_object_not_safe.kova (negative) - PRD p1-08 section 12 names
+// `E-TRAIT-OBJECT` for a trait that is not object-safe, and section 16 says
+// object safety "must be enforced".
+//
+// `Mapper::map_it` declares its own type parameters, so no single function
+// pointer can fill its vtable slot. Before the check existed the trait object
+// was accepted and the failure came out of a later pass as an internal error at
+// no source location: `:0:0: error[E-TYPE-039]: unknown type T`.
+trait Mapper {
+    fn plain(self) -> i32;
+    fn map_it[T](self, v: T) -> i32;
+}
+
+struct D { k: i32 }
+
+impl Mapper for D {
+    fn plain(self) -> i32 { return self.k }
+    fn map_it[T](self, v: T) -> i32 { return self.k }
+}
+
+fn main() {
+    let d: dyn Mapper = D { k: 2 }
+    println(d.plain())
+}

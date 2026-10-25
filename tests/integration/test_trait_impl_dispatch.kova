@@ -1,0 +1,42 @@
+// test_trait_impl_dispatch.kova (positive) - the accepted half of PRD p1-08
+// sections 13 and 16: static dispatch, dynamic dispatch through a `dyn Shape`
+// fat pointer, and a method the trait does not declare.
+//
+// The extra method matters: `diameter` is not in `trait Shape`, so it cannot
+// become a vtable slot (the vtable is built from the declaration). It stays an
+// inherent-style method on `Circle`, reachable only by static dispatch. That is
+// a deliberate deviation from Rust, which rejects an impl method the trait does
+// not declare; see the p1-08 audit notes in README.
+trait Shape {
+    fn area(self) -> i32;
+    fn sides(self) -> i32;
+}
+
+struct Circle { r: i32 }
+struct Square { s: i32 }
+
+impl Shape for Circle {
+    fn area(self) -> i32 { return self.r * self.r }
+    fn sides(self) -> i32 { return 1 }
+    fn diameter(self) -> i32 { return self.r * 2 }
+}
+
+impl Shape for Square {
+    fn area(self) -> i32 { return self.s * self.s }
+    fn sides(self) -> i32 { return 4 }
+}
+
+fn main() {
+    let c = Circle { r: 3 }
+    let s = Square { s: 4 }
+    // static dispatch: the concrete type is known here
+    println(c.area())
+    println(s.area())
+    println(c.diameter())
+    // dynamic dispatch: one call site, two impls, one vtable slot each
+    let a: dyn Shape = c
+    let b: dyn Shape = s
+    println(a.area())
+    println(b.area())
+    println(a.sides() + b.sides())
+}

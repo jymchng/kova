@@ -1,0 +1,1 @@
+error[E-TRAIT-DEFAULT]: trait `Greeter` declares a body for `twice`: default method bodies are not dispatched yet, declare the signature (`fn twice(self, ...) -> T;`) and implement it in every impl

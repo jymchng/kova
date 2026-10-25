@@ -1,0 +1,1 @@
+error[E-TRAIT-IMPL]: `Circle::area` does not match the signature trait `Shape` declares for it: the trait returns `i32`, the impl returns `String`

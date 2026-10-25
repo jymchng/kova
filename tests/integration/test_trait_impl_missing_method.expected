@@ -1,0 +1,1 @@
+error[E-TRAIT-METHOD]: `impl Shape for Circle` does not implement `name`: the trait declares `fn name` and every declared method needs an implementation (a missing one would leave a null vtable slot)

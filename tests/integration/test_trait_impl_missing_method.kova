@@ -1,0 +1,24 @@
+// test_trait_impl_missing_method.kova (negative) - PRD p1-08 section 13 asks
+// that a missing trait method is rejected, and section 16 that vtable slots
+// match declarations.
+//
+// The vtable is built from the trait *declaration*, so an impl that omits a
+// method left a null slot. Before the check existed this program compiled and
+// `d.name()` was lowered to a call through a null function pointer; in the
+// interpreter-shaped lowering path it printed a blank line instead of failing.
+trait Shape {
+    fn area(self) -> i32;
+    fn name(self) -> i32;
+}
+
+struct Circle { r: i32 }
+
+impl Shape for Circle {
+    fn area(self) -> i32 { return self.r * self.r }
+}
+
+fn main() {
+    let s: dyn Shape = Circle { r: 3 }
+    println(s.area())
+    println(s.name())
+}

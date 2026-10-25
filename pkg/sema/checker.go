@@ -353,6 +353,12 @@ func (c *checker) checkModule(m *Module) {
 			}
 		}
 	}
+	// With the impl methods resolved, each impl can be checked against the trait
+	// it names: a method the trait declares and the impl omits would leave a null
+	// vtable slot, and a method whose signature differs would give the dyn call
+	// site a different type than the declaration promises (see
+	// validateTraitImpls in checker_traitimpl.go).
+	c.validateTraitImpls()
 	// Finally type-check function bodies and static initializers.
 	for _, f := range m.Functions {
 		c.checkFunction(f)

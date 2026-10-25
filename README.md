@@ -2879,6 +2879,84 @@ The turbofish, if any, belongs to the associated function after the segments
 
 ---
 
+## Traits: Impl Conformance, Object Safety, and Dispatch
+
+A trait is a method set, `impl Trait for Type` supplies it, and `dyn Trait` is a
+16-byte fat pointer `{ data, vtable }`. The vtable is built from the trait
+**declaration** (`buildTraitMethodList`), in declaration order, so every
+implementor of one trait agrees on slot indices by construction: a known concrete
+type dispatches statically, and a trait object dispatches through one vtable load
+and one indirect call. Upcasting (`dyn SubTrait` -> `dyn SuperTrait`) keeps the
+data pointer and selects the super-trait vtable; an upcast between unrelated
+traits is rejected instead of reinterpreted (`let y: dyn B = x` for `x: dyn A`
+reports `cannot assign dyn A to dyn B`, `E-TYPE-014`).
+
+Because the vtable comes from the declaration, an impl that does not line up with
+it can leave a `null` slot or give one trait object two disagreeing types. Both
+are rejected **at the impl** now, before any code is emitted (PRD p1-08 sections
+13 and 16):
+
+| Program | Diagnostic |
+| --- | --- |
+| an impl that omits a declared method | `` `impl Shape for Circle` does not implement `name`: the trait declares `fn name` and every declared method needs an implementation (a missing one would leave a null vtable slot) `` (`E-TRAIT-METHOD`, at the impl) |
+| an impl method with a different return type | `` `Circle::area` does not match the signature trait `Shape` declares for it: the trait returns `i32`, the impl returns `String` `` (`E-TRAIT-IMPL`) |
+| an impl method with a different parameter type | `` `S::scale` does not match the signature trait `Scale` declares for it: parameter 1 is `i32`, the impl declares `String` `` (`E-TRAIT-IMPL`) |
+| an impl method with a different parameter count | `` `S::scale` does not match the signature trait `Scale` declares for it: the trait takes 1 parameter(s), the impl takes 0 `` (`E-TRAIT-IMPL`) |
+| a trait method that declares a body | ``trait `Greeter` declares a body for `twice`: default method bodies are not dispatched yet, declare the signature (`fn twice(self, ...) -> T;`) and implement it in every impl`` (`E-TRAIT-DEFAULT`, at the declaration) |
+| `dyn Trait` where the trait has a method with its own type parameters | ``trait `Mapper` is not object-safe: `fn map_it` declares its own type parameters (`T`), and a vtable slot is one fixed function pointer, so `dyn Mapper` cannot be built from it`` (`E-TRAIT-OBJECT`, at the `dyn` spelling) |
+
+`tests/integration/test_trait_impl_missing_method`,
+`test_trait_impl_bad_signature`, `test_trait_impl_default_body` and
+`test_trait_object_not_safe` pin the four rejections end to end;
+`test_trait_impl_dispatch` pins the accepted side (static dispatch, dynamic
+dispatch through one call site, and an extra inherent-style method), and
+`pkg/sema/checker_traitimpl_validate_test.go` covers the accepted shapes the
+comparison must not over-reach on (`-> Self` implemented as the owner type, a
+trait method with no receiver, a generic trait, an extra method).
+
+> **Deliberate deviations.** Four rules are looser or narrower than Rust's, each
+> for a reason that is visible in this ABI:
+>
+> - **An impl may declare a method the trait does not.** It becomes an
+>   *inherent-style* method on the owner type: reachable by static dispatch
+>   (`c.diameter()`), never a vtable slot, because the vtable is built from the
+>   declaration. Rust rejects it; Kova accepts it and documents that it is not
+>   dynamically dispatchable.
+> - **The receiver kind is not compared** (`fn area(self)` may be implemented as
+>   `fn area(&self)`). The vtable slot passes the data pointer either way, and the
+>   method's own body is checked against its own receiver.
+> - **Generic traits and generic impls skip the signature comparison.** Their
+>   declared types mention a type parameter that would have to be substituted
+>   first, and a half-substituted comparison would report mismatches that are not
+>   there; the impl is still checked for missing methods.
+> - **Object safety is enforced only for the rule that actually breaks here** - a
+>   method with its own type parameters (see below). A method declaring `-> Self`
+>   is *not* rejected: its vtable slot holds the impl's own function and the call
+>   site gets the concrete owner back (`let e = d.dup()` prints `e.k`), so this
+>   ABI dispatches it correctly even though Rust would refuse the trait object.
+>
+> PRD p1-08 section 12's other two names keep the established codes instead of
+> new identifiers: a conflicting impl is `E-NAME-002` (the same coherence check
+> every trait impl goes through, see the error-conversion section above) and an
+> invalid upcast is `E-TYPE-014`.
+
+Two internal failures were fixed alongside the checks, because both surfaced as
+errors the user could not act on:
+
+- An impl method with its **own** type parameters (`fn map_it[T](self, v: T)`)
+  used to be resolved and body-checked with `T` unbound, because an impl method
+  took its `IsGeneric` flag from the *impl's* generics only. Top-level functions
+  already take it from their own parameters; impl methods now do too, so the
+  method is checked at monomorphization time like any other generic function.
+  Before this, a program that merely mentioned such a method reported
+  `:0:0: error[E-TYPE-039]: unknown type T (env depth=0)` - an internal type
+  error at no source location.
+- The object-safety check runs where `dyn Trait` is resolved, so the report
+  replaces that same `:0:0` internal error for a trait object built from an
+  object-unsafe trait: one located `E-TRAIT-OBJECT` at the `dyn` spelling instead
+  of an unlocated internal error.
+
+---
 ## Structured Metaprogramming: DeriveInput and TokenStream
 
 Kova's metaprogramming API treats `DeriveInput` and `TokenStream` as

@@ -31,6 +31,16 @@ func (c *checker) resolveType(t ast.Type) *Type {
 		if len(v.Path) >= 2 && v.Path[0] == "dyn" {
 			traitName := v.Path[len(v.Path)-1]
 			if nt, ok := c.prog.Symbols.Types[traitName]; ok && nt.Kind == NamedTrait {
+				// A trait a vtable cannot describe cannot back a trait object:
+				// `dyn Mapper` for a trait with a generic method used to be
+				// accepted and failed in codegen at no source location
+				// (`:0:0: error[E-TYPE-039]: unknown type T`). Reported here, at
+				// the `dyn` spelling the program has to change.
+				if method, reason := c.traitObjectSafetyViolation(nt); method != "" {
+					c.bag.Error(diagnostics.ETraitObject, v.Span(),
+						"trait `%s` is not object-safe: %s, so `dyn %s` cannot be built from it",
+						traitName, reason, traitName)
+				}
 				return &Type{
 					Kind:  TypeTraitObj,
 					Trait: nt,
@@ -795,6 +805,14 @@ func (c *checker) resolveImplMethods(im *Impl) {
 		// Build a HIR Function for this method
 		path := im.Owner.Path + "::" + m.Name
 		shortPath := im.Owner.Name + "::" + m.Name
+		// A method with its own type parameters is generic even when its impl
+		// is not (`fn map_it[T](self, v: T)`). Before this was part of the
+		// gate, such a method was resolved and its body checked with `T`
+		// unbound, which reported `:0:0: error[E-TYPE-039]: unknown type T`
+		// - an internal error at no source location - for any program that
+		// used one. Top-level functions already take the same flag from their
+		// own params (resolver.go), so this is the spelling that was missing.
+		methodIsGeneric := implIsGeneric || len(m.Generics) > 0
 		f := &Function{
 			Name:       m.Name,
 			Path:       path,
@@ -802,7 +820,7 @@ func (c *checker) resolveImplMethods(im *Impl) {
 			IsAsync:    m.IsAsync,
 			IsComptime: m.IsComptime,
 			IsMethod:   true,
-			IsGeneric:  implIsGeneric,
+			IsGeneric:  methodIsGeneric,
 			Impl:       im,
 			Owner:      im.Owner,
 			Attrs:      m.Attrs,
@@ -815,10 +833,10 @@ func (c *checker) resolveImplMethods(im *Impl) {
 		f.GenericParams = append(f.GenericParams, implGenerics...)
 		f.GenericParams = append(f.GenericParams, m.Generics...)
 
-		// For generic impls: we don't resolve types now (T isn't bound).
-		// The body will be checked at monomorphization time.
+		// For generic impls (and generic methods): we don't resolve types now
+		// (T isn't bound). The body will be checked at monomorphization time.
 		// For non-generic impls: resolve types immediately.
-		if !implIsGeneric {
+		if !methodIsGeneric {
 			// Add `self` parameter as first
 			for _, p := range m.Params {
 				if p.IsSelf || p.IsRefSelf {

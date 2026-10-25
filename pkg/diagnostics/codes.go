@@ -20,7 +20,7 @@
 //	^[EW]-[A-Z0-9]+-[A-Z0-9]+(-[A-Z0-9]+)*$
 //
 // The area is a subsystem noun (TYPE, CALL, MATCH, MOD, BORROW, LEX, PARSE,
-// META, CONV, ENUM, CONST, CTOR, NAME, DIAG, CLI). The name is either a
+// META, CONV, ENUM, CONST, CTOR, NAME, DIAG, CLI, TRAIT). The name is either a
 // mnemonic (E-DIAG-UNREG) or a zero-padded number (E-TYPE-014), never both in
 // one code: a mnemonic reads better for the handful of codes a user is expected
 // to handle by hand, a number keeps the long tail collision-free.
@@ -85,6 +85,36 @@ const (
 	// frame is rejected. The env struct is GC-allocated and survives, but a
 	// by-reference capture stores a pointer to the declaring frame's slot.
 	EBorrow013     Code = "E-BORROW-013"
+	// Four of the conditions PRD p1-08 section 12 names for traits and dynamic
+	// dispatch. They carry the PRD's own spellings (rather than taking numbers in
+	// the E-TYPE- series) because section 12 specifies the identifiers a user is
+	// expected to cite when an impl does not line up with its trait, or when a
+	// trait cannot be turned into a trait object at all.
+	//
+	// ETraitMethod : an impl omits a method the trait declares. The vtable slot
+	//                for it would be null, so a dyn call would dispatch to
+	//                nothing - the program compiled and printed a blank line.
+	// ETraitImpl   : an impl method keeps the trait's name but not its
+	//                signature. Before this code existed the impl's own return
+	//                type was what the *dyn call site* was typed as, so a trait
+	//                declaring `-> i32` with an impl returning a String printed
+	//                the string: one trait object, two disagreeing types.
+	// ETraitDefault: a trait method declares a body. Defaults are PRD p1-08
+	//                section 20's open question and are not dispatched yet, so a
+	//                body is rejected instead of silently ignored (an ignoring
+	//                compiler leaves the vtable slot null, which is the same
+	//                failure ETraitMethod exists to prevent).
+	ETraitMethod  Code = "E-TRAIT-METHOD"
+	ETraitImpl    Code = "E-TRAIT-IMPL"
+	ETraitDefault Code = "E-TRAIT-DEFAULT"
+	// ETraitObject: a trait declares a method with its own type parameters, so it
+	// cannot be the type of a `dyn Trait` trait object. A vtable slot is one
+	// fixed function pointer and a generic method has no single instantiation to
+	// point it at. Without this check the trait object itself was accepted and
+	// the failure surfaced from codegen as `:0:0: error[E-TYPE-039]: unknown type
+	// T` - an internal type error at no source location, naming a parameter the
+	// program never wrote at a location it cannot find.
+	ETraitObject Code = "E-TRAIT-OBJECT"
 	ECall001       Code = "E-CALL-001"
 	ECall002       Code = "E-CALL-002"
 	ECall003       Code = "E-CALL-003"
@@ -377,6 +407,10 @@ var registryEntries = []Entry{
 	{Code: EBorrow005, Severity: SeverityError, Summary: "cannot borrow `<text>` as mutable because it is not initialized"},
 	{Code: EBorrow012, Severity: SeverityError, Summary: "use of possibly-uninitialized value: `<text>`"},
 	{Code: EBorrow013, Severity: SeverityError, Summary: "closure captures `<text>` by reference, but it is returned from the function that owns `<text>`: use `move` to capture it by value"},
+	{Code: ETraitMethod, Severity: SeverityError, Summary: "`impl <text>` does not implement `<text>`: the trait declares `fn <text>` and every method a trait declares needs an implementation"},
+	{Code: ETraitImpl, Severity: SeverityError, Summary: "`<text>` does not match the signature trait `<text>` declares for it: <text>"},
+	{Code: ETraitDefault, Severity: SeverityError, Summary: "trait `<text>` declares a body for `<text>`: default method bodies are not dispatched yet, declare the signature and implement it in every impl"},
+	{Code: ETraitObject, Severity: SeverityError, Summary: "trait `<text>` is not object-safe: `<text>`: a `dyn <text>` trait object cannot be built from it"},
 	{Code: ECall001, Severity: SeverityError, Summary: "<text>"},
 	{Code: ECall002, Severity: SeverityError, Summary: "<text> is not a struct"},
 	{Code: ECall003, Severity: SeverityError, Summary: "Err pattern requires a Result<T, E> scrutinee, got <text>"},

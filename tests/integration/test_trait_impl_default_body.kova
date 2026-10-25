@@ -1,0 +1,23 @@
+// test_trait_impl_default_body.kova (negative) - PRD p1-08 section 20 leaves
+// default method bodies as an open question, and this ABI does not dispatch
+// them.
+//
+// A body in the trait declaration is rejected rather than ignored: an ignored
+// default leaves the vtable slot null for every impl that omits the method,
+// which is exactly the hole E-TRAIT-METHOD exists to close.
+trait Greeter {
+    fn hello(self) -> i32;
+    fn twice(self) -> i32 { return self.hello() * 2 }
+}
+
+struct G { v: i32 }
+
+impl Greeter for G {
+    fn hello(self) -> i32 { return self.v }
+    fn twice(self) -> i32 { return self.v * 2 }
+}
+
+fn main() {
+    let g: dyn Greeter = G { v: 4 }
+    println(g.twice())
+}

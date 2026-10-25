@@ -1,0 +1,21 @@
+// test_trait_impl_bad_signature.kova (negative) - PRD p1-08 section 16 asks that
+// vtable slots match declarations.
+//
+// The trait declares `fn area(self) -> i32`; the impl returns a String. Before
+// the check existed the dyn call site took its type from the *impl*, so this
+// program compiled and `s.area()` printed the string for a call typed i32 - one
+// trait object with two disagreeing types.
+trait Shape {
+    fn area(self) -> i32;
+}
+
+struct Circle { r: i32 }
+
+impl Shape for Circle {
+    fn area(self) -> String { return "wrong" }
+}
+
+fn main() {
+    let s: dyn Shape = Circle { r: 3 }
+    println(s.area())
+}

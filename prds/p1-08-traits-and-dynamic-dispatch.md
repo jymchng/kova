@@ -18,6 +18,33 @@ Support trait declarations, inherent and trait impls, `dyn Trait` fat pointers, 
 
 Implemented in Kova v1. This PRD expands the vtable ABI, dispatch rules, and acceptance matrix.
 
+Verified by commit `verify(p1-08)`, which audited sections 8, 12, 13 and 16
+against the implementation and closed three gaps: an impl that omitted a
+declared method left a `null` vtable slot (`E-TRAIT-METHOD`), an impl method
+whose signature disagreed with the declaration gave one trait object two
+disagreeing types (`E-TRAIT-IMPL`), and a trait method with a body was accepted
+and silently not dispatched (`E-TRAIT-DEFAULT`). Object safety is now enforced
+for the rule that actually breaks in this ABI - a method with its own type
+parameters, which cannot fill a single vtable slot (`E-TRAIT-OBJECT`); such a
+method used to surface as an internal `:0:0: error[E-TYPE-039]: unknown type T`,
+because an impl method took its `IsGeneric` flag from the impl's generics only.
+
+Deviations from the original spec, recorded deliberately:
+
+- An impl may declare a method the trait does not. It stays an inherent-style
+  method, reachable by static dispatch only, because the vtable is built from
+  the trait declaration (Rust rejects the extra method).
+- The receiver kind is not compared (`fn area(self)` may be implemented as
+  `fn area(&self)`); the vtable slot passes the data pointer either way.
+- Generic traits and generic impls skip the signature comparison: their declared
+  types mention a type parameter that would need substitution first.
+- Object safety is narrower than Rust's: a `-> Self` method is accepted (its
+  slot holds the impl's own function and the call returns the concrete owner),
+  and only method-level type parameters are rejected.
+- Section 12's remaining two names keep the established codes: a conflicting
+  impl is `E-NAME-002` (the coherence check every impl already goes through) and
+  an invalid upcast is `E-TYPE-014`.
+
 ## 3. Problem Statement
 
 Polymorphism requires shared behavior definitions and runtime dispatch. Traits, impls, `dyn Trait`, vtables, and upcasting must cooperate safely with the type system and codegen.
