@@ -1,0 +1,13 @@
+// A slice's length exists only at run time, so a pattern over one must say how
+// many elements it expects. Without a `..` rest there is nothing to check the
+// sequence against - the elements would be read with an ordinary index, which
+// carries no run-time check for a slice - so the pattern is rejected and the
+// checked spelling is asked for.
+
+fn main() -> i32 {
+    let xs = [10, 20, 30]
+    let s = xs[..]
+    let [a, b] = s
+    println(a + b)
+    return 0
+}

@@ -1,0 +1,14 @@
+// A `..` rest is what makes a pattern over a run-time-length sequence safe: the
+// rest is a slice, and the slice lowering checks its bounds. A sequence too
+// short for the names the pattern writes panics with the pattern's span rather
+// than reading past the data pointer - an empty Vec's data word is not even a
+// valid address to read through.
+
+fn main() -> i32 {
+    let mut v: Vec<i32> = Vec::new[i32]()
+    println(len(v))
+    let [first, ..rest] = v
+    println(first)
+    println(len(rest))
+    return 0
+}

@@ -192,6 +192,16 @@ func (c *checker) collectUnpackBindings(p ast.Pattern, ty *Type, isMut bool, pro
 				c.defineUnpackPlaceholders(v.Subs, names)
 				return
 			}
+		} else if !v.HasRest {
+			// A slice or a `Vec` has no compile-time length, so a pattern with no
+			// rest cannot be proven to fit: the elements would be read by an
+			// ordinary index, and an index carries no run-time check for an array
+			// or a slice. Ask for the rest, which is a checked view, instead of
+			// reading past the sequence's data pointer.
+			c.bag.Error(diagnostics.EUnpackRest, v.S,
+				"a slice or `Vec` pattern needs a `..` rest, because its length is only known at run time; write `[head, ..tail]`")
+			c.defineUnpackPlaceholders(v.Subs, names)
+			return
 		} else if v.HasRest && v.RestIndex != len(v.Subs) {
 			// A slice or a `Vec` has no compile-time length, so the position of a
 			// trailing element can only be computed at run time. A rest that is
@@ -221,7 +231,19 @@ func (c *checker) collectUnpackBindings(p ast.Pattern, ty *Type, isMut bool, pro
 			if idx < 0 {
 				continue
 			}
-			c.collectUnpackBindings(sub, elemTy, isMut, composeIndex(proj, idx, elemTy), out, names)
+			// A fixed-size array's length was proven above, so its element read is
+			// an ordinary index. A slice or a `Vec` knows its length only at run
+			// time, and an index (`xs[i]`) has no run-time check, so its element is
+			// read through a *one-element slice*: the slice is the checked p2-04
+			// lowering, so a sequence that is too short panics with this statement's
+			// span rather than dereferencing past the data pointer, and the `[0]`
+			// that follows is in bounds because the view was just proven to hold
+			// exactly one element.
+			read := composeIndex(proj, idx, elemTy)
+			if staticLen < 0 {
+				read = composeCheckedIndex(proj, idx, elemTy, c.prog.Types.makeSlice(elemTy))
+			}
+			c.collectUnpackBindings(sub, elemTy, isMut, read, out, names)
 		}
 		// The rest element collects the elements the pattern does not name. It
 		// is a *view* (`&[T]`), exactly like `xs[lo..hi]` from PRD p2-04, so it
@@ -532,6 +554,30 @@ func composeIndex(proj func(Expr) Expr, i int, elemTy *Type) func(Expr) Expr {
 			SpanV: recv.Span(),
 			Recv:  recv,
 			Idx:   &IntLit{SpanV: recv.Span(), Val: int64(i), Ty: elemTy},
+			Ty:    elemTy,
+		}
+	}
+}
+
+// composeCheckedIndex reads element `i` of a sequence whose length is only known
+// at run time. A plain index has no run-time check for an array or a slice, so
+// the element is read through the one-element view `base[i..i+1]` - the checked
+// slice lowering of PRD p2-04 - and then indexed at 0, which that view has just
+// been proven to hold. An index past the end therefore panics with this
+// statement's span instead of reading past the sequence.
+func composeCheckedIndex(proj func(Expr) Expr, i int, elemTy, sliceTy *Type) func(Expr) Expr {
+	return func(base Expr) Expr {
+		recv := proj(base)
+		var loE Expr
+		if i > 0 {
+			loE = &IntLit{SpanV: recv.Span(), Val: int64(i), Ty: elemTy}
+		}
+		hiE := &IntLit{SpanV: recv.Span(), Val: int64(i + 1), Ty: elemTy}
+		view := &SliceExpr{SpanV: recv.Span(), Recv: recv, Lo: loE, Hi: hiE, Ty: sliceTy}
+		return &IndexExpr{
+			SpanV: recv.Span(),
+			Recv:  view,
+			Idx:   &IntLit{SpanV: recv.Span(), Val: 0, Ty: elemTy},
 			Ty:    elemTy,
 		}
 	}

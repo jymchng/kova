@@ -240,6 +240,25 @@ outside its sequence in one of them.
     `TuplePattern` without `HasRest`/`RestIndex`, so a rest pattern inside a macro
     body would have bound the wrong fields.
 
+12. **A slice or `Vec` pattern must carry a `..` rest, and the elements a
+    pattern names before it are read through a checked one-element view.** The
+    first draft lowered the named elements of *any* sequence as ordinary index
+    expressions, on the assumption that indexing is bounds-checked. It is not:
+    `xs[i]` has no run-time check for an array or a slice (only string indexing
+    has one), so `let xs = [10, 20, 30]; let s = xs[2..]; let [only, beyond] = s`
+    type-checked and then printed `30` followed by stack garbage, and
+    `let [a, ..rest] = emptyVec` dereferenced the Vec's data pointer and died
+    with no message at all. Both are now closed on this side of the boundary:
+    a pattern over a type whose length exists only at run time is rejected
+    without a rest (`E-UNPACK-REST` names the spelling that can be checked), and
+    with a rest each named element is read as `s[i..i+1][0]` - the checked slice
+    lowering of PRD p2-04, whose `[0]` is in bounds because the view was just
+    proven to hold one element. A too-short sequence therefore panics with the
+    pattern's span. A *fixed-size* array keeps the plain index: its arity was
+    proven at compile time, so a run-time check there could never fail and
+    unpacking stays zero-cost. The underlying `xs[i]` gap is a separate defect
+    of the indexing lowering, tracked on its own rather than papered over here.
+
 ### Tests
 
 - `pkg/parser/parser_unpack_test.go`: every array-pattern form, the second-`..`
@@ -249,7 +268,13 @@ outside its sequence in one of them.
 - `pkg/sema/checker_unpack_test.go`: the lowering's *shape* (the temporary, the
   projections, the binding types), that the right-hand side is one call, every
   diagnostic with its code and wording, no cascade after a rejected pattern,
-  `comptime` refusal, and an array pattern in `match`.
+  `comptime` refusal, and an array pattern in `match`, plus
+  `TestUnpackRuntimeLengthElementsAreChecked` - the elements of a run-time-length
+  sequence are `s[i..i+1][0]` while an array's stay plain indexes, so the check
+  cannot be dropped and the zero-cost path cannot silently acquire it.
+- `tests/integration/test_unpack_short_sequence` (a `runtime_panic` fixture: a
+  rest on an empty `Vec` panics with the pattern's span instead of dereferencing
+  the null data pointer).
 - `pkg/meta/meta_test.go`: hygiene renames every name of an array pattern
   (including the rest name) and preserves a tuple pattern's rest position.
 - Integration, positive: `test_unpack_tuple`, `test_unpack_struct`,
@@ -258,7 +283,8 @@ outside its sequence in one of them.
 - Integration, negative (each asserting its registered code):
   `test_unpack_arity`, `test_unpack_field`, `test_unpack_fields_omitted`,
   `test_unpack_dup`, `test_unpack_rest_position`, `test_unpack_target`,
-  `test_unpack_refutable`, `test_unpack_move`.
+  `test_unpack_refutable`, `test_unpack_move`. All eight were joined by
+  `test_unpack_slice_no_rest` and `test_unpack_vec_no_rest` (deviation 12).
 - Acceptance: `tests/acceptance/ergonomics_unpacking/` runs the whole surface as
   one program (tuple, struct, array with rest, `Vec`, nested pattern, swap,
   rotation, assignment into a field and an element), with every printed number

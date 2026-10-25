@@ -3595,7 +3595,10 @@ A `let` can name the parts of a value in one step, and one assignment can write
 several places from one evaluation of its right-hand side. Both are desugared
 into ordinary bindings and projections of a hidden temporary, so the rest of the
 language applies unchanged: destructuring a non-`Copy` value moves it, a rest
-element is a view, and every element read is bounds-checked.
+element is a view, and every element the pattern reads is bounds-checked - a
+fixed-size array's arity is proven when the program is compiled, and an element
+of a slice or a `Vec` is read through a checked one-element slice view, so a
+sequence that is too short panics instead of reading past its data.
 
 ```kova
 struct Point { x: i32, y: i32 }
@@ -3690,7 +3693,8 @@ fn main() -> i32 {
 | ---- | ---------- | ----- |
 | tuple | `let (x, y) = pair`, `let (ox, oy) = coords(p)` | the tuple's fields, in order |
 | struct | `let Point { x, y } = p`, `let Point { y: only, .. } = p` | the named fields, shorthand or `field: name` |
-| array, slice, `Vec` | `let [a, b] = xs`, `let [head, ..tail] = xs`, `let [..head, last] = xs`, `let [a, ..mid, d] = xs`, `let [..] = xs` | elements by position; a `..` name binds the elements it stands for |
+| array | `let [a, b] = xs`, `let [..head, last] = xs`, `let [a, ..mid, d] = xs`, `let [..] = xs` | elements by position, positioned exactly because the length is in the type; a `..` name binds the elements it stands for |
+| slice, `Vec` | `let [head, ..tail] = xs`, `let [..] = xs` | the same by position, but the `..` rest is required: the length exists only at run time, so the rest is what the compiler can check |
 | discard | `let (a, _) = pair`, `(_, only) = (1, 2)` | nothing: the value is dropped, not bound |
 | nested | `let (Point { x, .. }, [_, last]) = bundle` | whatever the inner patterns name |
 | simultaneous assignment | `(a, b) = (b, a)`, `[p, q, r] = [r, p, q]`, `(p.x, xs[1]) = (100, 200)` | existing places: a local, a field, an element |
@@ -3706,9 +3710,13 @@ destructures a tuple of a struct and an array in one statement.
   many names are bound from it.
 - **Arity is checked at compile time**, for a tuple against its field count and
   for an array against its length. A slice or a `Vec` has no compile-time length,
-  so it may only be destructured with a rest, and a rest that is not last needs
-  element positions that do not exist until run time - it is rejected rather than
-  placed wrongly.
+  so it must be destructured with a rest: `let [a, b] = s` cannot be proven to
+  fit and is rejected, and `let [head, ..tail] = s` is the spelling the compiler
+  can check. A rest that is not last needs element positions that do not exist
+  until run time, so it is rejected rather than placed wrongly. The names written
+  *before* a rest are still proven: each one is read as a one-element slice of the
+  sequence, so a sequence that is too short panics with the pattern's span instead
+  of reading past the end.
 - **A struct pattern names every field it uses**, so a field you meant to keep is
   never silently dropped: write `..` for the rest.
 - **One name, one binding.** A pattern (or an assignment's target list) may not
@@ -3746,6 +3754,7 @@ Every rejection names the element or the field it is about.
 | `error[E-UNPACK-FIELD]: unknown field `z` in pattern for Point` | a struct pattern names a field the struct does not have |
 | ``error[E-UNPACK-FIELD]: struct pattern binds 1 of Point's 2 field(s); write `..` to ignore the rest`` | a struct pattern omits a field without `..` |
 | ``error[E-UNPACK-REST]: in a slice or `Vec` pattern the `..` rest must come last, because the length is only known at run time; write `[head, ..tail]`, not `[..tail, last]` `` | a non-final rest on a slice or `Vec` |
+| ``error[E-UNPACK-REST]: a slice or `Vec` pattern needs a `..` rest, because its length is only known at run time; write `[head, ..tail]` `` | a pattern over a slice or a `Vec` with no rest |
 | ``error[E-UNPACK-DUP]: duplicate binding `a` in one pattern: each name may be bound once (the first binding is at 5:10)`` | one pattern binds a name twice |
 | ``error[E-UNPACK-DUP]: duplicate target `a` in one destructuring assignment: each place may be written once`` | one target list writes a place twice |
 | `error[E-TYPE-001]: cannot assign to this expression: a destructuring target must be a local, a field or an element` | `(1, b) = (2, 3)` |
@@ -3753,6 +3762,7 @@ Every rejection names the element or the field it is about.
 | ``error[E-TYPE-001]: a `comptime let` binds a single name; destructuring is not supported at compile time`` | `comptime let (a, b) = ...` |
 | ``error[E-BORROW-MOVE]: use of moved value: `xs` `` | reading a container after a pattern moved it |
 | ``error[E-CALL-119]: unsupported pattern form `[a, b]` array pattern; it binds elements in a `let` or a destructuring assignment, and matching a sequence by position in a `match` arm is not supported`` | an array pattern in a `match` arm |
+| `kova: panic: slice out of range at <file>:<line>:<col>: the bounds are not a valid subsequence of the sequence` | a sequence shorter than the names the pattern writes before its `..` (a run-time condition: `let [first, ..rest] = emptyVec`) |
 
 Working coverage lives in `tests/integration/test_unpack_tuple.kova`,
 `test_unpack_struct.kova`, `test_unpack_array_rest.kova`, `test_unpack_vec.kova`,
@@ -3760,7 +3770,9 @@ Working coverage lives in `tests/integration/test_unpack_tuple.kova`,
 `test_unpack_arity.kova`, `test_unpack_field.kova`,
 `test_unpack_fields_omitted.kova`, `test_unpack_dup.kova`,
 `test_unpack_rest_position.kova`, `test_unpack_target.kova`,
-`test_unpack_refutable.kova` and `test_unpack_move.kova` (the diagnostics), and
+`test_unpack_refutable.kova`, `test_unpack_move.kova`,
+`test_unpack_slice_no_rest.kova` and `test_unpack_vec_no_rest.kova` (the
+diagnostics), `test_unpack_short_sequence.kova` (the run-time panic), and
 `tests/acceptance/ergonomics_unpacking/` runs the whole surface as one program.
 
 ---

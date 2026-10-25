@@ -126,6 +126,75 @@ func TestUnpackArrayRestIsASliceView(t *testing.T) {
 	}
 }
 
+// TestUnpackRuntimeLengthElementsAreChecked: a slice or a `Vec` knows its length
+// only at run time, and an ordinary index (`xs[i]`) carries no run-time check for
+// an array or a slice, so the elements a pattern names before its `..` are read
+// through a *one-element slice view* - the checked p2-04 lowering. Without that,
+// `let [first, ..rest] = emptyVec` dereferenced the Vec's data pointer before the
+// rest got a chance to panic, and `let [a, b] = shortSlice` read past the end and
+// printed stack garbage.
+func TestUnpackRuntimeLengthElementsAreChecked(t *testing.T) {
+	src := `fn main() {
+    let xs = [1, 2, 3]
+    let s = xs[..]
+    let [first, second, ..rest] = s
+    println(first)
+    println(second)
+    println(len(rest))
+}
+`
+	fn := unpackMain(t, src)
+	// Each named element must be `s[i..i+1][0]`: an index expression whose
+	// receiver is a slice view of exactly that one element.
+	checked := 0
+	for _, s := range fn.Body.Stmts {
+		ls, ok := s.(*LetStmt)
+		if !ok || (ls.Name != "first" && ls.Name != "second") {
+			continue
+		}
+		ie, ok := ls.Init.(*IndexExpr)
+		if !ok {
+			t.Fatalf("%s is not lowered as an index expression: %T", ls.Name, ls.Init)
+		}
+		if idx, ok := ie.Idx.(*IntLit); !ok || idx.Val != 0 {
+			t.Fatalf("%s is not indexed at 0 of its one-element view", ls.Name)
+		}
+		view, ok := ie.Recv.(*SliceExpr)
+		if !ok {
+			t.Fatalf("%s reads through %T, not the checked one-element slice view", ls.Name, ie.Recv)
+		}
+		if view.Hi == nil {
+			t.Fatalf("%s takes an open-ended slice, which cannot prove the element exists", ls.Name)
+		}
+		checked++
+	}
+	if checked != 2 {
+		t.Fatalf("%d element bindings went through the checked view, want 2", checked)
+	}
+
+	// A fixed-size array's length is proven at compile time, so it keeps the
+	// plain index and pays nothing for a check it cannot fail.
+	fn = unpackMain(t, `fn main() {
+    let xs = [1, 2, 3]
+    let [a, b, ..rest] = xs
+    println(a)
+    println(b)
+    println(len(rest))
+}
+`)
+	for _, s := range fn.Body.Stmts {
+		ls, ok := s.(*LetStmt)
+		if !ok || (ls.Name != "a" && ls.Name != "b") {
+			continue
+		}
+		if ie, ok := ls.Init.(*IndexExpr); !ok || ie.Recv == nil {
+			t.Fatalf("%s on an array is not a plain index: %T", ls.Name, ls.Init)
+		} else if _, isSlice := ie.Recv.(*SliceExpr); isSlice {
+			t.Fatalf("%s on an array pays for a run-time check it cannot fail", ls.Name)
+		}
+	}
+}
+
 // TestUnpackSwapEvaluatesTheRightHandSideOnce: the value is bound to a temporary
 // before any target is written, which is what makes a swap work and what makes
 // `(a, b) = (b, a + b)` read the old values for both elements.
@@ -201,6 +270,18 @@ func TestUnpackDiagnostics(t *testing.T) {
 			src:  "fn main() { let xs = [1, 2]\n let [..r, last] = xs[..]\n println(last) }",
 			code: diagnostics.EUnpackRest,
 			want: "the `..` rest must come last",
+		},
+		{
+			name: "slice pattern with no rest",
+			src:  "fn main() { let xs = [1, 2]\n let [a, b] = xs[..]\n println(a) }",
+			code: diagnostics.EUnpackRest,
+			want: "a slice or `Vec` pattern needs a `..` rest",
+		},
+		{
+			name: "Vec pattern with no rest",
+			src:  "fn main() { let mut v: Vec<i32> = Vec::new[i32]()\n v.push(1)\n let [a] = v\n println(a) }",
+			code: diagnostics.EUnpackRest,
+			want: "a slice or `Vec` pattern needs a `..` rest",
 		},
 		{
 			name: "duplicate assignment target",
