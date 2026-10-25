@@ -1,0 +1,15 @@
+// test_if_let_binding_scope.kova - the names an `if let` binds are scoped to
+// its success block (PRD p2-08).
+//
+// The sugar is a match arm, so the pattern's bindings live in that arm's block:
+// the `else` does not see them, and neither does the statement after the `if
+// let`. Reading one there is an undefined name rather than a stale value.
+fn main() {
+    let o: Option<i32> = Some(7)
+    if let Some(v) = o {
+        println(v)
+    } else {
+        println(0)
+    }
+    println(v)
+}

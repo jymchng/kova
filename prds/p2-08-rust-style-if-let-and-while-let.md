@@ -16,7 +16,15 @@ Add `if let` and `while let` as concise conditional destructuring forms for Opti
 
 ## 2. Status and Relationship to Existing Kova
 
-Proposed for Kova v1.x. Parser and sema sugar over existing match/loop constructs.
+**Status: implemented** (`feat(p2-08)`), with the deviations recorded in
+[section 21](#21-deviations-recorded-at-implementation). Both spellings are
+sugar over the match and the loop they stand for, and they are resolved by the
+parser into those nodes
+(`pkg/parser/parser_statements.go`), so the pattern rules, guards, ownership,
+exhaustiveness and lowering are the matcher's own and are not reimplemented. The
+one thing the sugar adds is `ast.MatchArm.Origin`, which is how the
+exhaustiveness checker tells an arm a user wrote from the total arm the compiler
+contributed; nothing else in the front end changed.
 
 ## 3. Problem Statement
 
@@ -139,3 +147,61 @@ Implement `if let` first, then `while let`, then guards.
 - Should `let-else` be included?
 - Can if-let chains combine multiple patterns?
 - How are refutable patterns diagnosed?
+
+## 21. Deviations Recorded at Implementation
+
+Section 9 suggests new `IfLetExpr`/`WhileLetExpr` AST nodes and a lowering in
+"HIR". Neither was needed, and both would have been a second implementation of
+things that already work: the parser resolves the sugar into the match and the
+loop it means, so there is exactly one pattern checker, one guard lowering, one
+ownership pass and one emitter path. The rest is the list of what section 12's
+diagnostics became.
+
+1. **There are no `IfLet*` AST nodes; the parser desugars.** `if let p = e { a }
+   else { b }` is a `*ast.MatchStmt`/`*ast.MatchExpr` with the user's arm first
+   and one total arm for the failure path; `while let p = e { a }` is a
+   `*ast.LoopStmt` whose body is that match and whose failure arm is `break`.
+   `ast.ArmOrigin` (`ArmWritten`, `ArmLetElse`, `ArmLetFallthrough`) records which
+   arm is which, and is the only addition to the AST. Section 14's "HIR snapshot
+   tests for desugaring" are therefore parser tests
+   (`pkg/parser/parser_if_let_test.go`): the desugaring is complete before the
+   HIR exists, and a snapshot of a synthesized tree would pin nothing a reader
+   could check.
+
+2. **`E-LET-PAT` is not added.** A pattern of the wrong shape is the matcher's
+   diagnostic, not a new condition: `if let Some(v) = 5` is `E-CALL-053`
+   ("Some pattern requires an Option<T> scrutinee, got i32"), a sequence
+   pattern's arity is `E-UNPACK-ARITY`, a struct field is `E-UNPACK-FIELD`, and a
+   duplicate binding is `E-UNPACK-DUP`. Two codes for one condition is a second
+   thing to keep in sync (the p2-07 deviation record argues the same point).
+
+3. **`E-LET-GUARD` is not added.** A guard is the match arm's guard, so
+   `if let Some(v) = o if v` reports `E-MATCH-004` ("match guard must be bool")
+   from the one place guards are checked, with the guard's own span. A separate
+   code would mean a second guard check for the sugar to drift against.
+
+4. **`E-LET-MOVE` is not added.** The scrutinee is an ordinary expression, so
+   moving it is `E-BORROW-MOVE`/`E-BORROW-MOVED` with the location the ownership
+   pass already produces. Section 8's "the scrutinee is borrowed or moved
+   according to normal rules" is exactly what reusing the match gives.
+
+5. **`E-LET-EXHAUST` became `W-LET-EXHAUST`, and it fires only for an `else`.**
+   Section 12 calls it a warning, and it is one: an irrefutable pattern makes the
+   `else` the user wrote dead. It is *not* reported when no `else` was written —
+   the only unreachable arm there is the compiler's own total arm, which is not
+   something a reader can act on, and warning about it would fire on every plain
+   `if let x = e { .. }`. That distinction is what `ast.ArmOrigin` exists for.
+
+6. **`while let` has no value, and a `while let` guard is part of the condition.**
+   Section 4 lists guards for both spellings; a guard on `while let` is the
+   pattern arm's guard, so the loop stops at the first value that fails it rather
+   than skipping it (a filter would need the body to re-test). Like `while`, the
+   loop has no expression form: `let v = while let ..` is `E-EXPR-EMPTY`.
+
+7. **`let-else` is not implemented**, as section 5 already says. `if let p = e
+   { .. } else { .. }` is the form that exists.
+
+8. **An `else if let` chain is one arm deep, not a new chain node.** The nested
+   conditional is the `else` block's value, which is how an `if`/`else if` chain
+   already delivers one value; `checkElseBranch` gained a `*ast.MatchStmt` case so
+   the mixed spelling reaches the same place.

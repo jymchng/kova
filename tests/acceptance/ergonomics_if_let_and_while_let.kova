@@ -1,0 +1,102 @@
+// `if let` and `while let`, executed end to end (PRD p2-08).
+//
+// A small report over a fixed set of readings: `if let` picks the interesting
+// value out of each `Option`/`Result`, its guard rejects the ones that should
+// fall through to the `else`, and `while let` drains a sequence one element at a
+// time until it ends. Every branch prints, so a dropped `else`, a binding that
+// survived its block or a scrutinee evaluated twice would show up as a wrong
+// number.
+
+enum Reading {
+    Missing,
+    Value(i32),
+}
+
+struct Sample {
+    id: i32,
+    reading: Reading,
+}
+
+fn classify(s: Sample) -> i32 {
+    if let Reading::Value(v) = s.reading if v > 100 {
+        return v * 2
+    } else if let Reading::Value(v) = s.reading {
+        return v
+    } else {
+        return -s.id
+    }
+}
+
+fn next(xs: &[i32], i: i32) -> Option<i32> {
+    if i < len(xs) as i32 {
+        return Some(xs[i as usize])
+    }
+    return None
+}
+
+fn parse(i: i32) -> Result<i32, i32> {
+    if i >= 0 {
+        return Ok(i * 3)
+    }
+    return Err(i)
+}
+
+fn main() {
+    // if let over a struct field pattern, with a guard that rejects one value.
+    let high = Sample { id: 1, reading: Reading::Value(500) }
+    let low = Sample { id: 2, reading: Reading::Value(7) }
+    let none = Sample { id: 3, reading: Reading::Missing }
+    println(classify(high))
+    println(classify(low))
+    println(classify(none))
+
+    // if let in value position: the value is the branch that ran.
+    let picked = if let Reading::Value(v) = low.reading { v + 1 } else { 0 }
+    println(picked)
+    let absent = if let Reading::Value(v) = none.reading { v + 1 } else { 0 }
+    println(absent)
+
+    // while let drains a sequence: the scrutinee is a call, evaluated once per
+    // iteration, and the loop ends when it returns None.
+    let readings = [4, 0, 9]
+    let mut i = 0
+    let mut total = 0
+    let mut seen = 0
+    while let Some(v) = next(readings[..], i) {
+        total = total + v
+        seen = seen + 1
+        i = i + 1
+    }
+    println(total)
+    println(seen)
+
+    // A guard on `while let` is part of the condition: the loop stops at the
+    // first element that fails it, it does not skip it.
+    let mut j = 0
+    let mut kept = 0
+    while let Some(v) = next(readings[..], j) if v > 0 {
+        kept = kept + v
+        j = j + 1
+    }
+    println(kept)
+
+    // A Result-driven loop, and `break` inside the body.
+    let mut k = 0
+    let mut gained = 0
+    while let Ok(v) = parse(k) {
+        gained = gained + v
+        k = k + 1
+        if k == 2 {
+            break
+        }
+    }
+    println(gained)
+    println(k)
+
+    // The failure path of the loop is reached on the first test: nothing runs.
+    let mut empty = 0
+    while let Some(v) = next(readings[..0], 0) {
+        empty = empty + v
+    }
+    println(empty)
+}

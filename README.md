@@ -357,6 +357,7 @@ byte-identical apart from the prefix.
 | ✅ | **Arrays** `[T; N]`, **tuples** `(T, U)` with field access (`.0`, `.1`, and nested chains such as `t.0.0` / `d.0.0.0`), **slices** `&[T]` (indexing follows a reference receiver: `r[i]` on a `&[T; N]`, a `&mut [T; N]`, a `&str`/`String` or a reference to any of those is the element of the pointed-to value, one dereference per reference level, on the read path and on the address path behind `r[i] = x`), and the **repeat literal** `[val; count]`, which fills every slot with `val` (the count is part of the array's type, so it must be an integer literal constant — a named `const` folds to one — and an element that owns heap storage, such as a `String`, `Vec`, `HashMap`, `Set` or a composite containing one, is refused for a count above 1, because every slot would share the one value's buffer) |
 | ✅ | **References** `&T` and `&mut T` |
 | ✅ | **Pattern matching** — literals, identifiers, wildcards, enums, structs, or-patterns; built-in `Ok`/`Err`/`Some`/`None` constructors accept an explicit type-argument list (`Ok[i32, String](42)`, `Some[i32](7)`, `None[i32]`); built-in variant patterns test their sub-patterns recursively, so `Ok(0)` and `Ok(_)` select different arms; string-literal patterns (`"a"`) compare string contents on both `str`/`&str` and `String` scrutinees; a tuple, enum-payload or struct pattern may name only the fields it needs and let a single `..` stand for the rest (`(first, ..)`, `(.., last)`, `(a, .., c)`, `Shape::Rect(w, ..)`, `P { a, .. }`), while a `..` outside such a pattern is rejected — see [Tuple and struct rest patterns](#tuple-and-struct-rest-patterns); a sequence pattern (`[a, b]`, `[head, ..tail]`, `[a, ..mid, c]`) tests position, its arity being the whole test — checked against an array's compile-time length, tested against a slice's or a `Vec`'s run-time one, with the element loads kept behind that test — and an or-pattern `p1 | p2` matches when any alternative does, with every alternative binding the same names and the body reading whichever one matched — see [Sequence patterns and or-patterns](#sequence-patterns-and-or-patterns) |
+| ✅ | **`if let` and `while let`** — the destructuring spellings of `if` and `while`, sugar over the `match`/loop they stand for: `if let Some(v) = o { .. } else { .. }` evaluates its scrutinee once, binds in the success block only, and takes a guard (`if let Some(v) = o if v > 0`), an `else if let` chain and both branches in value position; `while let Some(x) = next() { .. }` repeats until the pattern fails, evaluating the scrutinee once per iteration, with a guard as part of the condition and `break`/`continue` addressing the loop — patterns, guards, ownership and lowering are the matcher's own, so a wrong-shaped pattern, a non-`bool` guard and a moved scrutinee keep their `E-PAT-*`/`E-MATCH-004`/`E-BORROW-*` codes, and an `else` a pattern that cannot fail makes dead is `warning[W-LET-EXHAUST]` — see [`if let` and `while let`](#if-let-and-while-let) |
 | ✅ | **Destructuring and simultaneous assignment** — `let (a, b) = pair`, `let Point { x, y } = p`, `let [head, ..tail] = xs` with `_` discards, nested patterns and a `..` rest (a `&[T]` view), plus `(a, b) = (b, a)` writing locals, fields and elements from one evaluation of the right-hand side; arity, field names, duplicate bindings and misplaced rests are compile-time errors, and a destructuring assignment cannot target a non-place — see [Destructuring and Simultaneous Assignment](#destructuring-and-simultaneous-assignment) |
 | ✅ | **Match exhaustiveness** — a match over a finite enum/`Option`/`Result` scrutinee must cover every variant unless a `_` or binding catch-all is present; the missing variants are named and obviously dead arms warn (`unreachable match arm`) |
 | ✅ | **Match arm result types** — the arms of a match are unified and coerced, so every arm the phi selects has the same LLVM type: integer widths widen, `&str`/`String` and `Result`/`Option` payload slots are rebuilt, and arms of *different* concrete types join at the declared result type when it is a trait object both of them implement (`fn pick(n: i32) -> dyn Shape { match n { 0 => Circle { r: 2 }, _ => Square { s: 3 } } }` boxes each arm into a `dyn Shape` fat pointer); arms with no such common type keep the `match arm result type X does not match the other arms' type Y` error |
@@ -2893,6 +2894,131 @@ matches nothing and falls through); negatives `test_match_sequence_arity.kova`
 error with no cascade). The acceptance program
 `tests/acceptance/ergonomics_structural_pattern_matching.kova` runs the whole
 surface end to end.
+
+### `if let` and `while let`
+
+Matching a single variant used to need a whole `match` with a wildcard arm.
+`if let` and `while let` are the short spellings, and they are exactly that:
+sugar over the `match` and the loop they stand for, so the pattern rules, the
+guards, ownership and the lowering are the matcher's own.
+
+```kova
+fn main() {
+    let some: Option<i32> = Some(7)
+    let none: Option<i32> = None
+
+    // The success branch runs; the else runs on failure.
+    if let Some(v) = some {
+        println(v)                                       // 7
+    } else {
+        println(-1)
+    }
+
+    // A guard is part of the pattern's test.
+    if let Some(v) = some if v > 5 {
+        println(v * 10)                                  // 70
+    } else {
+        println(-1)
+    }
+
+    // In value position both branches deliver the value.
+    let picked = if let Some(x) = some { x + 1 } else { 0 }
+    println(picked)                                      // 8
+    println(if let Some(x) = none { x } else { -7 })      // -7
+}
+```
+
+`if let pattern = scrutinee [if guard] { .. } [else ..]` evaluates the scrutinee
+**once**, tests the pattern, and runs the success block with the bindings the
+pattern made. Those bindings are scoped to that block: the `else` cannot see
+them, and neither can the statement after the `if let`.
+
+| Form | Meaning |
+| --- | --- |
+| `if let Some(v) = o { .. }` | run the block when `o` is `Some` |
+| `if let Some(v) = o if v > 0 { .. }` | ... and the guard holds |
+| `if let Some(v) = o { .. } else { .. }` | the `else` runs when the pattern or the guard fails |
+| `if let .. { .. } else if let .. { .. } else { .. }` | a chain, mixing both spellings |
+| `let x = if let .. { .. } else { .. }` | a value: both branches are required, as for `if` |
+
+Every pattern the matcher accepts works here — enum payloads, `Option`/`Result`,
+structs, tuples, sequences, literals and `_` — because the pattern *is* a match
+arm's pattern. The diagnostics are the matcher's too: a wrong-shaped pattern is
+`error[E-CALL-053]`/`error[E-PAT-*]`, a non-`bool` guard is
+`error[E-MATCH-004]`, and a moved scrutinee is `error[E-BORROW-*]`. One warning
+is new here: an `else` that a pattern which cannot fail makes dead is
+`warning[W-LET-EXHAUST]`, reported at the `else` — the thing a reader can change.
+
+`while let` repeats until the pattern fails:
+
+```kova
+fn next(xs: &[i32], i: i32) -> Option<i32> {
+    if i < len(xs) as i32 {
+        return Some(xs[i as usize])
+    }
+    return None
+}
+
+fn main() {
+    let xs = [10, 20, 30]
+    let mut i = 0
+    let mut total = 0
+    while let Some(x) = next(xs[..], i) {
+        total = total + x
+        i = i + 1
+    }
+    println(total)      // 60
+    println(i)          // 3
+}
+```
+
+The scrutinee sits *inside* the loop, so it is evaluated once per iteration:
+that is what makes `while let` a drain rather than an infinite test of the first
+value. A guard on a `while let` belongs to the condition, not to the body — the
+loop stops at the first value the guard rejects, exactly as it stops at the first
+value the pattern rejects:
+
+```kova
+fn next(xs: &[i32], i: i32) -> Option<i32> {
+    if i < len(xs) as i32 {
+        return Some(xs[i as usize])
+    }
+    return None
+}
+
+fn main() {
+    let xs = [10, 20, 30]
+    let mut i = 0
+    let mut kept = 0
+    // The `20` fails the guard, so the loop ends there: it is not skipped.
+    while let Some(x) = next(xs[..], i) if x < 20 {
+        kept = kept + x
+        i = i + 1
+    }
+    println(kept)       // 10, not 40
+    println(i)          // 1
+}
+```
+
+`break` and `continue` in the body still address the loop, so an early exit is
+one statement. Like `while`, the `while let` loop has no value: `let v = while
+let ..` is `error[E-EXPR-EMPTY]`, because a loop that may run zero times has
+nothing to deliver.
+
+Fixtures: `tests/integration/test_if_let.kova` (`Option`, `Result`, an enum
+payload, a struct field, a tuple and a sequence pattern; a guard that accepts one
+value and rejects another; an `else if let` chain; an `if let` in value position,
+in a nested block and as a match arm's value) and `test_while_let.kova` (a slice
+drained through a call, a guard that stops the loop, `break`/`continue` in the
+body, `Option<(i32, i32)>` and `Result`-driven loops, a loop that never runs);
+negatives `test_if_let_binding_scope.kova` (`E-TYPE-035`: the binding does not
+escape), `test_if_let_guard_not_bool.kova` (`E-MATCH-004`) and
+`test_if_let_pattern_mismatch.kova` (`E-CALL-053`); the warning fixture
+`test_if_let_else_unreachable.kova` (`W-LET-EXHAUST`). The shape of the
+desugaring is pinned by `pkg/parser/parser_if_let_test.go` and the checker's half
+by `pkg/sema/checker_if_let_test.go`. The acceptance program
+`tests/acceptance/ergonomics_if_let_and_while_let.kova` runs the whole surface
+end to end.
 
 ### User-defined error conversion
 

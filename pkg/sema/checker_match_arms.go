@@ -414,7 +414,7 @@ func (c *checker) checkMatchArms(span diagnostics.Span, scrutTy *Type, aarms []a
 		body := c.checkBlockExpecting(a.Body, expected)
 		c.blockValueConsumed = oldConsumed
 		c.scope = oldScope
-		arms = append(arms, MatchArm{Span: a.Span, Pattern: pat, Guard: guard, Body: body})
+		arms = append(arms, MatchArm{Span: a.Span, Pattern: pat, Guard: guard, Body: body, Origin: a.Origin})
 		results = append(results, armResultOf(body))
 	}
 

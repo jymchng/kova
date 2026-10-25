@@ -365,6 +365,12 @@ type MatchArm struct {
         Pattern Pattern
         Guard   Expr
         Body    *Block
+        // Origin says whether the arm was written by the user or contributed
+        // by an `if let`/`while let` desugaring (see ast.ArmOrigin). The
+        // exhaustiveness checker words its warning from it: an unreachable
+        // `else` is about the `if let`, and an arm no one wrote is not reported
+        // at all.
+        Origin ast.ArmOrigin
 }
 
 // ---- Expressions ----

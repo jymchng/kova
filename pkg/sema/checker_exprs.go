@@ -319,12 +319,14 @@ func (c *checker) checkStmt(s ast.Stmt) Stmt {
 		if v.Else != nil {
 			if eb, ok := v.Else.(*ast.Block); ok {
 				els = c.checkBlock(eb)
-			} else if eis, ok := v.Else.(*ast.IfStmt); ok {
-				// Wrap nested if as a block
+			} else {
+				// A nested conditional as the else part: `else if ..` or
+				// `else if let ..` (the latter is a match). Both are checked in
+				// their own scope and become the else block's only statement.
 				old := c.scope
 				c.scope = NewScope(old)
-				stmt := c.checkStmt(eis)
-				els = &Block{Stmts: []Stmt{stmt}, Type: c.prog.Types.Unit, Span: eis.S}
+				stmt := c.checkStmt(v.Else)
+				els = &Block{Stmts: []Stmt{stmt}, Type: c.prog.Types.Unit, Span: v.Else.Span()}
 				c.scope = old
 			}
 		}

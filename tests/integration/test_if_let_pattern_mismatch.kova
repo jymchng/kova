@@ -1,0 +1,12 @@
+// test_if_let_pattern_mismatch.kova - the pattern is checked against the
+// scrutinee's type by the matcher, so an `if let` adds no rule of its own
+// (PRD p2-08 section 12).
+//
+// `Some` needs an `Option`; against an `i32` the matcher names both types. The
+// body mentions no binding, so this is the one diagnostic rather than a cascade
+// of undefined names.
+fn main() {
+    if let Some(v) = 5 {
+        println(1)
+    }
+}

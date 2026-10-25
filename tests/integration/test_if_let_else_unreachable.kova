@@ -1,0 +1,16 @@
+// test_if_let_else_unreachable.kova - an `else` an irrefutable pattern makes
+// unreachable is reported, and only when the user wrote one (PRD p2-08).
+//
+// A binding pattern cannot fail, so the `else` below can never run. The
+// diagnostic names the `else` rather than a match arm, because the match is the
+// desugaring and the `else` is what the reader can change. The same program
+// without the `else` is accepted silently: the arm that is unreachable there is
+// the compiler's own total arm, which is not something to warn about.
+fn main() {
+    let o: Option<i32> = Some(3)
+    if let x = o {
+        println(x)
+    } else {
+        println(0)
+    }
+}

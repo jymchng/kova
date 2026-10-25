@@ -1,0 +1,110 @@
+// `while let` loops (PRD p2-08).
+//
+// `while let pattern = scrutinee { .. }` repeats until the pattern fails. The
+// scrutinee sits inside the loop, so it is evaluated once per iteration - the
+// property the sugar exists for, and the reason it cannot be written as a
+// `while` whose condition tests a binding.
+//
+// Three consequences are run here, because they are the semantics:
+//
+//   * the loop stops at the first value the pattern rejects,
+//   * a guard belongs to the pattern, so the loop stops at the first value the
+//     guard rejects (it is part of the condition, not a filter on the body),
+//   * `break` and `continue` inside the body still address the loop, so an early
+//     exit is one statement.
+//
+// The scrutinee is a call in every loop below, so a desugaring that evaluated it
+// once for the test and again for the body would loop forever or double-count.
+
+fn next(xs: &[i32], i: i32) -> Option<i32> {
+    if i < len(xs) as i32 {
+        return Some(xs[i as usize])
+    }
+    return None
+}
+
+fn pair_at(i: i32) -> Option<(i32, i32)> {
+    if i < 3 {
+        return Some((i, i * 10))
+    }
+    return None
+}
+
+fn step(i: i32) -> Result<i32, i32> {
+    if i < 2 {
+        return Ok(i + 100)
+    }
+    return Err(i)
+}
+
+fn main() {
+    let xs = [10, 20, 30]
+
+    // Every element, until the sequence is exhausted.
+    let mut i = 0
+    let mut total = 0
+    while let Some(x) = next(xs[..], i) {
+        total = total + x
+        i = i + 1
+    }
+    println(total)
+    println(i)
+
+    // A guard is part of the loop's condition: the loop stops at the first
+    // element that fails it, exactly as it stops at the first failed pattern.
+    let mut j = 0
+    let mut kept = 0
+    while let Some(x) = next(xs[..], j) if x < 20 {
+        kept = kept + x
+        j = j + 1
+    }
+    println(kept)
+    println(j)
+
+    // `break` leaves early, `continue` skips one iteration.
+    let mut k = 0
+    let mut early = 0
+    while let Some(x) = next(xs[..], k) {
+        k = k + 1
+        if x == 30 {
+            break
+        }
+        if x == 10 {
+            continue
+        }
+        early = early + x
+    }
+    println(early)
+    println(k)
+
+    // A nested payload pattern, and a loop driven by a `Result` rather than an
+    // `Option`: the pattern is what decides, not the type.
+    let mut m = 0
+    let mut pairs = 0
+    while let Some((a, b)) = pair_at(m) {
+        pairs = pairs + a * 100 + b
+        m = m + 1
+    }
+    println(pairs)
+    println(m)
+
+    let mut n = 0
+    let mut sum = 0
+    while let Ok(v) = step(n) {
+        sum = sum + v
+        n = n + 1
+    }
+    println(sum)
+    println(n)
+
+    // A loop that never runs: the pattern fails on the first test.
+    let empty = [0]
+    let mut z = 0
+    let mut ran = 0
+    while let Some(x) = next(empty[..0], z) {
+        ran = ran + x
+        z = z + 1
+    }
+    println(ran)
+    println(z)
+}

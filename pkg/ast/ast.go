@@ -569,11 +569,32 @@ type MatchStmt struct {
 
 func (*MatchStmt) isStmt() {}
 
+// ArmOrigin records where a match arm came from. `if let` and `while let` are
+// sugar over `match` (see parser_statements.go), so the match the parser builds
+// holds one arm the user wrote and one arm the failure path needs; this field is
+// how a later stage tells the two apart without re-parsing anything.
+type ArmOrigin uint8
+
+const (
+        // ArmWritten is an arm the user wrote as `pattern => body`.
+        ArmWritten ArmOrigin = iota
+        // ArmLetElse is the `else` branch of an `if let`: the arm the success
+        // pattern falls through to. It is real user source, so a diagnostic
+        // naming it is a diagnostic naming the `else`.
+        ArmLetElse
+        // ArmLetFallthrough is an arm the compiler wrote and the user did not:
+        // the empty failure arm of an `if let` with no `else`, and the `break`
+        // arm of a `while let`. Nothing the user wrote can be unreachable
+        // because of it, so the exhaustiveness checker stays quiet about it.
+        ArmLetFallthrough
+)
+
 type MatchArm struct {
         Span    diagnostics.Span
         Pattern Pattern
         Guard   Expr
         Body    *Block
+        Origin  ArmOrigin
 }
 
 // ---- Patterns ----

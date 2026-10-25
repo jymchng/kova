@@ -1,0 +1,131 @@
+// `if let` destructuring (PRD p2-08).
+//
+// `if let pattern = scrutinee { .. } else { .. }` is sugar for the match it
+// stands for: the pattern is tested once, the names it binds are in scope in the
+// success block only, and a guard on the pattern (`if let Some(x) = o if x > 5`)
+// is the arm's guard, so a failing guard falls through to the `else` like a
+// failed pattern does.
+//
+// Every form below is run, so a silently dropped else, a binding that survives
+// its block, or a scrutinee evaluated twice would show up as a wrong value.
+
+enum Json {
+    Null,
+    Num(i32),
+    Text(i32),
+}
+
+struct Reply {
+    status: i32,
+    body: i32,
+}
+
+fn describe(j: Json) -> i32 {
+    // An enum payload pattern, with an else.
+    if let Json::Num(n) = j {
+        return n * 2
+    } else if let Json::Text(t) = j {
+        return t * 3
+    } else {
+        return -1
+    }
+}
+
+fn first_or(xs: &[i32], fallback: i32) -> i32 {
+    // The scrutinee is a call: it must be evaluated exactly once, and the
+    // pattern's binding must be usable as the value of the whole `if let`.
+    return if let [only, ..rest] = xs { only + len(rest) as i32 } else { fallback }
+}
+
+fn main() {
+    let some: Option<i32> = Some(7)
+    let none: Option<i32> = None
+
+    // The success branch runs, and the else does not.
+    if let Some(v) = some {
+        println(v)
+    } else {
+        println(-1)
+    }
+
+    // The else branch runs on failure.
+    if let Some(v) = none {
+        println(v)
+    } else {
+        println(-2)
+    }
+
+    // A guard is the pattern's own test: a value that matches the pattern but
+    // fails the guard reaches the else.
+    if let Some(v) = some if v > 5 {
+        println(v * 10)
+    } else {
+        println(-3)
+    }
+    if let Some(v) = some if v > 50 {
+        println(v * 100)
+    } else {
+        println(-4)
+    }
+
+    // A chain mixes the two spellings; the first leg that matches wins.
+    println(describe(Json::Num(4)))
+    println(describe(Json::Text(4)))
+    println(describe(Json::Null))
+
+    // Value position: both branches deliver the `if let`'s value.
+    let picked = if let Some(x) = some { x + 1 } else { 0 }
+    println(picked)
+    let missing = if let Some(x) = none { x + 1 } else { 0 }
+    println(missing)
+
+    // A struct pattern binds a field; `..` keeps the rest out of the pattern.
+    let reply = Reply { status: 200, body: 42 }
+    if let Reply { status: 200, body } = reply {
+        println(body)
+    } else {
+        println(-5)
+    }
+    if let Reply { status: 500, body } = reply {
+        println(body)
+    } else {
+        println(-6)
+    }
+
+    // A tuple pattern, and a sequence pattern over a run-time length.
+    let pair = (3, 4)
+    if let (a, b) = pair {
+        println(a * b)
+    }
+    let three = [10, 20, 30]
+    let one = [10]
+    let two = [1, 2]
+    println(first_or(three[..], 0))
+    println(first_or(one[..], 0))
+    println(first_or(two[..], -7))
+
+    // A Result is matched the same way.
+    let ok: Result<i32, String> = Ok(9)
+    let err: Result<i32, String> = Err("bad")
+    if let Ok(v) = ok {
+        println(v)
+    } else {
+        println(-8)
+    }
+    if let Ok(v) = err {
+        println(v)
+    } else {
+        println(-9)
+    }
+
+    // A nested `if let` inside the success block, and one as a match arm's
+    // value: the sugar composes with everything that already produces a value.
+    if let Some(v) = some {
+        if let Some(w) = none {
+            println(v + w)
+        } else {
+            println(v)
+        }
+    }
+    println(match 1 { _ => if let Some(x) = some { x * 4 } else { 0 } })
+}

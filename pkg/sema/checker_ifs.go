@@ -127,6 +127,13 @@ func (c *checker) checkElseBranch(elseS ast.Stmt, expected *Type) *Block {
 	case *ast.IfStmt:
 		nested := c.buildIf(e.S, e.Cond, e.Then, e.Else, expected)
 		return &Block{Span: e.S, Expr: nested, Type: nested.Ty}
+	case *ast.MatchStmt:
+		// `else if let ...`: the destructuring spelling is the match it stands
+		// for (see the parser's let-sugar section), so the else block's only
+		// statement is that match. A trailing match statement already delivers
+		// its block's value (checkBlock promotes it), which is what makes the
+		// chain produce the value of the branch that ran.
+		return c.checkBlockExpecting(&ast.Block{Base: ast.Base{S: e.S}, Stmts: []ast.Stmt{e}}, expected)
 	}
 	return nil
 }

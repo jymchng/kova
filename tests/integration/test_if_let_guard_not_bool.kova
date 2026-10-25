@@ -1,0 +1,13 @@
+// test_if_let_guard_not_bool.kova - a guard is a run-time condition, so it must
+// be a `bool` (PRD p2-08 section 12).
+//
+// The guard is the pattern arm's guard, so the matcher's own rule applies to it:
+// `if let Some(v) = o if v` used to be the kind of shape that compiled and then
+// tested the integer's truncation. It is one diagnostic, at the guard, with no
+// second error for the body.
+fn main() {
+    let o: Option<i32> = Some(3)
+    if let Some(v) = o if v {
+        println(v)
+    }
+}

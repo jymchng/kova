@@ -3,6 +3,7 @@ package sema
 import (
 	"strings"
 
+	"github.com/kova/kova-compiler/pkg/ast"
 	"github.com/kova/kova-compiler/pkg/diagnostics"
 )
 
@@ -334,6 +335,32 @@ func patternHasRejection(pat Pattern) bool {
 // non-enumerable scrutinee type is never forced to be exhaustive, so its
 // result is true only when such a catch-all arm is present. The emitter uses
 // the result to tell dead code apart from a genuine runtime failure.
+// warnUnreachableArm reports one arm an earlier arm has made dead. `dup` is the
+// variant an earlier arm already matched in full, or "" when the earlier arm
+// was a catch-all.
+//
+// The wording follows the arm's origin, because the user cannot always act on
+// "the arm is unreachable": the arm of an `if let`/`while let` that no one wrote
+// (`ast.ArmLetFallthrough`) is the compiler's own total arm, so it is reported
+// nowhere; the `else` of an `if let` (`ast.ArmLetElse`) is user source, but the
+// thing to change is the `if let`'s pattern, not a match arm the user never
+// mentioned - which is what W-LET-EXHAUST says.
+func (c *checker) warnUnreachableArm(arm MatchArm, armSpan diagnostics.Span, dup string) {
+	switch arm.Origin {
+	case ast.ArmLetFallthrough:
+		return
+	case ast.ArmLetElse:
+		c.bag.Warning(diagnostics.WLetExhaust, armSpan,
+			"the `else` branch of this `if let` can never run: the pattern always matches")
+		return
+	}
+	if dup != "" {
+		c.bag.Warning(diagnostics.WMatch002, armSpan, "unreachable match arm: variant `%s` is already matched by an earlier arm", dup)
+		return
+	}
+	c.bag.Warning(diagnostics.WMatch001, armSpan, "unreachable match arm: an earlier arm already matches every value")
+}
+
 func (c *checker) checkMatchExhaustive(span diagnostics.Span, scrutTy *Type, arms []MatchArm) bool {
 	// An arm whose pattern could not be checked at all (arity mismatch, unknown
 	// variant, wrong scrutinee type) is lowered to a `WildPat{Rejected: true}`
@@ -381,11 +408,11 @@ func (c *checker) checkMatchExhaustive(span diagnostics.Span, scrutTy *Type, arm
 			continue
 		}
 		if catchAll {
-			c.bag.Warning(diagnostics.WMatch001, armSpan, "unreachable match arm: an earlier arm already matches every value")
+			c.warnUnreachableArm(arm, armSpan, "")
 			continue
 		}
 		if dup, ok := fullyCoveredVariant(cov, fullyCovered); ok {
-			c.bag.Warning(diagnostics.WMatch002, armSpan, "unreachable match arm: variant `%s` is already matched by an earlier arm", dup)
+			c.warnUnreachableArm(arm, armSpan, dup)
 			continue
 		}
 		for _, name := range cov.variants {

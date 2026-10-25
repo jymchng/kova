@@ -105,7 +105,14 @@ func (p *Parser) parseLet() *ast.LetStmt {
 	return ls
 }
 
-func (p *Parser) parseWhile() *ast.WhileStmt {
+func (p *Parser) parseWhile() ast.Stmt {
+	if p.checkLetSugar() {
+		return p.parseWhileLet()
+	}
+	return p.parsePlainWhile()
+}
+
+func (p *Parser) parsePlainWhile() *ast.WhileStmt {
 	startTok := p.expect(lexer.KwWhile, "'while'")
 	cond := p.parseExpr()
 	body := p.parseBlock()
@@ -137,7 +144,18 @@ func (p *Parser) parseForExpr() *ast.ForExpr {
 	return &ast.ForExpr{Base: fs.Base, Pattern: fs.Pattern, Iter: fs.Iter, Body: fs.Body}
 }
 
-func (p *Parser) parseIfStmt() *ast.IfStmt {
+// parseIfStmt parses an `if` in statement position. Both spellings are
+// accepted: the boolean `if condition { .. }` and the destructuring
+// `if let pattern = scrutinee { .. }`, which desugars into the match it means
+// (see parseIfLet).
+func (p *Parser) parseIfStmt() ast.Stmt {
+	if p.checkLetSugar() {
+		return p.parseIfLetStmt()
+	}
+	return p.parsePlainIfStmt()
+}
+
+func (p *Parser) parsePlainIfStmt() *ast.IfStmt {
 	return p.parseIfLike(lexer.KwIf)
 }
 
@@ -152,8 +170,20 @@ func (p *Parser) parseIfStmt() *ast.IfStmt {
 // hand the checker a node that can produce one: before this, the statement was
 // wrapped in a synthetic block, so `let x: i32 = if c { 1 } else { 2 }` was
 // typed `()` and reported the useless `cannot assign () to i32`.
-func (p *Parser) parseIfExpr() *ast.IfExpr {
-	return ifExprFromStmt(p.parseIfStmt())
+//
+// The `if let` spelling yields a match expression, because that is the value
+// expression it stands for; an `if let` used as a value therefore needs its
+// `else`, exactly as it does in Rust, and without one the arms' types disagree
+// instead of yielding a silent `()`.
+func (p *Parser) parseIfExpr() ast.Expr {
+	if p.checkLetSugar() {
+		return p.parseIfLetExpr()
+	}
+	return p.parsePlainIfExpr()
+}
+
+func (p *Parser) parsePlainIfExpr() *ast.IfExpr {
+	return ifExprFromStmt(p.parsePlainIfStmt())
 }
 
 // ifExprFromStmt rewrites a parsed if statement as an if *expression*. An
@@ -171,6 +201,12 @@ func ifExprFromStmt(is *ast.IfStmt) *ast.IfExpr {
 			Base:  ast.Base{S: e.S},
 			Stmts: []ast.Stmt{&ast.ExprStmt{Base: ast.Base{S: e.S}, X: ifExprFromStmt(e)}},
 		}
+	case *ast.MatchStmt:
+		// `else if let ...`: the destructuring spelling is a match, so the else
+		// block's trailing statement is that match. A trailing match statement
+		// already delivers its block's value (see the checker's block
+		// lowering), so no wrapper beyond the block is needed.
+		ie.Else = &ast.Block{Base: ast.Base{S: e.S}, Stmts: []ast.Stmt{e}}
 	}
 	return ie
 }
@@ -193,6 +229,157 @@ func (p *Parser) parseIfLike(_ lexer.TokenKind) *ast.IfStmt {
 		}
 	}
 	return &ast.IfStmt{Base: ast.Base{S: p.spanFrom(startTok)}, Cond: cond, Then: then, Else: els}
+}
+
+// ---- `if let` and `while let` ----
+//
+// Both spellings are sugar, and they are desugared here, while they are parsed,
+// into the nodes the rest of the compiler already understands:
+//
+//	if let pattern = scrutinee [if guard] { body } [else { other }]
+//	  =>  match scrutinee { pattern [if guard] => body, _ => other }
+//
+//	while let pattern = scrutinee [if guard] { body }
+//	  =>  loop { match scrutinee { pattern [if guard] => body, _ => break } }
+//
+// Desugaring at the point of the parse is what keeps the sugar honest: bindings,
+// guards, refutability, ownership, exhaustiveness and lowering are decided by
+// one implementation - the matcher's - so an `if let` cannot behave differently
+// from the `match` it stands for, and every future pattern form is available to
+// it for free. The scrutinee stays a single expression node, so it is evaluated
+// exactly once, and the bindings live in the arm's body block, so they end with
+// it. Each desugaring keeps the source spans of the syntax it came from, which
+// is what makes a diagnostic point at the user's `else` rather than at a
+// synthesized node (see ast.ArmOrigin for the arms the compiler contributes).
+
+// checkLetSugar reports whether the current keyword (`if` or `while`) is
+// followed by `let`, i.e. whether this is the destructuring spelling.
+func (p *Parser) checkLetSugar() bool {
+	if !p.check(lexer.KwIf) && !p.check(lexer.KwWhile) {
+		return false
+	}
+	return p.peekN(1).Kind == lexer.KwLet
+}
+
+// letSugarHead is the part both spellings share: `let pattern = scrutinee
+// [if guard] { body }`, with the leading keyword still unconsumed.
+type letSugarHead struct {
+	pattern   ast.Pattern
+	guard     ast.Expr
+	scrutinee ast.Expr
+	body      *ast.Block
+}
+
+// parseLetSugarHead parses the shared head of the sugar, leaving the current
+// token on the binding block's `{`.
+func (p *Parser) parseLetSugarHead() letSugarHead {
+	p.expect(lexer.KwLet, "'let'")
+	h := letSugarHead{pattern: p.parsePattern()}
+	p.expect(lexer.OpAssign, "'='")
+	h.scrutinee = p.parseExpr()
+	if p.accept(lexer.KwIf) {
+		h.guard = p.parseExpr()
+	}
+	h.body = p.parseBlock()
+	return h
+}
+
+// letSugarArms builds the arm list the sugar stands for: the user's pattern
+// first, then one total arm for the failure path. Writing the wildcard arm even
+// when the user wrote no `else` is what makes the match exhaustive for the
+// compiler; `origin` is what keeps the exhaustiveness checker quiet about an arm
+// no one wrote.
+func letSugarArms(h letSugarHead, fail *ast.Block, origin ast.ArmOrigin) []ast.MatchArm {
+	return []ast.MatchArm{
+		{
+			Span:    diagnostics.Span{Start: h.pattern.Span().Start, End: h.body.S.End},
+			Pattern: h.pattern,
+			Guard:   h.guard,
+			Body:    h.body,
+		},
+		{
+			Span:    fail.S,
+			Pattern: &ast.WildPattern{Base: ast.Base{S: fail.S}},
+			Body:    fail,
+			Origin:  origin,
+		},
+	}
+}
+
+// parseIfLetParts parses `if let pattern = scrutinee [if guard] { body }
+// [else ..]` and returns the pieces of the match both statement and expression
+// position need, so the two spellings cannot drift apart.
+func (p *Parser) parseIfLetParts(keyword lexer.Token) (scrutinee ast.Expr, arms []ast.MatchArm, span diagnostics.Span) {
+	h := p.parseLetSugarHead()
+	fail, origin := p.parseLetElseBranch(h.body)
+	return h.scrutinee, letSugarArms(h, fail, origin), p.spanFrom(keyword)
+}
+
+// parseLetElseBranch parses the failure arm of an `if let`: the `else` the user
+// wrote, or the empty block that stands in for a missing one.
+//
+// The `else` may be a block or a nested conditional of either spelling (an `if`
+// or an `if let`). A nested conditional becomes the else block's value, so a
+// chain yields the value of the branch that ran - the same treatment the plain
+// `if` chain gets.
+func (p *Parser) parseLetElseBranch(then *ast.Block) (*ast.Block, ast.ArmOrigin) {
+	if !p.accept(lexer.KwElse) {
+		return &ast.Block{Base: ast.Base{S: then.S}}, ast.ArmLetFallthrough
+	}
+	if p.check(lexer.KwIf) {
+		inner := p.parseIfStmt()
+		return &ast.Block{Base: ast.Base{S: inner.Span()}, Stmts: []ast.Stmt{asBlockValue(inner)}}, ast.ArmLetElse
+	}
+	if p.check(lexer.OpLBrace) {
+		return p.parseBlock(), ast.ArmLetElse
+	}
+	p.errorf(diagnostics.EParse014, p.peek().Span, "expected 'if' or '{' after 'else'")
+	return &ast.Block{Base: ast.Base{S: then.S}}, ast.ArmLetFallthrough
+}
+
+// asBlockValue wraps a statement so that a block holding only it delivers its
+// value: an `if` has to be its expression form to do that, and a desugared
+// `if let` is already a match, whose trailing-statement promotion the checker
+// performs on its own.
+func asBlockValue(s ast.Stmt) ast.Stmt {
+	if is, ok := s.(*ast.IfStmt); ok {
+		return &ast.ExprStmt{Base: ast.Base{S: is.S}, X: ifExprFromStmt(is)}
+	}
+	return s
+}
+
+// parseIfLetStmt parses `if let` in statement position. The value of the match
+// is discarded, exactly as a bare `match` statement's is.
+func (p *Parser) parseIfLetStmt() *ast.MatchStmt {
+	startTok := p.expect(lexer.KwIf, "'if'")
+	scrut, arms, span := p.parseIfLetParts(startTok)
+	return &ast.MatchStmt{Base: ast.Base{S: span}, Scrutinee: scrut, Arms: arms}
+}
+
+// parseIfLetExpr parses `if let` where a value is expected. Both branches are
+// then consumed, so an `if let` in this position needs its `else`.
+func (p *Parser) parseIfLetExpr() *ast.MatchExpr {
+	startTok := p.expect(lexer.KwIf, "'if'")
+	scrut, arms, span := p.parseIfLetParts(startTok)
+	return &ast.MatchExpr{Base: ast.Base{S: span}, Scrutinee: scrut, Arms: arms}
+}
+
+// parseWhileLet parses `while let pattern = scrutinee [if guard] { body }` as
+// the loop it stands for: repeat until the pattern fails. The scrutinee sits
+// inside the loop body, so it is evaluated once per iteration - the property
+// `while let` is for, and the reason the sugar cannot be written as a `while`
+// whose condition tests a binding.
+func (p *Parser) parseWhileLet() *ast.LoopStmt {
+	startTok := p.expect(lexer.KwWhile, "'while'")
+	scrut, arms, span := p.parseIfLetParts(startTok)
+	// The failure arm leaves the loop instead of delivering a value, so an
+	// exhausted scrutinee terminates the loop and the body runs once per match.
+	arms[len(arms)-1].Body = &ast.Block{
+		Base:  ast.Base{S: startTok.Span},
+		Stmts: []ast.Stmt{&ast.BreakStmt{Base: ast.Base{S: startTok.Span}}},
+	}
+	ms := &ast.MatchStmt{Base: ast.Base{S: span}, Scrutinee: scrut, Arms: arms}
+	return &ast.LoopStmt{Base: ast.Base{S: span}, Body: &ast.Block{Base: ast.Base{S: startTok.Span}, Stmts: []ast.Stmt{ms}}}
 }
 
 func (p *Parser) parseMatchStmt() *ast.MatchStmt {

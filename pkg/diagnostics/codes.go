@@ -409,6 +409,10 @@ const (
 	WDiagUnused    Code = "W-DIAG-UNUSED"
 	WMatch001      Code = "W-MATCH-001"
 	WMatch002      Code = "W-MATCH-002"
+	// The `if let` sugar's own warning (PRD p2-08 section 12). Its condition is
+	// not W-MATCH-001's: the arm that can never run there is the user's `else`,
+	// and naming the match arm instead would describe code the user never wrote.
+	WLetExhaust Code = "W-LET-EXHAUST"
 )
 
 // Destructuring (PRD p2-05) has its own area rather than taking numbers in the
@@ -754,6 +758,7 @@ var registryEntries = []Entry{
 	{Code: WDiagUnused, Severity: SeverityWarning, Summary: "a registered code is never emitted by any call site"},
 	{Code: WMatch001, Severity: SeverityWarning, Summary: "unreachable match arm: an earlier arm already matches every value"},
 	{Code: WMatch002, Severity: SeverityWarning, Summary: "unreachable match arm: variant `<text>` is already matched by an earlier arm"},
+	{Code: WLetExhaust, Severity: SeverityWarning, Summary: "the `else` branch of this `if let` can never run: the pattern always matches"},
 }
 
 // registry is the validated lookup table used at emit time. mustRegistry lives
