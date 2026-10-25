@@ -245,6 +245,11 @@ const (
 	EConst004      Code = "E-CONST-004"
 	EConst005      Code = "E-CONST-005"
 	EConst006      Code = "E-CONST-006"
+	EConstEval     Code = "E-CONST-EVAL"
+	EConstMismatch Code = "E-CONST-MISMATCH"
+	EConstRange    Code = "E-CONST-RANGE"
+	EConstType     Code = "E-CONST-TYPE"
+	EConstUnsupported Code = "E-CONST-UNSUPPORTED"
 	EConv001       Code = "E-CONV-001"
 	EConv002       Code = "E-CONV-002"
 	EConv003       Code = "E-CONV-003"
@@ -647,6 +652,11 @@ var registryEntries = []Entry{
 	{Code: EConst004, Severity: SeverityError, Summary: "constant <text> must be initialised with a constant expression: a literal, another constant, or arithmetic or comparison on those"},
 	{Code: EConst005, Severity: SeverityError, Summary: "constant expression value <text> does not fit in <text>"},
 	{Code: EConst006, Severity: SeverityError, Summary: "division by zero in constant expression"},
+	{Code: EConstEval, Severity: SeverityError, Summary: "const generic argument cannot be evaluated at compile time: <text>"},
+	{Code: EConstMismatch, Severity: SeverityError, Summary: "const generic arguments disagree for <text>: <number> and <number>"},
+	{Code: EConstRange, Severity: SeverityError, Summary: "const generic value <number> is out of range for <text>"},
+	{Code: EConstType, Severity: SeverityError, Summary: "const generic parameter <text> must have an integer type, not <text>"},
+	{Code: EConstUnsupported, Severity: SeverityError, Summary: "unsupported const expression in an array length: <text>"},
 	{Code: EConv001, Severity: SeverityError, Summary: "? operator error conversion from <text> to <text> is ambiguous: <number> `impl From` conversions match"},
 	{Code: EConv002, Severity: SeverityError, Summary: "? operator error type <text> does not match the enclosing function's error type <text> and no `impl From<<text>> for <text>` conversion is declared"},
 	{Code: EConv003, Severity: SeverityError, Summary: "`from` must not be an async function: the `?` operator calls it synchronously"},

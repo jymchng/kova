@@ -1,0 +1,1 @@
+error[E-CONST-TYPE]: const generic parameter N must have an integer type, not bool

@@ -1,0 +1,1 @@
+error[E-CONST-MISMATCH]: const generic arguments disagree for N: 3 and 2

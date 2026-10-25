@@ -1,0 +1,10 @@
+// Two parameters name the same const N, so their array lengths must agree.
+fn dot[const N: i32](a: [f64; N], b: [f64; N]) -> f64 {
+    return 0.0
+}
+
+fn main() {
+    let a = [1.0, 2.0, 3.0]
+    let b = [4.0, 5.0]
+    println(dot(a, b))
+}

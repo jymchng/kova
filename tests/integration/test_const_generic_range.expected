@@ -1,0 +1,1 @@
+error[E-CONST-RANGE]: const generic value 300 is out of range for u8

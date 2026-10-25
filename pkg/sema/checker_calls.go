@@ -556,7 +556,14 @@ func (c *checker) checkCall(v *ast.CallExpr) Expr {
 								if !ta.IsType {
 									if vi == valueArgIdx {
 										val, ok := c.resolveComptimeIntOk(ta.Expr)
-										if ok {
+										if !ok {
+											c.bag.Error(diagnostics.EConstEval, ta.Expr.Span(),
+												"const generic argument %s cannot be evaluated at compile time", gp.Name)
+										} else {
+											if vt, isInt := intPrimName(gp.ValueType); isInt && !constFits(vt, val) {
+												c.bag.Error(diagnostics.EConstRange, ta.Expr.Span(),
+													"const generic value %d is out of range for %s", val, vt)
+											}
 											comptimeVals[gp.Name] = val
 										}
 										break
@@ -599,9 +606,13 @@ func (c *checker) checkCall(v *ast.CallExpr) Expr {
 					c.bag.Error(diagnostics.ECall080, v.S, "could not infer type arguments for generic function %s; use turbofish: %s[type](args)", name, name)
 					return &UnitLit{SpanV: v.S}
 				}
+				// Const generic parameters have no type argument to infer:
+				// their value comes from the argument's array length, so
+				// `dot(a, b)` instantiates `dot[3]` from `a`'s type.
+				comptimeVals = c.inferComptimeArgs(fn, argsForInfer, v.S)
 				// Bind named/positional args + defaults using the
 				// monomorphized signature.
-				spec := c.monomorphize(fn, typeArgs)
+				spec := c.monomorphizeWithComptime(fn, typeArgs, comptimeVals)
 				params := nonSelfParams(spec.Decl)
 				var args []Expr
 				switch {
@@ -1005,7 +1016,13 @@ func (c *checker) compositeArgCompatible(at, pt *Type) bool {
 	// The length of a fixed-size array is part of its value, and `assignable`
 	// compares only the element type, so `[1, 2]` was accepted at a
 	// `[i32; 3]` parameter and the third slot was read from the stack.
-	if at.Kind == TypeArray && pt.Kind == TypeArray && at.Len != pt.Len {
+	// A parameter whose length is still unresolved (Len < 0) is a const
+	// generic that inference has not bound yet, so its length cannot be
+	// compared at this point: `fn dot[const N: usize](a: [f64; N], ...)`
+	// resolves to `[f64; -1]` before the call is instantiated. Treat the
+	// unknown length as a wildcard here; the instantiated signature is
+	// compared again, with both lengths known, by the caller.
+	if at.Kind == TypeArray && pt.Kind == TypeArray && pt.Len >= 0 && at.Len != pt.Len {
 		return false
 	}
 	if c.assignable(at, pt) || c.payloadConvertible(at, pt) {
@@ -2780,8 +2797,17 @@ func (c *checker) explicitTypeArgsOrNil(nt *NamedType, v *ast.StructLit, name st
 	if len(astTypes) == 0 {
 		astTypes = v.TurbofishTypeArgs
 	}
-	if len(astTypes) != len(nt.Generics) {
-		c.bag.Error(diagnostics.ECall101, v.S, "struct `%s` expects %d type argument(s), got %d", name, len(nt.Generics), len(astTypes))
+	// A const value parameter is not a type argument: `B[T, const N: usize]`
+	// expects one type argument and one value, so counting every generic
+	// parameter reported `expects 2 type argument(s), got 1` for `B[i32, 3]`.
+	wantTypes := 0
+	for _, gp := range nt.Generics {
+		if !gp.IsComptimeValue {
+			wantTypes++
+		}
+	}
+	if len(astTypes) != wantTypes {
+		c.bag.Error(diagnostics.ECall101, v.S, "struct `%s` expects %d type argument(s), got %d", name, wantTypes, len(astTypes))
 		return nil
 	}
 	errsBefore := len(c.bag.Errors())
@@ -2851,10 +2877,41 @@ func (c *checker) checkStructLit(v *ast.StructLit) Expr {
 			// type arguments directly, so it wins over inference from the env or
 			// from the field values.
 			env := make(map[string]*Type)
-			for i, gp := range nt.Generics {
-				env[gp.Name] = ta[i]
+			ti := 0
+			for _, gp := range nt.Generics {
+				if gp.IsComptimeValue {
+					continue
+				}
+				if ti < len(ta) {
+					env[gp.Name] = ta[ti]
+					ti++
+				}
 			}
-			ty = c.monomorphizeStructWithEnv(nt, env, ta)
+			// `B[i32, 3] { .. }` names the const value explicitly, in the
+			// same position the declaration lists it.
+			explicitVals := make(map[string]int64)
+			var rawVals []ast.Expr
+			for _, a := range v.TurbofishArgs {
+				if !a.IsType && a.Expr != nil {
+					rawVals = append(rawVals, a.Expr)
+				}
+			}
+			vi := 0
+			for _, gp := range nt.Generics {
+				if !gp.IsComptimeValue {
+					continue
+				}
+				if vi < len(rawVals) {
+					if val, ok := c.resolveComptimeIntOk(rawVals[vi]); ok {
+						explicitVals[gp.Name] = val
+					} else {
+						c.bag.Error(diagnostics.EConstEval, v.S,
+							"const generic argument %s cannot be evaluated at compile time", gp.Name)
+					}
+					vi++
+				}
+			}
+			ty = c.monomorphizeStructWithComptime(nt, env, ta, explicitVals)
 		} else if envHasAll {
 			env := make(map[string]*Type)
 			for i, gp := range nt.Generics {
@@ -2890,9 +2947,50 @@ func (c *checker) checkStructLit(v *ast.StructLit) Expr {
 					}
 				}
 			}
-			typeArgs = nil
-			allInferred := true
+			// A const generic parameter is bound by the length of the
+			// array it types: in `struct Buffer[T, const N: usize] {
+			// data: [T; N] }`, the literal `Buffer { data: [1, 2, 3] }`
+			// supplies N = 3, exactly as the argument does at a call.
+			comptimeVals := make(map[string]int64)
+			allComptime := true
 			for _, gp := range nt.Generics {
+				if !gp.IsComptimeValue {
+					continue
+				}
+				found := false
+				for _, af := range astFields {
+					at, ok := af.Type.(*ast.ArrayType)
+					if !ok {
+						continue
+					}
+					id, ok := at.Len.(*ast.Ident)
+					if !ok || len(id.Path) != 1 || id.Path[0] != gp.Name {
+						continue
+					}
+					val, ok := checkedValues[af.Name]
+					if !ok || val.Type() == nil {
+						continue
+					}
+					if vt := val.Type(); vt.Kind == TypeArray && vt.Len >= 0 {
+						comptimeVals[gp.Name] = int64(vt.Len)
+						found = true
+						break
+					}
+				}
+				if !found {
+					if gp.DefaultValue != nil {
+						comptimeVals[gp.Name] = *gp.DefaultValue
+					} else {
+						allComptime = false
+					}
+				}
+			}
+			typeArgs = nil
+			allInferred := allComptime
+			for _, gp := range nt.Generics {
+				if gp.IsComptimeValue {
+					continue
+				}
 				if t, ok := env[gp.Name]; ok {
 					typeArgs = append(typeArgs, t)
 				} else {
@@ -2901,7 +2999,7 @@ func (c *checker) checkStructLit(v *ast.StructLit) Expr {
 				}
 			}
 			if allInferred {
-				ty = c.monomorphizeStructWithEnv(nt, env, typeArgs)
+				ty = c.monomorphizeStructWithComptime(nt, env, typeArgs, comptimeVals)
 			} else {
 				ty = c.namedType(nt)
 			}

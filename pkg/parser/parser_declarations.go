@@ -289,9 +289,13 @@ func (p *Parser) parseGenericParams() []ast.GenericParam {
 	p.expect(lexer.OpLBracket, "'['")
 	var out []ast.GenericParam
 	for !p.check(lexer.OpRBracket) && !p.atEnd() {
-		// Check for `comptime name: type` (compile-time value parameter)
-		if p.check(lexer.KwComptime) {
-			p.advance() // consume 'comptime'
+		// Check for a compile-time value parameter. Two spellings denote the
+		// same parameter: `comptime name: type` (the original) and
+		// `const name: type` (the Rust-style const-generic spelling of PRD
+		// p3-07 section 7). Both set IsComptimeValue, so monomorphization keys
+		// on the value either way.
+		if p.check(lexer.KwComptime) || p.check(lexer.KwConst) {
+			p.advance() // consume 'comptime' or 'const'
 			nameTok := p.expect(lexer.TokenIdent, "comptime parameter name")
 			gp := ast.GenericParam{
 				Span:            nameTok.Span,

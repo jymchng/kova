@@ -1,0 +1,54 @@
+// test_const_generics.kova - const generic parameters (PRD p3-07), run end
+// to end.
+//
+// The point of the feature is that the length is part of the *type*, so the
+// same source produces a different specialization for each N. Every number
+// below changes if the value is not threaded through monomorphization:
+//
+//   - `dot` over 3 elements is 1*4 + 2*5 + 3*6 = 32, over 2 elements
+//     1*3 + 2*4 = 11. Both calls are written without a turbofish: N is
+//     inferred from the argument's array length.
+//   - `size` returns N itself, so it prints the length the array carried,
+//     which proves N is substituted into the body and not just into the type.
+//   - `dot[3](...)` names N explicitly, which is the other accepted spelling.
+//   - `Buf[const N]` is a fixed-size buffer whose field is `[i32; N]`, built
+//     from a literal so N = 3 comes from the field's value.
+
+fn dot[const N: i32](a: [f64; N], b: [f64; N]) -> f64 {
+    let mut sum = 0.0
+    let mut i = 0
+    while i < N {
+        sum = sum + a[i] * b[i]
+        i = i + 1
+    }
+    return sum
+}
+
+// N is available in the body as an ordinary integer value.
+fn size[const N: i32](a: [i32; N]) -> i32 {
+    return N
+}
+
+struct Buf[const N: i32] {
+    data: [i32; N],
+    len: i32,
+}
+
+fn main() {
+    // Inferred from the argument lengths: two distinct instantiations.
+    println(dot([1.0, 2.0, 3.0], [4.0, 5.0, 6.0]))
+    println(dot([1.0, 2.0], [3.0, 4.0]))
+
+    // The same instantiation written explicitly.
+    println(dot[3]([1.0, 2.0, 3.0], [4.0, 5.0, 6.0]))
+
+    // N as a value in the body.
+    println(size([7, 8]))
+    println(size([7, 8, 9, 10]))
+
+    // A fixed-size buffer generic over its length.
+    let b = Buf { data: [10, 20, 30], len: 3 }
+    println(b.len)
+    println(b.data[0])
+    println(b.data[2])
+}

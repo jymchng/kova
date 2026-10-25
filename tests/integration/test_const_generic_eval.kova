@@ -1,0 +1,8 @@
+// N appears in no array length, so the arguments cannot supply it.
+fn g[const N: i32](x: i32) -> i32 {
+    return x + N
+}
+
+fn main() {
+    println(g(1))
+}

@@ -1,0 +1,10 @@
+// A call cannot size an array: only a literal, a constant, a const generic
+// parameter or arithmetic on those is accepted.
+fn f() -> i32 {
+    return 3
+}
+
+fn main() {
+    let a: [i32; f()] = [1, 2, 3]
+    println(len(a))
+}

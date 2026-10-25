@@ -1,0 +1,1 @@
+error[E-CONST-EVAL]: could not infer const generic argument N

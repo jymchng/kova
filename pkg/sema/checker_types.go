@@ -148,6 +148,16 @@ func (c *checker) resolveType(t ast.Type) *Type {
 			n, _, _ := parseIntRaw(il.Raw)
 			return c.prog.Types.makeArray(elem, int(n))
 		}
+		// The length could not be folded. An identifier or arithmetic on one
+		// may be a const generic parameter that is only bound at
+		// instantiation, so those are left unresolved on purpose
+		// (PRD p3-07 section 8). Any other shape can never size an array.
+		switch v.Len.(type) {
+		case *ast.Ident, *ast.BinaryExpr, *ast.UnaryExpr, *ast.IntLit, nil:
+		default:
+			c.bag.Error(diagnostics.EConstUnsupported, v.Len.Span(),
+				"unsupported const expression in an array length: %s", "only an integer literal, a constant, a const generic parameter or arithmetic on those may size an array")
+		}
 		return &Type{Kind: TypeArray, Elem: elem, Len: -1, Size: 0, Align: elem.Align}
 	case *ast.SliceType:
 		elem := c.resolveType(v.Elem)

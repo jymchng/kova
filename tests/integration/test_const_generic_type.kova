@@ -1,0 +1,8 @@
+// A const generic parameter names a count, so it must be an integer.
+fn g[const N: bool](x: i32) -> i32 {
+    return x
+}
+
+fn main() {
+    println(g(1))
+}

@@ -1,0 +1,9 @@
+// 300 does not fit the declared u8, and const evaluation must not truncate.
+fn h[const N: u8](a: [i32; N]) -> i32 {
+    return N
+}
+
+fn main() {
+    let a = [1, 2, 3]
+    println(h[300](a))
+}

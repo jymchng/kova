@@ -19,6 +19,13 @@ func (c *checker) inferTypeArgs(fn *Function, args []Expr) []*Type {
 	}
 	env := make(map[string]*Type)
 	for _, gp := range genericParams {
+		// A comptime/const value parameter is not a type: binding it to a
+		// TypeTypeParam would make resolveType treat `[T; N]`'s `N` as a
+		// type and inference could never satisfy it. Its value is inferred
+		// separately (inferComptimeArgs) from the argument's array length.
+		if gp.IsComptimeValue {
+			continue
+		}
 		env[gp.Name] = &Type{Kind: TypeTypeParam, Name: gp.Name, Size: 0, Align: 1}
 	}
 	// Resolve param types from the AST decl using this env.
@@ -50,11 +57,22 @@ func (c *checker) inferTypeArgs(fn *Function, args []Expr) []*Type {
 	// Collect results in declaration order.
 	var result []*Type
 	for _, gp := range genericParams {
+		// A const value parameter carries no type argument; its value is
+		// inferred from the argument's array length instead.
+		if gp.IsComptimeValue {
+			continue
+		}
 		if t, ok := inferred[gp.Name]; ok && t != nil && t.Kind != TypeTypeParam {
 			result = append(result, t)
 		} else {
 			return nil // failed to infer this param
 		}
+	}
+	// A function whose only generic parameters are const values has no
+	// type argument to report, but inference still succeeded: return an
+	// empty non-nil slice so the caller does not read it as failure.
+	if result == nil {
+		result = []*Type{}
 	}
 	return result
 }
