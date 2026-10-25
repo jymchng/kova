@@ -379,6 +379,7 @@ byte-identical apart from the prefix.
 | ✅ | **Control flow**: `if` / `else if` / `else`, `while`, `loop`, `for x in iter`, `for i in lo..hi` / `lo..=hi` / `lo..hi..step` (a runtime numeric range, lowered to an induction-variable loop; the start, the end and the optional step are ordinary runtime expressions evaluated once, the step must be positive, and the loop variable takes their common numeric type); `xs[lo..hi]` / `xs[..]` slicing with checked bounds (see [Slicing and Ranges](#slicing-and-ranges)), `break`, `continue`, `return`, and a bare block statement `{ ... }` (its body is emitted in order and it has its own scope; a trailing bare block delivers the enclosing block's value, a non-trailing one discards its own); every one of `if`/`else`, a bare block, `match` and `for` is also an *expression* where its value is consumed - the branches and arms are unified at the declared type, a bare block yields its last expression, and a `for` collects one element per iteration into a `Vec<T>` (see [Expression-Oriented Control Flow](#expression-oriented-control-flow-blocks-if-match-and-for-as-values)) |
 | ✅ | **String interpolation** `f"{x}"` with format spec support `f"{x:02x}"`; the body is a full expression, so module-qualified and nested calls work (`f"{io::eof()}"`, `f"{byte_len(io::read_line())}"`) |
 | ✅ | **Raw and byte string literals** — `r"..."` and `r#"..."#` (and deeper: the closing `#` count must match the opening one), with a raw string allowed to span lines and keep its newlines, plus `b"..."`, `br"..."` and `br#"..."#` byte strings typed `[u8; N]` with the length known at compile time (index one for a `u8`, write `[..]` for a `&[u8]`); raw means no escape is processed, so `r"\d+"` keeps its backslash and `br"\x41"` is four bytes where `b"\x41"` is one, and a byte string keeps arbitrary bytes including invalid UTF-8; a byte string used where text is required is `E-BYTES-TYPE` at every position that declares text, and a malformed raw literal is `E-STR-RAWTERM` or `E-STR-DELIM` — see [Raw strings and byte strings](#raw-strings-and-byte-strings) |
+| ✅ | **Const generic parameters** — a generic parameter may be a compile-time integer instead of a type: `fn dot[const N: usize](a: [f64; N], b: [f64; N]) -> f64`, the spelling PRD p3-07 uses (the older `[comptime N: usize]` denotes the same parameter, so nothing written against it changes). `N` sizes arrays, is usable as an ordinary value in the body (`return N`, `while i < N`, `N * k`), and each distinct value is a distinct monomorphization with its own symbol and its own fixed-size array type. The value is *inferred* from the argument's array length, so the calls are written `dot(a, b)`, and `dot[3](a, b)` names it explicitly; a struct infers it from the length of the array field it types (`struct Buffer[const N: usize] { data: [i32; N] }` with `Buffer { data: [10, 20, 30] }` gives `N = 3`), and `Buffer[i32, 3] { .. }` spells the whole instance out. An argument that is not an integer constant is `E-CONST-TYPE` (the parameter's declared type must be an integer), an argument that cannot be evaluated is `E-CONST-EVAL`, one that does not fit is `E-CONST-RANGE`, two lengths naming one `N` and disagreeing are `E-CONST-MISMATCH`, and an array length that could never be a constant is `E-CONST-UNSUPPORTED` — see [Const generic parameters](#const-generic-parameters) |
 | ✅ | **Custom attributes** `@attribute struct Foo {}` and `@Name(key: value)` |
 | ✅ | **Generics** — monomorphization of generic functions, structs, AND struct methods with type inference and turbofish syntax `Stack::new[i32]()`; a method of a generic owner whose signature says `Self` (return or parameter type) is specialised for the concrete owner, so `impl[T] Wrap[T] { fn dup(self) -> Self }` returns `Wrap<i32>` and emits `{i32}` rather than a `define {void}`/`alloca {void}` that llc rejects (`tests/integration/test_generic_method_self_return`); the same specialisation works when the generic owner is declared in another module — the declaring struct's field type expressions are looked up program-wide (`checker.structDeclFor`), so an imported `Wrap[i32]` is instantiated as `Wrap$i32` and not as a unit-valued `Wrap$unit`, whether the method returns `Self`/`Wrap[T]`, returns the type argument itself, or is a literal written in the importing module (`tests/integration/test_generic_method_xmod`); an impl method may also *build* its owner with the `Self { field: value }` literal spelling (`tests/integration/test_self_struct_literal`) |
 | ✅ | **Traits** — trait definitions, `impl Trait for Type`, `dyn Trait` fat pointers with vtable-based dynamic dispatch, trait upcasting (`dyn SubTrait` → `dyn SuperTrait`), and wrapper functions for type-safe dispatch |
@@ -2216,6 +2217,119 @@ escape in the lexer would make the standard library's own UTF-8 validation
 untestable and unreachable, so validation stays where the library puts it - in a
 function a program calls - and `b"..."` is the spelling for bytes that are not
 text. The decision and its consequences are recorded in the PRD's section 21.
+
+### Const generic parameters
+
+A generic parameter is normally a type. A **const** parameter is a compile-time
+integer that takes part in the type as well:
+
+```kova
+fn dot[const N: i32](a: [f64; N], b: [f64; N]) -> f64 {
+    let mut sum = 0.0
+    let mut i = 0
+    while i < N {
+        sum = sum + a[i] * b[i]
+        i = i + 1
+    }
+    return sum
+}
+
+fn main() {
+    println(dot([1.0, 2.0, 3.0], [4.0, 5.0, 6.0]))   // 32, instantiated at N = 3
+    println(dot([1.0, 2.0], [3.0, 4.0]))             // 11, instantiated at N = 2
+}
+```
+
+The same source function becomes **two** functions, because the length is part
+of the type rather than a field beside it: the two calls above compile to two
+symbols (`kova___size$_N2`-style, one per value) whose parameter is `[2 x i32]`
+and `[4 x i32]` respectively. `pkg/e2e/e2e_const_generics_test.go` asserts
+exactly that in the emitted IR, because it is the one claim a type-checking test
+cannot see.
+
+**The value is inferred.** `N` appears as an array length in the signature, so
+each call supplies it from the array it passes — no turbofish is needed, and the
+two instantiations are chosen per call. `dot[3](a, b)` is the same instantiation
+written explicitly. A parameter the arguments cannot bind is reported rather
+than guessed:
+
+```
+error[E-CONST-EVAL]: could not infer const generic argument N; name it explicitly, as in f[N](...)
+```
+
+**`N` is an ordinary value inside the body.** It is substituted like a literal,
+so `return N`, `while i < N` and `N * k` are ordinary integer expressions;
+`let b: [i32; N]` and `let b: [i32; N * 2]` work too, because the compile-time
+integer evaluator has the value in scope.
+
+**A struct can be generic over a length.** The value is inferred from the field
+the parameter sizes, so the literal does not repeat it:
+
+```kova
+struct Buffer[const N: i32] {
+    data: [i32; N],
+    len: i32,
+}
+
+fn main() {
+    let b = Buffer { data: [10, 20, 30], len: 3 }   // N = 3 from the field
+    println(b.data[2])                              // 30
+}
+```
+
+`Buffer[i32, 3] { .. }` names the instance explicitly, in the same position the
+declaration lists the parameters, and a type parameter and a const parameter may
+share a list (`struct Buffer[T, const N: i32]`).
+
+**Array lengths may be const expressions.** `[i32; 2 * 3]` is six elements and
+`[i32; K]` for `const K: i32 = 3` is three; a length that can never be evaluated
+(a call, say) is `E-CONST-UNSUPPORTED` rather than a `-1` length that reaches
+llc.
+
+#### Diagnostics
+
+| Code | Raised when |
+| --- | --- |
+| `E-CONST-TYPE` | the parameter's declared type is not an integer (`[const N: bool]`) |
+| `E-CONST-EVAL` | the argument cannot be evaluated, including "nothing could infer it" |
+| `E-CONST-RANGE` | the value does not fit the declared type (`h[300]` on a `u8` parameter) |
+| `E-CONST-MISMATCH` | two parameters naming one `N` received different lengths (`dot([1,2,3], [4,5])`) |
+| `E-CONST-UNSUPPORTED` | an array length that is not a literal, a constant, a const parameter or arithmetic on those |
+
+Range is checked rather than truncated, and "cannot infer" is an error rather
+than a silent zero: both used to be ways for a wrong length to reach codegen.
+
+**Not supported yet**, and reported by their own goals rather than silently
+wrong:
+
+* a struct field whose array *element* is a type parameter
+  (`struct Buffer[T, const N: usize] { data: [T; N] }`) — the type argument is
+  not inferred through the field's array, so the field keeps an unresolved
+  element type; `struct Buf[const N: i32] { data: [i32; N] }` is the working
+  spelling;
+* a const parameter of an `impl` or trait: the declaration parses and the
+  parameter may be given, but a method body or signature cannot read `N` yet
+  (`undefined name N`), so only free functions and structs substitute it;
+* arithmetic on a const parameter *inside a struct field's length*
+  (`data: [i32; N * 2]`) — the field-literal inference matches a bare length
+  only, while the same arithmetic works in a `let` annotation.
+
+Reference tests: `tests/integration/test_const_generics.kova` (positive: two
+inferred instantiations, the explicit `dot[3]` spelling, `N` as a value,
+`N * k`, `N` as a loop bound, a nested `[[i32; 2]; N]` length, a fixed-size
+buffer built from a literal, and const-expression lengths); the negative
+fixtures `test_const_generic_eval`, `test_const_generic_mismatch`,
+`test_const_generic_range`, `test_const_generic_type` and
+`test_const_generic_unsupported` (one per code); the unit tests
+`pkg/sema/checker_const_generics_test.go` (five inference shapes plus one case
+per diagnostic, asserting each fires exactly once) and
+`pkg/parser/parser_const_generics_test.go` (the `const` spelling on a function,
+the rule that `const` and `comptime` denote the same parameter, a mixed
+`[T, const N]` list on a struct, and the optional default); the IR test
+`pkg/e2e/e2e_const_generics_test.go` (one definition per value, the array width
+in each definition and call, the buffer's `{[3 x i32], i32}` layout, and no
+`[-1 x T]` anywhere); and the acceptance program
+`tests/acceptance/ergonomics_const_generics.kova`.
 
 ---
 

@@ -16,7 +16,18 @@ Allow compile-time constant generic parameters for array lengths and numeric dim
 
 ## 2. Status and Relationship to Existing Kova
 
-Proposed for Kova v1.x. Major sema and monomorphization feature.
+**Status: implemented** (`feat(p3-07)`), with the deviations recorded in
+[section 21](#21-deviations-recorded-at-implementation). A `const` generic
+parameter is a compile-time integer that takes part in the type, exactly as
+section 7 writes it: `[const N: usize]` parses to the same `ast.GenericParam`
+the pre-existing `[comptime N: usize]` spelling produces, so monomorphization
+keys on the value either way and nothing written against `comptime` changes. The
+value is inferred from the argument's array length (`dot(a, b)` needs no
+turbofish), substituted into the body as an ordinary integer, and each distinct
+value becomes its own instantiation with its own fixed-size array type — asserted
+in the emitted IR by `pkg/e2e/e2e_const_generics_test.go`. The section-12 codes
+are implemented under their own names (`E-CONST-TYPE`, `E-CONST-EVAL`,
+`E-CONST-RANGE`, `E-CONST-MISMATCH`, `E-CONST-UNSUPPORTED`).
 
 ## 3. Problem Statement
 
@@ -142,3 +153,77 @@ Start with `usize` const parameters and array lengths, then const expressions, t
 - Which const types are allowed in v1?
 - Should const generics support defaults?
 - How is code bloat controlled?
+
+## 21. Deviations Recorded at Implementation
+
+Each entry is a place where the implementation either departs from this PRD or
+does less than it asks. They are recorded rather than quietly left out, and the
+ones that are real work are tracked by their own goals.
+
+1. **Two spellings denote one parameter.** Section 7 writes `const N: usize`;
+   Kova already had `comptime N: usize` for the same thing. Both parse into
+   `ast.GenericParam{IsComptimeValue: true, ValueType: …}` and are indistinguishable
+   from that point on, so this PRD adds a spelling and the inference/codegen
+   path — not a second feature. `pkg/parser/parser_const_generics_test.go` pins
+   that the two spellings produce the same parameter.
+
+2. **The value is inferred from an array length, and "cannot infer" is an
+   error.** Section 7's own example calls `dot(a, b)`, which only works if `N`
+   comes from the argument's length; `inferComptimeArgs`
+   (`pkg/sema/checker_const_generics.go`) does that, and a parameter the
+   arguments cannot bind (it appears in no array length and has no default) is
+   `E-CONST-EVAL` at the call site. Explicit `f[3](…)` remains available.
+
+3. **`N` is substituted in free functions and struct types.** It is an ordinary
+   integer in a function body (`return N`, `while i < N`, `N * k`) and in a
+   `let` annotation (`[i32; N]`, `[i32; N * 2]`), and a struct infers it from
+   the length of the array field it sizes (`Buffer { data: [10, 20, 30] }` gives
+   `N = 3`) or takes it explicitly (`Buffer[i32, 3] { .. }`). Three shapes are
+   *not* substituted yet, and each is tracked separately:
+   * a field whose array **element** is a type parameter
+     (`struct Buffer[T, const N: usize] { data: [T; N] }`) — the type argument
+     is not inferred through the field's array, so the field keeps an unresolved
+     element type and llc rejects the build. This predates this PRD (it
+     reproduces with `struct P[T] { data: [T; 2] }` and no const parameter at
+     all);
+   * a const parameter of an `impl` block or trait: the declaration parses and
+     the parameter may be given (`impl[const N: i32] Sized2[N] for S[N]`), but a
+     method body or signature cannot read it (`undefined name N`, or a `-1`
+     length in the signature). Section 4's "expose const generics in traits and
+     impls" is therefore only satisfied at the declaration;
+   * arithmetic on a const parameter inside a struct **field length**
+     (`data: [i32; N * 2]`) — the field-literal inference matches a bare length,
+     while the same arithmetic works in a `let` annotation.
+
+4. **Codes.** Section 12's five names are implemented as written
+   (`E-CONST-TYPE`, `E-CONST-EVAL`, `E-CONST-RANGE`, `E-CONST-MISMATCH`,
+   `E-CONST-UNSUPPORTED`) and are registered in `pkg/diagnostics/codes.go` with
+   the p1-00 invariants. `E-CONST-TYPE` is raised for a parameter whose declared
+   type is not an integer and for an argument that is not an integer constant;
+   `E-CONST-RANGE` compares against the declared type rather than truncating.
+
+5. **`usize` is not special, and the evaluator is 64-bit signed.** Any integer
+   primitive may be the declared type; range is checked per type, but a value is
+   carried as `int64`, so a literal above `i64::MAX` is not representable and
+   `u64`/`u128`/`usize` parameters only require non-negativity. Section 20's
+   "which const types are allowed in v1" is answered: the integer primitives.
+
+6. **No code-bloat bound (section 16).** Monomorphization is per value with no
+   cap and no warning; a program that instantiates thousands of values will
+   grow. Section 20's "how is code bloat controlled" is unanswered in v1.
+
+7. **Fixed-size types, but no unrolling (section 10, section 17).** `N` reaches
+   codegen as the array's static length, so the buffer lives on the stack as a
+   fixed-size aggregate; loops are *not* unrolled — `while i < N` stays a loop
+   whose bound is the substituted value.
+
+8. **Static bounds proofs (section 8) are not implemented.** `N` is available
+   for a proof, and the length is exact in the type, but no static-proof pass
+   consumes it; array and slice indexing still lack a run-time bounds check
+   (tracked separately), so nothing here changes indexing safety.
+
+9. **Defaults.** A default (`[const N: usize = 4]`) parses and is kept in
+   `DefaultExpr`; a call that binds nothing falls back to it
+   (`inferComptimeArgs`), and a call that supplies a value overrides it.
+   Section 20 asked whether defaults should be supported: they are, in that one
+   form.

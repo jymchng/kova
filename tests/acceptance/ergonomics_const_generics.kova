@@ -1,0 +1,93 @@
+// PRD p3-07 acceptance: const generic parameters, end to end.
+//
+// The point of the feature is that the length is part of the *type*, so one
+// source function becomes a different specialisation per value. Every number
+// below changes if the value is not threaded through monomorphization:
+//
+//   * `dot` over three elements is 1*4 + 2*5 + 3*6 = 32; over two it is
+//     1*3 + 2*4 = 11. Both calls are written without a turbofish, so the value
+//     comes from the argument's array length, and `dot[3](...)` is the same
+//     instantiation written explicitly.
+//   * `size` returns `N` itself, so it prints the length the array carried -
+//     2 then 4 - which proves the value is substituted into the body and not
+//     only into the type.
+//   * `scaled` uses `N` in arithmetic (`N * k` = 3 * 5 = 15), so a value that
+//     reached codegen as a type but not as a number would print 0 or 5.
+//   * `total` sums with `while i < N`, i.e. the bound is the const value: a
+//     wrong bound prints a partial sum (3 or 6) instead of 10.
+//   * `depth` binds a nested length: it receives `[[i32; 2]; N]`, so the outer
+//     length is the value (3 rows) while the inner one stays fixed.
+//   * `Buffer` is the PRD's fixed-size buffer: its field is `[i32; N]` and N is
+//     supplied by the literal's own array, so `b.len` (3) and the elements read
+//     back (10 and 30) come from the same instance.
+//   * the last two lengths are const *expressions* folded at compile time:
+//     `2 * 3` is 6 and the constant `K` is 3.
+fn dot[const N: i32](a: [f64; N], b: [f64; N]) -> f64 {
+    let mut sum = 0.0
+    let mut i = 0
+    while i < N {
+        sum = sum + a[i] * b[i]
+        i = i + 1
+    }
+    return sum
+}
+
+fn size[const N: i32](a: [i32; N]) -> i32 {
+    return N
+}
+
+fn scaled[const N: i32](a: [i32; N], k: i32) -> i32 {
+    return N * k
+}
+
+fn total[const N: i32](a: [i32; N]) -> i32 {
+    let mut sum = 0
+    let mut i = 0
+    while i < N {
+        sum = sum + a[i]
+        i = i + 1
+    }
+    return sum
+}
+
+fn depth[const N: i32](a: [[i32; 2]; N]) -> i32 {
+    return N
+}
+
+struct Buffer[const N: i32] {
+    data: [i32; N],
+    len: i32,
+}
+
+const K: i32 = 3
+
+fn main() {
+    // Two instantiations of one source function, inferred from the arguments.
+    println(dot([1.0, 2.0, 3.0], [4.0, 5.0, 6.0]))
+    println(dot([1.0, 2.0], [3.0, 4.0]))
+    // The same instantiation, named explicitly.
+    println(dot[3]([1.0, 2.0, 3.0], [4.0, 5.0, 6.0]))
+
+    // N as a value in the body.
+    println(size([7, 8]))
+    println(size([7, 8, 9, 10]))
+
+    // N in arithmetic, and N as a loop bound.
+    println(scaled([1, 2, 3], 5))
+    println(total([1, 2, 3, 4]))
+
+    // A nested length: the outer one is the parameter.
+    println(depth([[1, 2], [3, 4], [5, 6]]))
+
+    // A fixed-size buffer generic over its length.
+    let b = Buffer { data: [10, 20, 30], len: 3 }
+    println(b.len)
+    println(b.data[0])
+    println(b.data[2])
+
+    // Const expressions in array lengths.
+    let arith: [i32; 2 * 3] = [1, 2, 3, 4, 5, 6]
+    println(len(arith))
+    let named: [i32; K] = [1, 2, 3]
+    println(len(named))
+}
