@@ -1,0 +1,21 @@
+// test_ref_receiver_unknown_method.kova (negative) - the guard on the fix for
+// PRD p1-08 section 7's `&dyn Shape` parameter.
+//
+// Method lookup now follows a reference receiver (derefReceiver, every level,
+// the way `(*r).get()` and `(**r).get()` would), so the test that matters is
+// that it still refuses a method that does not exist. `s.area()` on a
+// `&Rect` value must work (see test_dyn_trait_ref_param); `s.missing()` on the
+// same receiver must be reported, and the message must name the type the
+// program wrote (`&Rect`), not the pointee the lookup used internally.
+struct Rect { w: i32, h: i32 }
+
+impl Rect {
+    fn area(&self) -> i32 { return self.w * self.h }
+}
+
+fn main() {
+    let r = Rect { w: 3, h: 4 }
+    let p = &r
+    println(p.area())
+    println(p.missing())
+}

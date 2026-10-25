@@ -120,6 +120,33 @@ func (bc *borrowChecker) popScope() {
         }
 }
 
+// releaseAutoRef ends the borrow that an auto-reference receiver took (see
+// checker.receiverArgFor and RefExpr.IsAutoRef).
+//
+// A method call whose declared receiver is `&self` / `&mut self` is lowered
+// with an inserted `&`/`&mut` on the receiver value, and that borrow is a
+// temporary: it lasts for the call and no longer. Releasing it here is what
+// makes `m.bump(); m.bump();` and `m.bump(); println(m.get())` legal - the
+// lexical rule the checker otherwise applies (a borrow taken by an expression
+// lasts until the enclosing scope closes) would reject the second statement for
+// a borrow nobody holds any more. Only inserted auto-references are released;
+// a written `(&mut m)` keeps the documented scope-exit rule.
+func (bc *borrowChecker) releaseAutoRef(recv Expr) {
+        ref, ok := recv.(*RefExpr)
+        if !ok || !ref.IsAutoRef {
+                return
+        }
+        ve, ok := ref.Inner.(*VarExpr)
+        if !ok || ve.Var == nil {
+                return
+        }
+        if ref.IsMut {
+                bc.releaseBorrowMut(ve.Var)
+        } else {
+                bc.releaseBorrowShared(ve.Var)
+        }
+}
+
 // declareVar registers a new local variable in the current scope.
 func (bc *borrowChecker) declareVar(lv *LocalVar, initialized bool) {
         if initialized {
@@ -542,6 +569,7 @@ func (bc *borrowChecker) checkExpr(e Expr) {
                 }
         case *MethodCallExpr:
                 bc.checkExpr(v.Recv)
+                bc.releaseAutoRef(v.Recv)
                 // Don't move the receiver — Kova's current semantics copy values
                 // rather than truly moving them. A future version with proper move
                 // semantics would move non-Copy receivers passed by value.

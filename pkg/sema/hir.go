@@ -545,7 +545,16 @@ type RefExpr struct {
         SpanV diagnostics.Span
         Inner Expr
         IsMut bool
-        Ty    *Type
+        // IsAutoRef marks a reference the checker inserted for a method call
+        // whose declared receiver is `&self` / `&mut self` (see
+        // checker.receiverArgFor), as opposed to one the user wrote. It changes
+        // nothing in the emitter - an auto-reference is lowered exactly like a
+        // written `&` - but it tells the borrow checker that this borrow is a
+        // *temporary* ending with the call, instead of one a local binding keeps
+        // alive until its scope exits. Without the marker, `m.bump(); m.bump()`
+        // on `fn bump(&mut self)` would be rejected as a second mutable borrow.
+        IsAutoRef bool
+        Ty        *Type
 }
 
 func (*RefExpr) exprNode() {}

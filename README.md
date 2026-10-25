@@ -2914,6 +2914,72 @@ dispatch through one call site, and an extra inherent-style method), and
 comparison must not over-reach on (`-> Self` implemented as the owner type, a
 trait method with no receiver, a generic trait, an extra method).
 
+### Receivers: `&self`, `&mut self`, and `&dyn Trait`
+
+A method's receiver is part of its signature, and the call site has to agree with
+it. There are three spellings, and each one dispatches:
+
+```kova
+struct Counter { n: i32 }
+
+impl Counter {
+    fn get(self) -> i32 { return self.n }          // by value
+    fn peek(&self) -> i32 { return self.n }        // shared reference
+    fn bump(&mut self) { self.n = self.n + 1 }     // mutable reference
+}
+```
+
+**Lookup follows references.** `r.peek()` where `r: &Counter` finds
+`Counter::peek`, and so does `rr.peek()` where `rr: &&Counter` — every reference
+level is followed, exactly like the explicit `(*r).peek()` / `(**r).peek()`
+spellings. Lookup inserts that same `DerefExpr`, so the type checker, the borrow
+checker and the emitter all see the shape a hand-written dereference produces.
+This is what makes PRD p1-08 section 7's own example work:
+
+```kova
+fn print_area(s: &dyn Shape) {
+    println(s.area())       // the fat pointer is loaded out of `s`, then dispatched
+}
+```
+
+**The argument follows the declared receiver, not the receiver's own type.** A
+method declared `self` takes the value; one declared `&self` / `&mut self` takes
+the *address* of the receiver. The checker builds whichever the declaration
+calls for (`receiverArgFor`), again as ordinary `RefExpr` / `DerefExpr` nodes.
+
+**The inserted reference is a temporary.** It is marked `RefExpr.IsAutoRef` and
+its borrow ends with the call, so repeated mutation through the same owner is
+legal: `m.bump(); m.bump(); println(m.peek())`. A reference the program *writes*
+(`let r = &mut m`) keeps the documented rule that a binding's borrow lasts to
+the end of its scope.
+
+**Vtable wrappers obey the same rule.** A vtable slot is one `i8*` of data, so
+the wrapper is where the two conventions meet: for a `self` receiver it loads the
+struct and passes the value, for `&self` / `&mut self` it forwards the data
+pointer itself as the address. Each spelling therefore behaves the same whether
+the call is dispatched statically or through a `dyn Trait`.
+
+**The diagnostic names the type the program wrote.** `p.missing()` on a
+`&Rect` reports ``unknown method missing on type &.::Rect`` (`E-CALL-116`) - the
+pointee the lookup used internally is an implementation detail and blaming it
+would point at a type that does not appear at the call site. (The `.::` is the
+root-module path prefix every Kova diagnostic prints.)
+
+This is independent of the deviation below: an *impl* may still spell the
+receiver differently from its trait declaration, and both spellings now work
+because each side derives its shape from the declaration it is holding.
+
+`tests/integration/test_ref_self_receiver` pins static dispatch of all three
+spellings (`3/5/15/105/5`, including `&self` on a temporary and `&self`
+returning an aggregate), `test_dyn_trait_ref_param` pins `&dyn Trait` with two
+impls and both a scalar and a `String` result (`12/rect!/12/circle!/12/circle`),
+`test_dyn_trait_ref_mut_self` pins `&self` and `&mut self` *through a vtable*
+(`1/1/1/120/110`), and `test_ref_receiver_unknown_method` pins that following a
+reference is not a licence for any reference to have any method.
+`pkg/sema/checker_receiver_ref_test.go` holds the same contract at the HIR level,
+and `pkg/codegen/llvm`'s `TestVtableWrapperReceiverShape` pins the wrapper's
+inner call.
+
 > **Deliberate deviations.** Four rules are looser or narrower than Rust's, each
 > for a reason that is visible in this ABI:
 >
@@ -2923,8 +2989,15 @@ trait method with no receiver, a generic trait, an extra method).
 >   declaration. Rust rejects it; Kova accepts it and documents that it is not
 >   dynamically dispatchable.
 > - **The receiver kind is not compared** (`fn area(self)` may be implemented as
->   `fn area(&self)`). The vtable slot passes the data pointer either way, and the
->   method's own body is checked against its own receiver.
+>   `fn area(&self)`). Each spelling dispatches: the call site takes its shape
+>   from the method's *declared* receiver type - the value for `self`, the
+>   address for `&self` / `&mut self` - and the callee's signature is built from
+>   the same declaration, so the two agree. (Earlier versions of this note
+>   claimed the two spellings were interchangeable "because the vtable slot
+>   passes the data pointer either way"; that was wrong, not just loose: the
+>   call passed the receiver *by value* whatever the declaration said, so
+>   `fn get(&self)` type-checked and the binary then dereferenced a field value
+>   as a pointer. See "Receivers: `&self`, `&mut self`, and `&dyn Trait`".)
 > - **Generic traits and generic impls skip the signature comparison.** Their
 >   declared types mention a type parameter that would have to be substituted
 >   first, and a half-substituted comparison would report mismatches that are not

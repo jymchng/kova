@@ -1,0 +1,50 @@
+// test_ref_self_receiver.kova (positive) - PRD p1-08 section 16, the receiver
+// half of "an impl must match its trait".
+//
+// A method declared `&self` / `&mut self` takes the *address* of the receiver;
+// a method declared `self` takes the value. The call site used to pass the
+// receiver by value whatever the declaration said, so `c.get()` put the field's
+// value in the argument register and the callee dereferenced it: `./kova check`
+// said OK and the built binary died with SIGSEGV (exit 139). Nothing in the
+// suite declared `&self`, so the whole spelling was unproven.
+//
+// Each shape below is here on purpose:
+//   get()    - `&self`, reads one field              (the segfault case)
+//   bump()   - `&mut self`, writes through the ref   (three calls in a row, so
+//              the auto-borrow must be a temporary, not a scope-long borrow)
+//   pair()   - `&self` returning an aggregate, then used as a value
+//   clone_n() - `&self` returning the owner type
+//   sum()    - `&self` on a temporary: `c.pair().sum()`
+//   r.get()  - a receiver that is already a `&S`
+//   mr.bump()- a receiver that is a `&mut S`
+struct Counter { n: i32 }
+struct Pair { a: i32, b: i32 }
+
+impl Counter {
+    fn get(&self) -> i32 { return self.n }
+    fn bump(&mut self) { self.n = self.n + 1 }
+    fn pair(&self) -> Pair { return Pair { a: self.n, b: self.n * 2 } }
+    fn clone_n(&self) -> Counter { return Counter { n: self.n + 100 } }
+}
+
+impl Pair {
+    fn sum(&self) -> i32 { return self.a + self.b }
+}
+
+fn main() {
+    let mut m = Counter { n: 0 }
+    m.bump()
+    m.bump()
+    m.bump()
+    println(m.get())
+    {
+        let mr = &mut m
+        mr.bump()
+        mr.bump()
+    }
+    println(m.get())
+    println(m.pair().sum())
+    println(m.clone_n().get())
+    let r = &m
+    println(r.get())
+}

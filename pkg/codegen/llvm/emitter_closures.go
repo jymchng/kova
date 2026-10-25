@@ -558,8 +558,9 @@ func implIsGeneric(im *sema.Impl) bool {
 
 // emitVtableFor emits a single vtable global for an impl block.
 // The vtable has one entry per trait method (in declaration order),
-// pointing to a wrapper function that takes i8* and loads the struct
-// before calling the actual impl method.
+// pointing to a wrapper function that takes i8* and passes it to the actual
+// impl method: loaded as a value for a `self` receiver, handed over as the
+// address for `&self` / `&mut self`.
 func (e *Emitter) emitVtableFor(im *sema.Impl) {
         trait := im.Trait
         concrete := im.Owner
@@ -705,8 +706,9 @@ func isPrimitive(name string) bool {
 }
 
 // emitVtableWrapper generates a wrapper function that takes an i8* data
-// pointer (plus any additional args), loads the concrete struct, and calls
-// the actual impl method.
+// pointer (plus any additional args) and calls the actual impl method. A method
+// declared `self` receives the loaded struct; one declared `&self` / `&mut self`
+// receives the data pointer itself (see the call-args block below).
 func (e *Emitter) emitVtableWrapper(fn *sema.Function, concrete *sema.NamedType, traitMethod *sema.Function) string {
         wrapperName := fn.LLVMName + "$vtwrap"
         // Determine the receiver type by looking up the concrete struct's
@@ -727,16 +729,30 @@ func (e *Emitter) emitVtableWrapper(fn *sema.Function, concrete *sema.NamedType,
         e.out.WriteString("entry:\n")
         // Cast i8* to <recvTy>*
         e.out.WriteString(fmt.Sprintf("  %%w.cast = bitcast i8* %%data to %s*\n", recvTy))
-        // Load the struct
-        e.out.WriteString(fmt.Sprintf("  %%w.val = load %s, %s* %%w.cast\n", recvTy, recvTy))
-        // Call the actual method with the loaded struct + additional args
+        // Call the actual method with the receiver + additional args
         fnName := fn.LLVMName
         if fnName == "" {
                 fnName = "kova_" + fn.Name
         }
-        // Build call args: first the loaded struct, then the wrapper's args
+        // Build call args: first the receiver, then the wrapper's args.
+        //
+        // The receiver's shape follows the method's *declared* receiver kind,
+        // exactly as the call site does (sema.checker.receiverArgFor): a method
+        // declared `self` takes the value, so the struct is loaded; one declared
+        // `&self` / `&mut self` takes the *address*, which is the data pointer
+        // the vtable handed the wrapper, so it is passed as is. Loading for a
+        // reference receiver is the same mismatch one level in - it puts a field
+        // value where the callee dereferences a pointer, so `dyn Shape` with
+        // `fn area(&self)` type-checked and the binary then died with SIGSEGV
+        // inside this wrapper while the static call printed the right answer.
+        byRef := fn.Receiver != nil && fn.Receiver.Type != nil && fn.Receiver.Type.Kind == sema.TypeRef
         var callArgs []string
-        callArgs = append(callArgs, recvTy+" %w.val")
+        if byRef {
+                callArgs = append(callArgs, recvTy+"* %w.cast")
+        } else {
+                e.out.WriteString(fmt.Sprintf("  %%w.val = load %s, %s* %%w.cast\n", recvTy, recvTy))
+                callArgs = append(callArgs, recvTy+" %w.val")
+        }
         for i := range fn.Params {
                 callArgs = append(callArgs, fmt.Sprintf("%s %%arg.%d", e.llvmType(fn.Params[i].Type), i))
         }

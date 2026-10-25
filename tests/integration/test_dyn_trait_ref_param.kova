@@ -1,0 +1,56 @@
+// test_dyn_trait_ref_param.kova (positive) - PRD p1-08 section 7, verbatim.
+//
+// The PRD's own worked example takes the trait object *by reference*:
+//
+//     fn print_area(s: &dyn Shape) { println(s.area()) }
+//
+// Method lookup used to match the receiver's type literally, so every call
+// through such a parameter was rejected with
+// `error[E-CALL-116]: unknown method area on type &dyn Shape` - the one spelling
+// the PRD uses could not dispatch at all. Lookup now follows one reference level
+// (the DerefExpr the explicit `(*s).area()` spelling names), which loads the
+// { vtable, data } fat pointer out of the reference and dispatches through it.
+//
+// The return-type variety matters: `area` returns a scalar and `name` returns a
+// String, so the wrapper's result type is exercised on both a register-sized and
+// an aggregate result. The last two lines dispatch the same trait method
+// statically to prove the concrete path still works.
+trait Shape {
+    fn area(self) -> i32;
+    fn name(self) -> String;
+}
+
+struct Rect { w: i32, h: i32 }
+struct Circle { r: i32 }
+
+impl Shape for Rect {
+    fn area(self) -> i32 { return self.w * self.h }
+    fn name(self) -> String { return "rect" }
+}
+
+impl Shape for Circle {
+    fn area(self) -> i32 { return 3 * self.r * self.r }
+    fn name(self) -> String { return "circle" }
+}
+
+fn print_area(s: &dyn Shape) {
+    println(s.area())
+}
+
+fn print_name(s: &dyn Shape) {
+    print(s.name())
+    println("!")
+}
+
+fn main() {
+    let r = Rect { w: 3, h: 4 }
+    let c = Circle { r: 2 }
+    let shape: dyn Shape = r
+    print_area(&shape)
+    print_name(&shape)
+    let shape2: dyn Shape = c
+    print_area(&shape2)
+    print_name(&shape2)
+    println(r.area())
+    println(c.name())
+}

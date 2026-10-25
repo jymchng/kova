@@ -1129,8 +1129,69 @@ func paramTypesOf(fn *Function) []*Type {
 	return out
 }
 
+// receiverArgFor builds the HIR receiver expression a resolved method call must
+// pass, given the method's declared receiver kind.
+//
+// The receiver has already been dereferenced for *lookup* (see derefReceiver in
+// checkMethodCall), so the value it denotes is the owner type - while a method
+// that declares `&self` or `&mut self` expects the *address* of that owner.
+// Both directions are spelled here as ordinary RefExpr/DerefExpr nodes, so a
+// call through an auto-reference is lowered exactly like the hand-written
+// `(&s).get()` or `(*r).get()`, and the borrow checker sees the same nodes it
+// would see there:
+//
+//   - a reference receiver for a method that wants a value is dereferenced;
+//   - a method that wants a reference gets the address taken.
+//
+// Before this, the emitter always passed the receiver by value while the
+// callee's signature - built from the declared receiver type - took a pointer,
+// so `fn get(&self) -> i32 { return self.v }` type-checked and then died with
+// SIGSEGV: the call put the field's *value* in the argument register and the
+// callee dereferenced it. The two halves were each right; only the reference
+// that joins them was missing.
+func (c *checker) receiverArgFor(recv Expr, declared *LocalVar) Expr {
+	if recv == nil || recv.Type() == nil || declared == nil || declared.Type == nil {
+		// Nothing is known about the declared receiver (a declaration stub, or
+		// a body the checker has already reported on), so the receiver is
+		// passed as written rather than given a shape it may not have.
+		return recv
+	}
+	wantRef := declared.Type.Kind == TypeRef
+	haveRef := recv.Type().Kind == TypeRef
+	switch {
+	case wantRef && !haveRef:
+		return &RefExpr{
+			SpanV:     recv.Span(),
+			Inner:     recv,
+			IsMut:     declared.Type.IsMut,
+			IsAutoRef: true,
+			Ty: &Type{
+				Kind:  TypeRef,
+				Elem:  recv.Type(),
+				IsMut: declared.Type.IsMut,
+				Size:  8,
+				Align: 8,
+			},
+		}
+	case !wantRef && haveRef:
+		return &DerefExpr{SpanV: recv.Span(), Inner: recv, Ty: recv.Type().Elem}
+	}
+	return recv
+}
+
 func (c *checker) checkMethodCall(v *ast.MethodCallExpr) Expr {
-	recv := c.checkExpr(v.Recv)
+	recvWritten := c.checkExpr(v.Recv)
+	recv := recvWritten
+	// Method lookup follows a reference receiver, the way struct-field,
+	// tuple-field and index receivers already do (see derefReceiver): `r.get()`
+	// on a `&S` finds `S::get`, and `s.area()` on a `&dyn Shape` parameter
+	// finds the trait method - the spelling PRD p1-08 section 7 writes, which
+	// used to be rejected as `unknown method area on type &dyn Shape` because
+	// the lookups below matched the receiver's type literally. The inserted
+	// DerefExpr is exactly the node the explicit `(*r).get()` spelling names,
+	// so the checker, the borrow checker and the emitter all see the same
+	// shape a hand-written dereference would produce.
+	recv = c.derefReceiver(recv)
 	// Trait object dispatch: if the receiver is a dyn Trait, look up the
 	// method in the trait's method list and mark it for vtable dispatch.
 	if recv.Type() != nil && recv.Type().Kind == TypeTraitObj && recv.Type().Trait != nil {
@@ -1190,7 +1251,7 @@ func (c *checker) checkMethodCall(v *ast.MethodCallExpr) Expr {
 						} else {
 							args = c.checkArgs(v.Args, spec.Decl)
 						}
-						return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: spec, Args: args, Ty: spec.RetType}
+						return &MethodCallExpr{SpanV: v.S, Recv: c.receiverArgFor(recv, spec.Receiver), Method: spec, Args: args, Ty: spec.RetType}
 					}
 				}
 				var args []Expr
@@ -1200,7 +1261,7 @@ func (c *checker) checkMethodCall(v *ast.MethodCallExpr) Expr {
 				} else {
 					args = c.checkArgs(v.Args, m.Decl)
 				}
-				return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: m, Args: args, Ty: m.RetType}
+				return &MethodCallExpr{SpanV: v.S, Recv: c.receiverArgFor(recv, m.Receiver), Method: m, Args: args, Ty: m.RetType}
 			}
 		}
 	}
@@ -1789,7 +1850,11 @@ func (c *checker) checkMethodCall(v *ast.MethodCallExpr) Expr {
 		args := c.checkArgs(v.Args, nil)
 		return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: args, Ty: c.prog.Types.Unit, IsBuiltin: true, BuiltinName: v.Method}
 	}
-	c.bag.Error(diagnostics.ECall116, v.S, "unknown method %s on type %s", v.Method, recv.Type())
+	// The receiver was dereferenced for lookup, so `recv` names the pointee.
+	// The diagnostic must name what the program wrote - `unknown method get on
+	// type &S` for `r.get()` - otherwise it blames a type that does not appear
+	// at the call site.
+	c.bag.Error(diagnostics.ECall116, v.S, "unknown method %s on type %s", v.Method, recvWritten.Type())
 	return &MethodCallExpr{SpanV: v.S, Recv: recv, Ty: c.prog.Types.Unit}
 }
 

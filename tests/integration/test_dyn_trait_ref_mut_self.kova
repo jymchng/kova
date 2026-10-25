@@ -1,0 +1,61 @@
+// test_dyn_trait_ref_mut_self.kova (positive) - PRD p1-08 section 16, the
+// receiver half of dispatch, exercised through a vtable.
+//
+// `test_ref_self_receiver` covers `&self` / `&mut self` dispatched statically.
+// This case covers the vtable path, which had its own copy of the same bug one
+// level in: the wrapper always loaded the struct and passed it by value, while
+// the callee's signature comes from its declared receiver, so a `&self` trait
+// method type-checked and then segfaulted inside the wrapper (exit 139) while
+// the static call to the same method printed the right answer.
+//
+// Four spellings per receiver kind, because each takes a different route to the
+// same wrapper:
+//   print_area(&shape) - `&dyn Trait` parameter (the PRD section 7 spelling)
+//   shape.area()       - a `dyn Trait` value
+//   c.area()           - static dispatch, the control
+//   d.bump()           - `&mut self` through a `dyn Trait` value, twice, so the
+//                        write must land in the boxed value and be visible to
+//                        the next call
+//
+// The last two lines compare the trait object against its own copy: coercion
+// copies the value into the box, so mutating the object must not touch `m`.
+// That difference is the documented value-copy coercion, not an aliasing bug.
+trait Shape {
+    fn area(&self) -> i32;
+}
+
+trait Bump {
+    fn bump(&mut self);
+    fn value(&self) -> i32;
+}
+
+struct Counter { n: i32 }
+
+impl Shape for Counter {
+    fn area(&self) -> i32 { return self.n }
+}
+
+impl Bump for Counter {
+    fn bump(&mut self) { self.n = self.n + 10 }
+    fn value(&self) -> i32 { return self.n }
+}
+
+fn print_area(s: &dyn Shape) {
+    println(s.area())
+}
+
+fn main() {
+    let c = Counter { n: 1 }
+    let shape: dyn Shape = c
+    print_area(&shape)
+    println(shape.area())
+    println(c.area())
+
+    let mut m = Counter { n: 100 }
+    let mut d: dyn Bump = m
+    d.bump()
+    d.bump()
+    println(d.value())
+    m.bump()
+    println(m.value())
+}

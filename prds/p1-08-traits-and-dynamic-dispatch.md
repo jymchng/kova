@@ -29,13 +29,44 @@ parameters, which cannot fill a single vtable slot (`E-TRAIT-OBJECT`); such a
 method used to surface as an internal `:0:0: error[E-TYPE-039]: unknown type T`,
 because an impl method took its `IsGeneric` flag from the impl's generics only.
 
+The same commit closed the receiver half of section 16, which had been asserted
+in prose but never exercised: no test in the suite declared `&self`, and the
+receiver was passed by value whatever its declaration said. Three separate
+mismatches came out of the audit, each found by running the built binary rather
+than `check`:
+
+- `fn get(&self)` on a concrete owner type-checked and the binary died with
+  SIGSEGV (exit 139): the call site passed the receiver's *value* to a callee
+  whose signature is built from the declared receiver type (`{i32}*`). The call
+  site now derives its shape from the declaration - the value for `self`, the
+  address for `&self` / `&mut self` - as ordinary `RefExpr` / `DerefExpr` nodes,
+  and the inserted reference is marked `IsAutoRef` so its borrow ends with the
+  call instead of lasting to the end of the scope.
+- A method call through a reference receiver was *rejected*: `r.get()` on a
+  `&S`, and therefore section 7's own worked example
+  `fn print_area(s: &dyn Shape) { println(s.area()) }`, failed with
+  `E-CALL-116 unknown method area on type &dyn Shape`. Lookup now follows the
+  receiver's reference levels, exactly like the explicit `(*s).area()` spelling,
+  and the diagnostic names the type the program wrote rather than the pointee
+  the lookup used.
+- A `&self` trait method dispatched through a vtable segfaulted inside the
+  vtable wrapper, which loaded the struct and passed it by value to a callee
+  taking the address. The wrapper now forwards the data pointer it is given for
+  a reference receiver and loads only for `self`, so a spelling behaves the same
+  statically and dynamically.
+
 Deviations from the original spec, recorded deliberately:
 
 - An impl may declare a method the trait does not. It stays an inherent-style
   method, reachable by static dispatch only, because the vtable is built from
   the trait declaration (Rust rejects the extra method).
 - The receiver kind is not compared (`fn area(self)` may be implemented as
-  `fn area(&self)`); the vtable slot passes the data pointer either way.
+  `fn area(&self)`). This is sound because each side derives its shape from the
+  declaration it holds: the call site from the method's declared receiver, the
+  vtable wrapper from the impl's. Both spellings dispatch - statically and
+  dynamically - and each is covered by a test. (An earlier revision of this
+  deviation said the two were interchangeable "because the vtable slot passes
+  the data pointer either way"; that was wrong, and was the bug above.)
 - Generic traits and generic impls skip the signature comparison: their declared
   types mention a type parameter that would need substitution first.
 - Object safety is narrower than Rust's: a `-> Self` method is accepted (its
@@ -44,6 +75,15 @@ Deviations from the original spec, recorded deliberately:
 - Section 12's remaining two names keep the established codes: a conflicting
   impl is `E-NAME-002` (the coherence check every impl already goes through) and
   an invalid upcast is `E-TYPE-014`.
+
+Test coverage added by the commit: `test_ref_self_receiver` (all three receiver
+spellings, static), `test_dyn_trait_ref_param` (section 7's `&dyn Shape`
+example with two impls and scalar plus `String` results),
+`test_dyn_trait_ref_mut_self` (`&self` and `&mut self` through a vtable),
+`test_ref_receiver_unknown_method` (following a reference is not a licence for
+any method to exist), `pkg/sema/checker_receiver_ref_test.go` (the HIR contract)
+and `pkg/codegen/llvm`'s `TestVtableWrapperReceiverShape` (the wrapper's inner
+call).
 
 ## 3. Problem Statement
 

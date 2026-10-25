@@ -1,8 +1,10 @@
 package llvm
 
 import (
+	"strings"
 	"testing"
 
+	"github.com/kova/kova-compiler/pkg/ast"
 	"github.com/kova/kova-compiler/pkg/sema"
 )
 
@@ -289,4 +291,84 @@ func contains(s, substr string) bool {
 		}
 	}
 	return false
+}
+
+// TestVtableWrapperReceiverShape pins the receiver argument a vtable wrapper
+// passes to the impl method.
+//
+// A method declared `self` receives the value, so the wrapper loads the struct
+// out of the data pointer. One declared `&self` / `&mut self` receives the
+// *address*, and the data pointer the vtable hands the wrapper already is that
+// address - it must be forwarded as is. Loading for a reference receiver put a
+// field value where the callee dereferences a pointer: `dyn Shape` with
+// `fn area(&self) -> i32` type-checked, the call site was right, and the binary
+// died with SIGSEGV inside the wrapper while the static call to the same method
+// printed the right answer. Nothing asserted this, which is why it survived a
+// whole verification pass.
+func TestVtableWrapperReceiverShape(t *testing.T) {
+	wrapperFor := func(t *testing.T, receiver *sema.LocalVar) string {
+		t.Helper()
+		prog := &sema.Program{Types: sema.NewTypeTable()}
+		i32 := prog.Types.I32
+		nt := &sema.NamedType{Name: "Rect", Kind: sema.NamedStruct}
+		// The wrapper derives the receiver's LLVM type from the struct decl, so
+		// the program needs one: `struct Rect { w: i32, h: i32 }`.
+		prog.Modules = append(prog.Modules, &sema.Module{
+			Structs: []*sema.Struct{{
+				Named: nt,
+				Decl: &ast.StructDecl{Fields: []ast.FieldDecl{
+					{Name: "w", Type: &ast.PrimitiveType{Name: "i32"}},
+					{Name: "h", Type: &ast.PrimitiveType{Name: "i32"}},
+				}},
+			}},
+		})
+		fn := &sema.Function{
+			Name:     "area",
+			LLVMName: "kova___Rect_area_Shape",
+			Receiver: receiver,
+			RetType:  i32,
+		}
+		e := New(prog)
+		e.emitVtableWrapper(fn, nt, fn)
+		return e.out.String()
+	}
+
+	valueSelf := &sema.LocalVar{Name: "self", Type: &sema.Type{Kind: sema.TypeStruct, Named: &sema.NamedType{Name: "Rect"}}}
+	refSelf := &sema.LocalVar{Name: "self", Type: &sema.Type{
+		Kind: sema.TypeRef, Elem: valueSelf.Type, Size: 8, Align: 8,
+	}}
+	mutRefSelf := &sema.LocalVar{Name: "self", IsMut: true, Type: &sema.Type{
+		Kind: sema.TypeRef, Elem: valueSelf.Type, Size: 8, Align: 8, IsMut: true,
+	}}
+
+	t.Run("self loads the value", func(t *testing.T) {
+		ir := wrapperFor(t, valueSelf)
+		if !strings.Contains(ir, "%w.val = load {i32, i32}, {i32, i32}* %w.cast") {
+			t.Errorf("a `self` receiver must be loaded from the data pointer, got:\n%s", ir)
+		}
+		if !strings.Contains(ir, "call i32 @kova___Rect_area_Shape({i32, i32} %w.val)") {
+			t.Errorf("a `self` receiver must be passed by value, got:\n%s", ir)
+		}
+	})
+
+	for _, tc := range []struct {
+		name string
+		recv *sema.LocalVar
+	}{
+		{"shared reference", refSelf},
+		{"mutable reference", mutRefSelf},
+	} {
+		t.Run(tc.name+" forwards the address", func(t *testing.T) {
+			ir := wrapperFor(t, tc.recv)
+			if strings.Contains(ir, "load {i32, i32},") {
+				t.Errorf("a reference receiver must not be loaded out of the data pointer, got:\n%s", ir)
+			}
+			if !strings.Contains(ir, "%w.cast = bitcast i8* %data to {i32, i32}*") {
+				t.Errorf("the wrapper must still cast the data pointer, got:\n%s", ir)
+			}
+			if !strings.Contains(ir, "call i32 @kova___Rect_area_Shape({i32, i32}* %w.cast)") {
+				t.Errorf("a reference receiver must be passed as the address, got:\n%s", ir)
+			}
+		})
+	}
 }
