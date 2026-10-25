@@ -50,13 +50,8 @@ func (c *checker) checkCall(v *ast.CallExpr) Expr {
 					return &UnitLit{SpanV: v.S}
 				}
 				c.validateParamDefaults(f, f.Decl)
-				var args []Expr
 				params := nonSelfParams(f.Decl)
-				if len(v.RawArgs) > 0 {
-					args = c.bindCallArgs(v.RawArgs, params, v.S, name)
-				} else {
-					args = c.checkArgs(v.Args, f.Decl)
-				}
+				args := c.callArgList(v.RawArgs, v.Args, params, nil, f.Decl, v.S, name)
 				return &CallExpr{SpanV: v.S, Callee: f, Args: args, Ty: f.RetType}
 			}
 			// Fall through to the regular path (which handles
@@ -583,12 +578,7 @@ func (c *checker) checkCall(v *ast.CallExpr) Expr {
 					// declaration's own `T` (see bindCallArgsAt).
 					spec := c.monomorphizeWithComptime(fn, typeArgs, comptimeVals)
 					params := nonSelfParams(fn.Decl)
-					var args []Expr
-					if len(v.RawArgs) > 0 {
-						args = c.bindCallArgsAt(v.RawArgs, params, paramTypesOf(spec), v.S, name)
-					} else {
-						args = c.checkArgs(v.Args, fn.Decl)
-					}
+					args := c.callArgList(v.RawArgs, v.Args, params, paramTypesOf(spec), fn.Decl, v.S, name)
 					return &CallExpr{SpanV: v.S, Callee: spec, Args: args, Ty: spec.RetType}
 				}
 				if len(id.TurbofishTypeArgs) > 0 {
@@ -599,12 +589,7 @@ func (c *checker) checkCall(v *ast.CallExpr) Expr {
 					// Instantiate first, for the same reason as above.
 					spec := c.monomorphize(fn, typeArgs)
 					params := nonSelfParams(fn.Decl)
-					var args []Expr
-					if len(v.RawArgs) > 0 {
-						args = c.bindCallArgsAt(v.RawArgs, params, paramTypesOf(spec), v.S, name)
-					} else {
-						args = c.checkArgs(v.Args, fn.Decl)
-					}
+					args := c.callArgList(v.RawArgs, v.Args, params, paramTypesOf(spec), fn.Decl, v.S, name)
 					return &CallExpr{SpanV: v.S, Callee: spec, Args: args, Ty: spec.RetType}
 				}
 				// Infer from argument types
@@ -619,23 +604,23 @@ func (c *checker) checkCall(v *ast.CallExpr) Expr {
 				spec := c.monomorphize(fn, typeArgs)
 				params := nonSelfParams(spec.Decl)
 				var args []Expr
-				if len(v.RawArgs) > 0 {
+				switch {
+				case len(v.RawArgs) > 0:
 					// Bind against the inferred instantiation's parameter types
 					// rather than re-resolving `T` from the caller's environment.
 					args = c.bindCallArgsAt(v.RawArgs, params, paramTypesOf(spec), v.S, name)
-				} else {
+				case len(v.Args) == 0:
+					// A call written with no arguments still binds, so an omitted
+					// default is filled and a missing required argument is reported.
+					args = c.bindCallArgsAt(nil, params, paramTypesOf(spec), v.S, name)
+				default:
 					args = argsForInfer
 				}
 				return &CallExpr{SpanV: v.S, Callee: spec, Args: args, Ty: spec.RetType}
 			}
 			// Non-generic call: bind named/positional args + defaults.
 			params := nonSelfParams(fn.Decl)
-			var args []Expr
-			if len(v.RawArgs) > 0 {
-				args = c.bindCallArgs(v.RawArgs, params, v.S, name)
-			} else {
-				args = c.checkArgs(v.Args, fn.Decl)
-			}
+			args := c.callArgList(v.RawArgs, v.Args, params, nil, fn.Decl, v.S, name)
 			return &CallExpr{SpanV: v.S, Callee: fn, Args: args, Ty: fn.RetType}
 		}
 		// Check if it's a local variable holding a function/closure type.
@@ -1223,13 +1208,8 @@ func (c *checker) checkMethodCall(v *ast.MethodCallExpr) Expr {
 					// index still identifies the vtable slot.
 					implMethod = tm
 				}
-				var args []Expr
 				params := nonSelfParams(implMethod.Decl)
-				if len(v.RawArgs) > 0 {
-					args = c.bindCallArgs(v.RawArgs, params, v.S, v.Method)
-				} else {
-					args = c.checkArgs(v.Args, implMethod.Decl)
-				}
+				args := c.callArgList(v.RawArgs, v.Args, params, nil, implMethod.Decl, v.S, v.Method)
 				return &MethodCallExpr{
 					SpanV:       v.S,
 					Recv:        recv,
@@ -1255,23 +1235,13 @@ func (c *checker) checkMethodCall(v *ast.MethodCallExpr) Expr {
 				if m.IsGeneric {
 					spec := c.monomorphizeMethodForRecv(m, recv.Type())
 					if spec != nil {
-						var args []Expr
 						params := nonSelfParams(spec.Decl)
-						if len(v.RawArgs) > 0 {
-							args = c.bindCallArgs(v.RawArgs, params, v.S, v.Method)
-						} else {
-							args = c.checkArgs(v.Args, spec.Decl)
-						}
+						args := c.callArgList(v.RawArgs, v.Args, params, nil, spec.Decl, v.S, v.Method)
 						return &MethodCallExpr{SpanV: v.S, Recv: c.receiverArgFor(recv, spec.Receiver), Method: spec, Args: args, Ty: spec.RetType}
 					}
 				}
-				var args []Expr
 				params := nonSelfParams(m.Decl)
-				if len(v.RawArgs) > 0 {
-					args = c.bindCallArgs(v.RawArgs, params, v.S, v.Method)
-				} else {
-					args = c.checkArgs(v.Args, m.Decl)
-				}
+				args := c.callArgList(v.RawArgs, v.Args, params, nil, m.Decl, v.S, v.Method)
 				return &MethodCallExpr{SpanV: v.S, Recv: c.receiverArgFor(recv, m.Receiver), Method: m, Args: args, Ty: m.RetType}
 			}
 		}

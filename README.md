@@ -3209,6 +3209,10 @@ Rules:
 - A parameter cannot be supplied more than once (compile-time error).
 - Unknown named arguments produce a compile-time error.
 - Missing required arguments produce a compile-time error.
+- These rules apply to a call written with no arguments at all: `f()` for
+  `fn f(a: i32)` is a missing-argument error (`E-CALL-094`), not a call
+  with an empty argument list, and `f(1, a: 5)` is a duplicate
+  (`E-CALL-069`) rather than a silently ignored keyword.
 - Named arguments are resolved statically — no runtime reflection.
 - Argument expressions are evaluated in source order (positional first,
   then named in the order written). Defaults for omitted parameters are
@@ -3276,6 +3280,11 @@ Rules:
   the root module, and a constant of the root module used by any
   module, both work.
 - Defaults are NOT evaluated when an explicit argument is supplied.
+- A call written with no arguments at all fills every default, and is
+  bound exactly like a call that writes some: it works for a free
+  function, for a method (whose receiver is not an argument), and
+  across a module boundary. A parameter of that function without a
+  default is still reported as missing (`E-CALL-094`).
 - Default values do not change the function's external ABI. The
   caller fills in defaults at the call site; the callee receives a
   normal positional argument list.

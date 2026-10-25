@@ -14,6 +14,7 @@
 //   describe(3, tls: 0, port: 8443)  two keywords in the reverse of declaration order
 //   scaled(6)                        a default computed from an earlier parameter
 //   scaled(6, 3)                     the same call with the default overridden
+//   ready()                          a call written with no arguments at all
 mod server;
 
 fn main() {
@@ -22,4 +23,5 @@ fn main() {
     println(server::describe(3, tls: 0, port: 8443));
     println(server::scaled(6));
     println(server::scaled(6, 3));
+    println(server::ready());
 }

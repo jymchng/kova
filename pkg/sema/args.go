@@ -71,6 +71,36 @@ func (c *checker) bindCallArgs(rawArgs []ast.CallArg, params []ast.Param, callSp
         return c.bindCallArgsAt(rawArgs, params, nil, callSpan, calleeName)
 }
 
+// callArgList returns the checked argument list for a call to a user-declared
+// function or method, choosing between the call-site binder (which honours
+// names, reports a missing required argument and fills omitted defaults) and
+// the legacy positional checker.
+//
+// The choice is *not* "did the source write an argument". A call written with
+// no arguments at all still has to be bound, because binding is what reports
+// E-CALL-094 for a parameter that has no default and what substitutes a default
+// for one that has. Dispatching on `len(rawArgs) > 0` sent a zero-argument call
+// down the positional path, which performs neither check:
+//
+//        fn f(a: i32, b: i32) -> i32 { return a * 100 + b }
+//        f()                  // type-checked, then called through two garbage slots
+//
+//        fn g(x: i32 = 7) -> i32 { return x }
+//        g()                  // type-checked, printed 1 instead of 7
+//
+// checkArgs remains the path for a call whose argument list was *synthesized*
+// rather than parsed -- `rawArgs` empty while `args` is populated, which is the
+// RawArgs/Args contract documented on ast.CallExpr and the shape substExpr
+// produces when it rewrites a default expression that itself contains a call.
+//
+// paramTypes may be nil; see bindCallArgsAt.
+func (c *checker) callArgList(rawArgs []ast.CallArg, args []ast.Expr, params []ast.Param, paramTypes []*Type, decl *ast.FnDecl, callSpan diagnostics.Span, calleeName string) []Expr {
+        if len(rawArgs) > 0 || len(args) == 0 {
+                return c.bindCallArgsAt(rawArgs, params, paramTypes, callSpan, calleeName)
+        }
+        return c.checkArgs(args, decl)
+}
+
 // bindCallArgsAt is bindCallArgs with the parameters' *resolved* types supplied
 // by the caller. When a generic function has just been instantiated, those types
 // are the instantiated ones; resolving the parameter type expressions again here
@@ -95,13 +125,34 @@ func (c *checker) bindCallArgsAt(rawArgs []ast.CallArg, params []ast.Param, para
                         c.bag.Error(diagnostics.ECall099, a.Span, "positional argument follows named argument in call to %s", calleeName)
                 }
         }
-        // 2. Detect duplicate named args.
+        // 2. Detect an argument supplied more than once: the same parameter
+        // named twice, or a keyword naming a parameter that a positional
+        // argument has already filled. Positional arguments occupy the first
+        // `positionalCount` parameter slots (see step 3), so a keyword aimed at
+        // one of those slots is a second binding of the same parameter.
+        //
+        // Only the named-vs-named shape used to be reported: the keyword in
+        // `f(1, a: 5)` was then dropped by the `if bound[idx]` guard in step 3,
+        // so the call type-checked and silently used the positional value.
+        paramIdx := make(map[string]int)
+        for i, p := range params {
+                if p.Name != "" {
+                        paramIdx[p.Name] = i
+                }
+        }
+        positionalCount := 0
+        for _, a := range rawArgs {
+                if a.Name == "" {
+                        positionalCount++
+                }
+        }
         seen := make(map[string]bool)
         for _, a := range rawArgs {
                 if a.Name == "" {
                         continue
                 }
-                if seen[a.Name] {
+                idx, known := paramIdx[a.Name]
+                if seen[a.Name] || (known && idx < positionalCount) {
                         c.bag.Error(diagnostics.ECall069, a.Span, "argument `%s` was provided more than once in call to %s", a.Name, calleeName)
                 }
                 seen[a.Name] = true
@@ -114,13 +165,6 @@ func (c *checker) bindCallArgsAt(rawArgs []ast.CallArg, params []ast.Param, para
         result := make([]Expr, len(params))
         rawResult := make([]ast.Expr, len(params))
         bound := make([]bool, len(params))
-        // Map param name -> index for fast named lookup.
-        paramIdx := make(map[string]int)
-        for i, p := range params {
-                if p.Name != "" {
-                        paramIdx[p.Name] = i
-                }
-        }
         // paramTypeAt returns the type an argument for parameter i must be
         // usable at: the pre-resolved instantiated type when the caller supplied
         // one, otherwise the declared type expression resolved speculatively

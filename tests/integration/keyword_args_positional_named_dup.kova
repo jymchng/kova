@@ -1,0 +1,7 @@
+// Negative: a keyword naming a parameter a positional argument already
+// filled. `a` is supplied twice; the keyword used to be dropped silently.
+fn g(a: i32, b: i32 = 2) -> i32 { return a * 100 + b }
+
+fn main() {
+    println(g(1, a: 5));
+}

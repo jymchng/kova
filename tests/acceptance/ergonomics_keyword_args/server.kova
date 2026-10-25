@@ -9,3 +9,9 @@ pub fn describe(id: i32, port: i32 = 8080, tls: i32 = 1) -> i32 {
 pub fn scaled(base: i32, factor: i32 = base + 1) -> i32 {
     return base * factor;
 }
+
+// A call written with no arguments at all: both defaults are filled, and the
+// digits differ so an unfilled slot cannot agree with the recorded output.
+pub fn ready(port: i32 = 80, tls: i32 = 1) -> i32 {
+    return port * 10 + tls;
+}

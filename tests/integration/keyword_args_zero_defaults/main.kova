@@ -1,0 +1,35 @@
+// test_keyword_args_zero_defaults - Positive: a call written with no
+// arguments fills every default, at home, through a method, and across a
+// module boundary.
+//
+// Each number is distinct so a default that is not filled (the slot keeps
+// whatever the backend left there) cannot agree with the recorded output by
+// accident.
+mod cfg;
+
+// a occupies the tens digit, b the units, so a wrong binding or an unfilled
+// slot changes the printed value.
+fn pair(a: i32 = 4, b: i32 = 5) -> i32 {
+    return a * 10 + b;
+}
+
+struct Pair { pad: i32 }
+
+impl Pair {
+    fn both(self, a: i32 = 6, b: i32 = 7) -> i32 {
+        return a * 10 + b;
+    }
+}
+
+fn main() {
+    println(pair());
+    println(pair(1));
+    println(pair(b: 2));
+
+    let p = Pair { pad: 0 };
+    println(p.both());
+    println(p.both(1));
+
+    println(cfg::limit());
+    println(cfg::limit(1));
+}

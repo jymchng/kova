@@ -188,12 +188,7 @@ func (c *checker) tryResolveOverloadedStaticCall(v *ast.CallExpr, id *ast.Ident,
 			fn := inherent[0]
 			c.validateParamDefaults(fn, fn.Decl)
 			params := nonSelfParams(fn.Decl)
-			var args []Expr
-			if len(v.RawArgs) > 0 {
-				args = c.bindCallArgs(v.RawArgs, params, v.S, name)
-			} else {
-				args = c.checkArgs(v.Args, fn.Decl)
-			}
+			args := c.callArgList(v.RawArgs, v.Args, params, nil, fn.Decl, v.S, name)
 			return &CallExpr{SpanV: v.S, Callee: fn, Args: args, Ty: fn.RetType}, true
 		}
 		// Several inherent methods of one name: select among them by argument
@@ -258,12 +253,7 @@ func (c *checker) tryResolveOverloadedStaticCall(v *ast.CallExpr, id *ast.Ident,
 		fn := matches[0].fn
 		c.validateParamDefaults(fn, fn.Decl)
 		params := nonSelfParams(fn.Decl)
-		var args []Expr
-		if len(v.RawArgs) > 0 {
-			args = c.bindCallArgs(v.RawArgs, params, v.S, name)
-		} else {
-			args = c.checkArgs(v.Args, fn.Decl)
-		}
+		args := c.callArgList(v.RawArgs, v.Args, params, nil, fn.Decl, v.S, name)
 		return &CallExpr{SpanV: v.S, Callee: fn, Args: args, Ty: fn.RetType}, true
 	}
 

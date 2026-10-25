@@ -1,0 +1,7 @@
+// Negative: the same shape with no defaults at all -- `f()` used to
+// type-check and then call through a garbage slot.
+fn f(a: i32) -> i32 { return a }
+
+fn main() {
+    println(f());
+}

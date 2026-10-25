@@ -220,3 +220,28 @@ through the `fn` value passes one argument to a two-parameter function and the
 missing default is never filled. A correct implementation needs a thunk that
 captures the default expression at the coercion site; that is a distinct piece
 of codegen and is recorded as a follow-up rather than claimed here.
+
+### 21.5 Call shapes that bypassed binding (sections 12 and 13)
+
+Sections 12 and 13 require the call site to reject a missing required argument
+and a duplicate one. Two shapes escaped both checks, because argument binding
+was selected by `len(rawArgs) > 0` rather than by "this call has a parameter
+list to bind":
+
+```kova
+fn f(a: i32, b: i32) -> i32 { return a * 100 + b }
+f()                          // accepted, printed 809833164
+
+fn g(a: i32, b: i32 = 2) -> i32 { return a * 100 + b }
+g(1, a: 5)                   // accepted, printed 102 (the 5 was dropped)
+```
+
+The first took the legacy positional path, which never reports a parameter that
+has no default and never substitutes one that has; the second was invisible to
+the duplicate scan, which compared named arguments with each other but not with
+the positional ones already bound. Both now report (`E-CALL-094`, `E-CALL-069`),
+and a call written with no arguments binds like any other call, so `f()` for an
+all-defaults function fills every default instead of reading uninitialised
+slots. Covered by `pkg/sema/args_keyword_test.go` and the
+`keyword_args_zero_*`, `keyword_args_positional_named_dup` and
+`keyword_args_method_zero_missing` integration fixtures.

@@ -1,0 +1,5 @@
+// A zero-argument call that crosses a module boundary: the callee's defaults
+// are filled from the declaration in the other module.
+pub fn limit(soft: i32 = 8, hard: i32 = 9) -> i32 {
+    return soft * 10 + hard;
+}

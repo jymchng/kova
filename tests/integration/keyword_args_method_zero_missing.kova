@@ -1,0 +1,12 @@
+// Negative: the zero-argument shape through a method call, where the
+// receiver is followed by a required parameter.
+struct S { v: i32 }
+
+impl S {
+    fn m(self, a: i32, b: i32 = 3) -> i32 { return a * 100 + b }
+}
+
+fn main() {
+    let s = S { v: 1 };
+    println(s.m());
+}

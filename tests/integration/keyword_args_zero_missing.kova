@@ -1,0 +1,8 @@
+// Negative: a call written with no arguments at all still has to bind.
+// `b` has a default, but `a` does not, so omitting everything omits a
+// required parameter.
+fn g(a: i32, b: i32 = 2) -> i32 { return a * 100 + b }
+
+fn main() {
+    println(g());
+}

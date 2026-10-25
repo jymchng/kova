@@ -201,3 +201,122 @@ func contains(s, sub string) bool {
 	}
 	return false
 }
+
+// A call written with no arguments at all still has to bind: binding is what
+// reports a parameter that has no default, so `f()` for a one-parameter
+// function is a missing argument, not a call with an empty argument list.
+//
+// The dispatch in the checker used to be `len(rawArgs) > 0`, which sent the
+// zero-argument call down the legacy positional path; that path performs no
+// missing-argument check, so `f()` type-checked and then called through a
+// garbage slot.
+func TestZeroArgumentCallReportsAMissingRequiredParameter(t *testing.T) {
+	_, bag := analyze(t, `
+fn f(a: i32) -> i32 { return a }
+
+fn main() {
+    println(f());
+}
+`)
+	msg := messageOfCode(bag, diagnostics.ECall094)
+	if msg == "" {
+		t.Fatalf("a zero-argument call to a function with a required parameter must report E-CALL-094, got: %v", bag.All())
+	}
+	if !contains(msg, "`a`") || !contains(msg, "f") {
+		t.Errorf("E-CALL-094 must name the parameter and the callee, got %q", msg)
+	}
+}
+
+// The same shape when the callee also declares a default: only the parameter
+// without a default is missing.
+func TestZeroArgumentCallReportsOnlyTheDefaultlessParameter(t *testing.T) {
+	_, bag := analyze(t, `
+fn g(a: i32, b: i32 = 2) -> i32 { return a * 100 + b }
+
+fn main() {
+    println(g());
+}
+`)
+	missing := 0
+	for _, d := range bag.All() {
+		if d.Code == diagnostics.ECall094 {
+			missing++
+			if !contains(d.Message, "`a`") {
+				t.Errorf("the missing parameter is `a`, the message names %q", d.Message)
+			}
+		}
+	}
+	if missing != 1 {
+		t.Fatalf("exactly one parameter is missing, got %d report(s): %v", missing, bag.All())
+	}
+}
+
+// A keyword naming a parameter that a positional argument already filled is a
+// second binding of the same parameter. It used to be dropped by the
+// `if bound[idx]` guard, so `g(1, a: 5)` compiled and silently used the 1.
+func TestNamedArgumentCannotRebindAPositionalParameter(t *testing.T) {
+	_, bag := analyze(t, `
+fn g(a: i32, b: i32 = 2) -> i32 { return a * 100 + b }
+
+fn main() {
+    println(g(1, a: 5));
+}
+`)
+	msg := messageOfCode(bag, diagnostics.ECall069)
+	if msg == "" {
+		t.Fatalf("a keyword rebinding a positional parameter must report E-CALL-069, got: %v", bag.All())
+	}
+	if !contains(msg, "`a`") {
+		t.Errorf("E-CALL-069 must name the parameter, got %q", msg)
+	}
+}
+
+// A keyword for a parameter *after* the positional ones is not a duplicate,
+// so the new check must not turn `g(1, b: 5)` into an error.
+func TestNamedArgumentAfterThePositionalOnesIsNotADuplicate(t *testing.T) {
+	_, bag := analyze(t, `
+fn g(a: i32, b: i32 = 2) -> i32 { return a * 100 + b }
+
+fn main() {
+    println(g(1, b: 5));
+}
+`)
+	if bag.HasErrors() {
+		t.Fatalf("a keyword for an unbound parameter must be accepted, got: %v", bag.All())
+	}
+}
+
+// Calling a function whose parameters all have defaults with no arguments is
+// legal, and every parameter is filled by its default.
+func TestZeroArgumentCallFillsEveryDefault(t *testing.T) {
+	_, bag := analyze(t, `
+fn pair(a: i32 = 4, b: i32 = 5) -> i32 { return a * 10 + b }
+
+fn main() {
+    println(pair());
+}
+`)
+	if bag.HasErrors() {
+		t.Fatalf("a zero-argument call to an all-defaults function must be accepted, got: %v", bag.All())
+	}
+}
+
+// The zero-argument shape through a method call: the receiver is not an
+// argument, so `s.m()` with `fn m(self, a: i32)` is still missing `a`.
+func TestZeroArgumentMethodCallReportsAMissingRequiredParameter(t *testing.T) {
+	_, bag := analyze(t, `
+struct S { v: i32 }
+
+impl S {
+    fn m(self, a: i32, b: i32 = 3) -> i32 { return a * 100 + b }
+}
+
+fn main() {
+    let s = S { v: 1 };
+    println(s.m());
+}
+`)
+	if !hasCode(bag, diagnostics.ECall094) {
+		t.Fatalf("a zero-argument method call with a required parameter must report E-CALL-094, got: %v", bag.All())
+	}
+}
