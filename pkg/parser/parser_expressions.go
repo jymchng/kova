@@ -830,6 +830,10 @@ func (p *Parser) parsePrimary() ast.Expr {
                         startTok.Value)
                 blk := &ast.Block{Base: ast.Base{S: loop.Span()}, Stmts: []ast.Stmt{loop}}
                 return &ast.BlockExpr{Base: ast.Base{S: blk.S}, Block: blk}
+        case lexer.KwTry:
+                // `try` in expression position: the catch clause's value is the
+                // expression's value (PRD p3-08 section 8).
+                return p.parseTryCatch()
         case lexer.KwMatch:
                 // match expression
                 startTok := p.expect(lexer.KwMatch, "'match'")

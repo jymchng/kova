@@ -800,6 +800,13 @@ type TryExpr struct {
         // coercions (&str <-> String and recursive Result/Option rebuilds)
         // handled by coerceFieldValue.
         Conv *FromImpl
+        // Catch, when non-nil, is the `try` clause this `?` transfers to
+        // instead of returning from the enclosing function (PRD p3-08). The
+        // checker selects it statically: the inner error type is known here,
+        // so catch dispatch needs no run-time type tag. Codegen branches to
+        // that clause's block after storing the error value and running the
+        // `finally` blocks of the try regions the `?` is leaving.
+        Catch *CatchClause
 }
 
 func (*TryExpr) exprNode() {}
@@ -1094,3 +1101,40 @@ type OrPat struct {
 }
 
 func (*OrPat) patternNode() {}
+
+// CatchClause is one checked `catch e: T { ... }` handler of a TryCatch.
+type CatchClause struct {
+        SpanV   diagnostics.Span
+        Binding *LocalVar // nil when the clause was written as `catch _: T`
+        ErrType *Type
+        Body    *Block
+        // Unreachable is set when an earlier clause of the same `try` already
+        // catches ErrType. The clause is still lowered (it is dead, not
+        // wrong); the checker has already reported it as E-TRY-UNREACH.
+        Unreachable bool
+}
+
+// TryCatch is the HIR for `try { } catch e: T { } finally { }` (PRD p3-08).
+//
+// It is both a Stmt and an Expr: the statement form is the same construct with
+// its value discarded, which is why one node and one lowering serve both.
+// There is no unwinding anywhere in this lowering - no setjmp, no longjmp, no
+// landing pads. The body's `?` sites carry the error type they can produce, the
+// checker selects the clause that catches it, and codegen emits a branch.
+type TryCatch struct {
+        SpanV   diagnostics.Span
+        Body    *Block
+        Catches []*CatchClause
+        Finally *Block // nil when the source has no `finally`
+        Ty      *Type  // value type: the body's, or a catch block's
+        // ErrTypes holds the error types the body can fail with, in the order
+        // its `?` sites were checked. It is what makes E-TRY-TYPE (a clause
+        // naming a type outside this set) and W-TRY-NOERR (the set is empty)
+        // decidable without running anything.
+        ErrTypes []*Type
+}
+
+func (*TryCatch) stmtNode() {}
+func (*TryCatch) exprNode() {}
+func (s *TryCatch) Span() diagnostics.Span { return s.SpanV }
+func (s *TryCatch) Type() *Type            { return s.Ty }

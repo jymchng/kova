@@ -74,6 +74,11 @@ const (
         KwSelfType // Self
         KwSuper
         KwUnreachable
+        // Try/catch/finally (PRD p3-08). Appended after the last keyword so
+        // the positional kindNames table stays aligned by construction.
+        KwTry
+        KwCatch
+        KwFinally
 
         // Type-related identifiers (treated as ordinary idents in lexer)
         // i32, i64, u32, u64, f32, f64, bool, str, String, etc. are identifiers.
@@ -185,6 +190,9 @@ var keywordMap = map[string]TokenKind{
         "Self":         KwSelfType,
         "super":        KwSuper,
         "unreachable":  KwUnreachable,
+        "try":          KwTry,
+        "catch":        KwCatch,
+        "finally":      KwFinally,
         "extern":       KwExtern,
         "static":       KwStatic,
         "dyn":          KwDyn,
@@ -260,6 +268,7 @@ var kindNames = []string{
         "if", "else", "match", "while", "for", "in", "loop", "break", "continue", "return",
         "async", "await", "comptime", "attribute", "macro", "pub", "use", "mod", "as", "where",
         "move", "ref", "type", "true", "false", "null", "self", "Self", "super", "unreachable",
+        "try", "catch", "finally",
         "->", "=>", "==", "!=", "<=", ">=", "<", ">", "+", "-", "*", "/", "%", "=",
         "&&", "||", "&", "|", "^", "~", "!", "<<", ">>",
         "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=",

@@ -51,6 +51,32 @@ func (e *Emitter) lowerTryExpr(v *sema.TryExpr) string {
 	errReg := e.fresh("try.err")
 	e.emitf("%s = extractvalue %s %s, 2", errReg, resLL, innerVal)
 
+	// Inside a `try` region, an error the checker matched to a catch clause
+	// transfers to that clause instead of returning from the function: store
+	// the error value where the clause's binding reads it, run the `finally`
+	// blocks of the regions being left (PRD p3-08: `finally` runs on the error
+	// path too), and branch to the clause's block. There is no run-time type
+	// test here - the clause was chosen at check time, which is the whole
+	// reason this lowering needs no exception table.
+	if v.Catch != nil {
+		if idx, fr := e.frameForCatch(v.Catch); fr != nil {
+			if slot := fr.slots[v.Catch]; slot != "" {
+				lt := e.llvmType(v.ErrType)
+				e.emitf("store %s %s, %s* %s", lt, errReg, lt, slot)
+			}
+			e.emitFinallysAbove(idx)
+			if e.cur.curBB == nil || !e.cur.curBB.terminated {
+				e.emitf("br label %%%s", fr.handler[v.Catch])
+				e.cur.curBB.terminated = true
+			}
+			// The Ok path continues exactly as it would without a handler.
+			e.newBB(okLabel)
+			okReg := e.fresh("try.ok")
+			e.emitf("%s = extractvalue %s %s, 1", okReg, resLL, innerVal)
+			return okReg
+		}
+	}
+
 	// Coerce E to the enclosing function's E2. When the program declares a
 	// matching `impl From<E> for E2`, call that conversion so the converted
 	// value is what the caller receives; otherwise fall back to the built-in

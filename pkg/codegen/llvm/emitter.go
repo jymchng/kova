@@ -43,6 +43,11 @@ type Emitter struct {
 	// recurse forever.
 	enumPayloadCache map[*sema.Type]int64
 	enumPayloadBusy  map[*sema.Type]bool
+	// tryStack holds the `try` regions currently being lowered, innermost
+	// last. A `?` uses it to find the clause it transfers to; `return`, `break`
+	// and `continue` use it to run the `finally` blocks of the regions they
+	// leave. See emitter_try_catch.go.
+	tryStack []*tryFrame
 }
 
 type stringConst struct {
@@ -90,6 +95,10 @@ type funcCtx struct {
 type loopLabels struct {
 	continueLabel string
 	breakLabel    string
+	// tryDepth is len(e.tryStack) when the loop was entered. A `break` or
+	// `continue` leaves exactly the try regions opened inside the loop, so
+	// their `finally` blocks run and the loop's own enclosing ones do not.
+	tryDepth int
 }
 
 // asyncField describes one field of an async fn's state struct.

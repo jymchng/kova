@@ -13,6 +13,12 @@ type checker struct {
 	scope *Scope
 	bag   *diagnostics.Bag
 
+	// tryStack holds the `try` regions currently being checked, innermost
+	// last. A `?` consults it to find the catch clause that handles its error
+	// (see catchFor) and to record the error in the unions of the regions it
+	// escapes; a `return` consults the emitter's counterpart, not this.
+	tryStack []*tryScope
+
 	// expectedType is the type the expression that is about to be lowered has
 	// to produce, when the surrounding context already knows it: a `let`
 	// annotation, a function's declared return type, a call argument's

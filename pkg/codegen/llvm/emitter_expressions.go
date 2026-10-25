@@ -447,6 +447,10 @@ func (e *Emitter) lowerExprInner(ex sema.Expr) string {
 		return e.lowerBlock(v.Block)
 	case *sema.InterpExpr:
 		return e.lowerInterp(v)
+	case *sema.TryCatch:
+		// Expression position: the body's value on success, the matched
+		// catch block's value on the error path (PRD p3-08 section 8).
+		return e.lowerTryCatch(v)
 	case *sema.MatchExpr:
 		return e.lowerMatchExpr(v)
 	case *sema.AwaitExpr:

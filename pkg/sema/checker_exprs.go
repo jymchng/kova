@@ -112,6 +112,18 @@ func (c *checker) checkBlockExpecting(b *ast.Block, expected *Type) *Block {
 					hb.Expr = es2.X
 				}
 			}
+		} else if _, ok := b.Stmts[len(b.Stmts)-1].(*ast.TryCatch); ok {
+			// A trailing `try` delivers the block's value the same way a
+			// trailing match does: it already is an Expr, so the value only
+			// has to move from the statement list to the block's expression
+			// slot. A try whose value is unit stays a plain statement.
+			if len(hb.Stmts) > 0 {
+				if tcs, ok := hb.Stmts[len(hb.Stmts)-1].(*TryCatch); ok && tcs.Ty != nil && tcs.Ty.Kind != TypeUnit {
+					hb.Stmts = hb.Stmts[:len(hb.Stmts)-1]
+					hb.Expr = tcs
+					hb.Type = tcs.Ty
+				}
+			}
 		} else if ms, ok := b.Stmts[len(b.Stmts)-1].(*ast.MatchStmt); ok {
 			// Match statement as trailing expression. Convert to a
 			// MatchExpr so the emitter can return a value.
@@ -213,6 +225,10 @@ func (c *checker) checkStmt(s ast.Stmt) Stmt {
 	case *ast.ExprStmt:
 		x := c.checkExpr(v.X)
 		return &ExprStmt{SpanV: v.S, X: x}
+	case *ast.TryCatch:
+		// The same node is the statement form (value discarded) and the
+		// expression form (value used); see checkTryCatch.
+		return c.checkTryCatch(v)
 	case *ast.ReturnStmt:
 		var val Expr
 		if v.Value != nil {
@@ -1478,6 +1494,10 @@ func (c *checker) checkExpr(e ast.Expr) Expr {
 			return &AwaitExpr{SpanV: v.S, Inner: inner, Ty: c.prog.Types.Unit}
 		}
 		return &AwaitExpr{SpanV: v.S, Inner: inner, Ty: innerTy}
+	case *ast.TryCatch:
+		// `try` in expression position: the body's value on success, the
+		// matching catch block's value on the error path.
+		return c.checkTryCatch(v)
 	case *ast.TryExpr:
 		// `?` operator: inner must be Result<T, E>. The expression's
 		// type is T. If inner is Err, the enclosing function returns
@@ -1496,6 +1516,16 @@ func (c *checker) checkExpr(e ast.Expr) Expr {
 		}
 		if errTy == nil {
 			errTy = c.prog.Types.Unit
+		}
+		// A `?` inside a `try` body whose clauses name this error type
+		// transfers to that clause instead of returning from the enclosing
+		// function (PRD p3-08 section 8, "a `?` or failing expression
+		// transfers to the matching catch"). The choice is made here, at
+		// compile time, because the error type is known and Kova errors
+		// carry no run-time tag; it also means the enclosing function does
+		// not have to be fallible for a handled `?` to be legal.
+		if handler := c.catchFor(errTy); handler != nil {
+			return &TryExpr{SpanV: v.S, Inner: inner, Ty: okTy, ErrType: errTy, Catch: handler}
 		}
 		// Validate that the enclosing function returns a compatible
 		// Result<U, E2>. If the enclosing function isn't fallible

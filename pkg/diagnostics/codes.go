@@ -371,6 +371,10 @@ const (
 	ESliceUTF8     Code = "E-SLICE-UTF8"
 	EType001       Code = "E-TYPE-001"
 	EType002       Code = "E-TYPE-002"
+	ETryFinally    Code = "E-TRY-FINALLY"
+	WTryNoErr      Code = "W-TRY-NOERR"
+	ETryType       Code = "E-TRY-TYPE"
+	ETryUnreach    Code = "E-TRY-UNREACH"
 	EType003       Code = "E-TYPE-003"
 	EType004       Code = "E-TYPE-004"
 	EType005       Code = "E-TYPE-005"
@@ -841,6 +845,10 @@ var registryEntries = []Entry{
 	{Code: EStrRawTerm, Severity: SeverityError, Summary: "unterminated raw string: the opening delimiter has no closing one"},
 	{Code: EStrDelim, Severity: SeverityError, Summary: "mismatched raw string delimiter: opened with <number> '#' and closed with <number>"},
 	{Code: EBytesType, Severity: SeverityError, Summary: "a byte string is bytes, not text: it cannot be used where <text> is required"},
+	{Code: ETryFinally, Severity: SeverityError, Summary: "the `finally` block of a `try` cannot complete normally: it must not `return`, `break` or `continue`, and it yields no value"},
+	{Code: WTryNoErr, Severity: SeverityWarning, Summary: "the `try` block cannot fail: it contains no operation that reports an error, so no `catch` clause can ever run"},
+	{Code: ETryType, Severity: SeverityError, Summary: "`catch` clause binds <text>, which the `try` block cannot fail with; its errors are <text>"},
+	{Code: ETryUnreach, Severity: SeverityError, Summary: "unreachable `catch` clause: an earlier clause already catches <text>"},
 
 }
 

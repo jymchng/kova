@@ -1103,6 +1103,42 @@ type TryExpr struct {
 
 func (*TryExpr) isExpr() {}
 
+// CatchClause is one `catch <binding>: <Type> { ... }` handler of a try/catch
+// (PRD p3-08). Binding is the name the error value is visible under inside
+// Body; it is empty for the `_` spelling, which catches the error without
+// naming it.
+type CatchClause struct {
+        Base
+        Binding  string
+        BindSpan diagnostics.Span
+        ErrType  Type
+        Body     *Block
+}
+
+// TryCatch is `try { } catch e: T { } catch e2: U { } finally { }`.
+//
+// It satisfies both Stmt and Expr on purpose. Unlike `if` and `match`, which
+// have separate statement and expression nodes, a try block's statement form
+// and its expression form are the same construct with the same grammar and the
+// same lowering: the only difference is whether the value is used. One node
+// means the parser, the checker and the emitter each have one path to keep
+// right, and it is what lets a trailing `try` deliver a block's value (see
+// checkBlock).
+//
+// Lowering keeps PRD p3-08's "no unwinding" promise: there is no setjmp, no
+// longjmp and no exception table. The body's `?` sites know their error type at
+// compile time, so the checker selects the matching catch clause statically and
+// codegen branches to it.
+type TryCatch struct {
+        Base
+        Body    *Block
+        Catches []CatchClause
+        Finally *Block // nil when the form has no `finally`
+}
+
+func (*TryCatch) isStmt() {}
+func (*TryCatch) isExpr() {}
+
 type MoveExpr struct {
         Base
         Inner Expr

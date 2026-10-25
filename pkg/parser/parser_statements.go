@@ -75,6 +75,9 @@ func (p *Parser) parseStmt() ast.Stmt {
 		return p.parseIfStmt()
 	case lexer.KwMatch:
 		return p.parseMatchStmt()
+	case lexer.KwTry:
+		// `try` is the same node in both positions (see ast.TryCatch).
+		return p.parseTryCatch()
 	case lexer.OpLBrace:
 		// Bare block as a statement
 		blk := p.parseBlock()

@@ -75,6 +75,19 @@ func (e *Emitter) lowerStmt(s sema.Stmt) {
         case *sema.ExprStmt:
                 _ = e.lowerExpr(v.X)
         case *sema.ReturnStmt:
+                if !e.cur.isAsync && e.hasPendingFinally() {
+                        // The try regions this return leaves must run their
+                        // `finally` blocks first (PRD p3-08: `finally` always
+                        // runs, including on an early return). The value is
+                        // parked in a slot by lowerReturnThroughFinally so the
+                        // `finally` blocks cannot disturb it; a bare return has
+                        // nothing to preserve and only runs them.
+                        if v.Value != nil {
+                                e.lowerReturnThroughFinally(v)
+                                return
+                        }
+                        e.emitFinallysAbove(e.pendingFinallyDepth() - 1)
+                }
                 if e.cur.isAsync {
                         // Store the return value into the state struct's result field,
                         // then branch to the poll_end block. The poll_end block sets
@@ -161,6 +174,11 @@ func (e *Emitter) lowerStmt(s sema.Stmt) {
                 e.cur.curBB.terminated = true
         case *sema.BreakStmt:
                 // Branch to the break label of the innermost enclosing loop.
+        	if e.hasPendingFinally() && len(e.cur.loopStack) > 0 {
+        		// Leaving the loop leaves every try region opened inside it, so
+        		// their `finally` blocks run; regions outside the loop stay put.
+        		e.emitFinallysAbove(e.cur.loopStack[len(e.cur.loopStack)-1].tryDepth - 1)
+        	}
                 if len(e.cur.loopStack) > 0 {
                         top := e.cur.loopStack[len(e.cur.loopStack)-1]
                         e.emitf("br label %%%s", top.breakLabel)
@@ -173,6 +191,11 @@ func (e *Emitter) lowerStmt(s sema.Stmt) {
                 e.cur.curBB.terminated = true
         case *sema.ContinueStmt:
                 if len(e.cur.loopStack) > 0 {
+        	if e.hasPendingFinally() && len(e.cur.loopStack) > 0 {
+        		// Leaving the loop leaves every try region opened inside it, so
+        		// their `finally` blocks run; regions outside the loop stay put.
+        		e.emitFinallysAbove(e.cur.loopStack[len(e.cur.loopStack)-1].tryDepth - 1)
+        	}
                         top := e.cur.loopStack[len(e.cur.loopStack)-1]
                         e.emitf("br label %%%s", top.continueLabel)
                 } else {
@@ -238,6 +261,7 @@ func (e *Emitter) lowerStmt(s sema.Stmt) {
                 e.newBB(bodyLabel)
                 // `continue` jumps back to the condition block; `break` jumps to end.
                 e.cur.loopStack = append(e.cur.loopStack, loopLabels{
+                        tryDepth: len(e.tryStack),
                         continueLabel: condLabel,
                         breakLabel:    endLabel,
                 })
@@ -256,6 +280,7 @@ func (e *Emitter) lowerStmt(s sema.Stmt) {
                 // For `loop { ... }`, `continue` jumps back to the body top,
                 // and `break` jumps to end.
                 e.cur.loopStack = append(e.cur.loopStack, loopLabels{
+                        tryDepth: len(e.tryStack),
                         continueLabel: bodyLabel,
                         breakLabel:    endLabel,
                 })
@@ -267,6 +292,9 @@ func (e *Emitter) lowerStmt(s sema.Stmt) {
                 e.newBB(endLabel)
         case *sema.ForStmt:
                 e.lowerForStmt(v)
+        case *sema.TryCatch:
+        	// Statement position: the value, if any, is discarded.
+        	_ = e.lowerTryCatch(v)
         case *sema.MatchStmt:
                 e.lowerMatchStmt(v)
         }
@@ -342,6 +370,7 @@ func (e *Emitter) lowerForRange(v *sema.ForStmt) {
         e.emitf("br i1 %s, label %%%s, label %%%s", cmpReg, bodyLabel, endLabel)
         e.newBB(bodyLabel)
         e.cur.loopStack = append(e.cur.loopStack, loopLabels{
+                tryDepth: len(e.tryStack),
                 continueLabel: incLabel,
                 breakLabel:    endLabel,
         })
@@ -499,6 +528,7 @@ func (e *Emitter) lowerStringFor(vr *sema.LocalVar, iterExpr sema.Expr, iter str
         e.emitf("br i1 %s, label %%%s, label %%%s", cmpReg, bodyLabel, endLabel)
         e.newBB(bodyLabel)
         e.cur.loopStack = append(e.cur.loopStack, loopLabels{
+                tryDepth: len(e.tryStack),
                 continueLabel: incLabel,
                 breakLabel:    endLabel,
         })
@@ -572,6 +602,7 @@ func (e *Emitter) lowerIndexFor(vr *sema.LocalVar, n string, bind func(idx strin
         e.emitf("br i1 %s, label %%%s, label %%%s", cmpReg, bodyLabel, endLabel)
         e.newBB(bodyLabel)
         e.cur.loopStack = append(e.cur.loopStack, loopLabels{
+                tryDepth: len(e.tryStack),
                 continueLabel: incLabel,
                 breakLabel:    endLabel,
         })
