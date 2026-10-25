@@ -373,6 +373,179 @@ int64_t kova_str_to_int(const char *ptr, int64_t len) {
     return (int64_t)strtoll(tmp, NULL, 10);
 }
 
+// ---- F-string interpolation formatting (PRD p2-03) ----
+//
+// The format-spec grammar lives in the compiler, not here: pkg/sema parses a
+// spec such as `>8` or `.2f`, validates it against the interpolated
+// expression's type at compile time and reports E-FMT-SPEC when the two do not
+// fit. These helpers therefore take the *decoded* fields instead of the spec
+// text, so there is exactly one implementation of the grammar and the runtime
+// cannot come to disagree with the checker about what `{n:>8}` means.
+//
+// The encoding is shared with pkg/sema/format_spec.go and
+// pkg/codegen/llvm/emitter_builtins.go:
+//
+//   base   2, 8, 10 or 16 for an integer (10 unless the spec names a base)
+//   upper  1 for `X`, else 0
+//   align  0 = left `<`, 1 = right `>` (the default), 2 = centre `^`
+//   fill   the padding byte, ' ' unless the spec names a fill character
+//   zero   1 for the `0` flag: zeros go after any sign or base prefix
+//   width  minimum field width, 0 for no padding
+//   prec   digits after the decimal point, -1 when the spec names none
+//   ftype  0 = `%g` (the default), 1 = `%f`, 2 = `%e`
+//
+// Each helper returns a GC-allocated buffer and stores its byte length through
+// out_len. The length excludes the terminating NUL: it becomes the String's
+// length, which has to be what `len()` reports for the same text written as a
+// literal.
+
+// kova_fmt_pad copies body into a buffer at least `width` bytes wide, applying
+// the alignment, fill byte and zero flag. `body` may be NULL when blen is 0.
+static char *kova_fmt_pad(const char *body, int64_t blen, int64_t width,
+                          int64_t align, int64_t fill, int64_t zero,
+                          int64_t *out_len) {
+    int64_t pad = width > blen ? width - blen : 0;
+    int64_t total = blen + pad;
+    // The `0` flag replaces the fill byte: `{n:06}` is `000042`, not `   042`.
+    // Python's `0` implies both a '0' fill and `=` alignment (zeros go after the
+    // sign), which is what the head handling below implements.
+    char pad_byte = zero ? '0' : (char)fill;
+    char *buf = (char *)kova_gc_alloc(total > 0 ? total : 1);
+    int64_t pos = 0;
+    int64_t head = 0;
+    if (zero && pad > 0) {
+        // A sign or a base prefix stays in front of the zeros: `-0042`,
+        // `0x00ff`. Without this the digits moved and `-42` padded to 5 with
+        // zeros read `000-42`.
+        if (blen > 0 && (body[0] == '-' || body[0] == '+')) {
+            head = 1;
+        } else if (blen > 1 && body[0] == '0' &&
+                   (body[1] == 'x' || body[1] == 'X' || body[1] == 'o' ||
+                    body[1] == 'b')) {
+            head = 2;
+        }
+    }
+    if (head > 0) {
+        memcpy(buf, body, (size_t)head);
+        pos = head;
+        for (int64_t i = 0; i < pad; i++) buf[pos++] = pad_byte;
+        if (blen > head) memcpy(buf + pos, body + head, (size_t)(blen - head));
+        pos += blen - head;
+    } else if (align == 2 && pad > 0) {
+        // Python puts the odd byte of a centred field on the right.
+        int64_t left = pad / 2;
+        for (int64_t i = 0; i < left; i++) buf[pos++] = pad_byte;
+        if (blen > 0) memcpy(buf + pos, body, (size_t)blen);
+        pos += blen;
+        for (int64_t i = 0; i < pad - left; i++) buf[pos++] = pad_byte;
+    } else if (align == 1 && pad > 0) {
+        for (int64_t i = 0; i < pad; i++) buf[pos++] = pad_byte;
+        if (blen > 0) memcpy(buf + pos, body, (size_t)blen);
+        pos += blen;
+    } else {
+        if (blen > 0) memcpy(buf + pos, body, (size_t)blen);
+        pos += blen;
+        for (int64_t i = 0; i < pad; i++) buf[pos++] = pad_byte;
+    }
+    *out_len = pos;
+    return buf;
+}
+
+// kova_fmt_magnitude renders mag in `base`, most significant digit first, and
+// returns the number of bytes written.
+static int64_t kova_fmt_magnitude(uint64_t mag, int64_t base, int64_t upper,
+                                  char *out) {
+    static const char lower_digits[] = "0123456789abcdef";
+    static const char upper_digits[] = "0123456789ABCDEF";
+    const char *digits = upper ? upper_digits : lower_digits;
+    char tmp[72];
+    int64_t n = 0;
+    if (base < 2 || base > 16) base = 10;
+    if (mag == 0) {
+        tmp[n++] = '0';
+    }
+    while (mag > 0) {
+        tmp[n++] = digits[(int)(mag % (uint64_t)base)];
+        mag /= (uint64_t)base;
+    }
+    for (int64_t i = 0; i < n; i++) out[i] = tmp[n - 1 - i];
+    return n;
+}
+
+char *kova_fmt_int(int64_t v, int64_t base, int64_t upper, int64_t width,
+                   int64_t align, int64_t fill, int64_t zero,
+                   int64_t *out_len) {
+    char body[96];
+    int64_t n = 0;
+    uint64_t mag;
+    if (base != 2 && base != 8 && base != 16) base = 10;
+    if (v < 0) {
+        body[n++] = '-';
+        // Negating i64::MIN is undefined; take the magnitude in two steps.
+        mag = (uint64_t)(-(v + 1)) + 1;
+    } else {
+        mag = (uint64_t)v;
+    }
+    if (base == 16) {
+        body[n++] = '0';
+        body[n++] = upper ? 'X' : 'x';
+    } else if (base == 8) {
+        body[n++] = '0';
+        body[n++] = 'o';
+    } else if (base == 2) {
+        body[n++] = '0';
+        body[n++] = 'b';
+    }
+    n += kova_fmt_magnitude(mag, base, upper, body + n);
+    return kova_fmt_pad(body, n, width, align, fill, zero, out_len);
+}
+
+char *kova_fmt_uint(uint64_t v, int64_t base, int64_t upper, int64_t width,
+                    int64_t align, int64_t fill, int64_t zero,
+                    int64_t *out_len) {
+    char body[96];
+    int64_t n = 0;
+    if (base != 2 && base != 8 && base != 16) base = 10;
+    if (base == 16) {
+        body[n++] = '0';
+        body[n++] = upper ? 'X' : 'x';
+    } else if (base == 8) {
+        body[n++] = '0';
+        body[n++] = 'o';
+    } else if (base == 2) {
+        body[n++] = '0';
+        body[n++] = 'b';
+    }
+    n += kova_fmt_magnitude(v, base, upper, body + n);
+    return kova_fmt_pad(body, n, width, align, fill, zero, out_len);
+}
+
+char *kova_fmt_f64(double v, int64_t prec, int64_t ftype, int64_t width,
+                   int64_t align, int64_t fill, int64_t zero,
+                   int64_t *out_len) {
+    char body[512];
+    int n;
+    if (ftype == 1) {
+        n = prec >= 0 ? snprintf(body, sizeof body, "%.*f", (int)prec, v)
+                      : snprintf(body, sizeof body, "%f", v);
+    } else if (ftype == 2) {
+        n = prec >= 0 ? snprintf(body, sizeof body, "%.*e", (int)prec, v)
+                      : snprintf(body, sizeof body, "%e", v);
+    } else {
+        n = prec >= 0 ? snprintf(body, sizeof body, "%.*g", (int)prec, v)
+                      : snprintf(body, sizeof body, "%g", v);
+    }
+    if (n < 0) n = 0;
+    if ((size_t)n >= sizeof body) n = (int64_t)sizeof body - 1;
+    return kova_fmt_pad(body, n, width, align, fill, zero, out_len);
+}
+
+char *kova_fmt_str(const char *s, int64_t slen, int64_t width, int64_t align,
+                   int64_t fill, int64_t *out_len) {
+    if (slen < 0) slen = 0;
+    return kova_fmt_pad(s, slen, width, align, fill, 0, out_len);
+}
+
 // ---- Print helpers ----
 
 void kova_print_str(const char *ptr, int64_t len) {

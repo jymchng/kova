@@ -667,6 +667,17 @@ type InterpPart struct {
         Text   string
         Expr   Expr
         Format string
+        // SpecSpan covers the format spec the reader wrote, when Format is not
+        // empty: it is where a spec diagnostic points.
+        SpecSpan diagnostics.Span
+        // HasSpec is set by the checker once the spec has been validated against
+        // the interpolated expression's type. Codegen must not act on a spec
+        // that failed validation, so it keys on this rather than on Format being
+        // non-empty.
+        HasSpec bool
+        // SpecFields is the validated spec decoded into the integers the runtime
+        // helpers take (see FormatSpec.Fields and runtime/kova.c).
+        SpecFields FormatFields
 }
 
 func (*InterpExpr) exprNode() {}

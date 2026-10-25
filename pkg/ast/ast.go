@@ -771,6 +771,11 @@ type InterpPart struct {
         Text   string // when !IsExpr
         Expr   Expr   // when IsExpr
         Format string // optional format spec, e.g. "{x:02x}"
+        // FormatSpan covers the spec text after the ':' (and the ':' itself is
+        // excluded), so a diagnostic about an unsupported spec underlines the
+        // spec the reader wrote rather than the whole f-string. It is the zero
+        // Span when the part has no spec.
+        FormatSpan diagnostics.Span
 }
 
 func (*InterpString) isExpr() {}

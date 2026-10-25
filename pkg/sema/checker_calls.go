@@ -2152,12 +2152,72 @@ func (c *checker) checkInterp(v *ast.InterpString) Expr {
 	for i, p := range v.Parts {
 		if p.IsExpr {
 			ex := c.checkExpr(p.Expr)
-			parts[i] = InterpPart{IsExpr: true, Expr: ex, Format: p.Format}
+			part := InterpPart{IsExpr: true, Expr: ex, Format: p.Format, SpecSpan: p.FormatSpan}
+			c.checkInterpFormat(&part, ex, p)
+			parts[i] = part
 		} else {
 			parts[i] = InterpPart{Text: p.Text}
 		}
 	}
 	return &InterpExpr{SpanV: v.S, Parts: parts, Ty: c.prog.Types.String}
+}
+
+// checkInterpFormat validates one interpolation part's format spec against the
+// type of the expression it applies to (PRD p2-03 sections 8 and 12), and
+// records the decoded spec for codegen.
+//
+// Before this, `{n:>8}` and `{n:02x}` printed the bare number: the parser
+// carried the spec into `InterpPart.Format` and nothing ever read it. A spec
+// nobody applies is worse than no feature, because the reader gets output that
+// silently contradicts the format they wrote. So an unsupported spec is
+// E-FMT-SPEC at the spec itself, and an expression with no text form at all is
+// E-FMT-DISPLAY rather than the empty output the concatenation used to produce.
+func (c *checker) checkInterpFormat(part *InterpPart, ex Expr, p ast.InterpPart) {
+	if ex == nil || ex.Type() == nil {
+		return
+	}
+	span := p.FormatSpan
+	if span.Start.Line == 0 {
+		span = p.Span
+	}
+	// Unit has no text form and never had one -- `f"{push(1)}"` contributes
+	// nothing, which is exactly what a call with no result should contribute.
+	// It is not a diagnosable mistake, unlike a struct or an enum, which the
+	// reader expects to print and would otherwise get nothing for.
+	if ex.Type().Kind == TypeUnit {
+		return
+	}
+	kind := KindForType(ex.Type())
+	if kind == FormatKindNone {
+		c.bag.Error(diagnostics.EFmtDisplay, span,
+			"`%s` has no text form, so it cannot be interpolated in an f-string", interpolatableName(ex.Type()))
+		return
+	}
+	if p.Format == "" {
+		return
+	}
+	spec, err := ParseFormatSpec(p.Format)
+	if err != nil {
+		c.bag.Error(diagnostics.EFmtSpec, span, "%s", err.Error())
+		return
+	}
+	if err := spec.Check(kind); err != nil {
+		c.bag.Error(diagnostics.EFmtSpec, span, "%s", err.Error())
+		return
+	}
+	part.HasSpec = true
+	part.SpecFields = spec.Fields(kind)
+}
+
+// interpolatableName renders a type the way a reader writes it, for
+// E-FMT-DISPLAY. A named type's recorded path carries the module prefix the
+// resolver uses internally (`.::Point` for a struct in the root module), which
+// is noise in a message about the type itself.
+func interpolatableName(t *Type) string {
+	name := t.String()
+	name = strings.TrimPrefix(name, ".::")
+	name = strings.TrimPrefix(name, "::")
+	return name
 }
 
 // checkPatternTypeArgs validates the explicit type arguments written on an

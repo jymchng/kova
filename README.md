@@ -1955,7 +1955,8 @@ as the identical call outside one.
 Reference tests: `tests/integration/test_interp_qualified_call.kova` (positive:
 a qualified call, a qualified call nested in a user call, a qualified call in a
 builtin call's argument list, a `:` inside a char literal, and a real format
-spec; the empty `.stdin` puts stdin at EOF, so `io::eof()` is true everywhere)
+spec -- which is now *applied*, so `{n:5}` prints `    7` rather than `7`; the
+empty `.stdin` puts stdin at EOF, so `io::eof()` is true everywhere)
 and the negative fixture `tests/integration/test_interp_qualified_call_unknown.kova`
 (a qualified call whose module was never imported). The nested-literal spelling is
 covered by `tests/integration/test_interp_nested_string_literal.kova` (an
@@ -1966,6 +1967,97 @@ split rule, the nested-literal AST, and the one-diagnostic unterminated body are
 pinned by `pkg/parser/parser_interp_test.go`; the token itself - including the
 quote that still ends an unterminated f-string - by
 `pkg/lexer/lexer_interp_test.go`.
+
+### Format specs: base, width, alignment, fill, precision and the `0` flag
+
+A spec after the `:` tells the interpolation how to render the value. Before
+this was implemented the spec was *parsed and then dropped*: `f"hex={n:02x}"`
+printed `hex=255`, so the format a reader wrote silently did not apply. A spec
+that cannot apply is now a compile-time error rather than a wrong number, and a
+spec that can is carried through the checker into the runtime helper that renders
+the digits, so the compiler and the runtime cannot disagree about what `{n:>8}`
+means.
+
+The grammar is Python's, restricted to the forms below:
+
+```text
+[[fill]align][0][width][.precision][type]
+```
+
+| Part | Spellings | Applies to |
+| --- | --- | --- |
+| `fill` | any single character except `{` `}`, only when `align` follows | all |
+| `align` | `<` left, `>` right (the default), `^` centre | all |
+| `0` | pad with zeros after any sign or base prefix | integers, floats |
+| `width` | minimum field width | all |
+| `.precision` | digits after the decimal point | floats only |
+| `type` | `d` `x` `X` `o` `b` (integer), `f` `e` `g` (float), `s` (text) | per kind |
+
+`fill` is only a fill when an alignment follows it, which is how `0>3`
+(fill `'0'`, right aligned, width 3) stays distinct from `03` (the `0` flag,
+width 3). A width larger than `1048576` is rejected instead of being handed to
+the runtime.
+
+```kova
+fn main() {
+    let n = 255
+    let f = 3.14159
+    let s = "hi"
+
+    println(f"hex={n:02x} oct={n:o} bin={n:b} up={n:X}")   // hex=0xff oct=0o377 bin=0b11111111 up=0XFF
+    println(f"zero={n:08d}")                               // zero=00000255
+    println(f"right=[{n:>8}] left=[{n:<8}] centre=[{n:^8}]") // right=[     255] left=[255     ] centre=[  255   ]
+    println(f"fill=[{n:*>8}]")                             // fill=[*****255]
+    println(f"prec={f:.2f} both=[{f:>10.3f}]")             // prec=3.14 both=[     3.142]
+    println(f"str=[{s:>6}] strfill=[{s:*^6}]")             // str=[    hi] strfill=[**hi**]
+}
+```
+
+Details worth knowing:
+
+- **A base writes its prefix.** `x`, `X`, `o` and `b` render `0xff`, `0XFF`,
+  `0o377`, `0b11111111`. Python's `x` writes the bare digits; Kova has no
+  alternate-form flag in this subset, so the prefix is what makes the base
+  readable at the call site. The `0` flag inserts zeros *after* the prefix
+  (`0x00ff`), and after a sign (`-00042`).
+- **No spec is the default rendering.** `f"{n}"` and `println(n)` agree, and for
+  a float both write `%g` (`3.14159`), so one number does not have two
+  spellings.
+- **Text pads, it does not truncate.** A width, an alignment and a fill apply to
+  a string, a bool (`true`/`false`) or a char; a precision or the `0` flag on
+  text is rejected rather than ignored.
+- **A reference shows its pointee.** `f"{&n:>6}"` formats the number: the
+  reference is loaded, then the pointee's kind decides which specs are legal.
+- **Unit contributes nothing.** `f"before{push(1)}after"` is legal and prints
+  `beforeafter`. A struct, an enum or an array has no text form at all, and
+  interpolating one is `E-FMT-DISPLAY` instead of the empty string it used to
+  produce.
+- **Escaped braces stay literal.** `f"braces={{n}}"` prints `braces={n}`; a
+  single `}` that closes no interpolation is `E-FMT-BRACE`.
+
+| Broken spec | Diagnostic |
+| --- | --- |
+| `f"{n:.2f}"` on an integer | ``error[E-FMT-SPEC]: `f` is not an integer format type: use `d`, `x`, `X`, `o` or `b` `` |
+| `f"{s:0s}"` on a String | ``error[E-FMT-SPEC]: the `0` flag pads with zeros, which applies to a number, not to text `` |
+| `f"{f:.}"` | ``error[E-FMT-SPEC]: precision needs at least one digit: write `.2`, not `.` `` |
+| `f"point={p}"` on a struct | ``error[E-FMT-DISPLAY]: `Point` has no text form, so it cannot be interpolated in an f-string`` |
+| `f"a}b"` | ``error[E-FMT-BRACE]: `}` does not close an interpolation in this f-string; write `}}` for a literal brace`` |
+
+The spec diagnostic underlines the spec itself, not the f-string's opening
+quote, so `f"{n:.2f}"` points at the `f`.
+
+Reference tests: `tests/integration/test_interp_format_spec.kova` (positive:
+every base, the `0` flag, all three alignments, a fill character, floats with
+`.2f`/width/`e`, padded text, an unsigned value above `i64::MAX`, a reference,
+and escaped braces), the negative fixtures
+`test_interp_format_spec_neg.kova` (`E-FMT-SPEC`),
+`test_interp_no_text_form.kova` (`E-FMT-DISPLAY`) and
+`test_interp_brace_neg.kova` (`E-FMT-BRACE`). The grammar, the type fit and the
+decoded fields the runtime consumes are pinned by
+`pkg/sema/format_spec_test.go`; the checker's acceptance and rejection, the
+spec's span and the pointee rule by
+`pkg/sema/checker_interp_format_test.go`; the brace rule and the escaped
+spellings by `pkg/parser/parser_interp_brace_test.go`.
 
 ### String literals: escapes and the emitted constant
 

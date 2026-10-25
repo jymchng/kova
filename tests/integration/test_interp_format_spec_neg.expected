@@ -1,0 +1,1 @@
+error[E-FMT-SPEC]: `f` is not an integer format type: use `d`, `x`, `X`, `o` or `b`

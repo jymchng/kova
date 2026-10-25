@@ -54,8 +54,10 @@ fn main() {
     io::println(f"esc={string::is_valid_utf8(\"a:b\")}")
     let probe = "a:b"
     io::println(f"hoisted={string::is_valid_utf8(probe)}")
-    // Plain interpolation, a format spec, an escaped brace and a ':' inside a
-    // char literal are all unchanged.
+    // Plain interpolation, an escaped brace and a ':' inside a char literal are
+    // all unchanged. The format spec on the next line is now applied (width 5,
+    // right aligned), so it prints `spec=<4 spaces>7`: it used to be parsed and
+    // then ignored, printing `spec=7`.
     let n = 7
     io::println(f"plain={n}")
     io::println(f"spec={n:5}")

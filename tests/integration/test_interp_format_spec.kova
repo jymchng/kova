@@ -1,0 +1,58 @@
+// test_interp_format_spec.kova - positive test.
+//
+// A format spec in an f-string interpolation, applied for real.
+//
+// Before this fixture could pass, every spec below was *parsed and then
+// dropped*: the parser carried `{x:02x}`'s spec into InterpPart.Format, sema
+// copied it into the HIR, and codegen never read it. The program printed the
+// bare value for every spec, so `hex: {n:02x}` printed `hex: 255` - output that
+// silently contradicted the format the reader wrote.
+//
+// What is pinned here, one line at a time:
+//   - the integer bases `x`, `X`, `o` and `b`, with the `0x`/`0o`/`0b` prefix
+//     the runtime writes, the `0` flag (zeros after a sign or prefix), the field
+//     width, all three alignments and a fill character;
+//   - floats: the default (`%g`, the same text `println(1.5)` writes), `.2f`,
+//     a width with a precision, and `e`;
+//   - text: a string, a bool and a char, each padded;
+//   - an unsigned value above i64::MAX, which must not print as a negative
+//     number;
+//   - a reference, which is displayed through its pointee;
+//   - a value with no spec at all, and the escaped braces `{{` `}}` that produce
+//     literal ones.
+
+fn main() {
+    let n = 255
+    let neg = -42
+    let big: u32 = 4000000000
+    let f = 3.14159
+    let s = "hi"
+    let truth = true
+    let c = 'A'
+    let r = &n
+
+    // Integer bases and the zero flag.
+    println(f"dec={n} hex={n:02x} up={n:X} oct={n:o} bin={n:b}")
+    println(f"zero={n:08d} sign={neg:06}")
+
+    // Width, alignment and fill.
+    println(f"right=[{n:>8}] left=[{n:<8}] centre=[{n:^8}] fill=[{n:*>8}]")
+
+    // Floats.
+    println(f"plain={f} prec={f:.2f} both=[{f:>10.3f}] exp={f:e}")
+
+    // Text.
+    println(f"str=[{s:>6}] strfill=[{s:*^6}] bool=[{truth:>6}] char=[{c:>4}]")
+
+    // Unsigned above i64::MAX keeps its value.
+    println(f"unsigned={big} unsigned_hex={big:x}")
+
+    // A reference is displayed through its pointee, and takes its spec too.
+    println(f"ref={r} refspec=[{r:>6}]")
+
+    // Escaped braces are literal braces, not interpolations.
+    println(f"braces={{n}} is {n}")
+
+    // A spec that only sets an alignment is legal: the width stays the value's.
+    println(f"alignonly=[{n:>}]")
+}

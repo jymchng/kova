@@ -1,0 +1,18 @@
+// test_interp_no_text_form.kova - negative test.
+//
+// A value with no text form cannot be interpolated (PRD p2-03 section 12,
+// `E-FMT-DISPLAY`).
+//
+// Before the diagnostic existed the interpolation contributed the empty string,
+// so this program compiled, ran and printed `point=` - a wrong answer with no
+// complaint, which is worse than a refusal.
+
+struct Point {
+    x: i32
+    y: i32
+}
+
+fn main() {
+    let p = Point { x: 1, y: 2 }
+    println(f"point={p}")
+}

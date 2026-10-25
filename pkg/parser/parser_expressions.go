@@ -1004,6 +1004,18 @@ func (p *Parser) parseInterpString(tok lexer.Token) ast.Expr {
                         i += 2
                         continue
                 }
+                if c == '}' {
+                        // A single '}' closes nothing: every interpolation has
+                        // already been consumed by the '{' arm below. It used to
+                        // be copied into the literal text, so `f"a}b"` printed
+                        // `a}b` and a brace typo in a template went unnoticed.
+                        // PRD p2-03 section 12 makes it E-FMT-BRACE, the same
+                        // diagnostic the escaped spelling exists to avoid.
+                        p.errorf(diagnostics.EFmtBrace, tok.Span,
+                                "`}` does not close an interpolation in this f-string; write `}}` for a literal brace")
+                        i++
+                        continue
+                }
                 if c == '{' {
                         // Flush literal
                         if lit.Len() > 0 {
@@ -1042,6 +1054,15 @@ func (p *Parser) parseInterpString(tok lexer.Token) ast.Expr {
                         // separator (`{io::eof()}`) and not nested inside
                         // brackets or a string/char literal.
                         exprText, formatSpec := splitInterpFormat(exprText)
+                        // The spec is the text after the ':' the split removed,
+                        // so its file offset is the body's start plus the
+                        // expression text plus that one ':' byte. Without this
+                        // an unsupported spec was reported at the f-string's
+                        // first quote, several tokens away from what is wrong.
+                        formatSpan := diagnostics.Span{}
+                        if formatSpec != "" {
+                                formatSpan = p.spanAt(bodyStartOffset(tok, bodyIdx)+len(exprText)+1, len(formatSpec))
+                        }
                         // Sub-lex+parse exprText. The body is a range of this
                         // file, not a compilation unit of its own, so the
                         // sub-source keeps this file as its origin: a
@@ -1054,7 +1075,7 @@ func (p *Parser) parseInterpString(tok lexer.Token) ast.Expr {
                         subParser := New(subSrc, p.bag)
                         // Skip leading whitespace
                         expr := subParser.parseExpr()
-                        parts = append(parts, ast.InterpPart{Span: tok.Span, IsExpr: true, Expr: expr, Format: formatSpec})
+                        parts = append(parts, ast.InterpPart{Span: tok.Span, IsExpr: true, Expr: expr, Format: formatSpec, FormatSpan: formatSpan})
                         i = j + 1
                         continue
                 }
@@ -1065,6 +1086,31 @@ func (p *Parser) parseInterpString(tok lexer.Token) ast.Expr {
                 parts = append(parts, ast.InterpPart{Span: tok.Span, Text: lit.String()})
         }
         return &ast.InterpString{Base: ast.Base{S: tok.Span}, Parts: parts}
+}
+
+// bodyStartOffset is the file offset of the first byte of interpolation body
+// number bodyIdx, i.e. the byte just past its opening '{'. A body the lexer
+// did not record falls back to the token's own start, as subSourceFor does.
+func bodyStartOffset(tok lexer.Token, bodyIdx int) int {
+        if bodyIdx >= 0 && bodyIdx < len(tok.BodyOffsets) {
+                return tok.BodyOffsets[bodyIdx] + 1
+        }
+        return tok.Span.Start.Offset
+}
+
+// spanAt builds the span of the n bytes at file offset off. The parser uses it
+// for text that belongs to a token rather than being a token of its own (an
+// interpolation's format spec), so a diagnostic still underlines the source the
+// reader wrote instead of the whole f-string.
+func (p *Parser) spanAt(off, n int) diagnostics.Span {
+        if p.src == nil {
+                return diagnostics.Span{}
+        }
+        ls, cs, le, ce := p.src.Span(off, off+n)
+        pos := func(line, col, o int) diagnostics.Position {
+                return diagnostics.Position{File: p.src.Path, Line: line, Column: col, Offset: o}
+        }
+        return diagnostics.Span{Start: pos(ls, cs, off), End: pos(le, ce, off+n)}
 }
 
 // subSourceFor builds the source that the interpolation body exprText is
@@ -1080,10 +1126,7 @@ func (p *Parser) parseInterpString(tok lexer.Token) ast.Expr {
 // token's start. That position is approximate, but it is still a position in
 // this file rather than one no file has.
 func (p *Parser) subSourceFor(tok lexer.Token, bodyIdx int, exprText string) *source.SourceFile {
-        origin := tok.Span.Start.Offset
-        if bodyIdx < len(tok.BodyOffsets) {
-                origin = tok.BodyOffsets[bodyIdx] + 1 // skip the opening '{'
-        }
+        origin := bodyStartOffset(tok, bodyIdx)
         return source.NewSub(p.src, origin, exprText)
 }
 

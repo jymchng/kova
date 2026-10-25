@@ -44,7 +44,10 @@ fn main() {
     // A ':' inside a char literal is not a format spec.
     let c = ':'
     io::println(f"colon={c == ':'}")
-    // A real format spec is still separated from the expression.
+    // A real format spec is still separated from the expression -- and is now
+    // applied: width 5, right aligned, so this prints `spec=<4 spaces>7`. The
+    // spec used to be parsed and then dropped, which is why the expected output
+    // for this fixture changed when the spec started being honoured.
     let n = 7
     io::println(f"spec={n:5}")
     // And so is one that follows a module-qualified call.

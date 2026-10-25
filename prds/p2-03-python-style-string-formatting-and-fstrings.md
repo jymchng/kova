@@ -16,7 +16,8 @@ Add f-string interpolation with format specifiers, width, precision, alignment, 
 
 ## 2. Status and Relationship to Existing Kova
 
-Proposed for Kova v1.x. Lexer/parser plus runtime formatting helpers.
+**Status: implemented** (`feat(p2-03)`), with the deviations recorded in
+section 18. Lexer/parser plus runtime formatting helpers.
 
 ## 3. Problem Statement
 
@@ -135,3 +136,92 @@ Ship basic interpolation first, then format specs, then advanced alignment/width
 - Should f-strings support arbitrary expressions or only identifiers?
 - How much of Python's format spec should be supported?
 - Should there be a separate `format!` macro?
+
+## 18. Implementation notes, deviations and tests
+
+Most of the surface this PRD asks for already existed when the work started:
+f-strings lex and parse into literal and expression parts, escaped `{{` and `}}`
+produce literal braces, `{expr:spec}` is split at the right colon, and evaluation
+order is the source order of the parts. What did not exist was the spec:
+`pkg/parser` carried the text after the `:` into `InterpPart.Format`, `pkg/sema`
+copied it into the HIR, and no later stage read it, so `f"hex={n:02x}"` printed
+`hex=255`. This commit implements the missing half -- grammar, compile-time
+validation and rendering -- and fixes two defects it exposed: a float part
+contributed no text at all (`f"{1.5}"` printed nothing), and a `char` part padded
+by the wrong rule.
+
+### Where the pieces live
+
+| Concern | Location |
+| --- | --- |
+| Grammar, type fit, decoding for the runtime | `pkg/sema/format_spec.go` |
+| Spec span and the stray-brace rule | `pkg/parser/parser_expressions.go` |
+| Validation, span choice, HIR fields | `pkg/sema/checker_calls.go` (`checkInterpFormat`) |
+| Rendering to digits and padding | `runtime/kova.c` (`kova_fmt_*`) |
+| Calls to those helpers | `pkg/codegen/llvm/emitter_builtins.go` |
+
+The grammar is implemented exactly once, in Go, and the runtime receives the
+*decoded* fields (`base`, `upper`, `align`, `fill`, `zero`, `width`, `prec`,
+`ftype`) rather than spec text, so the checker and the runtime cannot come to
+disagree about what a spec means.
+
+### Deviations from this PRD
+
+1. **A base writes its prefix** (`{n:x}` renders `0xff`, not Python's `ff`).
+   This subset has no alternate-form (`#`) flag, so the prefix is the only thing
+   that says which base produced the digits. The `0` flag inserts zeros after the
+   prefix (`0x00ff`) and after a sign (`-00042`).
+2. **Unit interpolates as empty text and is not an error.** `f"before{f()}after"`
+   prints `beforeafter`, matching what a call with no result should contribute.
+   A struct, an enum, an array or a trait object *is* `E-FMT-DISPLAY`: those the
+   reader expects to print, and the empty string they used to get was a silent
+   wrong answer.
+3. **A reference displays through its pointee**, and takes the pointee's kind for
+   its spec (`f"{&n:>6}"` formats the number). This PRD does not mention
+   references; the alternative (empty text) is another silent lie.
+4. **`E-FMT-EXPR` and `E-FMT-ESCAPE` (section 12) are not new codes.** A
+   malformed embedded expression is already reported by the expression parser and
+   its own codes (`E-PARSE-*`), and a malformed escape by the lexer (`E-LEX-*`).
+   Minting parallel codes would give one mistake two identities. The two codes
+   this PRD needed that did not exist -- `E-FMT-SPEC` and `E-FMT-DISPLAY` -- were
+   registered here, together with `E-FMT-BRACE` for the stray `}` that used to be
+   copied into the literal text.
+5. **"Integrate with the existing Display/Debug traits" (section 4) has no
+   counterpart**: Kova has no `Display` trait, and section 5 rules out a
+   user-defined format grammar. Formatting is built in per kind -- integer,
+   float, text -- which is the whole set of types `KindForType` accepts.
+6. **`width` counts bytes, not code points** (section 11 asks for "correct
+   Unicode"). Kova's `String` length is a byte count and `len()` reports it, so a
+   width is measured the same way; padding only ever adds fill around the value,
+   so it can never split a code point (section 16 holds). A width therefore
+   counts columns exactly for ASCII, and multi-byte text pads short by its extra
+   bytes.
+7. **A precision on a string is rejected** rather than truncating it. Truncation
+   is the one operation that *would* split a code point, and section 16 forbids
+   that, so the form is refused instead of implemented half-way.
+
+### Tests
+
+- `tests/integration/test_interp_format_spec.kova` -- every base, the `0` flag,
+  all three alignments, a fill character, floats (`%g`, `.2f`, width + precision,
+  `e`), padded text, an unsigned value above `i64::MAX`, a reference, escaped
+  braces, and an alignment-only spec.
+- Negative fixtures `test_interp_format_spec_neg.kova` (`E-FMT-SPEC`),
+  `test_interp_no_text_form.kova` (`E-FMT-DISPLAY`) and
+  `test_interp_brace_neg.kova` (`E-FMT-BRACE`).
+- `tests/acceptance/ergonomics_string_format/` -- the same surface inside a
+  program written the way a user writes one: an aligned report, a computed
+  total, an identifier in `08x`.
+- `pkg/sema/format_spec_test.go` -- the grammar (including `0>3` versus `03`),
+  rejection of malformed and unbounded specs, the type fit per kind, `Describe`
+  round-trips, the decoding the runtime consumes, and `KindForType`
+  (references included).
+- `pkg/sema/checker_interp_format_test.go` -- what the checker accepts and
+  rejects, that the diagnostic underlines the spec (line *and* column, and its
+  width), the pointee rule for references, and unit-as-empty.
+- `pkg/parser/parser_interp_brace_test.go` -- the stray `}`, the escaped
+  spellings, and a brace inside a body or a nested literal.
+- Two pre-existing fixtures changed because the spec they carried is now applied:
+  `test_interp_qualified_call` and `test_interp_nested_string_literal` both used
+  `{n:5}` and expected `7`; they expect `    7` now, with the reason recorded in
+  the fixture comments.

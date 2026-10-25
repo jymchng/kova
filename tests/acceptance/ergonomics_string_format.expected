@@ -1,0 +1,8 @@
+item      qty     price    ok
+widget     12      2.50  true
+gadget      3     19.99 false
+                12     30.00
+id=0x00beef
+id=48879
+ratio=0.3
+share=0.083

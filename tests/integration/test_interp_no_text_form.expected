@@ -1,0 +1,1 @@
+error[E-FMT-DISPLAY]: `Point` has no text form, so it cannot be interpolated in an f-string

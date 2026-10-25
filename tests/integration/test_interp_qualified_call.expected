@@ -4,5 +4,5 @@ utf8=true
 chars=5
 chars+1=6
 colon=true
-spec=7
-spec after path=true
+spec=    7
+spec after path= true

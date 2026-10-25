@@ -1,0 +1,45 @@
+// Acceptance case: string formatting as a user writes it.
+//
+// One program, executed end to end, that leans on the whole format-spec surface
+// at once: a left-aligned text column, a right-aligned integer column, money at
+// a fixed precision, a right-aligned bool, an identifier in hex with the `0`
+// flag, a percentage computed and then rounded, and a ratio.
+//
+// The columns are the point. A spec that is parsed and then ignored still prints
+// the number -- just not in the column -- so a dropped spec shows up as a
+// misaligned row in the expected output instead of hiding behind a correct
+// value.
+
+fn main() {
+    let item = "item"
+    let qty_h = "qty"
+    let price_h = "price"
+    let ok_h = "ok"
+    let name = "widget"
+    let other = "gadget"
+    let blank = ""
+
+    let qty = 12
+    let qty_f = 12.0
+    let unit = 2.5
+
+    // A header and two rows, padded to the same column widths.
+    println(f"{item:<8}{qty_h:>5}{price_h:>10}{ok_h:>6}")
+    println(f"{name:<8}{qty:>5}{unit:>10.2f}{true:>6}")
+    println(f"{other:<8}{3:>5}{19.99:>10.2f}{false:>6}")
+
+    // The total is computed, then formatted: 12 * 2.5 = 30, printed as money.
+    let total = qty_f * unit
+    println(f"{blank:<13}{qty:>5}{total:>10.2f}")
+
+    // An identifier in hex, zero filled to eight digits, and the same id in
+    // decimal so a dropped `x` would print the decimal twice.
+    let id = 48879
+    println(f"id={id:08x}")
+    println(f"id={id}")
+
+    // A ratio at one decimal place, and the unit price as a share of the total.
+    let ratio = 1.0 / 3.0
+    println(f"ratio={ratio:.1f}")
+    println(f"share={unit / total:.3f}")
+}

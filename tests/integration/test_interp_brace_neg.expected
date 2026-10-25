@@ -1,0 +1,1 @@
+error[E-FMT-BRACE]: `}` does not close an interpolation in this f-string; write `}}` for a literal brace

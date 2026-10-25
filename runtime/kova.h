@@ -24,6 +24,23 @@ char *kova_str_concat(const char *a, int64_t la, const char *b, int64_t lb);
 void kova_int_to_str(int64_t value, char *buf);
 int64_t kova_str_to_int(const char *ptr, int64_t len);
 
+// F-string interpolation formatting (PRD p2-03).
+//
+// The format spec is parsed and validated by the compiler
+// (pkg/sema/format_spec.go); these helpers receive its decoded fields, so the
+// grammar has one implementation. See runtime/kova.c for the encoding.
+char *kova_fmt_int(int64_t v, int64_t base, int64_t upper, int64_t width,
+                   int64_t align, int64_t fill, int64_t zero,
+                   int64_t *out_len);
+char *kova_fmt_uint(uint64_t v, int64_t base, int64_t upper, int64_t width,
+                    int64_t align, int64_t fill, int64_t zero,
+                    int64_t *out_len);
+char *kova_fmt_f64(double v, int64_t prec, int64_t ftype, int64_t width,
+                   int64_t align, int64_t fill, int64_t zero,
+                   int64_t *out_len);
+char *kova_fmt_str(const char *s, int64_t slen, int64_t width, int64_t align,
+                   int64_t fill, int64_t *out_len);
+
 // Print helpers (called from generated LLVM IR)
 void kova_print_str(const char *ptr, int64_t len);
 void kova_println_str(const char *ptr, int64_t len);

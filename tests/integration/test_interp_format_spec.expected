@@ -1,0 +1,9 @@
+dec=255 hex=0xff up=0XFF oct=0o377 bin=0b11111111
+zero=00000255 sign=-00042
+right=[     255] left=[255     ] centre=[  255   ] fill=[*****255]
+plain=3.14159 prec=3.14 both=[     3.142] exp=3.141590e+00
+str=[    hi] strfill=[**hi**] bool=[  true] char=[  65]
+unsigned=4000000000 unsigned_hex=0xee6b2800
+ref=255 refspec=[   255]
+braces={n} is 255
+alignonly=[255]

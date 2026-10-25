@@ -1068,7 +1068,28 @@ func (e *Emitter) lowerInterp(v *sema.InterpExpr) string {
                         if ty == nil {
                                 continue
                         }
-                        if ty.IsInteger() {
+                        // A reference is displayed through its pointee, so
+                        // `f"{&n:>5}"` formats the number: deref first, then run
+                        // the ordinary chain on the loaded value.
+                        for ty.Kind == sema.TypeRef && ty.Elem != nil {
+                                loaded := e.fresh("deref")
+                                e.emitf("%s = load %s, %s %s", loaded, e.llvmType(ty.Elem), e.llvmType(ty), val)
+                                val = loaded
+                                ty = ty.Elem
+                        }
+                        if ty.Kind == sema.TypeUnit {
+                                // A call with no result contributes no text, and
+                                // says so here rather than falling through to the
+                                // same `continue` an unsupported type uses.
+                                partPtr = "null"
+                                partLen = "0"
+                        } else if p.HasSpec && (ty.IsInteger() || ty.IsFloat()) {
+                                // A numeric spec (width, fill, alignment, the
+                                // `0` flag, a base or a float type) is applied
+                                // by the runtime helper, which is the only place
+                                // the decoded fields are turned into digits.
+                                partPtr, partLen = e.lowerFormattedNumber(val, ty, p.SpecFields)
+                        } else if ty.IsInteger() {
                                 bufReg := e.fresh("ibuf")
                                 e.emitf("%s = alloca [32 x i8]", bufReg)
                                 ptrReg := e.fresh("ibufptr")
@@ -1130,6 +1151,16 @@ func (e *Emitter) lowerInterp(v *sema.InterpExpr) string {
                                 partLen = e.fresh("slen")
                                 e.emitf("%s = extractvalue %s %s, 0", partPtr, e.llvmType(ty), val)
                                 e.emitf("%s = extractvalue %s %s, 1", partLen, e.llvmType(ty), val)
+                        } else if ty.IsFloat() {
+                                // Floats had no arm at all, so `f"{1.5}"` and
+                                // `f"{score:.2f}"` contributed nothing and the
+                                // text around them ran together. The default
+                                // fields mean `%g`, which is what `println(1.5)`
+                                // prints: one number must not have two
+                                // spellings.
+                                partPtr, partLen = e.lowerFormattedNumber(val, ty, sema.FormatFields{
+                                        Base: 10, Prec: -1, Align: 1, Fill: ' ',
+                                })
                         } else if ty.Kind == sema.TypeChar {
                                 // Render the char as its integer codepoint value.
                                 // ch is i32; zext to i64 and call kova_int_to_str.
@@ -1146,6 +1177,14 @@ func (e *Emitter) lowerInterp(v *sema.InterpExpr) string {
                                 partLen = lenReg
                         } else {
                                 continue
+                        }
+                        if p.HasSpec && ty.Kind != sema.TypeUnit {
+                                // A spec on text -- a string, a bool or a char --
+                                // pads the text the value already has. Only the
+                                // field width, the alignment and the fill byte
+                                // can be in play: FormatSpec.Check rejects a
+                                // precision and the `0` flag for these kinds.
+                                partPtr, partLen = e.lowerFormattedText(partPtr, partLen, p.SpecFields)
                         }
                 } else {
                         // Literal string part: build a fresh global constant
@@ -1185,6 +1224,69 @@ func (e *Emitter) lowerInterp(v *sema.InterpExpr) string {
 }
 
 func (e *Emitter) isBoolConst(_ sema.Expr) bool { return false }
+
+// lowerFormattedNumber renders a number through the runtime's format helper,
+// returning the buffer and its byte length. num is the value's register and ty
+// its type; f is the spec decoded by the checker.
+//
+// Every field is passed as an i64 -- including the base, the alignment, the
+// fill byte and the `0` flag -- so the runtime never parses spec text and the
+// compiler never formats digits. The one implementation of the grammar is
+// sema.ParseFormatSpec and the one implementation of the digits is
+// runtime/kova.c.
+func (e *Emitter) lowerFormattedNumber(num string, ty *sema.Type, f sema.FormatFields) (string, string) {
+        lenSlot := e.fresh("fmtlen")
+        e.emitf("%s = alloca i64", lenSlot)
+        lt := e.llvmType(ty)
+        ptr := e.fresh("fmtp")
+        if ty.IsFloat() {
+                d := num
+                if lt != "double" {
+                        d = e.fresh("f64")
+                        e.emitf("%s = fpext %s %s to double", d, lt, num)
+                }
+                e.emitf("%s = call i8* @kova_fmt_f64(double %s, i64 %d, i64 %d, i64 %d, i64 %d, i64 %d, i64 %d, i64* %s)",
+                        ptr, d, f.Prec, f.FloatT, f.Width, f.Align, f.Fill, f.Zero, lenSlot)
+        } else if ty.IsSigned() {
+                v64 := num
+                if lt != "i64" {
+                        v64 = e.fresh("i64")
+                        e.emitf("%s = sext %s %s to i64", v64, lt, num)
+                }
+                e.emitf("%s = call i8* @kova_fmt_int(i64 %s, i64 %d, i64 %d, i64 %d, i64 %d, i64 %d, i64 %d, i64* %s)",
+                        ptr, v64, f.Base, f.Upper, f.Width, f.Align, f.Fill, f.Zero, lenSlot)
+        } else {
+                // An unsigned value goes through kova_fmt_uint: kova_fmt_int
+                // takes an int64_t, so a u64 above i64::MAX would come out as a
+                // negative number, which is the reason kova_u64_to_str exists
+                // for the unformatted path.
+                v64 := num
+                if lt != "i64" {
+                        v64 = e.fresh("u64")
+                        e.emitf("%s = zext %s %s to i64", v64, lt, num)
+                }
+                e.emitf("%s = call i8* @kova_fmt_uint(i64 %s, i64 %d, i64 %d, i64 %d, i64 %d, i64 %d, i64 %d, i64* %s)",
+                        ptr, v64, f.Base, f.Upper, f.Width, f.Align, f.Fill, f.Zero, lenSlot)
+        }
+        ln := e.fresh("fmtl")
+        e.emitf("%s = load i64, i64* %s", ln, lenSlot)
+        return ptr, ln
+}
+
+// lowerFormattedText pads text that already has its final content, which is how
+// a spec applies to a string, a bool or a char. The length the helper reports is
+// the padded length, so the String this becomes reports the same `len()` as the
+// literal it prints.
+func (e *Emitter) lowerFormattedText(ptrReg, lenReg string, f sema.FormatFields) (string, string) {
+        lenSlot := e.fresh("padlen")
+        e.emitf("%s = alloca i64", lenSlot)
+        ptr := e.fresh("padp")
+        e.emitf("%s = call i8* @kova_fmt_str(i8* %s, i64 %s, i64 %d, i64 %d, i64 %d, i64* %s)",
+                ptr, ptrReg, lenReg, f.Width, f.Align, f.Fill, lenSlot)
+        ln := e.fresh("padl")
+        e.emitf("%s = load i64, i64* %s", ln, lenSlot)
+        return ptr, ln
+}
 
 // Helper: escape a string for an LLVM IR `c"..."` constant.
 //

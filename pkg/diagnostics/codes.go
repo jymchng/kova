@@ -282,6 +282,9 @@ const (
 	EEnum014       Code = "E-ENUM-014"
 	EEnum015       Code = "E-ENUM-015"
 	EEnum016       Code = "E-ENUM-016"
+	EFmtBrace      Code = "E-FMT-BRACE"
+	EFmtDisplay    Code = "E-FMT-DISPLAY"
+	EFmtSpec       Code = "E-FMT-SPEC"
 	ELex001        Code = "E-LEX-001"
 	ELex002        Code = "E-LEX-002"
 	ELex003        Code = "E-LEX-003"
@@ -585,6 +588,9 @@ var registryEntries = []Entry{
 	{Code: EEnum014, Severity: SeverityError, Summary: "enum variant `<text>::<text>` has no field `<text>`"},
 	{Code: EEnum015, Severity: SeverityError, Summary: "field `<text>` is given more than once in `<text>`"},
 	{Code: EEnum016, Severity: SeverityError, Summary: "missing field `<text>` in `<text>`"},
+	{Code: EFmtBrace, Severity: SeverityError, Summary: "a `}` in an f-string does not close an interpolation; write `}}` for a literal brace"},
+	{Code: EFmtDisplay, Severity: SeverityError, Summary: "`<text>` has no text form, so it cannot be interpolated in an f-string"},
+	{Code: EFmtSpec, Severity: SeverityError, Summary: "unsupported format spec in an f-string: <text>"},
 	{Code: ELex001, Severity: SeverityError, Summary: "\\\\u escape requires { ... }"},
 	{Code: ELex002, Severity: SeverityError, Summary: "invalid \\\\u escape: <text>"},
 	{Code: ELex003, Severity: SeverityError, Summary: "invalid \\\\x escape"},

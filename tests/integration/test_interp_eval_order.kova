@@ -1,0 +1,20 @@
+// test_interp_eval_order.kova - positive test.
+//
+// PRD p2-03 section 8: "Interpolated expressions are evaluated left-to-right."
+//
+// Each interpolated call prints a marker before returning its value, so the
+// order of the marker lines is the evaluation order. If the parts were lowered
+// out of order -- or collected and formatted after the whole string was built --
+// the markers would appear in a different order, or all before the line they
+// belong to.
+//
+// A spec on a part must not disturb that: the third call carries one.
+
+fn mark(tag: i32, value: i32) -> i32 {
+    println(f"mark {tag}")
+    return value
+}
+
+fn main() {
+    println(f"a={mark(1, 10)} b={mark(2, 20)} c={mark(3, 30):04d}")
+}

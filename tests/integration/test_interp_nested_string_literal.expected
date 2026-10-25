@@ -6,6 +6,6 @@ bracechar=false
 esc=true
 hoisted=true
 plain=7
-spec=7
+spec=    7
 literal={n} is 7
 colonchar=true

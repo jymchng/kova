@@ -1,0 +1,14 @@
+// test_interp_format_spec_neg.kova - negative test.
+//
+// A spec that cannot apply to the value it is written on is rejected at compile
+// time (PRD p2-03 section 13, "invalid specs are rejected at compile time").
+//
+// `.2f` asks for two digits after the decimal point of an integer. Before
+// E-FMT-SPEC existed the spec was simply ignored, so this program compiled, ran
+// and printed `pi=3` - the reader's format silently did not apply. The
+// diagnostic points at the spec itself (`.2f`), not at the f-string's quote.
+
+fn main() {
+    let n = 3
+    println(f"pi={n:.2f}")
+}

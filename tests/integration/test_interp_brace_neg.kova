@@ -1,0 +1,9 @@
+// test_interp_brace_neg.kova - negative test.
+//
+// A single `}` in an f-string body closes nothing (PRD p2-03 section 12,
+// `E-FMT-BRACE`). It used to be copied into the literal text, so a template with
+// a typo'd brace printed the typo and nobody was told.
+
+fn main() {
+    println(f"a}b")
+}
