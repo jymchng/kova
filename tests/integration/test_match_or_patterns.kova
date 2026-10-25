@@ -1,0 +1,68 @@
+// An or-pattern matches when any alternative does, and every alternative binds
+// the same names (PRD p2-07).
+//
+// The alternatives share one binding set: whichever alternative matched writes
+// the arm's variables, so the body reads a name that has exactly one meaning.
+// Before p2-07 an or-pattern had no emitter case at all and fell into the
+// "always match" arm, so `(0, y) | (y, 0)` matched every tuple and bound
+// nothing - the first program below printed 0 instead of 5.
+
+struct Reply {
+    status: i32,
+    body: i32,
+}
+
+fn main() -> i32 {
+    // The binding comes from whichever alternative matched.
+    let p = (0, 5)
+    let from_first = match p {
+        (0, y) | (y, 0) => y,
+        _ => -1,
+    }
+    println(from_first)
+
+    // ... and the same pattern over a value that only the second alternative
+    // matches, with the bound name moved to the other side.
+    let q = (7, 0)
+    let from_second = match q {
+        (0, y) | (y, 0) => y,
+        _ => -1,
+    }
+    println(from_second)
+
+    // A shorthand field (`body`) inside an alternative: the arm body must read
+    // the slot the matching alternative wrote. A slot per alternative printed 0
+    // here instead of the payload.
+    let early = Reply { status: 200, body: 42 }
+    let payload = match early {
+        Reply { status: 500, body } | Reply { status: 200, body } => body,
+        _ => -1,
+    }
+    println(payload)
+
+    // Three alternatives, one of which is the last to be tried.
+    let r = 3
+    let word = match r {
+        1 | 2 | 3 => 100,
+        4 | 5 => 200,
+        _ => -1,
+    }
+    println(word)
+
+    // An or-pattern nested inside a sequence pattern element.
+    let items = [10, 20, 30]
+    let nested = match items {
+        [1 | 10, ..rest] => len(rest) as i32,
+        _ => -1,
+    }
+    println(nested)
+
+    // No alternative matching falls through to the next arm.
+    let m = (1, 2)
+    let none = match m {
+        (0, y) | (y, 0) => y,
+        (a, b) => a * 10 + b,
+    }
+    println(none)
+    return 0
+}

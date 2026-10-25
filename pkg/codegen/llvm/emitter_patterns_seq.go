@@ -11,9 +11,12 @@ package llvm
 // An array's length is known at compile time, so its elements are read straight
 // out of the value with `extractvalue` and no test is emitted at all (the checker
 // already rejected an impossible arity). A slice and a `Vec` carry their length in
-// a field, so the test compares against it and the elements are loaded through the
-// data pointer - after that test, every element index the pattern binds is known
-// to be in range, so the loads need no second check.
+// a field, so the test compares against it. The element loads must happen *after*
+// that comparison has held - the test is emitted as a branch, and the loads and
+// their sub-pattern tests live in the block it jumps to - because a sequence
+// shorter than the pattern would otherwise read past its end on the failing path.
+// Once inside that block every element index it reads is in range, so the loads
+// themselves need no second check.
 
 import (
 	"fmt"
@@ -124,7 +127,24 @@ func (e *Emitter) emitSeqPatternCond(p *sema.SeqPat, val string, ty *sema.Type) 
 	} else {
 		e.emitf("%s = icmp eq i64 %s, %d", test, length, len(p.Subs))
 	}
-	cond := test
+	// When every written sub-pattern is a pure binding there is nothing to
+	// test: the length test is the whole condition, and no element is loaded
+	// (the arm body's own bindings read them once the pattern has matched).
+	if !seqHasRefutableSub(p) {
+		return test, false
+	}
+	// The elements can only be read once the length test has held: a slice
+	// shorter than the pattern would otherwise load past its end on the failing
+	// path. So the test becomes a branch first, and the loads and their
+	// sub-pattern tests live in a block reached only when it did hold.
+	base := e.freshId
+	e.freshId++
+	okLabel := fmt.Sprintf("seqok%d", base)
+	failLabel := fmt.Sprintf("seqfail%d", base)
+	doneLabel := fmt.Sprintf("seqdone%d", base)
+	e.emitf("br i1 %s, label %%%s, label %%%s", test, okLabel, failLabel)
+	e.newBB(okLabel)
+	cond := ""
 	for i, sub := range p.Subs {
 		if sub == nil {
 			continue
@@ -136,7 +156,64 @@ func (e *Emitter) emitSeqPatternCond(p *sema.SeqPat, val string, ty *sema.Type) 
 		}
 		cond = e.andCond(cond, subCond)
 	}
-	return cond, false
+	// The block that ran the element tests joins `done` carrying their
+	// conjunction (or `true` when they all turned out to be irrefutable), so the
+	// caller's single branch on the returned value sees one definition.
+	if cond == "" {
+		cond = "true"
+	}
+	e.emitf("br label %%%s", doneLabel)
+	e.newBB(failLabel)
+	e.emitf("br label %%%s", doneLabel)
+	e.newBB(doneLabel)
+	reg := e.fresh("seq.cond")
+	e.emitf("%s = phi i1 [ %s, %%%s ], [ false, %%%s ]", reg, cond, okLabel, failLabel)
+	return reg, false
+}
+
+// seqHasRefutableSub reports whether any written sub-pattern of a sequence
+// pattern can fail to match. A pattern of pure bindings (`[a, b, ..rest]`) cannot,
+// so its length test is its whole condition.
+//
+// A nested sequence pattern counts as refutable even when its own elements are
+// bindings, because it carries its own arity test.
+func seqHasRefutableSub(p *sema.SeqPat) bool {
+	for _, sub := range p.Subs {
+		if sub == nil {
+			continue
+		}
+		if !patternBindsOnly(sub) {
+			return true
+		}
+	}
+	return false
+}
+
+// patternBindsOnly reports whether a pattern is a pure binding - a name, the
+// wildcard, or an aggregate of them - and therefore always matches the value it
+// is applied to.
+func patternBindsOnly(p sema.Pattern) bool {
+	switch q := p.(type) {
+	case *sema.WildPat, *sema.IdentPat:
+		return true
+	case *sema.TuplePat:
+		for _, sub := range q.Subs {
+			if sub != nil && !patternBindsOnly(sub) {
+				return false
+			}
+		}
+		return true
+	case *sema.StructPat:
+		for _, f := range q.Fields {
+			if f.Var == nil && !patternBindsOnly(f.Sub) {
+				return false
+			}
+		}
+		return true
+	}
+	// Literals, enum patterns and nested sequence or or-patterns all test
+	// something.
+	return false
 }
 
 // bindSeqPatternVars binds a sequence pattern's element names and its `..rest`

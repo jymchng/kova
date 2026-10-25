@@ -1,0 +1,1 @@
+error[E-PAT-OR]: or-pattern alternative 2 binds c: i32, d: i32, but alternative 1 binds a: i32, b: i32: alternative 2 does not bind `a`, `b`; it binds `c`, `d`, which alternative 1 does not, so the arm body has no single value to read

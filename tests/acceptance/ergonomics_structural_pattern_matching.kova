@@ -1,0 +1,80 @@
+// Structural pattern matching, executed end to end (PRD p2-07).
+//
+// A sequence pattern tests a sequence by position and an or-pattern tests
+// alternatives that share one binding set. Both are run against a compile-time
+// length (an array), a run-time length (a slice and a `Vec`) and a struct whose
+// shorthand field is bound inside an alternative - the shape that read the wrong
+// alternative's slot before this PRD's fix.
+
+struct Reply {
+    status: i32,
+    body: i32,
+}
+
+// A slice's length is a run-time value, so the pattern is the whole test: the
+// rest view and every element are read only after it has held.
+fn classify(xs: &[i32]) -> i32 {
+    return match xs {
+        [a, b, c, ..rest] => a * 10000 + b * 100 + c + len(rest) as i32,
+        [a, b, ..rest] => a * 100 + b + len(rest) as i32,
+        [only] => only,
+        _ => -1,
+    }
+}
+
+fn route(reply: Reply) -> i32 {
+    return match reply {
+        Reply { status: 500, body } | Reply { status: 503, body } => body + 1,
+        Reply { status: 200, body } => body,
+        _ => -1,
+    }
+}
+
+fn main() {
+    let items = [10, 20, 30]
+
+    // Compile-time arity: the arm is chosen by the array's length alone.
+    println(match items { [a, b, c] => a + b + c, _ => -1 })
+    println(match items { [first, ..rest] => first + len(rest) as i32, _ => -1 })
+    println(match items { [.., last] => last, _ => -1 })
+
+    // Run-time arity: the same arms, tested against a slice's length field.
+    println(classify(items[..]))
+    println(classify(items[..2]))
+    println(classify(items[2..]))
+
+    // A `Vec` grown at run time.
+    let mut v: Vec<i32> = Vec::new[i32]()
+    v.push(7)
+    v.push(8)
+    println(classify(v[..]))
+    v.push(9)
+    println(classify(v[..]))
+
+    // A refutable element pattern: the length test alone is not enough, and the
+    // second arm must not be reached by a value whose second element is not 0.
+    let mixed = [0, 7, 9]
+    println(match mixed[..] {
+        [0, y, ..] => y * 10,
+        [y, 0] => y,
+        _ => -1,
+    })
+    let shifted = [5, 0]
+    println(match shifted[..] {
+        [0, y, ..] => y * 10,
+        [y, 0] => y,
+        _ => -1,
+    })
+
+    // Or-patterns: whichever alternative matched writes the shared bindings.
+    let p = (0, 5)
+    println(match p { (0, y) | (y, 0) => y, _ => -1 })
+    let q = (6, 0)
+    println(match q { (0, y) | (y, 0) => y, _ => -1 })
+
+    // The shorthand field inside an alternative reads the matching alternative's
+    // value: 42 for the 200 arm, 43 for the 503 one.
+    println(route(Reply { status: 200, body: 42 }))
+    println(route(Reply { status: 503, body: 42 }))
+    println(route(Reply { status: 404, body: 42 }))
+}

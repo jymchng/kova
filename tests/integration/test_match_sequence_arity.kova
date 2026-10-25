@@ -1,0 +1,16 @@
+// A sequence pattern is tested against the length, so a rest-less pattern whose
+// arity cannot equal the array's must be diagnosed: the emitted test could never
+// hold, and without a diagnostic the arm is dead and silent.
+//
+// The ruler is the array's, which is a compile-time fact. A slice or a `Vec` is
+// unaffected: there the length is a run-time value, so any arity is a legal test.
+
+fn main() -> i32 {
+    let items = [1, 2, 3]
+    let sum = match items {
+        [a, b] => a + b,
+        _ => -1,
+    }
+    println(sum)
+    return 0
+}

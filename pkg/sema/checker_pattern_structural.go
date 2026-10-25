@@ -393,11 +393,16 @@ func rebindPatternVars(p Pattern, want []patternBinding) {
 			}
 		case *StructPat:
 			for i := range q.Fields {
+				// A shorthand field (`Reply { status: 200, body }`) carries the
+				// variable twice: on the field, and on the `IdentPat` the checker
+				// built for it. Both must be re-pointed - rebinding only the field
+				// left the sub-pattern writing a slot of its own, so the arm body read
+				// the slot belonging to the alternative that did not match (and
+				// printed 0 instead of the matched value).
 				if q.Fields[i].Var != nil {
 					if v, ok := table[q.Fields[i].Name]; ok && v != nil {
 						q.Fields[i].Var = v
 					}
-					continue
 				}
 				walk(q.Fields[i].Sub)
 			}

@@ -1,0 +1,17 @@
+// An or-pattern's alternatives must bind the same names: the arm body has one
+// variable set, and a name only one alternative writes has no value on the other
+// path. The diagnostic names both sets, and nothing downstream cascades.
+//
+// `(a, b) | (c, d) => a + b + c + d` was accepted before p2-07 (the pattern
+// matched everything and bound nothing); the fix reports the divergent
+// alternatives once, and the arm body that mentions `a` and `b` resolves against
+// the set alternative 1 binds.
+
+fn main() -> i32 {
+    let p = (0, 5)
+    let sum = match p {
+        (a, b) | (c, d) => a + b + c + d,
+    }
+    println(sum)
+    return 0
+}

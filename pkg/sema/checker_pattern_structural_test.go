@@ -237,3 +237,82 @@ func TestSeqPatternOverTupleIsRefused(t *testing.T) {
 `)
 	requireErrorContaining(t, bag, "array pattern requires an array, a slice or a `Vec`")
 }
+// TestOrPatternStructShorthandBindsOneVariable pins the third shape of the
+// or-pattern fix: a *shorthand* field (`Reply { status: 200, body }`) carries the
+// variable twice - once on the field and once on the `IdentPat` the checker built
+// for it - and both must be re-pointed at the alternative's shared variable.
+//
+// Rebinding only the field left the sub-pattern writing a slot of its own, so the
+// arm body read the slot belonging to the alternative that did not match and
+// printed 0 instead of the payload. Nothing about that is visible in the HIR
+// unless the two are compared, which is what this test does.
+func TestOrPatternStructShorthandBindsOneVariable(t *testing.T) {
+	prog, bag := analyze(t, `struct Reply { status: i32, body: i32 }
+
+fn payload(r: Reply) -> i32 {
+    return match r {
+        Reply { status: 500, body } | Reply { status: 200, body } => body,
+        _ => -1,
+    }
+}
+
+fn main() { println(payload(Reply { status: 200, body: 42 })) }
+`)
+	requireNoErrors(t, bag)
+	fn := findFunction(t, prog, "payload")
+	if fn == nil || fn.Body == nil || len(fn.Body.Stmts) == 0 {
+		t.Fatalf("payload was not lowered")
+	}
+	ret, ok := fn.Body.Stmts[0].(*ReturnStmt)
+	if !ok {
+		t.Fatalf("expected a return statement, got %T", fn.Body.Stmts[0])
+	}
+	m, ok := ret.Value.(*MatchExpr)
+	if !ok {
+		t.Fatalf("expected a match expression, got %T", ret.Value)
+	}
+	or, ok := m.Arms[0].Pattern.(*OrPat)
+	if !ok {
+		t.Fatalf("first arm pattern is %T, want an or-pattern", m.Arms[0].Pattern)
+	}
+	if len(or.Alts) != 2 {
+		t.Fatalf("or-pattern has %d alternatives, want 2", len(or.Alts))
+	}
+
+	fieldVars := make([]*LocalVar, 0, 2)
+	for i, alt := range or.Alts {
+		sp, ok := alt.(*StructPat)
+		if !ok {
+			t.Fatalf("alternative %d is %T, want a struct pattern", i+1, alt)
+		}
+		if len(sp.Fields) != 2 {
+			t.Fatalf("alternative %d has %d fields, want 2", i+1, len(sp.Fields))
+		}
+		body := sp.Fields[1]
+		if body.Name != "body" {
+			t.Fatalf("alternative %d's second field is %q, want `body`", i+1, body.Name)
+		}
+		if body.Var == nil {
+			t.Fatalf("alternative %d's shorthand field `body` binds no variable", i+1)
+		}
+		// The shorthand field's own sub-pattern is the `IdentPat` the checker
+		// built for it; it must write the *same* variable as the field, or the
+		// arm body reads a slot this alternative never stores to.
+		ip, ok := body.Sub.(*IdentPat)
+		if !ok {
+			t.Fatalf("alternative %d's shorthand field has sub-pattern %T, want an identifier", i+1, body.Sub)
+		}
+		if ip.Var == nil {
+			t.Fatalf("alternative %d's shorthand sub-pattern binds no variable", i+1)
+		}
+		if ip.Var != body.Var {
+			t.Fatalf("alternative %d's shorthand field and its sub-pattern bind different variables: "+
+				"the arm body would read the slot this alternative never writes", i+1)
+		}
+		fieldVars = append(fieldVars, body.Var)
+	}
+	if fieldVars[0] != fieldVars[1] {
+		t.Fatalf("the two alternatives bind different variables for `body`: "+
+			"the arm body would read the alternative that did not match")
+	}
+}

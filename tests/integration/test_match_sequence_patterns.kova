@@ -1,0 +1,82 @@
+// `match` tests a sequence by position (PRD p2-07).
+//
+// A rest-less pattern binds exactly its arity, so it matches only a sequence of
+// that length; a pattern with `..` binds at least the elements it writes and
+// reads the remainder it does not name as a `&[T]` view. The length is a
+// compile-time fact for an array and a run-time one for a slice or a `Vec`, and
+// both spellings agree.
+//
+// Every printed number changes if the length test is dropped, if a rest view's
+// base or length is wrong, or if an element pattern is not tested.
+
+fn from_slice(xs: &[i32]) -> i32 {
+    return match xs {
+        [a, b, ..rest] => a * 100 + b + len(rest),
+        [only] => only + 1000,
+        _ => -1,
+    }
+}
+
+fn main() -> i32 {
+    let items = [10, 20, 30]
+
+    // An array's length is known, so the pattern is its arity.
+    let exact = match items {
+        [a, b, c] => a + b + c,
+        _ => -1,
+    }
+    println(exact)
+
+    let head = match items {
+        [h, ..] => h,
+        _ => -1,
+    }
+    println(head)
+
+    let last = match items {
+        [.., l] => l,
+        _ => -1,
+    }
+    println(last)
+
+    let middle = match items {
+        [a, ..mid, c] => a + c + len(mid),
+        _ => -1,
+    }
+    println(middle)
+
+    // A slice's length exists only at run time, so the pattern *is* the test.
+    println(from_slice(items[..]))
+    println(from_slice(items[1..]))
+    println(from_slice(items[2..]))
+
+    // A refutable element makes the arm test the elements as well as the length:
+    // the second arm binds `a` only after checking that its second element is 0.
+    let zero = [0, 7, 9]
+    let picked = match zero[..] {
+        [0, b, ..] => b,
+        [a, 0] => a,
+        _ => -1,
+    }
+    println(picked)
+
+    // A `Vec` grown at run time is destructured the same way.
+    let mut v: Vec<i32> = Vec::new[i32]()
+    v.push(4)
+    v.push(5)
+    v.push(6)
+    let total = match v {
+        [x, y, ..rest] => x * 10 + y + len(rest),
+        _ => -1,
+    }
+    println(total)
+
+    // Nested: a sequence of tuples, whose elements are themselves patterns.
+    let rows = [(1, 2), (3, 4)]
+    let nested = match rows {
+        [(a, b), ..] => a * 10 + b,
+        _ => -1,
+    }
+    println(nested)
+    return 0
+}

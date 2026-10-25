@@ -356,7 +356,7 @@ byte-identical apart from the prefix.
 | ✅ | **Call arguments** — an argument is lowered at the parameter's declared type and then compared with it, so a value no coercion can make usable there is a compile-time error: `fn f(x: i64) { println(x) }` called as `f("hi")` reports “type mismatch in call to `f`: argument 1 has type &str, but the parameter has type i64” rather than printing the `&str`'s pointer bits (`100224092274695`), and `f(3)` for a `f64` parameter is rejected instead of printing `0`. The comparison applies to the arguments of function, method and trait-method calls (reached from `bindCallArgs`, the path every call with arguments takes), is skipped for a generic `T` slot and for a `Self` parameter checked outside its own `impl`, and only arguments no coercion could place at the parameter are reported, so integer widths and signedness (`g(2)` for `n: usize` keeps working, the backend converts at the store), the closure→`fn`, `&str`↔`String`, `&[T; N]`/`&Vec[T]`→`&[T]` and `Result`/`Option` rebuilds all stay accepted, and a composite value at a scalar parameter — a struct, enum, tuple, array, slice, reference, closure or trait object — is reported, because the scalar's representation is fixed and the store would read the aggregate's first word (`struct P { a: i32, b: i32 }` at `x: i64` printed `7`). A composite *argument* is compared with a composite *parameter* as well, slot by slot, because the emitter passes an aggregate argument through unchanged: `struct B { y: i32 }` at a `fn take(a: A)` parameter printed `10` (B's field read as A's), a `(1, 2)` at a `(i64, i64)` parameter, an `[1, 2]` at a `[i32; 3]` parameter (the third slot read from the stack), a `&B` at a `&A` parameter and an array at a `Vec<i32>` parameter are all reported now, while a matching composite argument, the `Result`/`Option` placeholder rebuild (`wide(Ok(0))` for `r: Result<i64, String>`) and a tuple/array literal retyped from the parameter stay accepted. A call through a *value* of a callable type — a closure or function-pointer local (`let f = |x: i64| println(x); f("hi")` printed the `&str`'s pointer bits), a fn-typed parameter or a `dyn Fn` object — is compared the same way against the callable type's own parameter list, so it is rejected too |
 | ✅ | **Arrays** `[T; N]`, **tuples** `(T, U)` with field access (`.0`, `.1`, and nested chains such as `t.0.0` / `d.0.0.0`), **slices** `&[T]` (indexing follows a reference receiver: `r[i]` on a `&[T; N]`, a `&mut [T; N]`, a `&str`/`String` or a reference to any of those is the element of the pointed-to value, one dereference per reference level, on the read path and on the address path behind `r[i] = x`), and the **repeat literal** `[val; count]`, which fills every slot with `val` (the count is part of the array's type, so it must be an integer literal constant — a named `const` folds to one — and an element that owns heap storage, such as a `String`, `Vec`, `HashMap`, `Set` or a composite containing one, is refused for a count above 1, because every slot would share the one value's buffer) |
 | ✅ | **References** `&T` and `&mut T` |
-| ✅ | **Pattern matching** — literals, identifiers, wildcards, enums, structs, or-patterns; built-in `Ok`/`Err`/`Some`/`None` constructors accept an explicit type-argument list (`Ok[i32, String](42)`, `Some[i32](7)`, `None[i32]`); built-in variant patterns test their sub-patterns recursively, so `Ok(0)` and `Ok(_)` select different arms; string-literal patterns (`"a"`) compare string contents on both `str`/`&str` and `String` scrutinees; a tuple, enum-payload or struct pattern may name only the fields it needs and let a single `..` stand for the rest (`(first, ..)`, `(.., last)`, `(a, .., c)`, `Shape::Rect(w, ..)`, `P { a, .. }`), while a `..` outside such a pattern is rejected — see [Tuple and struct rest patterns](#tuple-and-struct-rest-patterns) |
+| ✅ | **Pattern matching** — literals, identifiers, wildcards, enums, structs, or-patterns; built-in `Ok`/`Err`/`Some`/`None` constructors accept an explicit type-argument list (`Ok[i32, String](42)`, `Some[i32](7)`, `None[i32]`); built-in variant patterns test their sub-patterns recursively, so `Ok(0)` and `Ok(_)` select different arms; string-literal patterns (`"a"`) compare string contents on both `str`/`&str` and `String` scrutinees; a tuple, enum-payload or struct pattern may name only the fields it needs and let a single `..` stand for the rest (`(first, ..)`, `(.., last)`, `(a, .., c)`, `Shape::Rect(w, ..)`, `P { a, .. }`), while a `..` outside such a pattern is rejected — see [Tuple and struct rest patterns](#tuple-and-struct-rest-patterns); a sequence pattern (`[a, b]`, `[head, ..tail]`, `[a, ..mid, c]`) tests position, its arity being the whole test — checked against an array's compile-time length, tested against a slice's or a `Vec`'s run-time one, with the element loads kept behind that test — and an or-pattern `p1 | p2` matches when any alternative does, with every alternative binding the same names and the body reading whichever one matched — see [Sequence patterns and or-patterns](#sequence-patterns-and-or-patterns) |
 | ✅ | **Destructuring and simultaneous assignment** — `let (a, b) = pair`, `let Point { x, y } = p`, `let [head, ..tail] = xs` with `_` discards, nested patterns and a `..` rest (a `&[T]` view), plus `(a, b) = (b, a)` writing locals, fields and elements from one evaluation of the right-hand side; arity, field names, duplicate bindings and misplaced rests are compile-time errors, and a destructuring assignment cannot target a non-place — see [Destructuring and Simultaneous Assignment](#destructuring-and-simultaneous-assignment) |
 | ✅ | **Match exhaustiveness** — a match over a finite enum/`Option`/`Result` scrutinee must cover every variant unless a `_` or binding catch-all is present; the missing variants are named and obviously dead arms warn (`unreachable match arm`) |
 | ✅ | **Match arm result types** — the arms of a match are unified and coerced, so every arm the phi selects has the same LLVM type: integer widths widen, `&str`/`String` and `Result`/`Option` payload slots are rebuilt, and arms of *different* concrete types join at the declared result type when it is a trait object both of them implement (`fn pick(n: i32) -> dyn Shape { match n { 0 => Circle { r: 2 }, _ => Square { s: 3 } } }` boxes each arm into a `dyn Shape` fat pointer); arms with no such common type keep the `match arm result type X does not match the other arms' type Y` error |
@@ -2795,6 +2795,104 @@ and a rest inside a struct field pattern), `test_struct_pattern_rest.kova` and
 `test_tuple_pattern_rest_outside.kova` and `test_struct_pattern_missing_field.kova`
 (negative). The parse and the arity / field-index rules are pinned by
 `pkg/parser/parser_pattern_rest_test.go` and `pkg/sema/checker_pattern_rest_test.go`.
+
+### Sequence patterns and or-patterns
+
+A `match` arm may test a sequence by position and may offer alternatives. A
+sequence pattern is the arm counterpart of the `let [head, ..tail] = xs` binding
+form from [Destructuring and Simultaneous Assignment](#destructuring-and-simultaneous-assignment);
+what a `let` had to prove statically, an arm may test at run time.
+
+**A sequence pattern tests the length.** A rest-less pattern binds exactly the
+elements it writes, so it matches only a sequence of that length; a pattern with
+a `..` binds at least its written elements and lets the rest stand for the
+remainder:
+
+| Pattern | Matches |
+| --- | --- |
+| `[a, b]` | exactly two elements |
+| `[a, b, ..rest]` | two or more; `rest` is the `&[T]` view of the rest |
+| `[.., last]` | one or more; `last` is the final element |
+| `[a, ..mid, c]` | two or more; `mid` is the view between them |
+
+The `..name` rest is a **borrowed view** of the scrutinee's own storage, exactly
+as in the `let` form: nothing is copied or allocated, and the view's length is
+the scrutinee's length minus the elements the pattern names.
+
+Whether the length can be known at compile time decides how the pattern is
+compiled, and that difference is visible to the programmer:
+
+| Scrutinee | Length | Consequence |
+| --- | --- | --- |
+| `[T; N]` | compile time | the arity is checked against `N`; a rest-less pattern of another arity is `error[E-UNPACK-ARITY]` naming both lengths, because the arm could never match |
+| `&[T]`, `Vec[T]`, `String`/`&str` | run time | any arity is a legal test; a sequence of the wrong length simply falls through to the next arm |
+
+The run-time case is also why a failed pattern can never read past its sequence:
+the length comparison is emitted as a branch, and the element loads and their
+sub-pattern tests live in the block that branch jumps to, so a one-element slice
+is never asked for its second element. When every written element is just a
+binding, no element is loaded at all - the length comparison is the whole test.
+
+**Elements may themselves be refutable.** `[0, y, ..]` matches only a sequence
+whose first element is `0`, and the second arm below is not reached by a value
+whose second element is not `0`:
+
+```kova
+fn classify(xs: &[i32]) -> i32 {
+    return match xs {
+        [a, b, c, ..rest] => a * 10000 + b * 100 + c + len(rest) as i32,
+        [a, b, ..rest] => a * 100 + b + len(rest) as i32,
+        [only] => only,
+        _ => -1,
+    }
+}
+```
+
+**An or-pattern matches when any alternative does.** Every alternative binds the
+*same names*, because the arm body has one variable set: whichever alternative
+matched is the one that writes it. Alternatives that bind different names are
+`error[E-PAT-OR]`, which names both sets.
+
+```kova
+struct Reply {
+    status: i32,
+    body: i32,
+}
+
+fn main() {
+    let items = [10, 20, 30]
+
+    // An array's length is a compile-time fact: the arm is chosen by it.
+    match items { [a, b, c] => println(a + b + c), _ => println(-1) }                 // 60
+    match items { [first, ..rest] => println(first + len(rest) as i32), _ => println(-1) }  // 12
+
+    // A slice's length is a run-time value: the pattern *is* the test.
+    println(classify(items[..]))      // 102030
+    println(classify(items[..2]))     // 1020
+
+    // The binding comes from whichever alternative matched.
+    let p = (0, 5)
+    println(match p { (0, y) | (y, 0) => y, _ => -1 })   // 5
+
+    // A shorthand field inside an alternative reads that alternative's value.
+    let early = Reply { status: 200, body: 42 }
+    println(match early {
+        Reply { status: 500, body } | Reply { status: 200, body } => body,
+        _ => -1,
+    })                                                   // 42
+}
+```
+
+Fixtures: `tests/integration/test_match_sequence_patterns.kova` (arrays, slices
+and a `Vec`; rest at the front, in the middle and at the end; a refutable
+element; a sequence of tuples) and `test_match_or_patterns.kova` (a binding taken
+from either alternative, a shorthand field inside an alternative, three
+alternatives, an or-pattern nested in a sequence element, and an or-pattern that
+matches nothing and falls through); negatives `test_match_sequence_arity.kova`
+(`E-UNPACK-ARITY`) and `test_match_or_divergent_bindings.kova` (`E-PAT-OR`, one
+error with no cascade). The acceptance program
+`tests/acceptance/ergonomics_structural_pattern_matching.kova` runs the whole
+surface end to end.
 
 ### User-defined error conversion
 
