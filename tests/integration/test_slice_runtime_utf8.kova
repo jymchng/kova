@@ -1,0 +1,12 @@
+// test_slice_runtime_utf8.kova - a runtime cut inside a code point panics.
+//
+// The string is not a literal, so the boundary cannot be judged at check time.
+// The emitted check loads the byte at each cut and panics when it is a UTF-8
+// continuation byte, so a `&str` is never created that is not valid UTF-8.
+fn main() -> i32 {
+    let text = "héllo"
+    let cut = 2
+    let wrong = text[0..cut]
+    println(wrong)
+    return 0
+}

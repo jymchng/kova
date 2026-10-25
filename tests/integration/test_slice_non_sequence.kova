@@ -1,0 +1,10 @@
+// test_slice_non_sequence.kova - only a sequence has a subsequence.
+//
+// The brackets are shared with indexing, so the slice form reaches the same
+// check: a scalar has no elements to view, and the diagnostic names the type
+// rather than lowering a slice over whatever bits happen to sit there.
+fn main() -> i32 {
+    let n = 5
+    let s = n[0..1]
+    return len(s)
+}

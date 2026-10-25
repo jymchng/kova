@@ -581,6 +581,19 @@ func (bc *borrowChecker) checkExpr(e Expr) {
         case *IndexExpr:
                 bc.checkExpr(v.Recv)
                 bc.checkExpr(v.Idx)
+        case *SliceExpr:
+                // A slice borrows the sequence it views, so the receiver is read
+                // the way an index reads it; the bounds are ordinary values.
+                bc.checkExpr(v.Recv)
+                if v.Lo != nil {
+                        bc.checkExpr(v.Lo)
+                }
+                if v.Hi != nil {
+                        bc.checkExpr(v.Hi)
+                }
+                if v.Step != nil {
+                        bc.checkExpr(v.Step)
+                }
         case *RefExpr:
                 // A reference to a plain variable is judged by the borrow itself,
                 // not by useVar first: useVar would report "use of moved value"

@@ -48,9 +48,56 @@ func (p *Parser) parseRange() ast.Expr {
                 if !p.check(lexer.OpSemi) && !p.check(lexer.OpRParen) && !p.check(lexer.OpRBrace) && !p.check(lexer.OpComma) && !p.atEnd() && p.peek().Kind != lexer.OpRBracket {
                         right = p.parseOr()
                 }
-                return &ast.RangeExpr{Base: ast.Base{S: p.spanFromExpr(left)}, Lo: left, Hi: right, Inclusive: inc}
+                // Optional step (`lo..hi..step`). The step is written with a
+                // second `..`; there is no `..=` form of it, because a step is a
+                // distance, not a bound. A trailing `..` cannot be confused with
+                // anything else at this precedence: `..` has no left-hand
+                // operand, so it can only ever begin a range.
+                var step ast.Expr
+                if p.check(lexer.OpDotDot) {
+                        p.advance()
+                        step = p.parseOr()
+                }
+                return &ast.RangeExpr{Base: ast.Base{S: p.spanFromExpr(left)}, Lo: left, Hi: right, Inclusive: inc, Step: step}
         }
         return left
+}
+
+// parseIndexOrSlice parses the bracket suffix of `recv[...]` — the `[` has
+// already been consumed and pt is its token.
+//
+// The suffix is either an index (`recv[i]`) or a slice (`recv[lo..hi]`,
+// `recv[lo..=hi]`, `recv[lo..]`, `recv[..hi]`, `recv[..=hi]`, `recv[..]`, and the
+// stepped `recv[lo..hi..step]`). The two are told apart by what the brackets
+// contain: a range at the top level of the brackets is a slice, anything else is
+// an index. An open *start* (`[..hi]`) cannot be written as an expression at all
+// because `..` has no left operand, so the leading `..`/`..=` token is
+// recognized before any expression is parsed; an open *end* (`[lo..]`) already
+// parsed as a RangeExpr with a nil Hi, because parseRange stops the upper bound
+// at the closing bracket.
+func (p *Parser) parseIndexOrSlice(pt lexer.Token, recv ast.Expr) ast.Expr {
+        base := ast.Base{S: p.spanFrom(pt)}
+        if p.check(lexer.OpDotDot) || p.check(lexer.OpDotDotEq) {
+                inc := p.check(lexer.OpDotDotEq)
+                p.advance()
+                var hi ast.Expr
+                if !p.check(lexer.OpRBracket) && !p.atEnd() {
+                        hi = p.parseOr()
+                }
+                var step ast.Expr
+                if p.check(lexer.OpDotDot) {
+                        p.advance()
+                        step = p.parseOr()
+                }
+                p.expect(lexer.OpRBracket, "']'")
+                return &ast.SliceExpr{Base: base, Recv: recv, Lo: nil, Hi: hi, Inclusive: inc, Step: step}
+        }
+        idx := p.parseExpr()
+        p.expect(lexer.OpRBracket, "']'")
+        if re, ok := idx.(*ast.RangeExpr); ok {
+                return &ast.SliceExpr{Base: base, Recv: recv, Lo: re.Lo, Hi: re.Hi, Inclusive: re.Inclusive, Step: re.Step}
+        }
+        return &ast.IndexExpr{Base: base, Recv: recv, Idx: idx}
 }
 
 func (p *Parser) parseOr() ast.Expr {
@@ -369,9 +416,7 @@ func (p *Parser) applyPostfix(x ast.Expr) ast.Expr {
                 case lexer.OpLBracket:
                         pt := p.peek()
                         p.advance()
-                        idx := p.parseExpr()
-                        p.expect(lexer.OpRBracket, "']'")
-                        x = &ast.IndexExpr{Base: ast.Base{S: p.spanFrom(pt)}, Recv: x, Idx: idx}
+                        x = p.parseIndexOrSlice(pt, x)
                 case lexer.OpQuestion:
                         // `?` operator: tries the inner expression. If Ok, yields
                         // the Ok value. If Err, returns early from the enclosing

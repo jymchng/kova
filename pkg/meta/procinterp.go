@@ -380,6 +380,45 @@ func (p *procInterp) evalExpr(e ast.Expr, env map[string]Value) (Value, string) 
                         return Value{}, fmt.Sprintf("list index %d out of bounds", i)
                 }
                 return recv.List[i], ""
+        case *ast.SliceExpr:
+                // A slice of a compile-time list: `xs[lo..hi]` is the contained
+                // run of values, the same bounds the runtime slice uses (an open
+                // end is the list's own length, and `..=` includes its bound).
+                recv, err := p.evalExpr(v.Recv, env)
+                if err != "" {
+                        return Value{}, err
+                }
+                if recv.Kind != ValueList {
+                        return Value{}, "slicing requires a list"
+                }
+                lo, hi := 0, len(recv.List)
+                if v.Lo != nil {
+                        lv, err := p.evalExpr(v.Lo, env)
+                        if err != "" {
+                                return Value{}, err
+                        }
+                        if lv.Kind != ValueInt {
+                                return Value{}, "slice bound must be int"
+                        }
+                        lo = int(lv.Int)
+                }
+                if v.Hi != nil {
+                        hv, err := p.evalExpr(v.Hi, env)
+                        if err != "" {
+                                return Value{}, err
+                        }
+                        if hv.Kind != ValueInt {
+                                return Value{}, "slice bound must be int"
+                        }
+                        hi = int(hv.Int)
+                        if v.Inclusive {
+                                hi++
+                        }
+                }
+                if lo < 0 || hi < lo || hi > len(recv.List) {
+                        return Value{}, fmt.Sprintf("slice %d..%d out of bounds for a list of length %d", lo, hi, len(recv.List))
+                }
+                return Value{Kind: ValueList, List: append([]Value{}, recv.List[lo:hi]...)}, ""
         case *ast.MethodCallExpr:
                 return p.evalMethodCall(v, env)
         case *ast.CallExpr:

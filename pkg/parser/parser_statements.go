@@ -509,10 +509,11 @@ func (p *Parser) parseComptimeFor() ast.Stmt {
 	// Parse the range expression. The parser's parseRange handles
 	// `lo..hi` as a RangeExpr.
 	rangeExpr := p.parseExpr()
-	var lo, hi ast.Expr
+	var lo, hi, step ast.Expr
 	if re, ok := rangeExpr.(*ast.RangeExpr); ok {
 		lo = re.Lo
 		hi = re.Hi
+		step = re.Step
 	} else {
 		// Single expression: treat as 0..expr
 		lo = &ast.IntLit{Value: 0}
@@ -524,6 +525,7 @@ func (p *Parser) parseComptimeFor() ast.Stmt {
 		VarName: nameTok.Value,
 		Lo:      lo,
 		Hi:      hi,
+		Step:    step,
 		Body:    body,
 	}
 }

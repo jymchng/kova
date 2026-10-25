@@ -1,0 +1,13 @@
+// test_slice_step.kova - a slice cannot have a step other than 1.
+//
+// The result of a slice is the contiguous view `{ i8*, i64 }` - a data pointer
+// and a length - so it has no stride to express `0..10..2`. A step is rejected
+// rather than silently ignored, because ignoring it would hand back a slice of
+// the wrong elements. Steps belong to `for` domains, which walk the values
+// themselves (`for i in 0..10..2`).
+fn main() -> i32 {
+    let xs = [10, 20, 30, 40]
+    let wrong = xs[0..4..2]
+    println(len(wrong))
+    return 0
+}

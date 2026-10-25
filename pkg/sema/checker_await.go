@@ -100,6 +100,8 @@ func exprHasRealAwait(ex Expr) bool {
 		return exprHasRealAwait(v.Recv)
 	case *IndexExpr:
 		return exprHasRealAwait(v.Recv) || exprHasRealAwait(v.Idx)
+	case *SliceExpr:
+		return exprHasRealAwait(v.Recv) || exprHasRealAwait(v.Lo) || exprHasRealAwait(v.Hi) || exprHasRealAwait(v.Step)
 	case *RefExpr:
 		return exprHasRealAwait(v.Inner)
 	case *DerefExpr:
@@ -241,6 +243,8 @@ func exprHasAwait(ex Expr) bool {
 		return exprHasAwait(v.Recv)
 	case *IndexExpr:
 		return exprHasAwait(v.Recv) || exprHasAwait(v.Idx)
+	case *SliceExpr:
+		return exprHasAwait(v.Recv) || exprHasAwait(v.Lo) || exprHasAwait(v.Hi) || exprHasAwait(v.Step)
 	case *RefExpr:
 		return exprHasAwait(v.Inner)
 	case *DerefExpr:

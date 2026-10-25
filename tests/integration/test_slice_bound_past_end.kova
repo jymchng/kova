@@ -1,0 +1,11 @@
+// test_slice_bound_past_end.kova - a constant bound past the array's end.
+//
+// The array's length is part of its type, so a literal bound beyond it is known
+// to be wrong when the program is checked - it is reported rather than being
+// turned into a runtime panic.
+fn main() -> i32 {
+    let xs = [10, 20, 30]
+    let wrong = xs[1..9]
+    println(len(wrong))
+    return 0
+}

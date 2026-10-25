@@ -359,6 +359,10 @@ const (
 	EParse026      Code = "E-PARSE-026"
 	EParse027      Code = "E-PARSE-027"
 	EParse028      Code = "E-PARSE-028"
+	ESliceBound    Code = "E-SLICE-BOUND"
+	ESliceOrder    Code = "E-SLICE-ORDER"
+	ESliceStep     Code = "E-SLICE-STEP"
+	ESliceUTF8     Code = "E-SLICE-UTF8"
 	EType001       Code = "E-TYPE-001"
 	EType002       Code = "E-TYPE-002"
 	EType003       Code = "E-TYPE-003"
@@ -497,7 +501,7 @@ var registryEntries = []Entry{
 	{Code: ECall074, Severity: SeverityError, Summary: "assert expects 1 or 2 arguments (cond[, msg])"},
 	{Code: ECall075, Severity: SeverityError, Summary: "block_on expects a Future<T>, got <text>"},
 	{Code: ECall076, Severity: SeverityError, Summary: "block_on takes exactly one argument"},
-	{Code: ECall077, Severity: SeverityError, Summary: "cannot index type <text>"},
+	{Code: ECall077, Severity: SeverityError, Summary: "cannot index or slice type <text>"},
 	{Code: ECall078, Severity: SeverityError, Summary: "cannot repeat a non-Copy element <number> times: the element type <text> owns heap storage, so every slot would share it; write the elements out explicitly (e.g. `[a, b, c]`) or use a count of 1"},
 	{Code: ECall079, Severity: SeverityError, Summary: "comprehension requires an iterable type (array, Vec, or string)"},
 	{Code: ECall080, Severity: SeverityError, Summary: "could not infer type arguments for generic function <text>; use turbofish: <text>[type](args)"},
@@ -665,6 +669,10 @@ var registryEntries = []Entry{
 	{Code: EParse026, Severity: SeverityError, Summary: "unexpected <text> in module body"},
 	{Code: EParse027, Severity: SeverityError, Summary: "unexpected token <text> at top level"},
 	{Code: EParse028, Severity: SeverityError, Summary: "unterminated interpolation in f-string"},
+	{Code: ESliceBound, Severity: SeverityError, Summary: "slice bound is not a valid index into this sequence: <text>"},
+	{Code: ESliceOrder, Severity: SeverityError, Summary: "slice start <number> is greater than its end <number>"},
+	{Code: ESliceStep, Severity: SeverityError, Summary: "invalid slice or for loop step <text>: a slice is contiguous, so its step must be 1, and a range's step must be positive"},
+	{Code: ESliceUTF8, Severity: SeverityError, Summary: "string slice cuts through a UTF-8 code point: byte <number> is a continuation byte"},
 	{Code: EType001, Severity: SeverityError, Summary: "<text>"},
 	{Code: EType002, Severity: SeverityError, Summary: "? operator requires a Result<T, E> value, got <text>"},
 	{Code: EType003, Severity: SeverityError, Summary: "? operator used in a function that does not return Result<_, _>"},

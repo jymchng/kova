@@ -195,6 +195,15 @@ func (tt *TypeTable) makeArray(elem *Type, n int) *Type {
         }
 }
 
+// makeSlice constructs the borrowed slice view `&[T]` - the fat pointer
+// { i8* data, i64 len }, 16 bytes and 8-byte aligned. It is the type a slice
+// expression of an array, a slice or a `Vec` has (see checker.checkSlice), and
+// the type `&[T]` already denotes on its own: a reference to a slice *is* the
+// slice (see resolveType's RefType case).
+func (tt *TypeTable) makeSlice(elem *Type) *Type {
+	return &Type{Kind: TypeSlice, Elem: elem, Size: 16, Align: 8}
+}
+
 // makeFuture constructs a Future<T> type. The runtime representation is
 // { i8* (i8*, i32*)*, i8* } — a poll function pointer plus an opaque
 // state pointer. The output type T is tracked in the Output field so

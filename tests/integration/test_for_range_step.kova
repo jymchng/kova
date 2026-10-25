@@ -1,0 +1,58 @@
+// test_for_range_step.kova - a range domain with a step.
+//
+// `for i in lo..hi..step` walks lo, lo+step, lo+2*step, ... and stops before hi
+// (or at hi for the `..=` spelling). The step is an ordinary runtime integer
+// expression evaluated once before the loop, so it may be a variable; a step
+// written as a literal must be positive.
+// A `comptime for` unrolls with the same step semantics: 0 + 2 + 4 + 6 + 8.
+fn sum_step[comptime N: i32]() -> i32 {
+    let total = 0
+    comptime for i in 0..N..2 {
+        total = total + i
+    }
+    return total
+}
+
+fn main() -> i32 {
+    // Every second value: 0 + 2 + 4 + 6 + 8.
+    let evens = 0
+    for i in 0..10..2 {
+        evens = evens + i
+    }
+    println(evens)
+
+    // A step larger than the range runs at most once.
+    let once = 0
+    for i in 0..5..10 {
+        once = once + 1
+    }
+    println(once)
+
+    // A runtime step, and an inclusive bound that the last step lands on.
+    let step = 3
+    let hit = 0
+    for i in 0..=9..step {
+        hit = hit + i
+    }
+    println(hit)
+
+    // An inclusive bound the last step overshoots stops before it.
+    let short = 0
+    for i in 0..=8..step {
+        short = short + i
+    }
+    println(short)
+
+    // A stepped loop still supports `continue` and `break`.
+    let picked = 0
+    for i in 0..20..2 {
+        if i == 6 { continue }
+        if i == 12 { break }
+        picked = picked + i
+    }
+    println(picked)
+
+    // `comptime for` unrolls with the same step semantics.
+    println(sum_step[10]())
+    return 0
+}

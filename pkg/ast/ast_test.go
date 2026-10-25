@@ -76,6 +76,7 @@ func TestNodeInterfaces(t *testing.T) {
         _ = (&MethodCallExpr{}).isExpr
         _ = (&FieldExpr{}).isExpr
         _ = (&IndexExpr{}).isExpr
+        _ = (&SliceExpr{}).isExpr
         _ = (&IfExpr{}).isExpr
         _ = (&BlockExpr{}).isExpr
         _ = (&MatchExpr{}).isExpr
@@ -450,6 +451,7 @@ func TestExprInterface(t *testing.T) {
         e = &MethodCallExpr{} //nolint:exhaustive
         e = &FieldExpr{}     //nolint:exhaustive
         e = &IndexExpr{}     //nolint:exhaustive
+        e = &SliceExpr{}     //nolint:exhaustive
         e = &IfExpr{}        //nolint:exhaustive
         e = &BlockExpr{}     //nolint:exhaustive
         e = &MatchExpr{}     //nolint:exhaustive

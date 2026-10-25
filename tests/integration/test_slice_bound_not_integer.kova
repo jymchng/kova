@@ -1,0 +1,7 @@
+// test_slice_bound_not_integer.kova - a slice bound must be an index.
+fn main() -> i32 {
+    let xs = [10, 20, 30]
+    let wrong = xs["1"..2]
+    println(len(wrong))
+    return 0
+}

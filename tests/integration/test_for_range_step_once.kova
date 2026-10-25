@@ -1,0 +1,29 @@
+// test_for_range_step_once.kova - the step of a range domain is evaluated once.
+//
+// `for i in lo..hi..step` reads `step` the way it reads `lo` and `hi`: once,
+// before the loop starts. A step written as a call is the observable case - the
+// call prints and returns, so a compiler that re-evaluated it in the increment
+// block would print once per iteration, and the loop would also get a different
+// step each time.
+fn next_step() -> i32 {
+    println(100)
+    return 2
+}
+
+fn main() -> i32 {
+    let seen = 0
+    for i in 0..6..next_step() {
+        println(i)
+        seen = seen + 1
+    }
+    println(seen)
+
+    // The bound and the start are evaluated once too, in that order: start,
+    // then end, then step.
+    let a = 0
+    let b = 4
+    for i in a..b..2 {
+        println(i)
+    }
+    return 0
+}

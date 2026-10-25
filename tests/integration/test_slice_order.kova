@@ -1,0 +1,11 @@
+// test_slice_order.kova - a slice whose start is after its end.
+//
+// A slice is a contiguous ascending run, so `xs[2..1]` describes nothing. It is
+// reported instead of producing an empty or reversed view; an empty slice is
+// written with equal bounds (`xs[1..1]`).
+fn main() -> i32 {
+    let xs = [10, 20, 30]
+    let wrong = xs[2..1]
+    println(len(wrong))
+    return 0
+}

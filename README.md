@@ -362,7 +362,7 @@ byte-identical apart from the prefix.
 | ✅ | **User-defined error conversion** — `?` returns early with the enclosing function's error type, applying the built-in `&str`→`String` coercion or a declared `impl From<E> for E2` conversion; a missing, ambiguous, or malformed conversion is a compile-time error, and a second `impl` of the same trait for the same type is rejected at its declaration |
 | ✅ | **Import cycle detection** — direct, indirect, and 3-module `mod` cycles are rejected with the full chain (`a.kova -> b.kova -> a.kova`) and a source location; diamond and repeated imports stay valid |
 | ✅ | **Reliable EOF semantics** — `io::read_line_result()` distinguishes `Ok(Some(line))` / `Ok(None)` / `Err`; a blank line is never EOF, and CRLF/UTF-8/large input plus repeated reads after EOF follow the documented contract |
-| ✅ | **Control flow**: `if` / `else if` / `else`, `while`, `loop`, `for x in iter`, `for i in lo..hi` / `lo..=hi` (a runtime numeric range, lowered to an induction-variable loop; the bounds are ordinary runtime expressions evaluated once and the loop variable takes their common numeric type), `break`, `continue`, `return`, and a bare block statement `{ ... }` (its body is emitted in order and it has its own scope; a trailing bare block delivers the enclosing block's value, a non-trailing one discards its own) |
+| ✅ | **Control flow**: `if` / `else if` / `else`, `while`, `loop`, `for x in iter`, `for i in lo..hi` / `lo..=hi` / `lo..hi..step` (a runtime numeric range, lowered to an induction-variable loop; the start, the end and the optional step are ordinary runtime expressions evaluated once, the step must be positive, and the loop variable takes their common numeric type); `xs[lo..hi]` / `xs[..]` slicing with checked bounds (see [Slicing and Ranges](#slicing-and-ranges)), `break`, `continue`, `return`, and a bare block statement `{ ... }` (its body is emitted in order and it has its own scope; a trailing bare block delivers the enclosing block's value, a non-trailing one discards its own) |
 | ✅ | **String interpolation** `f"{x}"` with format spec support `f"{x:02x}"`; the body is a full expression, so module-qualified and nested calls work (`f"{io::eof()}"`, `f"{byte_len(io::read_line())}"`) |
 | ✅ | **Custom attributes** `@attribute struct Foo {}` and `@Name(key: value)` |
 | ✅ | **Generics** — monomorphization of generic functions, structs, AND struct methods with type inference and turbofish syntax `Stack::new[i32]()`; a method of a generic owner whose signature says `Self` (return or parameter type) is specialised for the concrete owner, so `impl[T] Wrap[T] { fn dup(self) -> Self }` returns `Wrap<i32>` and emits `{i32}` rather than a `define {void}`/`alloca {void}` that llc rejects (`tests/integration/test_generic_method_self_return`); the same specialisation works when the generic owner is declared in another module — the declaring struct's field type expressions are looked up program-wide (`checker.structDeclFor`), so an imported `Wrap[i32]` is instantiated as `Wrap$i32` and not as a unit-valued `Wrap$unit`, whether the method returns `Self`/`Wrap[T]`, returns the type argument itself, or is a literal written in the importing module (`tests/integration/test_generic_method_xmod`); an impl method may also *build* its owner with the `Self { field: value }` literal spelling (`tests/integration/test_self_struct_literal`) |
@@ -3455,6 +3455,136 @@ The compiler reports actionable errors with source spans for:
 - Required parameters following defaulted parameters (declaration error)
 - Missing generic type arguments
 - Required generic parameters following defaulted generic parameters
+
+## Slicing and Ranges
+
+A slice is a *view* of part of a sequence: `xs[1..3]` is elements 1 and 2 of
+`xs`, without copying them. The same spelling works on an array, on a slice, on
+a `Vec` and on a string, and a slice of a slice narrows an existing view. Reach
+for it whenever the thing you want to hand on is "this part of that buffer" -
+a header split off a payload, the tail of a line, a window over samples - because
+the alternative is index arithmetic written by hand, which is where boundary
+mistakes live.
+
+```kova
+fn total(values: &[i32]) -> i32 {
+    let sum = 0
+    let i = 0
+    while i < len(values) {
+        sum = sum + values[i]
+        i = i + 1
+    }
+    return sum
+}
+
+fn first_word(text: &str) -> &str {
+    let i = 0
+    while i < len(text) {
+        if text[i] == ' ' {
+            return text[..i]
+        }
+        i = i + 1
+    }
+    return text[..]
+}
+
+fn main() -> i32 {
+    let xs = [10, 20, 30, 40]
+    println(total(xs[1..3]))     // 50: elements 1 and 2
+    println(total(xs[2..]))      // 70: from 2 to the end
+    println(total(xs[..2]))      // 30: from the start
+    println(total(xs[0..=1]))    // 30: the inclusive spelling
+    println(total(xs[..]))       // 100: the whole sequence
+
+    let line = "header body"
+    println(first_word(line))    // header
+    println(line[7..])           // body
+
+    // Every other element, through a stepped `for` domain.
+    let everyOther = 0
+    for i in 0..4..2 {
+        everyOther = everyOther + xs[i]
+    }
+    println(everyOther)          // 40
+    return 0
+}
+```
+
+### The slice forms
+
+A slice needs no `&`: the result *is* the borrow, so `xs[1..3]` has type
+`&[i32]` while `xs` is `[i32; 4]`, and `s[1..3]` has type `&str` while `s` is a
+`&str` or an owned `String`. (`&xs[1..3]` is therefore a reference *to a slice*,
+exactly as `&xs[0]` is a reference to an element.)
+
+| Form | Meaning | `[10, 20, 30, 40]` gives |
+| ---- | ------- | ------------------------ |
+| `xs[1..3]` | from 1, up to but not including 3 | `[20, 30]` |
+| `xs[0..=2]` | inclusive: through element 2 | `[10, 20, 30]` |
+| `xs[2..]` | from 2 to the sequence's own end | `[30, 40]` |
+| `xs[..2]` | from its own start up to 2 | `[10, 20]` |
+| `xs[..=2]` | from its own start through 2 | `[10, 20, 30]` |
+| `xs[..]` | the whole sequence | `[10, 20, 30, 40]` |
+| `xs[2..2]` | empty: equal bounds are legal anywhere, including `xs[4..]` at the end | `[]` |
+
+A bound may be any integer expression, and the sequence's length is read at run
+time for a `Vec` - the view covers the elements that exist, never the spare
+capacity. A reference is looked through, so `r[1..3]` on a `&[i32; 4]` slices the
+array the reference points at, the same one-level-per-reference rule `r[i]`
+follows.
+
+Slicing a string is a **byte** offset, like `s[i]`, and the result is a `&str`
+that must still be valid UTF-8. `"héllo"[0..1]` is `"h"` and `"héllo"[3..]` is
+`"llo"`, because `é` occupies bytes 1 and 2; a cut inside a code point is
+rejected. Both cuts are tested - `[lo..hi]` at `lo` and `hi` - so a view can
+never split a character.
+
+### Ranges as `for` domains
+
+The same `lo..hi` spelling is a loop domain, and it takes an optional positive
+step: `for i in 0..n` walks `0, 1, …, n-1`, `0..=n` includes `n`, and
+`0..10..2` walks `0, 2, 4, 6, 8`. The start, the end and the step are ordinary
+runtime expressions, each evaluated once before the loop starts, and the loop
+variable takes their common numeric type. A step larger than the range runs the
+body once (or not at all when the range is empty), `continue` still advances the
+induction variable, and `comptime for` unrolls with the same step semantics.
+
+A step of zero would never advance and a negative step would walk away from the
+bound, so a literal step must be positive - rejected at compile time - and a
+computed step is guarded at run time.
+
+### Diagnose before you run
+
+Every slice is checked, on both ends, before the view exists: there is no
+`unsafe` in Kova v1, so there is no way to ask for an unchecked slice, and no
+unchecked variant to reach for. A bound that is provably wrong at compile time
+is a diagnostic; a bound that is only wrong at run time panics with the file,
+line and column of the slice expression, rather than reading outside the
+allocation.
+
+| Diagnostic | When |
+| ---------- | ---- |
+| `error[E-SLICE-BOUND]: slice bound must be an integer, but got &str` | a bound is not an integer |
+| `error[E-SLICE-BOUND]: slice start -1 is negative: a slice index counts from the beginning of the sequence` | a negative literal bound: there are no negative indexes |
+| `error[E-SLICE-BOUND]: slice end 9 is past the end of a sequence of length 3` | a literal bound past the end of an array or a string literal |
+| `error[E-SLICE-ORDER]: slice start 2 is greater than its end 1: a slice's bounds must ascend, and an empty slice is written with equal bounds` | `xs[2..1]` |
+| `error[E-SLICE-STEP]: invalid slice step 2: a slice is contiguous, so its step must be 1` | a stepped slice: a `{ i8*, i64 }` view has no stride, so only the step 1 means anything |
+| `error[E-SLICE-STEP]: invalid for loop step 0: a range's step must be positive` | a literal `for` step of zero or less |
+| `error[E-SLICE-UTF8]: string slice cuts through a UTF-8 code point: byte 1 (the slice start) is a continuation byte` | a literal string cut inside a character |
+| ``error[E-CALL-077]: cannot slice type i32: only an array, a slice, a `Vec` and a string have a subsequence`` | the receiver has no subsequence |
+| `kova: panic: slice out of range at <file>:<line>:<col>: the bounds are not a valid subsequence of the sequence` | a run-time bound outside the sequence |
+| `kova: panic: string slice cuts through a UTF-8 code point at <file>:<line>:<col>: the cut is not a character boundary` | a run-time string cut inside a character |
+| `kova: panic: for loop step must be positive at <file>:<line>:<col>: a step of zero or less never reaches the loop's bound` | a computed `for` step of zero or less |
+
+A stepped slice is not a copy with a stride but a rejected spelling: the honest
+way to walk every other element is the `for` step above. Working coverage lives
+in `tests/integration/test_slice_python_style.kova` (every form on every
+receiver kind), `test_slice_bound_*.kova` / `test_slice_order.kova` /
+`test_slice_step.kova` / `test_slice_utf8_boundary.kova` /
+`test_slice_non_sequence.kova` (the diagnostics), the
+`test_slice_runtime_*.kova` panics, and `test_for_range_step*.kova` for the
+stepped loop; `tests/acceptance/ergonomics_slicing/` runs the whole surface as
+one program.
 
 ---
 

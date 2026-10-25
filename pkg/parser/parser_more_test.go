@@ -922,3 +922,89 @@ func TestParseMacroCall(t *testing.T) {
                 t.Fatal("expected at least 1 item")
         }
 }
+
+// A `[...]` subscript is an index, a slice, or a slice of a slice. The forms
+// share their brackets, so the parser tells them apart by the `..`/`..=` and by
+// which of the three components are present; the table pins each of the seven
+// spellings, because a form that quietly degrades into an index still parses.
+func TestParseSliceExprForms(t *testing.T) {
+        cases := []struct {
+                name      string
+                expr      string
+                wantLo    bool
+                wantHi    bool
+                inclusive bool
+                wantStep  bool
+        }{
+                {"start and end", "xs[1..3]", true, true, false, false},
+                {"open start", "xs[..3]", false, true, false, false},
+                {"open end", "xs[1..]", true, false, false, false},
+                {"both open", "xs[..]", false, false, false, false},
+                {"inclusive end", "xs[0..=2]", true, true, true, false},
+                {"inclusive open start", "xs[..=2]", false, true, true, false},
+                {"step", "xs[0..6..2]", true, true, false, true},
+        }
+        for _, tc := range cases {
+                t.Run(tc.name, func(t *testing.T) {
+                        f, bag := parse(t, "fn main() {\n    let v = "+tc.expr+"\n}")
+                        requireNoErrors(t, bag)
+                        fn := f.Items[0].(*ast.FnDecl)
+                        letStmt := fn.Body.Stmts[0].(*ast.LetStmt)
+                        sl, ok := letStmt.Init.(*ast.SliceExpr)
+                        if !ok {
+                                t.Fatalf("%s should parse as *ast.SliceExpr, got %T", tc.expr, letStmt.Init)
+                        }
+                        if got := sl.Lo != nil; got != tc.wantLo {
+                                t.Errorf("%s: Lo present = %v, want %v", tc.expr, got, tc.wantLo)
+                        }
+                        if got := sl.Hi != nil; got != tc.wantHi {
+                                t.Errorf("%s: Hi present = %v, want %v", tc.expr, got, tc.wantHi)
+                        }
+                        if sl.Inclusive != tc.inclusive {
+                                t.Errorf("%s: Inclusive = %v, want %v", tc.expr, sl.Inclusive, tc.inclusive)
+                        }
+                        if got := sl.Step != nil; got != tc.wantStep {
+                                t.Errorf("%s: Step present = %v, want %v", tc.expr, got, tc.wantStep)
+                        }
+                })
+        }
+}
+
+// A plain subscript must stay an index: the slice forms are additive, and a
+// rule that widened "has a `..`" into "is a slice" would break every array
+// read in the existing suite.
+func TestParseIndexExprIsNotASlice(t *testing.T) {
+        f, bag := parse(t, `fn main() {
+    let xs = [10, 20, 30]
+    let v = xs[1]
+}`)
+        requireNoErrors(t, bag)
+        fn := f.Items[0].(*ast.FnDecl)
+        letStmt := fn.Body.Stmts[1].(*ast.LetStmt)
+        if _, ok := letStmt.Init.(*ast.IndexExpr); !ok {
+                t.Fatalf("xs[1] should parse as *ast.IndexExpr, got %T", letStmt.Init)
+        }
+}
+
+// A range with a step is the `for`-domain form: the same triple of components
+// as a stepped slice, but outside brackets.
+func TestParseRangeExprWithStep(t *testing.T) {
+        f, bag := parse(t, `fn main() {
+    for i in 0..10..2 {
+        println(i)
+    }
+}`)
+        requireNoErrors(t, bag)
+        fn := f.Items[0].(*ast.FnDecl)
+        loop := fn.Body.Stmts[0].(*ast.ForStmt)
+        r, ok := loop.Iter.(*ast.RangeExpr)
+        if !ok {
+                t.Fatalf("the domain should parse as *ast.RangeExpr, got %T", loop.Iter)
+        }
+        if r.Step == nil {
+                t.Fatal("the step of `0..10..2` is missing")
+        }
+        if lit, ok := r.Step.(*ast.IntLit); !ok || lit.Value != 2 {
+                t.Errorf("the step should be the literal 2, got %#v", r.Step)
+        }
+}

@@ -1,0 +1,16 @@
+// test_for_range_step_negative_runtime.kova - a computed step must be positive.
+//
+// The step of a range domain has to advance the induction variable towards the
+// bound. A step written as a literal is rejected at compile time (`step 0` is
+// E-SLICE-STEP), but a computed one only has a value at run time: a zero step
+// never moves and a negative step moves away from the bound, so both would spin
+// forever instead of iterating. The emitted guard panics instead.
+fn main() -> i32 {
+    let delta = 0 - 2
+    let n = 0
+    for i in 0..10..delta {
+        n = n + 1
+    }
+    println(n)
+    return 0
+}

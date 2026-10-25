@@ -1,0 +1,13 @@
+// test_slice_runtime_out_of_range.kova - a runtime end past the length panics.
+//
+// The bound is not a literal, so neither the checker nor the array's static
+// length can rule it out: the emitted bounds check compares the resolved start
+// and end against the sequence's length at run time and fails loudly instead of
+// reading past the array.
+fn main() -> i32 {
+    let xs = [10, 20, 30]
+    let end = 9
+    let wrong = xs[1..end]
+    println(len(wrong))
+    return 0
+}

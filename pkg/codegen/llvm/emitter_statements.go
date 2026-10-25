@@ -4,6 +4,7 @@ import (
         "fmt"
         "strconv"
 
+        "github.com/kova/kova-compiler/pkg/diagnostics"
         "github.com/kova/kova-compiler/pkg/sema"
 )
 
@@ -496,6 +497,20 @@ func (e *Emitter) lowerForRange(v *sema.ForStmt) {
         hiTy := v.Range.Hi.Type()
         lo := e.coerce(e.lowerExpr(v.Range.Lo), loTy, elemTy)
         hi := e.coerce(e.lowerExpr(v.Range.Hi), hiTy, elemTy)
+        // The domain's step is lowered once, before the loop - it is an ordinary
+        // expression, so re-evaluating it in the increment block would re-run a
+        // call on every iteration - and it must be positive: a step of zero
+        // never advances the induction variable and a negative step walks away
+        // from the bound, so either one would spin forever instead of
+        // iterating. A step written as a literal is rejected by the checker; a
+        // computed one is guarded here, because its value is not known until it
+        // runs.
+        stepReg := "1"
+        if v.Range.Step != nil {
+                stepTy := v.Range.Step.Type()
+                stepReg = e.coerce(e.lowerExpr(v.Range.Step), stepTy, elemTy)
+                e.emitForStepGuard(stepReg, llTy, elemTy, v.Range.Step.Span())
+        }
         iSlot := e.fresh("rngi")
         e.emitf("%s = alloca %s", iSlot, llTy)
         e.emitf("store %s %s, %s* %s", llTy, lo, llTy, iSlot)
@@ -538,11 +553,49 @@ func (e *Emitter) lowerForRange(v *sema.ForStmt) {
         e.newBB(incLabel)
         iInc := e.fresh("rngi.r")
         e.emitf("%s = load %s, %s* %s", iInc, llTy, llTy, iSlot)
+        // The induction variable advances by the domain's step, which is 1
+        // unless the loop was written `lo..hi..step`; the step was lowered once
+        // at the loop variable's type before the loop started.
         next := e.fresh("rngi.n")
-        e.emitf("%s = add %s %s, 1", next, llTy, iInc)
+        e.emitf("%s = add %s %s, %s", next, llTy, iInc, stepReg)
         e.emitf("store %s %s, %s* %s", llTy, next, llTy, iSlot)
         e.emitf("br label %%%s", condLabel)
         e.newBB(endLabel)
+}
+
+// emitForStepGuard branches to a loud runtime failure unless a stepped range
+// domain's step is positive. `for i in lo..hi..step` advances by `step`, so a
+// step of zero never moves the induction variable and a negative one moves it
+// away from the bound it is compared against: both would loop forever. The
+// checker rejects a step written as a literal; this guard covers the computed
+// step whose value only exists at run time.
+//
+// The comparison matches the loop variable's signedness, mirroring the loop's
+// own comparison: for an unsigned type only zero is invalid, because a negative
+// value has no unsigned spelling.
+func (e *Emitter) emitForStepGuard(step, llTy string, elemTy *sema.Type, span diagnostics.Span) {
+        if e.cur == nil || e.cur.curBB == nil {
+                return
+        }
+        e.freshId++
+        failLabel := fmt.Sprintf("for_step_fail%d", e.freshId)
+        e.freshId++
+        okLabel := fmt.Sprintf("for_step_ok%d", e.freshId)
+        bad := e.fresh("rngstep.bad")
+        if elemTy != nil && elemTy.IsInteger() && !elemTy.IsSigned() {
+                e.emitf("%s = icmp eq %s %s, 0", bad, llTy, step)
+        } else {
+                e.emitf("%s = icmp sle %s %s, 0", bad, llTy, step)
+        }
+        e.emitf("br i1 %s, label %%%s, label %%%s", bad, failLabel, okLabel)
+        e.newBB(failLabel)
+        msg := e.internTrapString(fmt.Sprintf(
+                "for loop step must be positive at %s: a step of zero or less never reaches the loop's bound",
+                formatTrapSpan(span)))
+        e.emitf("call void @kova_panic(i8* %s)", msg)
+        e.emitf("call void @exit(i32 1) noreturn")
+        e.emitf("unreachable")
+        e.newBB(okLabel)
 }
 
 // lowerAddr returns the address (pointer) of an lvalue expression.

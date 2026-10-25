@@ -318,6 +318,8 @@ func (e *Emitter) lowerExprInner(ex sema.Expr) string {
 			return chr
 		}
 		return reg
+	case *sema.SliceExpr:
+		return e.lowerSlice(v)
 	case *sema.RefExpr:
 		// A reference (&T) is a pointer to the value. We return the
 		// address of the inner expression, not its value.

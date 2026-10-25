@@ -554,7 +554,9 @@ type ComptimeForStmt struct {
         VarName string
         Lo      Expr
         Hi      Expr
-        Body    *Block
+        // Step is the optional `..step` of the domain, nil when absent (step 1).
+        Step Expr
+        Body *Block
 }
 
 func (*ComptimeForStmt) isStmt() {}
@@ -906,6 +908,25 @@ type IndexExpr struct {
 
 func (*IndexExpr) isExpr() {}
 
+// SliceExpr is a range written in index position: `xs[lo..hi]`, `xs[lo..=hi]`,
+// `xs[..hi]`, `xs[lo..]`, `xs[..]` and the stepped spelling `xs[lo..hi..step]`.
+//
+// It is a node of its own rather than an IndexExpr holding a RangeExpr because
+// the two produce different things: an index yields one element, a slice yields
+// a view of the whole subsequence. Lo and Hi are nil when that end is open (the
+// collection's own bound), and Step is nil unless the `..step` component is
+// written.
+type SliceExpr struct {
+        Base
+        Recv      Expr
+        Lo        Expr
+        Hi        Expr
+        Inclusive bool
+        Step      Expr
+}
+
+func (*SliceExpr) isExpr() {}
+
 type IfExpr struct {
         Base
         Cond Expr
@@ -986,10 +1007,16 @@ type AssignExpr struct {
 
 func (*AssignExpr) isExpr() {}
 
+// RangeExpr is a range written as a value: `lo..hi`, `lo..=hi` and the stepped
+// `lo..hi..step`. Kova has no first-class range value, so a range is only
+// meaningful as the domain of a `for` loop (see sema.checkForRange) or as the
+// index of a slice expression (see SliceExpr); using one anywhere else is
+// rejected with E-TYPE-005.
 type RangeExpr struct {
         Base
         Lo, Hi Expr
         Inclusive bool
+        Step      Expr
 }
 
 func (*RangeExpr) isExpr() {}

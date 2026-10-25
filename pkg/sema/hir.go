@@ -289,6 +289,9 @@ type ForStmt struct {
 // loop over them.
 type ForRange struct {
         Lo, Hi    Expr
+        // Step is set for a `lo..hi..step` domain and nil for the ordinary
+        // `lo..hi` / `lo..=hi` one, whose step is 1.
+        Step Expr
         Inclusive bool
         ElemTy    *Type
 }
@@ -540,6 +543,32 @@ type IndexExpr struct {
 func (*IndexExpr) exprNode() {}
 func (e *IndexExpr) Type() *Type { return e.Ty }
 func (e *IndexExpr) Span() diagnostics.Span { return e.SpanV }
+
+// SliceExpr is a slice of a sequence: arrays, slices, Vecs and strings.
+//
+// Lo and Hi are nil when that end of the range is open, in which case the
+// codegen uses the sequence's own length; Inclusive means Hi names the last
+// included element (`..=`) rather than the first excluded one (`..`). Ty is the
+// resulting view: `&[T]` for an array, slice or Vec, `&str` for a string. The
+// element type is Ty.Elem for the slice forms.
+//
+// StaticLen records the sequence's length when the checker knows it (an array's
+// `[T; N]`), and 0 otherwise; the codegen still emits the runtime bounds check
+// for a length it knows, so the two cannot disagree about a constant that turns
+// out to be out of range.
+type SliceExpr struct {
+        SpanV     diagnostics.Span
+        Recv      Expr
+        Lo        Expr
+        Hi        Expr
+        Inclusive bool
+        Step      Expr
+        Ty        *Type
+}
+
+func (*SliceExpr) exprNode() {}
+func (e *SliceExpr) Type() *Type { return e.Ty }
+func (e *SliceExpr) Span() diagnostics.Span { return e.SpanV }
 
 type RefExpr struct {
         SpanV diagnostics.Span

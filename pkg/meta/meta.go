@@ -454,6 +454,13 @@ func substituteExpr(e ast.Expr, subst map[string]ast.Expr) ast.Expr {
                 return &ast.FieldExpr{Base: v.Base, Recv: substituteExpr(v.Recv, subst), Field: v.Field}
         case *ast.IndexExpr:
                 return &ast.IndexExpr{Base: v.Base, Recv: substituteExpr(v.Recv, subst), Idx: substituteExpr(v.Idx, subst)}
+        case *ast.SliceExpr:
+                return &ast.SliceExpr{Base: v.Base,
+                        Recv:      substituteExpr(v.Recv, subst),
+                        Lo:        substituteExpr(v.Lo, subst),
+                        Hi:        substituteExpr(v.Hi, subst),
+                        Step:      substituteExpr(v.Step, subst),
+                        Inclusive: v.Inclusive}
         case *ast.TupleLit:
                 newElems := make([]ast.Expr, len(v.Elems))
                 for i, e := range v.Elems { newElems[i] = substituteExpr(e, subst) }
@@ -671,7 +678,7 @@ func (h *hygieneWalker) walkExpr(e ast.Expr, _ map[string]bool) ast.Expr {
                 return &ast.StructLit{Base: v.Base, Path: v.Path, Fields: fields,
                         TurbofishTypeArgs: v.TurbofishTypeArgs, TurbofishArgs: v.TurbofishArgs}
         case *ast.RangeExpr:
-                return &ast.RangeExpr{Base: v.Base, Lo: h.walkExpr(v.Lo, nil), Hi: h.walkExpr(v.Hi, nil), Inclusive: v.Inclusive}
+                return &ast.RangeExpr{Base: v.Base, Lo: h.walkExpr(v.Lo, nil), Hi: h.walkExpr(v.Hi, nil), Step: h.walkExpr(v.Step, nil), Inclusive: v.Inclusive}
         case *ast.MoveExpr:
                 return &ast.MoveExpr{Base: v.Base, Inner: h.walkExpr(v.Inner, nil)}
         case *ast.AwaitExpr:

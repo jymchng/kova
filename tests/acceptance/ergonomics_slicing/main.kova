@@ -1,0 +1,116 @@
+// ergonomics_slicing - p2-04 executed end to end.
+//
+// A buffer is parsed, split into records, and checked, the way a real program
+// uses a slice: the header is taken off by slicing, each record is compared
+// field by field through string slices, and the totals are accumulated from
+// slices of an array and of a `Vec`. A stepped range walks every other sample.
+//
+// Every printed number is chosen so that a wrong implementation cannot match it:
+// a slice that keeps the wrong end changes the record count, a slice with the
+// wrong base changes the first field it reads, and a slice with the wrong length
+// changes the byte total. The two words of the `{ i8*, i64 }` view are therefore
+// both observable.
+
+use std::io
+
+// The records of the payload, one per `;`-free field group, as a `&[i32]` count.
+fn total(values: &[i32]) -> i32 {
+    let sum = 0
+    let i = 0
+    while i < len(values) {
+        sum = sum + values[i]
+        i = i + 1
+    }
+    return sum
+}
+
+// The half of `text` after its first separator: `"header|rest"` becomes
+// `"rest"`, already sliced.
+fn after_separator(text: &str, at: i32) -> &str {
+    return text[at + 1..]
+}
+
+// The number of fields in `record`, counted by walking its `,`-separated cells
+// one slice at a time.
+fn count_fields(record: &str) -> i32 {
+    let fields = 1
+    let i = 0
+    while i < len(record) {
+        if record[i] == ',' {
+            fields = fields + 1
+        }
+        i = i + 1
+    }
+    return fields
+}
+
+// Byte length of a `&str` through its own slice, so the view is really read.
+fn byte_len(text: &str) -> i32 {
+    let whole = text[..]
+    return len(whole)
+}
+
+fn main() -> i32 {
+    // A payload with a header and three records.
+    let payload = "header|1,2,3;4,5;6"
+    let head = payload[..6]
+    let body = after_separator(payload, 6)
+    println(head)
+    println(byte_len(body))
+
+    // The records, counted by their separators.
+    let records = count_fields(body[..8])
+    println(records)
+    println(body[..8])
+
+    // Field sums from slices of an array.
+    let samples = [10, 20, 30, 40, 50, 60]
+    println(total(samples[..3]))
+    println(total(samples[3..]))
+    println(total(samples[1..4]))
+    println(total(samples[..]))
+    println(total(samples[0..=1]))
+
+    // Every other sample, through a stepped range domain.
+    let everyOther = 0
+    for i in 0..6..2 {
+        everyOther = everyOther + samples[i]
+    }
+    println(everyOther)
+
+    // The same over a `Vec` that is grown at run time, so the length is not a
+    // compile-time constant.
+    let grown = Vec::new[i32]()
+    grown.push(3)
+    grown.push(6)
+    grown.push(9)
+    grown.push(12)
+    let kept = grown[1..3]
+    println(len(kept))
+    println(total(kept))
+    println(total(grown[..]))
+
+    // A slice of a slice narrows an existing view.
+    let all: &[i32] = grown[..]
+    let middle = all[1..][..1]
+    println(len(middle))
+    println(middle[0])
+
+    // An empty slice at the end reads nothing and is legal.
+    println(total(grown[4..]))
+
+    // An owned String slices the same way a `&str` does.
+    let owned: String = "abcdef"
+    println(owned[2..5])
+    println(byte_len(owned[1..]))
+
+    // Read one line and slice it, so the view is built from a value that only
+    // exists at run time: the whole line, then the line from its second byte
+    // on (the same bytes, one short, so both words of the view are read).
+    let line = io::read_line()
+    println(line[..])
+    println(count_fields(line[..]))
+    println(line[1..])
+    println(count_fields(line[1..]))
+    return 0
+}

@@ -1,0 +1,11 @@
+// test_slice_bound_negative.kova - a negative slice bound is rejected.
+//
+// Kova has no negative-index semantics: an index counts from the beginning of
+// the sequence, so a negative bound is a mistake the checker names instead of
+// wrapping it round to the end (PRD p2-04 section 5).
+fn main() -> i32 {
+    let xs = [10, 20, 30]
+    let wrong = xs[-1..2]
+    println(len(wrong))
+    return 0
+}

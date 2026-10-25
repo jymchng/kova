@@ -333,6 +333,16 @@ func substExpr(e ast.Expr, subst map[string]ast.Expr) ast.Expr {
                 return &ast.FieldExpr{Base: v.Base, Recv: substExpr(v.Recv, subst), Field: v.Field}
         case *ast.IndexExpr:
                 return &ast.IndexExpr{Base: v.Base, Recv: substExpr(v.Recv, subst), Idx: substExpr(v.Idx, subst)}
+        case *ast.SliceExpr:
+                return &ast.SliceExpr{Base: v.Base,
+                        Recv:      substExpr(v.Recv, subst),
+                        Lo:        substExpr(v.Lo, subst),
+                        Hi:        substExpr(v.Hi, subst),
+                        Step:      substExpr(v.Step, subst),
+                        Inclusive: v.Inclusive}
+        case *ast.RangeExpr:
+                return &ast.RangeExpr{Base: v.Base, Lo: substExpr(v.Lo, subst), Hi: substExpr(v.Hi, subst),
+                        Step: substExpr(v.Step, subst), Inclusive: v.Inclusive}
         case *ast.InterpString:
                 newParts := make([]ast.InterpPart, len(v.Parts))
                 for i, part := range v.Parts {

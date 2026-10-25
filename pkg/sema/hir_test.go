@@ -42,6 +42,7 @@ func TestHIRSpanMethods(t *testing.T) {
                 {"MethodCallExpr", (&MethodCallExpr{SpanV: span}).Span()},
                 {"FieldExpr", (&FieldExpr{SpanV: span}).Span()},
                 {"IndexExpr", (&IndexExpr{SpanV: span}).Span()},
+                {"SliceExpr", (&SliceExpr{SpanV: span}).Span()},
                 {"IfExpr", (&IfExpr{SpanV: span}).Span()},
                 {"BlockExpr", (&BlockExpr{SpanV: span}).Span()},
                 {"MatchExpr", (&MatchExpr{SpanV: span}).Span()},
@@ -87,6 +88,7 @@ func TestHIRTypeMethods(t *testing.T) {
                 {"MethodCallExpr", (&MethodCallExpr{Ty: i32}).Type()},
                 {"FieldExpr", (&FieldExpr{Ty: i32}).Type()},
                 {"IndexExpr", (&IndexExpr{Ty: i32}).Type()},
+                {"SliceExpr", (&SliceExpr{Ty: i32}).Type()},
                 {"IfExpr", (&IfExpr{Ty: i32}).Type()},
                 {"BlockExpr", (&BlockExpr{Ty: i32}).Type()},
                 {"MatchExpr", (&MatchExpr{Ty: i32}).Type()},
@@ -140,6 +142,7 @@ func TestHIRMarkerMethods(t *testing.T) {
         e = &MethodCallExpr{} //nolint:exhaustive
         e = &FieldExpr{}     //nolint:exhaustive
         e = &IndexExpr{}     //nolint:exhaustive
+        e = &SliceExpr{}     //nolint:exhaustive
         e = &IfExpr{}        //nolint:exhaustive
         e = &BlockExpr{}     //nolint:exhaustive
         e = &MatchExpr{}     //nolint:exhaustive

@@ -102,6 +102,11 @@ func (c *asyncLocalCollector) walkExpr(ex sema.Expr) {
 	case *sema.IndexExpr:
 		c.walkExpr(v.Recv)
 		c.walkExpr(v.Idx)
+	case *sema.SliceExpr:
+		c.walkExpr(v.Recv)
+		c.walkExpr(v.Lo)
+		c.walkExpr(v.Hi)
+		c.walkExpr(v.Step)
 	case *sema.RefExpr:
 		c.walkExpr(v.Inner)
 	case *sema.DerefExpr:
@@ -224,6 +229,8 @@ func countAwaitsExpr(ex sema.Expr) int {
 		return countAwaitsExpr(v.Recv)
 	case *sema.IndexExpr:
 		return countAwaitsExpr(v.Recv) + countAwaitsExpr(v.Idx)
+	case *sema.SliceExpr:
+		return countAwaitsExpr(v.Recv) + countAwaitsExpr(v.Lo) + countAwaitsExpr(v.Hi) + countAwaitsExpr(v.Step)
 	case *sema.RefExpr, *sema.DerefExpr:
 		inner := ex.(sema.Expr)
 		_ = inner

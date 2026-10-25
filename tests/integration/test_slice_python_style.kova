@@ -1,0 +1,121 @@
+// test_slice_python_style.kova - slicing a sequence with the `lo..hi` forms.
+//
+// A slice is a borrowed view of the receiver's storage: `xs[1..3]` is the
+// subsequence from element 1 up to (not including) element 3, `xs[0..=2]`
+// includes its bound, an open end means "up to the sequence's own length", and
+// an open start means "from its beginning". Nothing is copied, so the same
+// forms work on an array, on a slice, on a `Vec` and on a string, and a slice of
+// a slice narrows an existing view.
+//
+// The legs below read every view back through `len` and through indexing, so a
+// wrong data pointer and a wrong length are both observable: the two words of
+// the `{ i8*, i64 }` the lowering builds.
+
+fn sum(s: &[i32]) -> i32 {
+    let total = 0
+    let i = 0
+    while i < len(s) {
+        total = total + s[i]
+        i = i + 1
+    }
+    return total
+}
+
+// A slice is an ordinary `&[T]` value: it is passed to a `&[T]` parameter, which
+// is where a view of the wrong length or the wrong base shows up as a wrong sum.
+fn first_two(s: &[i32]) -> i32 {
+    let head = s[..2]
+    return sum(head)
+}
+
+fn main() -> i32 {
+    let xs = [10, 20, 30, 40]
+
+    // Exclusive end: elements 1 and 2.
+    let middle = xs[1..3]
+    println(len(middle))
+    println(middle[0])
+    println(middle[1])
+
+    // Inclusive end: `..=2` includes element 2.
+    let inclusive = xs[0..=2]
+    println(len(inclusive))
+    println(inclusive[2])
+
+    // Open end: up to the array's own length.
+    let tail = xs[2..]
+    println(len(tail))
+    println(tail[0])
+    println(tail[1])
+
+    // Open start: from the beginning.
+    let head = xs[..2]
+    println(len(head))
+    println(head[1])
+
+    // Both ends open: the whole sequence.
+    let whole = xs[..]
+    println(len(whole))
+    println(sum(whole))
+
+    // An empty slice is written with equal bounds, and is legal at either end.
+    let none = xs[2..2]
+    println(len(none))
+    let atEnd = xs[4..]
+    println(len(atEnd))
+    let lastOnly = xs[3..=3]
+    println(len(lastOnly))
+    println(lastOnly[0])
+
+    // A slice of a slice views the same storage, narrowed.
+    let narrowed = xs[1..3][1..]
+    println(len(narrowed))
+    println(narrowed[0])
+
+    // A slice of a `Vec` covers the elements that exist, not its capacity.
+    let v = Vec::new[i32]()
+    v.push(1)
+    v.push(2)
+    v.push(3)
+    v.push(4)
+    let vs = v[1..3]
+    println(len(vs))
+    println(vs[0])
+    println(sum(vs))
+
+    // A slice of a slice value, from a `Vec` widened to `&[i32]`.
+    let all: &[i32] = v[..]
+    let rest = all[2..]
+    println(len(rest))
+    println(rest[0])
+
+    // Strings are sliced by byte offset and yield `&str`. "hello world" has a
+    // single-byte character set, so every offset is a boundary.
+    let text = "hello world"
+    let word = text[0..5]
+    println(word)
+    println(len(word))
+    let tailText = text[6..]
+    println(tailText)
+    let greeting = text[..5]
+    println(greeting)
+    let letter = text[0..=0]
+    println(letter)
+
+    // UTF-8 is respected as long as the cut is on a boundary: "héllo" has a
+    // two-byte `é` at bytes 1 and 2, so `[0..1]` is "h" and `[3..]` is "llo".
+    let accented = "héllo"
+    println(accented[0..1])
+    println(accented[3..])
+
+    // The slice forms also work on a receiver behind a reference.
+    let r = &xs
+    let through = r[1..3]
+    println(len(through))
+    println(through[1])
+
+    // And a computed view is an ordinary value: passed on, and re-sliced.
+    println(first_two(xs[2..]))
+
+    return 0
+}

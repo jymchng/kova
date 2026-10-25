@@ -300,21 +300,33 @@ func (c *checker) checkStmt(s ast.Stmt) Stmt {
 		}
 		return &ComptimeIfStmt{SpanV: v.S, Result: result == 1, Then: thenBlock, Else: elsBlock}
 	case *ast.ComptimeForStmt:
-		// Evaluate lo and hi at compile time.
+		// Evaluate lo, hi and the optional step at compile time. A step that is
+		// not a positive integer would never terminate the unrolled loop (it
+		// would either stand still or walk away from the bound), so it is
+		// rejected instead of being unrolled.
 		lo := c.resolveComptimeInt(v.Lo)
 		hi := c.resolveComptimeInt(v.Hi)
 		if lo < 0 || hi < 0 {
 			c.bag.Error(diagnostics.EType016, v.S, "comptime for loop bounds could not be evaluated at compile time")
 			return nil
 		}
-		if hi-lo > 1024 {
+		step := int64(1)
+		if v.Step != nil {
+			step = c.resolveComptimeInt(v.Step)
+			if step <= 0 {
+				c.bag.Error(diagnostics.ESliceStep, v.Step.Span(),
+					"invalid comptime for loop step %s: a range's step must be a positive integer literal", sliceExprText(v.Step))
+				return nil
+			}
+		}
+		if (hi-lo)/step > 1024 {
 			c.bag.Error(diagnostics.EType017, v.S, "comptime for loop exceeds 1024 iterations (limit)")
 			return nil
 		}
 		// Unroll: for each iteration, push the loop variable as a
 		// comptime value and check the body.
 		var unrolledStmts []Stmt
-		for i := lo; i < hi; i++ {
+		for i := lo; i < hi; i += step {
 			ctEnv := map[string]int64{v.VarName: i}
 			c.pushComptimeEnv(ctEnv)
 			blk := c.checkBlock(v.Body)
@@ -1303,6 +1315,8 @@ func (c *checker) checkExpr(e ast.Expr) Expr {
 		return c.checkField(v)
 	case *ast.IndexExpr:
 		return c.checkIndex(v)
+	case *ast.SliceExpr:
+		return c.checkSlice(v)
 	case *ast.ArrayLit:
 		return c.checkArrayLit(v, expected)
 	case *ast.TupleLit:
@@ -1483,6 +1497,27 @@ func (c *checker) checkForRange(v *ast.ForStmt, re *ast.RangeExpr) Stmt {
 	// single induction-variable loop over them.
 	lo = c.tryCoerce(lo, elemTy)
 	hi = c.tryCoerce(hi, elemTy)
+	// `for i in lo..hi..step` walks every step-th value instead of every value.
+	// The step is an ordinary runtime integer expression of the loop variable's
+	// type; a step written as a literal must be positive, because a zero step
+	// would never reach the end and a negative one would walk away from it (the
+	// range is documented as ascending - PRD p2-04 section 8).
+	var step Expr
+	if re.Step != nil {
+		step = c.checkExpr(re.Step)
+		if t := step.Type(); t == nil || !t.IsInteger() {
+			c.bag.Error(diagnostics.ESliceStep, re.Step.Span(),
+				"invalid for loop step %s: a step is an integer", sliceExprText(re.Step))
+			step = nil
+		} else {
+			step = c.tryCoerce(step, elemTy)
+			if n, ok := sliceConstIndex(re.Step); ok && n <= 0 {
+				c.bag.Error(diagnostics.ESliceStep, re.Step.Span(),
+					"invalid for loop step %d: a range's step must be positive", n)
+				step = nil
+			}
+		}
+	}
 	// Bind the loop variable in a new scope around the body, exactly like the
 	// container form of `for`.
 	oldScope := c.scope
@@ -1499,7 +1534,7 @@ func (c *checker) checkForRange(v *ast.ForStmt, re *ast.RangeExpr) Stmt {
 	}
 	body := c.checkBlock(v.Body)
 	c.scope = oldScope
-	return &ForStmt{SpanV: v.S, Var: lv, Range: &ForRange{Lo: lo, Hi: hi, Inclusive: re.Inclusive, ElemTy: elemTy}, Body: body}
+	return &ForStmt{SpanV: v.S, Var: lv, Range: &ForRange{Lo: lo, Hi: hi, Step: step, Inclusive: re.Inclusive, ElemTy: elemTy}, Body: body}
 }
 
 // derefReceiver strips references from a receiver that is about to be read
@@ -2542,6 +2577,17 @@ func collectCaptures(e Expr, closureLocalVars map[*LocalVar]bool, found func(*Lo
 	case *IndexExpr:
 		collectCaptures(v.Recv, closureLocalVars, found)
 		collectCaptures(v.Idx, closureLocalVars, found)
+	case *SliceExpr:
+		collectCaptures(v.Recv, closureLocalVars, found)
+		if v.Lo != nil {
+			collectCaptures(v.Lo, closureLocalVars, found)
+		}
+		if v.Hi != nil {
+			collectCaptures(v.Hi, closureLocalVars, found)
+		}
+		if v.Step != nil {
+			collectCaptures(v.Step, closureLocalVars, found)
+		}
 	case *IfExpr:
 		collectCaptures(v.Cond, closureLocalVars, found)
 		if v.Then != nil {

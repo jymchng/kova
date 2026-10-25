@@ -1,0 +1,11 @@
+// test_for_range_step_zero.kova - a literal step of zero is rejected.
+//
+// A range ascends, so a zero step would never reach its bound and a negative one
+// would walk away from it. Both are named at check time rather than producing a
+// loop that never terminates or never runs.
+fn main() -> i32 {
+    for i in 0..5..0 {
+        println(i)
+    }
+    return 0
+}

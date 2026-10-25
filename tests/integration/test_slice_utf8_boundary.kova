@@ -1,0 +1,10 @@
+// test_slice_utf8_boundary.kova - a string slice may not split a code point.
+//
+// "héllo" encodes `é` as the two bytes 0xC3 0xA9 at offsets 1 and 2, so a cut
+// at offset 2 lands inside the character. A `&str` that is not valid UTF-8 would
+// break every string operation downstream, so the cut is rejected.
+fn main() -> i32 {
+    let wrong = "héllo"[0..2]
+    println(wrong)
+    return 0
+}
