@@ -1,6 +1,7 @@
 package sema
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/kova/kova-compiler/pkg/diagnostics"
@@ -185,4 +186,192 @@ func requireWarning(t *testing.T, bag *diagnostics.Bag, code diagnostics.Code) d
 	}
 	t.Fatalf("expected a warning with code %s, got: %v", code, bag.All())
 	return diagnostics.Diagnostic{}
+}
+
+// TestIfLetElseIsDeadWhateverTheScrutineeType: W-LET-EXHAUST is a statement
+// about the *sugar*, not about the scrutinee's constructors. The desugaring is
+// `match e { p => a, _ => b }`, so a pattern that cannot fail leaves the second
+// arm nothing to match whether `e` is an Option, an integer, a struct or a
+// tuple. Only the Option/enum spellings were reported before this test existed,
+// because the exhaustiveness pass returns early for a type it cannot enumerate;
+// the `else` arm is reported ahead of that early return.
+func TestIfLetElseIsDeadWhateverTheScrutineeType(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+	}{
+		{"integer", `fn main() {
+    let x = 5
+    if let y = x {
+        println(y)
+    } else {
+        println(0)
+    }
+}
+`},
+		{"bool", `fn main() {
+    let b = true
+    if let c = b {
+        println(1)
+    } else {
+        println(0)
+    }
+}
+`},
+		{"struct", `struct S { v: i32 }
+fn main() {
+    let s = S { v: 1 }
+    if let S { v } = s {
+        println(v)
+    } else {
+        println(0)
+    }
+}
+`},
+		{"tuple", `fn main() {
+    let t = (1, 2)
+    if let (a, b) = t {
+        println(a + b)
+    } else {
+        println(0)
+    }
+}
+`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, bag := analyze(t, tc.src)
+			requireNoErrors(t, bag)
+			w := requireWarning(t, bag, diagnostics.WLetExhaust)
+			if want := elseLine(tc.src); w.Span.Start.Line != want {
+				t.Fatalf("the warning is at line %d, want line %d (the `else`)", w.Span.Start.Line, want)
+			}
+		})
+	}
+}
+
+// elseLine is the 1-based line of the `else` keyword in a snippet shaped like
+// the cases above, so a case can state its source inline without also stating a
+// line number that drifts when the source is edited.
+func elseLine(src string) int {
+	for i, line := range strings.Split(src, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "} else") {
+			return i + 1
+		}
+	}
+	return 0
+}
+
+// TestIfLetElseStaysQuietWhenItCanRun: the warning is not "an `if let` with an
+// `else`", it is "an `else` that can never run". A pattern that can fail - a
+// literal, an enum variant, a struct field tested against a literal - and a
+// guard that can fail both leave the `else` reachable, so nothing is reported.
+func TestIfLetElseStaysQuietWhenItCanRun(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+	}{
+		{"literal over an integer", `fn main() {
+    let x = 5
+    if let 5 = x {
+        println(1)
+    } else {
+        println(0)
+    }
+}
+`},
+		{"literal struct field", `struct S { v: i32 }
+fn main() {
+    let s = S { v: 1 }
+    if let S { v: 9 } = s {
+        println(1)
+    } else {
+        println(0)
+    }
+}
+`},
+		{"enum variant", `enum E { A, B(i32) }
+fn main() {
+    let e = E::A
+    if let E::A = e {
+        println(1)
+    } else {
+        println(0)
+    }
+}
+`},
+		{"guard on an irrefutable pattern", `fn main() {
+    let x = 5
+    if let y = x if y > 3 {
+        println(y)
+    } else {
+        println(0)
+    }
+}
+`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, bag := analyze(t, tc.src)
+			requireNoErrors(t, bag)
+			for _, w := range bag.Warnings() {
+				if w.Code == diagnostics.WLetExhaust {
+					t.Fatalf("unexpected W-LET-EXHAUST for a reachable `else`: %v", w)
+				}
+			}
+		})
+	}
+}
+
+// TestMatchOverNonEnumerableScrutineeStaysSilent: the pass does not judge a
+// user's own `match` over a type it cannot enumerate, and teaching it to report
+// the dead `else` of an `if let` must not widen that into "any dead arm of any
+// match". Two wildcard arms over an `i32` are still accepted without a word.
+func TestMatchOverNonEnumerableScrutineeStaysSilent(t *testing.T) {
+	_, bag := analyze(t, `fn main() {
+    let n = 5
+    match n {
+        _ => println(1),
+        _ => println(2)
+    }
+}
+`)
+	requireNoErrors(t, bag)
+	for _, w := range bag.Warnings() {
+		if w.Code == diagnostics.WMatch001 || w.Code == diagnostics.WMatch002 || w.Code == diagnostics.WLetExhaust {
+			t.Fatalf("an unreachable-arm warning was reported for a plain match: %v", w)
+		}
+	}
+}
+
+// TestIfLetElseChainReportsEachDeadElse: in `if let .. { } else if let .. { } else
+// { }` every level is its own match, so both `else`s are dead once both patterns
+// are irrefutable, and each is named at its own keyword.
+func TestIfLetElseChainReportsEachDeadElse(t *testing.T) {
+	_, bag := analyze(t, `fn main() {
+    let x = 5
+    if let a = x {
+        println(a)
+    } else if let b = 6 {
+        println(b)
+    } else {
+        println(0)
+    }
+}
+`)
+	requireNoErrors(t, bag)
+	lines := map[int]bool{}
+	for _, w := range bag.Warnings() {
+		if w.Code == diagnostics.WLetExhaust {
+			lines[w.Span.Start.Line] = true
+		}
+	}
+	if len(lines) != 2 {
+		t.Fatalf("expected W-LET-EXHAUST at both `else` keywords, got %d warning(s): %v", len(lines), bag.Warnings())
+	}
+	for _, want := range []int{5, 7} {
+		if !lines[want] {
+			t.Fatalf("no W-LET-EXHAUST at line %d; got lines %v", want, lines)
+		}
+	}
 }

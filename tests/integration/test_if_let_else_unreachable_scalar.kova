@@ -1,0 +1,29 @@
+// test_if_let_else_unreachable_scalar.kova - the `else` an irrefutable pattern
+// makes dead is reported whatever the scrutinee's type is (PRD p2-08).
+//
+// The warning is a statement about the sugar, not about the type: `if let p = e
+// { a } else { b }` is `match e { p => a, _ => b }`, so a pattern that cannot
+// fail leaves the second arm nothing to match. Before this fixture existed the
+// message was only ever produced for an enum/Option/Result scrutinee, because the
+// exhaustiveness pass stops early on a type it cannot enumerate - so an `else`
+// this plainly dead went unreported.
+//
+// Both scrutinees below are non-enumerable: an integer and a struct.
+
+struct S { v: i32 }
+
+fn main() {
+    let x = 5
+    if let y = x {
+        println(y)
+    } else {
+        println(0)
+    }
+
+    let s = S { v: 1 }
+    if let S { v } = s {
+        println(v)
+    } else {
+        println(0)
+    }
+}

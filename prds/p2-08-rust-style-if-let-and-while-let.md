@@ -192,6 +192,22 @@ diagnostics became.
    something a reader can act on, and warning about it would fire on every plain
    `if let x = e { .. }`. That distinction is what `ast.ArmOrigin` exists for.
 
+   It also does not depend on the scrutinee being an enum: the desugaring is
+   `match e { p => a, _ => b }`, so a pattern that cannot fail leaves the `_` arm
+   nothing to match whether `e` is an `Option`, an `int`, a struct or a tuple, and
+   `if let x = 5 { .. } else { .. }` warns exactly as the `Option` spelling does.
+   The exhaustiveness pass returns early for a scrutinee type it cannot enumerate,
+   so `checkMatchExhaustive` reports this one arm *before* that early return: the
+   deadness of an `if let`'s `else` is not a judgement about the type's
+   constructors, and a plain `match` over a non-enumerable type keeps its
+   documented silence. Pinned by `pkg/sema/checker_if_let_test.go`
+   (`TestIfLetElseIsDeadWhateverTheScrutineeType`, `…StaysQuietWhenItCanRun`,
+   `TestMatchOverNonEnumerableScrutineeStaysSilent`) and by
+   `tests/integration/test_if_let_else_unreachable_scalar.kova`. A sequence
+   pattern is the one shape `patternCoverage` does not call irrefutable —
+   `[a, ..rest]` needs at least one element — so an `else` after one stays
+   unreported.
+
 6. **`while let` has no value, and a `while let` guard is part of the condition.**
    Section 4 lists guards for both spellings; a guard on `while let` is the
    pattern arm's guard, so the loop stops at the first value that fails it rather

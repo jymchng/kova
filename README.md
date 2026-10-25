@@ -2948,6 +2948,14 @@ arm's pattern. The diagnostics are the matcher's too: a wrong-shaped pattern is
 `error[E-MATCH-004]`, and a moved scrutinee is `error[E-BORROW-*]`. One warning
 is new here: an `else` that a pattern which cannot fail makes dead is
 `warning[W-LET-EXHAUST]`, reported at the `else` — the thing a reader can change.
+It is a statement about the *pattern*, not about the scrutinee's type:
+`if let x = 5 { .. } else { .. }` and `if let S { v } = s { .. } else { .. }` warn
+exactly as the `Option` spelling does, because the sugar's `_` arm has nothing
+left to match whatever the scrutinee is. A pattern that *can* fail — a literal, a
+variant, a struct field tested against a literal, or any binding behind a guard —
+leaves the `else` reachable and is silent. A sequence pattern is the one shape the
+pass does not call total: `[a, ..rest]` needs at least one element, so an `else`
+after it is not reported.
 
 `while let` repeats until the pattern fails:
 
@@ -3013,8 +3021,9 @@ drained through a call, a guard that stops the loop, `break`/`continue` in the
 body, `Option<(i32, i32)>` and `Result`-driven loops, a loop that never runs);
 negatives `test_if_let_binding_scope.kova` (`E-TYPE-035`: the binding does not
 escape), `test_if_let_guard_not_bool.kova` (`E-MATCH-004`) and
-`test_if_let_pattern_mismatch.kova` (`E-CALL-053`); the warning fixture
-`test_if_let_else_unreachable.kova` (`W-LET-EXHAUST`). The shape of the
+`test_if_let_pattern_mismatch.kova` (`E-CALL-053`); the warning fixtures
+`test_if_let_else_unreachable.kova` and `test_if_let_else_unreachable_scalar.kova`
+(`W-LET-EXHAUST`, the second over a non-enumerable scrutinee). The shape of the
 desugaring is pinned by `pkg/parser/parser_if_let_test.go` and the checker's half
 by `pkg/sema/checker_if_let_test.go`. The acceptance program
 `tests/acceptance/ergonomics_if_let_and_while_let.kova` runs the whole surface

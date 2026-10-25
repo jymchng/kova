@@ -361,6 +361,16 @@ func (c *checker) warnUnreachableArm(arm MatchArm, armSpan diagnostics.Span, dup
 	c.bag.Warning(diagnostics.WMatch001, armSpan, "unreachable match arm: an earlier arm already matches every value")
 }
 
+// armSpanOf is the source location to report an arm diagnostic at: the arm's
+// own span when the parser or the desugaring gave it one, and the match's span
+// otherwise, so a diagnostic never lands at line 0.
+func armSpanOf(arm MatchArm, matchSpan diagnostics.Span) diagnostics.Span {
+	if arm.Span.Start.Line != 0 {
+		return arm.Span
+	}
+	return matchSpan
+}
+
 func (c *checker) checkMatchExhaustive(span diagnostics.Span, scrutTy *Type, arms []MatchArm) bool {
 	// An arm whose pattern could not be checked at all (arity mismatch, unknown
 	// variant, wrong scrutinee type) is lowered to a `WildPat{Rejected: true}`
@@ -390,18 +400,24 @@ func (c *checker) checkMatchExhaustive(span diagnostics.Span, scrutTy *Type, arm
 		cov := patternCoverage(arm.Pattern, scrutTy, dom, inDom)
 		// A non-enumerable scrutinee type (integers, bools, strings, structs,
 		// ...) never forces exhaustiveness and never produces unreachable-arm
-		// warnings here; only a non-guarded irrefutable arm makes such a match
-		// total.
+		// warnings here: the compiler cannot decide which literals a type can
+		// take, so it does not judge a user's `match` over one. The `else` of an
+		// `if let` is the exception, and it is not a judgement about the type's
+		// constructors at all: the sugar is `match e { p => a, _ => b }`, so a
+		// pattern that cannot fail leaves the second arm nothing to match
+		// whatever `e`'s type is. Reporting it here is what makes
+		// `if let x = 5 { .. } else { .. }` say W-LET-EXHAUST, as the README and
+		// PRD section 12 promise, instead of only the Option/enum spellings.
 		if !enumerable {
+			if arm.Origin == ast.ArmLetElse && arm.Guard == nil && catchAll {
+				c.warnUnreachableArm(arm, armSpanOf(arm, span), "")
+			}
 			if arm.Guard == nil && cov.irrefutable {
 				catchAll = true
 			}
 			continue
 		}
-		armSpan := arm.Span
-		if armSpan.Start.Line == 0 {
-			armSpan = span
-		}
+		armSpan := armSpanOf(arm, span)
 		// A guarded arm never makes later arms unreachable: the guard can
 		// fail for every value the pattern matches.
 		if arm.Guard != nil {
