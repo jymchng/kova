@@ -1,0 +1,49 @@
+// tests/acceptance/program5_use_tree/main.kova
+//
+// Acceptance Program 5 (use-tree half). One `use` per shape the language
+// offers, and every binding is *executed*, not merely checked:
+//
+//   * a group from a sibling module:        use crate::utils::{self, add as sum, Widget as W};
+//   * an alias in type and value position:  `W` decorates a binding, `sum` is called;
+//   * the `self` member:                    `utils::plus(1, 2)`;
+//   * names that arrive only as re-exports: use crate::facade::{increment, Padding};
+//   * a grouped standard-library import:    use std::{io::{self, print}, string};
+//   * an import that *selects*:             use crate::right::value;
+//
+// The last one is the reason this program uses two modules that both declare
+// `value`. A `pub` item is reachable crate-wide by its short name, so a program
+// that merely imported a *unique* name would still print the right number with
+// the import ignored. Here `left::value` returns 99 and `right::value` returns
+// 2; the recorded output is 2, which only an import that outranks the
+// crate-wide fallback can produce. Likewise the group members are aliased
+// (`add as sum`), because an alias has no crate-wide name to fall back on: a
+// group that expanded only its first member would not compile.
+//
+// The arithmetic is chosen so that a silently dropped binding cannot still
+// produce the recorded output: 15 + 1 + 4 + 4 + 100 = 124, five terms from five
+// different bindings.
+//
+// This program is also the source of the `## Standard Library` -> `Use trees`
+// example in README.md; keep the two identical.
+
+mod utils;
+mod facade;
+mod left;
+mod right;
+
+use crate::utils::{self, add as sum, Widget as W};
+use crate::facade::{increment, Padding};
+use crate::right::value;
+use std::{io::{self, print}, string};
+
+fn main() {
+    let w: W = W { w: 4 };
+    let p: Padding = Padding { p: 100 };
+    let total = sum(5, 10) + increment(0, 0) + utils::plus(1, 2) + w.w + p.p;
+    print("grouped total = ");
+    io::println(f"{total}");
+    let picked = value();
+    let ascii = string::is_ascii("abc");
+    println(f"selected value = {picked}");
+    println(f"string::is_ascii = {ascii}");
+}

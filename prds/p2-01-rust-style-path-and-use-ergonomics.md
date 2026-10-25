@@ -53,6 +53,15 @@ Deviations from the original spec, both recorded rather than silent:
   built-in type system and not to import ergonomics. Write the built-in name
   directly.
 
+One rule the first cut got wrong, fixed here rather than left as a limitation:
+an import **selects**. The bindings were read back only after the crate-wide
+short-name slot had been consulted, so `use crate::right::value;` followed by
+`value()` called another module's `value` — a program naming one item and
+running another, and silent. Constants already had the right order
+(`importedConst` before `Symbols.Consts`), which is how the inconsistency
+surfaced. Function and type position now consult the module's bindings first;
+the crate-wide fallback remains for names a module did not import.
+
 ## 3. Problem Statement
 
 Kova imports are verbose and repetitive, especially when many items come from the same module. Long paths clutter signatures and make refactoring harder. Rust-style `use` grouping and aliases improve readability.
@@ -86,6 +95,13 @@ use std::{io::{self, Read}, collections::HashMap as Map}
 use crate::config::{Config, load as load_config}
 pub use crate::api::Client
 ```
+
+*Not as written:* the first line is the original spec's spelling, and it is
+rejected — `std::io` declares no `Read`, and `HashMap` is a compiler built-in
+rather than an item of `std::collections` (§2 records both deviations). The
+shipped spelling of that line is `use std::{io::{self, print}, string};`; the
+working example, which is also the acceptance program, is under `## Standard
+Library` → `### Use trees` in README.md.
 
 ## 8. Semantics
 
@@ -155,6 +171,22 @@ pub use crate::api::Client
   `TestBrokenReexportChainIsNotACycle`, which pins the difference between a
   chain that ends nowhere and one that loops — the two shared a message before
   it was written.
+- An imported name selects the item the import names. **Covered by**
+  `pkg/sema/use_tree_precedence_test.go` in three positions —
+  `TestImportSelectsOverCrateWideFunction` (the same-name rival returns a
+  different type, so `let s: String = value();` type-checks only if the import
+  answered), `TestImportSelectsOverCrateWideType` (the literal must use the
+  imported struct's field), `TestImportSelectsOverCrateWideConst` — plus
+  `TestImportedTypeFieldOfOtherModuleIsRejected` (the *other* module's field is
+  not a field of the imported type) and `TestCrateWideShortNameStillResolves`
+  (the fallback an unimported name relies on is intact). Mutation-checked: with
+  the crate-wide slot consulted first, the function and type tests fail.
+- The documented example is the program the suite runs. **Covered by**
+  `pkg/harness/TestReadmeUseTreeExampleIsTheAcceptanceProgram`, which compares
+  the `## Standard Library` → `### Use trees` code block to
+  `tests/acceptance/program5_use_tree/main.kova` statement by statement. Before
+  it existed the page showed `use std::{io::{self, Read}, collections::HashMap
+  as Map};`, which the compiler rejects with two `E-USE-UNRESOLVED` errors.
 
 ## 14. Test Coverage
 
@@ -164,8 +196,19 @@ pub use crate::api::Client
   chains, a re-exported module, a chain that loops and a chain that ends
   nowhere. Module *loading* is unchanged by this PRD and keeps
   `pkg/modloader`'s cycle tests.
+- Binding precedence: `pkg/sema/use_tree_precedence_test.go` — the import wins
+  over a same-named crate-wide item in value, type and constant position, and
+  the fallback still answers where nothing was imported.
 - Visibility tests: `TestUsePrivateItemDiagnostic`.
 - Integration tests for multi-file projects: `tests/integration/use_tree/`.
+- Acceptance program: `tests/acceptance/program5_use_tree/` — a crate that
+  compiles, links and *runs*, covering a group with aliased members, the `self`
+  member, two records that exist only as re-exports, a grouped `std::` import
+  and an import that selects between two same-named `pub` functions. Three
+  mutations were applied and each turned it red: dropping the aliased group
+  member (`E-CALL-114 unknown function sum`), dropping `string` from the std
+  group (`E-CALL-114 unknown function is_ascii`), and restoring the
+  crate-wide-first precedence (prints 99 where the recording is 2).
 - Negative tests for duplicate/unresolved imports:
   `TestUseDuplicateNameDiagnostic`, `TestUseUnresolvedItemDiagnostic`,
   `TestUseUnresolvedModuleDiagnostic`, and the
@@ -227,10 +270,21 @@ Two rules the PRD does not state but the shipped behaviour requires:
   Without that rule `use std::string;` and `use self;`-style members have to be
   special-cased, and `use crate::utils;` (a module) is indistinguishable from
   `use crate::utils::add` (an item) by segment count alone.
+- An import **selects**, and must be consulted before the crate-wide
+  short-name slot. The first implementation asked the crate-wide slot first and
+  the import second, so with `left::value -> i32` and `right::value -> String`,
+  `use crate::right::value;` then `value()` called *left's* function — a program
+  that names one item and runs another. Constants were already right
+  (`lookupConstName` asks `importedConst` before `Symbols.Consts`), which is what
+  made the inconsistency visible. Function and type position now ask the
+  module's bindings first and use the crate-wide slot only for a name the module
+  did not import; the fallback itself is unchanged, so existing code that leans
+  on it still compiles (`TestCrateWideShortNameStillResolves`).
 - A bare `use Name` with no module part falls back to the crate-wide reach a
   `pub` item already has elsewhere in the checker. Two `pub` items of one name in
-  different modules are not disambiguated by such a `use`; that already was, and
-  remains, the general short-name rule rather than a property of imports.
+  different modules are disambiguated by a *path-qualified* import
+  (`use crate::right::value;`) but not by a bare `use value;`; that is the
+  general short-name rule rather than a property of imports.
 
 Re-exports are collected for every module *before* any import is resolved. A
 single pass would make a facade's republished name visible only to modules

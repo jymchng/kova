@@ -1,0 +1,18 @@
+// tests/acceptance/program5_use_tree/utils.kova
+// The module the entry module reaches through a group, an alias and two
+// re-exports; it never spells any of these names with a full path.
+pub fn add(a: i32, b: i32) -> i32 {
+    return a + b;
+}
+
+pub fn plus(a: i32, b: i32) -> i32 {
+    return a + b + 1;
+}
+
+pub struct Widget {
+    pub w: i32,
+}
+
+pub struct Padding {
+    pub p: i32,
+}

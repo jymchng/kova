@@ -446,12 +446,18 @@ func (c *checker) lookupNamedType(path []string) *NamedType {
 				}
 			}
 		}
-		if nt, ok := c.prog.Symbols.Types[name]; ok {
+		// A type the module imported, possibly under an alias:
+		// `use utils::Widget as W;` makes `W` name utils' `Widget`. This is
+		// consulted before the bare-name slot because an import *selects*:
+		// `use crate::right::Item;` must name right's Item even when a
+		// different module's Item is the one the crate-wide slot holds. The
+		// bare slot is the fallback for a name the module did not import, so
+		// it cannot be allowed to answer first -- that made an explicit
+		// import silently resolve to an unrelated type.
+		if nt := c.importedType(name); nt != nil {
 			return nt
 		}
-		// A type the module imported, possibly under an alias:
-		// `use utils::Widget as W;` makes `W` name utils' `Widget`.
-		if nt := c.importedType(name); nt != nil {
+		if nt, ok := c.prog.Symbols.Types[name]; ok {
 			return nt
 		}
 		return nil

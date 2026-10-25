@@ -1,0 +1,5 @@
+// tests/acceptance/program5_use_tree/right.kova
+// The `value` the entry module actually imports.
+pub fn value() -> i32 {
+    return 2;
+}

@@ -514,15 +514,21 @@ func (c *checker) checkCall(v *ast.CallExpr) Expr {
 		if len(id.Path) > 1 {
 			fn = c.lookupQualifiedFunction(id.Path)
 		}
+		// A name the module brought into scope with `use` names a function of
+		// the module its `use` points at; see pkg/sema/checker_imports.go.
+		// This is consulted before the crate-wide short-name slot because an
+		// import *selects*: `use crate::right::value;` must call right's
+		// `value` even when another module's `value` is what the crate-wide
+		// slot happens to hold. The crate-wide slot is the fallback for a name
+		// the module did not import -- checking it first made an explicit
+		// import silently call an unrelated function of the same name.
+		if fn == nil {
+			fn = c.importedFunction(name)
+		}
 		if fn == nil {
 			if f, ok := c.prog.Symbols.Functions[name]; ok {
 				fn = f
 			}
-		}
-		// A name the module brought into scope with `use` names a function of
-		// the module its `use` points at; see pkg/sema/checker_imports.go.
-		if fn == nil {
-			fn = c.importedFunction(name)
 		}
 		if fn != nil {
 			// Validate parameter declaration ordering (defaults after required).
