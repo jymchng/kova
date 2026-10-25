@@ -16,7 +16,20 @@ Improve module paths and `use` imports with grouped imports, aliases, nested pat
 
 ## 2. Status and Relationship to Existing Kova
 
-Proposed for Kova v1.x. Parser and module-loader changes.
+**Implemented.** The parser records the full use tree (groups, aliases, nested
+groups, `self`, `super`, `crate`, glob); `pkg/sema/use_tree.go` expands it into a
+canonical import list and resolves it against the module tree, and the checker
+reads the resulting bindings back in value, type, constant and qualifier
+position (`pkg/sema/checker_imports.go`).
+
+What the pre-implementation compiler did with the same source, recorded because
+each of these was a silent or misleading failure rather than a missing feature:
+a grouped import parsed and bound *nothing* (the first `Parts` list of the
+declaration was the only one the resolver read, so `use std::{string, io};` left
+`is_ascii` unknown), an item imported from a sibling module was
+`E-CALL-114 unknown function add` (the binding was recorded but never read), an
+alias appeared to work only when a built-in happened to share the leaf name, and
+`pub use facade::x` was rejected as `unresolved module path`.
 
 ## 3. Problem Statement
 
@@ -91,19 +104,50 @@ pub use crate::api::Client
 
 ## 13. Acceptance Criteria
 
-- Grouped imports resolve correctly.
-- Aliases work in type and value positions.
-- `self` imports the module.
-- Re-exports are visible to downstream modules.
-- Unresolved paths produce clear diagnostics.
+- Grouped imports resolve correctly. **Covered by**
+  `pkg/sema/use_tree_test.go:TestGroupedUseTreeBindsEveryMember` (asserts the
+  three bindings the group produces, and their source module/name),
+  `TestNestedGroupImportsInnermostMember`, and
+  `tests/integration/use_tree/` (a multi-file program that compiles and runs).
+  Mutation-checked: dropping group members in `expandUseTree` fails all three.
+- Aliases work in type and value positions. **Covered by**
+  `TestUseAliasWorksInTypeAndValuePosition` (one alias naming a type, one naming
+  a function) and the integration case. Mutation-checked: removing the
+  type-position import lookup makes it fail with `unknown type W`.
+- `self` imports the module. **Covered by** `TestUseSelfMemberImportsModule`,
+  which also asserts the binding is recorded as a module rather than an item,
+  and by the integration case, whose `self` binding is then used as the
+  qualifier `utils::plus(1, 2)`.
+- Re-exports are visible to downstream modules. **Covered by**
+  `TestReexportVisibleDownstream` (item, including an aliased re-export) and
+  `TestReexportedModuleIsVisibleDownstream` (`pub use crate::io::{self}` then
+  `use facade::io::shout`). Mutation-checked: removing the re-export follow
+  fails both.
+- Unresolved paths produce clear diagnostics. **Covered by**
+  `TestUseUnresolvedItemDiagnostic` (`E-USE-UNRESOLVED`),
+  `TestUseUnresolvedModuleDiagnostic` (`E-NAME-007`),
+  `TestUseDuplicateNameDiagnostic` (`E-USE-DUP`),
+  `TestUsePrivateItemDiagnostic` (`E-USE-VIS`),
+  `TestUseGlobRejected` (`E-USE-GLOB`),
+  `TestUseReexportCycleDiagnostic` (`E-USE-CYCLE`), and
+  `TestBrokenReexportChainIsNotACycle`, which pins the difference between a
+  chain that ends nowhere and one that loops — the two shared a message before
+  it was written.
 
 ## 14. Test Coverage
 
-- Parser tests for use trees.
-- Module-loader tests for resolution and cycles.
-- Visibility tests.
-- Integration tests for multi-file projects.
-- Negative tests for duplicate/unresolved imports.
+- Parser tests for use trees: `pkg/parser/parser_use_tree_test.go` — grouped,
+  aliased, nested-with-`self`, the three path keywords, glob, `pub use`.
+- Resolution and cycle behaviour: `pkg/sema/use_tree_test.go` — re-export
+  chains, a re-exported module, a chain that loops and a chain that ends
+  nowhere. Module *loading* is unchanged by this PRD and keeps
+  `pkg/modloader`'s cycle tests.
+- Visibility tests: `TestUsePrivateItemDiagnostic`.
+- Integration tests for multi-file projects: `tests/integration/use_tree/`.
+- Negative tests for duplicate/unresolved imports:
+  `TestUseDuplicateNameDiagnostic`, `TestUseUnresolvedItemDiagnostic`,
+  `TestUseUnresolvedModuleDiagnostic`, and the
+  `tests/integration/use_tree_glob/` fixture.
 
 ## 15. Migration and Compatibility
 
@@ -130,6 +174,43 @@ Start with grouped imports and aliases, then nested groups, then re-exports.
 
 ## 20. Open Questions
 
-- Should glob imports be supported?
-- How are conflicting aliases handled?
-- Can `use` appear inside functions?
+- Should glob imports be supported? **No, not in this version.** `use a::*` is
+  rejected by name: `E-USE-GLOB`, "glob import `utils::*` is not enabled; name
+  the imported items explicitly", instead of binding everything the source
+  module happens to declare, which is what a glob would have done silently.
+  Nothing in `tests/` or `std/` uses one.
+- How are conflicting aliases handled? **One local name, one item.** A second
+  `use` that binds the same name to a *different* module or item is `E-USE-DUP`
+  at the second declaration, naming the binding it collides with; importing the
+  same item twice under the same name is accepted, since it changes nothing.
+  Two *different* aliases for one item remain legal, which is the case the PRD
+  asks for.
+- Can `use` appear inside functions? **No.** `use` stays an item, as it was
+  before this PRD. Accepting it in a block would need block-scoped import
+  bindings, and the checker's scopes carry locals, not modules; that is a
+  separate change, not a parser relaxation.
+
+## 21. What Implementation Taught This PRD
+
+The PRD asks for a canonical expansion "during parsing or an early pass". It is
+done in `pkg/sema`, not in the parser, for one reason: an expansion has to know
+the module tree to give `self`, `super` and `crate` a meaning, and the parser has
+no module tree. The parser therefore only records the tree, and the resolver
+decides. This also keeps `use` diagnostics next to the module diagnostics that
+share their vocabulary.
+
+Two rules the PRD does not state but the shipped behaviour requires:
+
+- A path the module tree consumes *entirely* names a module, not an item in it.
+  Without that rule `use std::string;` and `use self;`-style members have to be
+  special-cased, and `use crate::utils;` (a module) is indistinguishable from
+  `use crate::utils::add` (an item) by segment count alone.
+- A bare `use Name` with no module part falls back to the crate-wide reach a
+  `pub` item already has elsewhere in the checker. Two `pub` items of one name in
+  different modules are not disambiguated by such a `use`; that already was, and
+  remains, the general short-name rule rather than a property of imports.
+
+Re-exports are collected for every module *before* any import is resolved. A
+single pass would make a facade's republished name visible only to modules
+visited after the facade, and module order is an implementation detail the
+program must not be able to observe.

@@ -271,67 +271,6 @@ func (r *resolver) resolveTrait(m *Module, td *ast.TraitDecl) {
         m.Traits = append(m.Traits, &Trait{Named: nt, Decl: td, Span: td.S})
 }
 
-// resolveUses processes `use` declarations in a module and populates the
-// module's UseImports map. This enables cross-module symbol resolution
-// during type checking.
-func (r *resolver) resolveUses(m *Module) {
-        for _, u := range m.Uses {
-                parts := strings.Split(u.Path, "::")
-                if len(parts) == 0 {
-                        continue
-                }
-                // Find the source module by walking the module tree
-                var sourceModule *Module
-                // Try relative to current module first, then from root
-                sourceModule = r.findModule(m, parts[:len(parts)-1])
-                if sourceModule == nil {
-                        // Try from root
-                        sourceModule = r.findModuleFromRoot(parts[:len(parts)-1])
-                }
-                // For std::* use paths, the modloader registers the module
-                // under path "std::<name>". The user-written `use std::string;`
-                // has parts=["std", "string"], so parts[:len-1]=["std"].
-                // findModuleFromRoot(["std"]) won't find a module path "std"
-                // (we don't have a "std" module — only "std::string" etc.).
-                // Handle this by also trying the FULL use path as the module path.
-                if sourceModule == nil && len(parts) >= 2 && parts[0] == "std" {
-                        target := strings.Join(parts, "::")
-                        for _, mod := range r.prog.Modules {
-                                if mod.FullPath == target {
-                                        sourceModule = mod
-                                        break
-                                }
-                        }
-                }
-                if sourceModule == nil {
-                        r.prog.Bag.Error(diagnostics.EName007, u.Span, "unresolved module path: %s", strings.Join(parts[:len(parts)-1], "::"))
-                        continue
-                }
-
-                // For `use std::string;`, the local name is "string"
-                // (the last path segment) and it refers to the std::string
-                // module. Cross-module function calls like `string::foo(...)`
-                // resolve via mangleName which produces "string::foo".
-                lastPart := parts[len(parts)-1]
-                if lastPart == "*" {
-                        // Glob import: bring all pub symbols from the source module
-                        m.UseImports["*"] = &UseImport{
-                                LocalName:    "*",
-                                SourceModule: sourceModule.FullPath,
-                                IsGlob:       true,
-                        }
-                } else {
-                        // Named import
-                        localName := lastPart
-                        m.UseImports[localName] = &UseImport{
-                                LocalName:    localName,
-                                SourceModule: sourceModule.FullPath,
-                                OriginalName: lastPart,
-                        }
-                }
-        }
-}
-
 // findModule walks the module tree from the current module to find a
 // submodule by path parts (e.g. ["network", "tcp"]).
 func (r *resolver) findModule(start *Module, parts []string) *Module {

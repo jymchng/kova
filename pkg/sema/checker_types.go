@@ -449,6 +449,11 @@ func (c *checker) lookupNamedType(path []string) *NamedType {
 		if nt, ok := c.prog.Symbols.Types[name]; ok {
 			return nt
 		}
+		// A type the module imported, possibly under an alias:
+		// `use utils::Widget as W;` makes `W` name utils' `Widget`.
+		if nt := c.importedType(name); nt != nil {
+			return nt
+		}
 		return nil
 	}
 	for _, cand := range c.qualifiedCandidates(path) {

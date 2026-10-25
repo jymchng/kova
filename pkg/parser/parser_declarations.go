@@ -933,8 +933,7 @@ func (p *Parser) parseUsePath() ast.UsePath {
 	start := p.peek().Span
 	up := ast.UsePath{Span: start}
 	// Parse path segments
-	first := p.expect(lexer.TokenIdent, "use path").Value
-	up.Parts = append(up.Parts, first)
+	up.Parts = append(up.Parts, p.parseUseSegment())
 	for p.accept(lexer.OpDoubleColon) {
 		if p.accept(lexer.OpStar) {
 			up.Glob = true
@@ -951,8 +950,7 @@ func (p *Parser) parseUsePath() ast.UsePath {
 			p.expect(lexer.OpRBrace, "'}'")
 			break
 		}
-		tok := p.expect(lexer.TokenIdent, "use path segment")
-		up.Parts = append(up.Parts, tok.Value)
+		up.Parts = append(up.Parts, p.parseUseSegment())
 	}
 	// alias
 	if p.accept(lexer.KwAs) {
@@ -960,6 +958,22 @@ func (p *Parser) parseUsePath() ast.UsePath {
 		up.Alias = alias.Value
 	}
 	return up
+}
+
+// parseUseSegment reads one segment of a use path. Besides a plain identifier a
+// use path may name one of the path keywords `self`, `super` and `crate`, so
+// `use self::config::Config`, `use super::io` and `use crate::api::Client` all
+// parse. The keyword is kept verbatim in the segment list: pkg/sema's use-tree
+// expansion is what gives it a meaning (a leading `self` denotes the module the
+// `use` is written in, a leading `super` its parent, `crate` the crate root),
+// so the parser stays a pure syntax pass and needs no module tree of its own.
+func (p *Parser) parseUseSegment() string {
+	switch p.peek().Kind {
+	case lexer.TokenIdent, lexer.KwSelf, lexer.KwSuper:
+		return p.advance().Value
+	}
+	p.expect(lexer.TokenIdent, "use path segment")
+	return ""
 }
 
 func (p *Parser) parseComptimeLet(attrs []ast.Attribute) ast.Item {

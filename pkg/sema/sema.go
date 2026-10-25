@@ -66,6 +66,11 @@ type Module struct {
 	// UseImports tracks which symbols were brought into scope via `use`.
 	// Maps local name -> (source module path, original name).
 	UseImports map[string]*UseImport
+	// Reexports records the items this module republishes with `pub use`,
+	// keyed by the name the re-export makes visible. A downstream module that
+	// writes `use facade::add` where facade.kova says `pub use crate::utils::add`
+	// resolves `add` through this map (see resolver.followReexport).
+	Reexports map[string]*UseImport
 }
 
 // UseImport records a single `use` import binding.
@@ -74,6 +79,15 @@ type UseImport struct {
 	SourceModule string // full path of the source module
 	OriginalName string // name in the source module
 	IsGlob       bool   // `use foo::*` brings everything
+	// IsModule records that the imported name denotes the source *module*
+	// itself rather than an item declared in it. `use std::io` and the `self`
+	// member of a group (`use std::io::{self, Read}`) both bind a module name,
+	// so `io::println_str(..)` resolves against the module, not against an
+	// item called `io`.
+	IsModule bool
+	// IsReexport records that the binding came from a `pub use`, so other
+	// modules may reach the item through this module.
+	IsReexport bool
 }
 
 // SymbolTable is the global symbol table across modules.
@@ -175,6 +189,7 @@ func AnalyzeModules(files []*ast.File, modulePaths []string, bag *diagnostics.Ba
 			Items:      f.Items,
 			SubModules: make(map[string]*Module),
 			UseImports: make(map[string]*UseImport),
+			Reexports:  make(map[string]*UseImport),
 		}
 		if modulePaths != nil && i < len(modulePaths) {
 			m.FullPath = modulePaths[i]
@@ -201,7 +216,16 @@ func AnalyzeModules(files []*ast.File, modulePaths []string, bag *diagnostics.Ba
 		return prog
 	}
 
-	// 2.5. Process `use` declarations to bring symbols into scope.
+	// 2.4. Record `pub use` re-exports for every module before any import is
+	// resolved, so that an import reaching an item through a facade does not
+	// depend on the order the modules happen to be visited in.
+	for _, m := range prog.Modules {
+		r.collectReexports(m)
+	}
+
+	// 2.5. Process `use` declarations to bring symbols into scope: expand each
+	// use tree (groups, aliases, `self`) and bind the result. See
+	// pkg/sema/use_tree.go.
 	for _, m := range prog.Modules {
 		r.resolveUses(m)
 	}

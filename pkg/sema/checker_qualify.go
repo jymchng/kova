@@ -39,7 +39,13 @@ func (c *checker) qualifiedCandidates(path []string) []string {
 	if len(path) <= 1 {
 		return []string{joined}
 	}
-	out := make([]string, 0, 4)
+	out := make([]string, 0, 5)
+	// A path whose first segment is a module this module imported resolves
+	// against that module first: `use std::string as str_util;` makes
+	// `str_util::is_ascii` name std::string's `is_ascii`.
+	if cand, ok := c.importQualifiedCandidate(path); ok {
+		out = append(out, cand)
+	}
 	if c.cur != nil && c.cur.FullPath != "" {
 		segs := strings.Split(c.cur.FullPath, "::")
 		// Longest prefix first: the current module, then its parent, ...

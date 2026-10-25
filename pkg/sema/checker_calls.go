@@ -519,6 +519,11 @@ func (c *checker) checkCall(v *ast.CallExpr) Expr {
 				fn = f
 			}
 		}
+		// A name the module brought into scope with `use` names a function of
+		// the module its `use` points at; see pkg/sema/checker_imports.go.
+		if fn == nil {
+			fn = c.importedFunction(name)
+		}
 		if fn != nil {
 			// Validate parameter declaration ordering (defaults after required).
 			c.validateParamDefaults(fn, fn.Decl)

@@ -1,0 +1,7 @@
+mod utils;
+
+use utils::*;
+
+fn main() {
+    println(f"{add(1, 2)}");
+}

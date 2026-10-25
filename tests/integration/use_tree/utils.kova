@@ -1,0 +1,12 @@
+// Module reached only through grouped imports, aliases and a re-export.
+pub fn add(a: i32, b: i32) -> i32 {
+    return a + b;
+}
+
+pub fn plus(a: i32, b: i32) -> i32 {
+    return a + b + 1;
+}
+
+pub struct Widget {
+    pub w: i32,
+}

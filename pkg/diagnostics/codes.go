@@ -315,6 +315,11 @@ const (
 	EModDup        Code = "E-MOD-DUP"
 	EModNotFound   Code = "E-MOD-NOTFOUND"
 	EUsePrivate    Code = "E-USE-PRIVATE"
+	EUseUnresolved Code = "E-USE-UNRESOLVED"
+	EUseDup        Code = "E-USE-DUP"
+	EUseVis        Code = "E-USE-VIS"
+	EUseCycle      Code = "E-USE-CYCLE"
+	EUseGlob       Code = "E-USE-GLOB"
 	EName001       Code = "E-NAME-001"
 	EName002       Code = "E-NAME-002"
 	EName003       Code = "E-NAME-003"
@@ -611,6 +616,11 @@ var registryEntries = []Entry{
 	{Code: EModDup, Severity: SeverityError, Summary: "duplicate module <quoted>: a module of that name is already declared"},
 	{Code: EModNotFound, Severity: SeverityError, Summary: "module <text> not found: <value>"},
 	{Code: EUsePrivate, Severity: SeverityError, Summary: "private item <text> is not accessible from module <text>"},
+	{Code: EUseUnresolved, Severity: SeverityError, Summary: "use path `<text>` does not resolve: `<text>`"},
+	{Code: EUseDup, Severity: SeverityError, Summary: "duplicate imported name `<text>`: already bound by another `use`"},
+	{Code: EUseVis, Severity: SeverityError, Summary: "`<text>` is private, so importing it into module `<text>` is not allowed"},
+	{Code: EUseCycle, Severity: SeverityError, Summary: "re-export cycle: `<text>` re-exports itself through `<text>`"},
+	{Code: EUseGlob, Severity: SeverityError, Summary: "glob import `<text>` is not enabled; name the imported items explicitly"},
 	{Code: EName001, Severity: SeverityError, Summary: "`<text>` is not a trait, so `impl <text><text>` cannot be checked"},
 	{Code: EName002, Severity: SeverityError, Summary: "conflicting implementations of trait `<text>` for type `<text>`"},
 	{Code: EName003, Severity: SeverityError, Summary: "duplicate type <text>"},

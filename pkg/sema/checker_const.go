@@ -428,6 +428,9 @@ func (c *checker) lookupConstName(name string) *Const {
 			return con
 		}
 	}
+	if con := c.importedConst(name); con != nil {
+		return con
+	}
 	return c.prog.Symbols.Consts[name]
 }
 
