@@ -57,6 +57,30 @@ func (c *checker) checkBlockExpecting(b *ast.Block, expected *Type) *Block {
 				hb.Stmts = append(hb.Stmts, hstmt)
 				continue
 			}
+			// The same for a trailing `for`: a value-producing loop yields a
+			// `Vec<T>`, so it is only promoted when the block's value can be
+			// one - a declared `Vec<T>` type, or no declared type at all inside
+			// an already value-consuming block (the body of a `for` expression,
+			// a match arm whose value is used, ...). The narrow gate matters:
+			// `fn f() -> i32 { for i in 0..3 { println(i) } }` must keep
+			// reporting the return-type mismatch it reported before, not turn
+			// into "this body yields nothing to collect".
+			if fs, ok := st.(*ast.ForStmt); ok && forValueFits(expected) {
+				val, hstmt := c.checkForValue(&ast.ForExpr{
+					Base:    fs.Base,
+					Pattern: fs.Pattern,
+					Iter:    fs.Iter,
+					Body:    fs.Body,
+				})
+				if val != nil {
+					hb.Expr = val
+					continue
+				}
+				if hstmt != nil {
+					hb.Stmts = append(hb.Stmts, hstmt)
+				}
+				continue
+			}
 		}
 		if expected != nil && i == len(b.Stmts)-1 {
 			oldExp := c.expectedType
@@ -240,7 +264,18 @@ func (c *checker) checkStmt(s ast.Stmt) Stmt {
 	case *ast.BreakStmt:
 		var val Expr
 		if v.Value != nil {
+			// A `break` leaves the loop and has no channel to deliver a value
+			// through: the value of a `for` expression is the vector its body
+			// yields (PRD p2-06), and a statement loop produces nothing at all.
+			// The value used to be checked and then dropped, so `break 99` read
+			// like a break-with-value and silently meant a plain `break`.
+			// Reported instead of discarded, at the value that has nowhere to
+			// go; the expression is still checked so a mistake inside it is
+			// reported too.
 			val = c.checkExpr(v.Value)
+			c.bag.Error(diagnostics.EExprBreak, v.Value.Span(),
+				"`break` carries no value: a `for` expression's value is what its body yields, so this value would be discarded")
+			val = nil
 		}
 		return &BreakStmt{SpanV: v.S, Value: val}
 	case *ast.ContinueStmt:
@@ -1344,11 +1379,26 @@ func (c *checker) checkExpr(e ast.Expr) Expr {
 		return c.checkTupleLit(v, expected)
 	case *ast.IfExpr:
 		return c.checkIfExpr(v, expected)
+	case *ast.ForExpr:
+		// A `for` whose body values are consumed: the loop collects them into
+		// a `Vec<T>` and that vector is the value (see checker_for_expr.go).
+		return c.checkForExpr(v)
 	case *ast.BlockExpr:
 		// A block used as a value has the type of its trailing expression, so
 		// the surrounding declared type applies to that expression (an `if` or
 		// a `match` there unifies its branches at it).
+		//
+		// A block in expression position is consumed by construction - that is
+		// what put it here rather than in statement position - so the block is
+		// marked as delivering a value even when nothing declares its type.
+		// Without the mark a trailing `if`, `match` or `for` stayed a statement
+		// and the block's type was `()`: `let pick = { if c { 1 } else { 2 } }`
+		// bound a unit (PRD p2-06, "blocks create scopes and yield their last
+		// expression").
+		oldConsumed := c.blockValueConsumed
+		c.blockValueConsumed = true
 		blk := c.checkBlockExpecting(v.Block, expected)
+		c.blockValueConsumed = oldConsumed
 		return &BlockExpr{SpanV: v.S, Block: blk, Ty: blk.Type}
 	case *ast.MatchExpr:
 		scrut := c.checkExpr(v.Scrutinee)
@@ -2619,6 +2669,19 @@ func collectCaptures(e Expr, closureLocalVars map[*LocalVar]bool, found func(*Lo
 		}
 	case *BlockExpr:
 		collectCapturesBlock(v.Block, closureLocalVars, found)
+	case *ForExpr:
+		// A `for` value's body is evaluated inside the enclosing function, so a
+		// name it reads from the surrounding frame is still a capture.
+		if v.Loop != nil {
+			if v.Loop.Range != nil {
+				collectCaptures(v.Loop.Range.Lo, closureLocalVars, found)
+				collectCaptures(v.Loop.Range.Hi, closureLocalVars, found)
+				collectCaptures(v.Loop.Range.Step, closureLocalVars, found)
+			} else {
+				collectCaptures(v.Loop.Iter, closureLocalVars, found)
+			}
+			collectCapturesBlock(v.Loop.Body, closureLocalVars, found)
+		}
 	case *InterpExpr:
 		for _, p := range v.Parts {
 			if p.IsExpr {

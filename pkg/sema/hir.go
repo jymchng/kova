@@ -282,6 +282,19 @@ type ForStmt struct {
         // integer from Lo up to (but not including, or including for `..=`) Hi.
         // Iter is nil in that case. See checkForRange.
         Range *ForRange
+
+        // Collect is set when the loop is a *value* (`let vs = for x in xs {
+        // .. }`, see ForExpr): the body values are pushed into a `Vec<T>` whose
+        // hidden binding this is, and the value of the loop is that vector. The
+        // emitter allocates the vector and registers its slot for this Var, so
+        // no other pass has to know the collection exists. It is nil for a
+        // statement `for`, which discards its body values.
+        Collect *LocalVar
+        // CollectTy is the type of the collected vector (`Vec<T>`) and
+        // CollectElem the type of one element (T, the body's value type). Both
+        // are nil exactly when Collect is nil.
+        CollectTy   *Type
+        CollectElem *Type
 }
 
 // ForRange holds the bounds of a numeric range loop. Lo and Hi are lowered at
@@ -665,6 +678,23 @@ type BlockExpr struct {
         Block *Block
         Ty    *Type
 }
+
+// ForExpr is a `for` loop used as a value (PRD p2-06): the loop is an ordinary
+// ForStmt whose Collect binding receives one element per iteration, and the
+// expression's value is that collected `Vec<T>`. Keeping the loop itself a
+// ForStmt means there is one loop lowering rather than two - the emitter's
+// `for` path runs unchanged and pushes the body's value when Collect is set -
+// so an array, a slice, a `Vec`, a string and a numeric range all collect with
+// the iteration rules they already have.
+type ForExpr struct {
+        SpanV diagnostics.Span
+        Loop  *ForStmt
+        Ty    *Type
+}
+
+func (*ForExpr) exprNode()   {}
+func (e *ForExpr) Type() *Type { return e.Ty }
+func (e *ForExpr) Span() diagnostics.Span { return e.SpanV }
 
 func (*BlockExpr) exprNode() {}
 func (e *BlockExpr) Type() *Type { return e.Ty }

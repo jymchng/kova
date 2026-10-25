@@ -127,6 +127,16 @@ func (p *Parser) parseFor() *ast.ForStmt {
 	return &ast.ForStmt{Base: ast.Base{S: p.spanFrom(startTok)}, Pattern: pat, Iter: iter, Body: body}
 }
 
+// parseForExpr parses a `for` in *expression* position and yields the
+// collecting form: `let doubled = for x in scores { x * 2 }` produces one
+// element per iteration. The grammar is the statement's, so the two spellings
+// cannot drift apart; only the node differs, and that is what tells the checker
+// the body values are consumed rather than discarded.
+func (p *Parser) parseForExpr() *ast.ForExpr {
+	fs := p.parseFor()
+	return &ast.ForExpr{Base: fs.Base, Pattern: fs.Pattern, Iter: fs.Iter, Body: fs.Body}
+}
+
 func (p *Parser) parseIfStmt() *ast.IfStmt {
 	return p.parseIfLike(lexer.KwIf)
 }

@@ -363,7 +363,7 @@ byte-identical apart from the prefix.
 | ✅ | **User-defined error conversion** — `?` returns early with the enclosing function's error type, applying the built-in `&str`→`String` coercion or a declared `impl From<E> for E2` conversion; a missing, ambiguous, or malformed conversion is a compile-time error, and a second `impl` of the same trait for the same type is rejected at its declaration |
 | ✅ | **Import cycle detection** — direct, indirect, and 3-module `mod` cycles are rejected with the full chain (`a.kova -> b.kova -> a.kova`) and a source location; diamond and repeated imports stay valid |
 | ✅ | **Reliable EOF semantics** — `io::read_line_result()` distinguishes `Ok(Some(line))` / `Ok(None)` / `Err`; a blank line is never EOF, and CRLF/UTF-8/large input plus repeated reads after EOF follow the documented contract |
-| ✅ | **Control flow**: `if` / `else if` / `else`, `while`, `loop`, `for x in iter`, `for i in lo..hi` / `lo..=hi` / `lo..hi..step` (a runtime numeric range, lowered to an induction-variable loop; the start, the end and the optional step are ordinary runtime expressions evaluated once, the step must be positive, and the loop variable takes their common numeric type); `xs[lo..hi]` / `xs[..]` slicing with checked bounds (see [Slicing and Ranges](#slicing-and-ranges)), `break`, `continue`, `return`, and a bare block statement `{ ... }` (its body is emitted in order and it has its own scope; a trailing bare block delivers the enclosing block's value, a non-trailing one discards its own) |
+| ✅ | **Control flow**: `if` / `else if` / `else`, `while`, `loop`, `for x in iter`, `for i in lo..hi` / `lo..=hi` / `lo..hi..step` (a runtime numeric range, lowered to an induction-variable loop; the start, the end and the optional step are ordinary runtime expressions evaluated once, the step must be positive, and the loop variable takes their common numeric type); `xs[lo..hi]` / `xs[..]` slicing with checked bounds (see [Slicing and Ranges](#slicing-and-ranges)), `break`, `continue`, `return`, and a bare block statement `{ ... }` (its body is emitted in order and it has its own scope; a trailing bare block delivers the enclosing block's value, a non-trailing one discards its own); every one of `if`/`else`, a bare block, `match` and `for` is also an *expression* where its value is consumed - the branches and arms are unified at the declared type, a bare block yields its last expression, and a `for` collects one element per iteration into a `Vec<T>` (see [Expression-Oriented Control Flow](#expression-oriented-control-flow-blocks-if-match-and-for-as-values)) |
 | ✅ | **String interpolation** `f"{x}"` with format spec support `f"{x:02x}"`; the body is a full expression, so module-qualified and nested calls work (`f"{io::eof()}"`, `f"{byte_len(io::read_line())}"`) |
 | ✅ | **Custom attributes** `@attribute struct Foo {}` and `@Name(key: value)` |
 | ✅ | **Generics** — monomorphization of generic functions, structs, AND struct methods with type inference and turbofish syntax `Stack::new[i32]()`; a method of a generic owner whose signature says `Self` (return or parameter type) is specialised for the concrete owner, so `impl[T] Wrap[T] { fn dup(self) -> Self }` returns `Wrap<i32>` and emits `{i32}` rather than a `define {void}`/`alloca {void}` that llc rejects (`tests/integration/test_generic_method_self_return`); the same specialisation works when the generic owner is declared in another module — the declaring struct's field type expressions are looked up program-wide (`checker.structDeclFor`), so an imported `Wrap[i32]` is instantiated as `Wrap$i32` and not as a unit-valued `Wrap$unit`, whether the method returns `Self`/`Wrap[T]`, returns the type argument itself, or is a literal written in the importing module (`tests/integration/test_generic_method_xmod`); an impl method may also *build* its owner with the `Self { field: value }` literal spelling (`tests/integration/test_self_struct_literal`) |
@@ -3774,6 +3774,197 @@ Working coverage lives in `tests/integration/test_unpack_tuple.kova`,
 `test_unpack_slice_no_rest.kova` and `test_unpack_vec_no_rest.kova` (the
 diagnostics), `test_unpack_short_sequence.kova` (the run-time panic), and
 `tests/acceptance/ergonomics_unpacking/` runs the whole surface as one program.
+
+---
+
+## Expression-Oriented Control Flow: Blocks, `if`, `match` and `for` as Values
+
+Every control-flow construct can stand where a value is consumed. `if`/`else` and
+`match` already could, and a bare block yields its last expression; a `for` in
+expression position collects one element per iteration into a `Vec<T>`. The point
+is that a conditional value, or a collection built from a transformation, is
+written once, at the place it is needed, instead of through a temporary that each
+branch or each iteration has to write:
+
+```kova
+fn main() {
+    let score = 120
+    let label = if score > 100 { "high" } else { "low" }
+    let doubled = for x in [10, 20, 30] { x * 2 }
+    println(f"{label} {len(doubled)}")
+}
+```
+
+```
+high 3
+```
+
+Before this, building that vector took a mutable `Vec`, a loop and a `push`
+written out by hand, and a conditional value took a `let` plus an assignment in
+each branch.
+
+### The forms
+
+| spelling | what it yields | example |
+| --- | --- | --- |
+| `if`/`else` | the taken branch's value, both branches unified at the declared type | `let label = if score > 100 { "high" } else { "low" }` |
+| bare block | its last expression, in its own scope | `let area = { let r = 3; r * r }` |
+| `match` | the matched arm's value, exhaustively | `let size = match n { 0 => 0, _ => 1 }` |
+| `for` | a `Vec<T>` holding one element per iteration | `let doubled = for x in scores { x * 2 }` |
+| `while` / `loop` | nothing - `E-EXPR-EMPTY` | (there is no spelling) |
+| `break <expr>` | nothing - `E-EXPR-BREAK` | (there is no spelling) |
+
+### A `for` collects where a value is consumed, and discards where it is not
+
+The two spellings share one grammar, one checker path and one lowering; only the
+node differs, and that is what decides whether the body's value is used:
+
+```kova
+// statement position: the body's value is discarded, nothing is allocated
+for x in [1, 2, 3] { println(x * 2) }
+
+// expression position: the body's value is collected, one element per iteration
+let doubled = for x in [1, 2, 3] { x * 2 }
+println(len(doubled))          // 3
+```
+
+The body is evaluated **exactly once per iteration** - its own trailing value is
+what is pushed, so there is no second traversal and no double evaluation of a
+condition or a body. That also fixes the meaning of the two jumps inside a
+collecting loop:
+
+```kova
+// `continue` skips that iteration's element; `break` stops collecting.
+let odd = for n in 0..6 { if n % 2 == 0 { continue } n }
+println(len(odd))              // 3   (1, 3, 5)
+let early = for n in 0..6 { if n == 4 { break } n }
+println(len(early))            // 4   (0, 1, 2, 3)
+```
+
+A `break` carries **no** value: the value of a collecting loop is the vector it
+built, so there is nowhere for a `break 99` to deliver one. That spelling used to
+type-check and then drop the `99`, which read like a break-with-value while
+meaning a plain `break`; it is now rejected with `E-EXPR-BREAK`.
+
+### A loop that runs zero times collects zero elements
+
+That is the answer to "what is the type of a loop that may run zero times?" for a
+`for`: `Vec<T>`, possibly empty. There is no default to invent, and no value to
+lose, so `let none = for n in 0..0 { n }` is well typed and `len(none)` is `0`.
+A `while` or a `loop` is the opposite case: it has no iteration to collect from
+and no length to report, so neither has an expression spelling at all
+(`E-EXPR-EMPTY`, reported at the keyword).
+
+The only `for` body that has no element type is one that yields nothing - a body
+whose last statement is a `println`, say. That is rejected too (`E-EXPR-EMPTY`),
+naming the two spellings that do have a meaning: end the body with the value to
+collect, or write the loop as a statement.
+
+### Any domain collects, with the iteration rules it already had
+
+The lowering reuses the loop: an array is walked by its static length, a slice and
+a `Vec` by their length word, a string by UTF-8 scalar values, and a range by its
+induction variable - so every domain collects what it iterated, including the
+checked bounds of slicing and the positive-step rule of a stepped range.
+
+```kova
+let squares = for i in 0..4 { i * i }              // 0, 1, 4, 9          -> len 4
+let scalars = for c in "héllo" { c }               // h, é, l, l, o        -> len 5
+let labels = for n in [1, 5, 9] { if n > 4 { "big" } else { "small" } }
+let blocks = for n in [1, 2] { let m = n * 10; m + 1 }   // 11, 21
+```
+
+A domain that is not iterable at all is rejected (`E-CALL-079`) rather than
+silently collecting nothing: a *statement* `for` over a non-iterable runs zero
+times, which for a value-producing loop would be an empty vector with no
+explanation.
+
+### A trailing `for` is the block's value
+
+Inside a block whose value is consumed - the body of another `for` expression, a
+function declaring `-> Vec<T>` - a `for` in trailing position is promoted to the
+block's value, exactly as a trailing `match` and a trailing `if` already were.
+That is what makes a nested collection read naturally:
+
+```kova
+let rows = for i in 0..3 { for j in 0..=i { i * 10 + j } }
+println(len(rows))             // 3
+for row in rows { println(len(row)) }   // 1, 2, 3
+```
+
+The promotion is deliberately narrow: it applies when the block's declared value is
+a `Vec<T>` or when nothing declares one but the block is already value-consuming.
+`fn f() -> i32 { for i in 0..3 { println(i) } }` therefore keeps reporting what it
+reported before (a return-type mismatch), instead of being re-read as a collection
+that yields nothing.
+
+### Blocks yield their last expression
+
+A block in expression position is consumed by construction, so a trailing `if`,
+`match` or `for` inside it delivers its value even when nothing declares the
+block's type:
+
+```kova
+let pick = { if 1 > 0 { 7 } else { 9 } }
+println(pick)                  // 7
+```
+
+Before, such a block was typed `()`: the trailing `if` stayed a statement and its
+branch value was thrown away.
+
+### Reading a collected vector
+
+A `for` expression's value is an ordinary `Vec<T>`, so it is read the way a `Vec`
+is: `len(v)`, iterate it with `for x in v`, pass `&v` where a `&[T]` is expected,
+or take a view with `v[..]` and index the view.
+
+```kova
+let counted = for i in 0..4 { i * 3 }
+println(counted[..][1])        // 3
+println(len(counted[..]))      // 4
+```
+
+`v[i]` on a `Vec` directly is not an accepted spelling (it reports
+`cannot index type Vec<i32>`); `v[..]` is the view that is.
+
+### Diagnose before you run
+
+| Diagnostic | When |
+| ---------- | ---- |
+| ``error[E-EXPR-EMPTY]: a `while` may run zero times, so it has no value here; a `for` expression collects one element per iteration`` | `let v = while flag { ... }` (a `loop` says the same) |
+| ``error[E-EXPR-EMPTY]: a `for` expression collects one value per iteration, but this body yields none; end the body with the value to collect, or write the loop as a statement`` | `let v = for x in xs { println(x) }` |
+| ``error[E-EXPR-BREAK]: `break` carries no value: a `for` expression's value is what its body yields, so this value would be discarded`` | `break 99` |
+| ``error[E-CALL-079]: a `for` expression needs an iterable type (an array, a slice, a `Vec` or a string), but this is i32`` | `let v = for x in 5 { x }` |
+| `error[E-TYPE-023]: if/else branches have mismatched types: &str vs i32` | an `if` expression whose branches cannot be unified (the pre-existing branch diagnostic this PRD left in place) |
+| `error[E-CALL-077]: cannot index type Vec<i32>` | `v[0]` on a collected vector; write `v[..][0]` |
+
+Working coverage lives in `tests/integration/test_for_expr.kova` (arrays, ranges,
+strings, an `if` body, a block body, `continue`/`break`, an empty range and a `Vec`
+domain), `test_for_expr_nested.kova` (a collecting loop inside a collecting loop, a
+block delivering a trailing `if`, and a `-> Vec<T>` body), and
+`test_for_expr_zero_iterations.kova` (zero iterations, from a range and from an
+empty `Vec`); the rejections are pinned by `test_for_expr_no_value.kova`,
+`test_for_expr_loop_position.kova`, `test_for_expr_not_iterable.kova` and
+`test_break_value.kova`, the emitted IR by `pkg/e2e/e2e_for_expr_test.go` (the
+collect push sits in the loop body and a statement loop collects nothing), the
+result types by `pkg/sema/checker_for_expr_test.go`, and the grammar by
+`pkg/parser/parser_for_expr_test.go`. `tests/acceptance/ergonomics_expression_control_flow/`
+runs the whole surface as one program.
+
+Known limits, all pre-existing or intentional:
+
+- A statement `for` over a non-iterable still runs zero times silently; only the
+  value-producing spelling is required to name an iterable.
+- A collected vector is allocated on the heap and grown by `kova_vec_push`; there
+  is no small-size stack buffer, so a hot loop that collects pays one allocation
+  and its growth steps (PRD p2-06 section 16's "prefer stack allocation for small
+  loop results" is not implemented).
+- `break` and `continue` carry no values, so a collecting loop has no early-exit
+  value of its own other than the elements it already pushed (PRD p2-06 section 9's
+  "break/continue value semantics" are answered by that rule rather than by
+  break-with-value).
+- `first(...)` from the PRD's proposed syntax is not implemented; nothing in Kova
+  spells it, and it would need the search semantics PRD p4-03 describes.
 
 ---
 

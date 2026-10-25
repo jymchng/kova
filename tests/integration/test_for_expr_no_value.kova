@@ -1,0 +1,13 @@
+// test_for_expr_no_value.kova - a value-producing `for` whose body yields
+// nothing to collect is rejected (PRD p2-06 section 12: "an empty
+// value-producing loop requires an explicit default or is rejected").
+//
+// A `for` cannot take a default - its length is its iteration count - so the
+// body must end with the value to collect.
+fn main() -> i32 {
+    let v = for x in [1, 2] {
+        println(x)
+    }
+    println(len(v))
+    return 0
+}

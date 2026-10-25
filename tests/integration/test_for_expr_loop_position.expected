@@ -1,0 +1,1 @@
+error[E-EXPR-EMPTY]: a `while` may run zero times, so it has no value here; a `for` expression collects one element per iteration

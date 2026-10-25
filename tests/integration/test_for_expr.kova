@@ -1,0 +1,48 @@
+// test_for_expr.kova - `for` used where a value is consumed (PRD p2-06).
+//
+// A `for` in expression position collects one value per iteration, and the
+// value of the expression is that `Vec<T>`. The body is evaluated exactly once
+// per element: what it yields is what is pushed, so `continue` skips its
+// iteration's element and `break` stops collecting.
+fn main() -> i32 {
+    // An array domain: one element per element, in order.
+    let doubled = for x in [10, 20, 30] { x * 2 }
+    println(len(doubled))
+    for v in doubled { println(v) }
+
+    // A numeric range domain.
+    let squares = for i in 0..4 { i * i }
+    let total = 0
+    for s in squares { total = total + s }
+    println(total)
+
+    // A string domain: one `char` per Unicode scalar value.
+    let scalars = for c in "héllo" { c }
+    println(len(scalars))
+
+    // The body's own value may be a control-flow expression.
+    let label = for n in [1, 5, 9] { if n > 4 { "big" } else { "small" } }
+    for l in label { println(l) }
+
+    // A block body delivers its trailing value.
+    let blocks = for n in [1, 2] { let m = n * 10; m + 1 }
+    for b in blocks { println(b) }
+
+    // A loop that runs zero times collects zero elements - no default to invent.
+    let empty = for n in 0..0 { n }
+    println(len(empty))
+
+    // `continue` skips the push for that iteration; `break` stops collecting.
+    let odd = for n in 0..6 { if n % 2 == 0 { continue } n }
+    println(len(odd))
+    let early = for n in 0..6 { if n == 3 { break } n }
+    println(len(early))
+
+    // A `Vec` domain collects with the same rules.
+    let base = Vec::new[i32]()
+    base.push(7)
+    base.push(8)
+    let bumped = for b in base { b + 1 }
+    for b in bumped { println(b) }
+    return 0
+}

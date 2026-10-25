@@ -973,6 +973,24 @@ type BlockExpr struct {
 
 func (*BlockExpr) isExpr() {}
 
+// ForExpr is a `for` loop in *expression* position: a loop whose body values
+// are collected, e.g. `let doubled = for x in scores { x * 2 }`.
+//
+// A statement `for` is a `ForStmt` and discards its body values; the same
+// spelling where a value is consumed produces this node instead, and its value
+// is a `Vec<T>` holding one element per iteration. `while` and `loop` have no
+// expression form, because either may run zero times and then has no body value
+// to produce: `let v = while c { .. }` is reported by the parser with
+// E-EXPR-EMPTY rather than silently yielding a unit.
+type ForExpr struct {
+        Base
+        Pattern Pattern
+        Iter    Expr
+        Body    *Block
+}
+
+func (*ForExpr) isExpr() {}
+
 type ClosureExpr struct {
         Base
         Params  []Param

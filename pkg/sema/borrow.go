@@ -644,6 +644,13 @@ func (bc *borrowChecker) checkExpr(e Expr) {
                 bc.checkBranches(v.Then, v.Else)
         case *BlockExpr:
                 bc.checkBlock(v.Block)
+        case *ForExpr:
+                // A `for` used as a value runs its body once per element, so the
+                // body's moves and borrows are checked exactly as the statement
+                // form's are - the loop is the same ForStmt either way.
+                if v.Loop != nil {
+                        bc.checkStmt(v.Loop)
+                }
         case *MatchExpr:
                 bc.checkExpr(v.Scrutinee)
                 bc.checkArms(v.Arms)
@@ -805,6 +812,12 @@ func (bc *borrowChecker) walkReturnedValue(e Expr, found func(*ClosureExpr)) {
                 bc.walkReturnedValue(v.X, found)
         case *BlockExpr:
                 bc.walkReturnedBlockTail(v.Block, found)
+        case *ForExpr:
+                // A closure collected by a `for` value is part of the returned
+                // vector, so its captures escape with the return.
+                if v.Loop != nil {
+                        bc.walkReturnedBlockTail(v.Loop.Body, found)
+                }
         case *IfExpr:
                 bc.walkReturnedBlockTail(v.Then, found)
                 bc.walkReturnedBlockTail(v.Else, found)

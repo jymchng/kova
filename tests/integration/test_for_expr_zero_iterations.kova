@@ -1,0 +1,12 @@
+// test_for_expr_zero_iterations.kova - a value-producing `for` over a domain
+// that never iterates collects an empty `Vec<T>` rather than requiring a
+// default: the value's length is its iteration count, which is zero.
+fn main() -> i32 {
+    let from_range = for n in 0..0 { n }
+    println(len(from_range))
+
+    let empty_vec = Vec::new[i32]()
+    let from_vec = for n in empty_vec { n }
+    println(len(from_vec))
+    return 0
+}

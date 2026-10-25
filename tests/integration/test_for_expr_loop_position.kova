@@ -1,0 +1,11 @@
+// test_for_expr_loop_position.kova - `while` and `loop` have no expression
+// spelling (PRD p2-06 section 12): either may run zero times, so there is no
+// body value to deliver and no length to report. The reader is told that at
+// the loop, instead of being handed a unit.
+fn main() -> i32 {
+    let v = while false {
+        println(1)
+    }
+    println(v)
+    return 0
+}

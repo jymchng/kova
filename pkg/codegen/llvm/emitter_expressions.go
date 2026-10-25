@@ -469,6 +469,11 @@ func (e *Emitter) lowerExprInner(ex sema.Expr) string {
 		return e.lowerCoerceExpr(v)
 	case *sema.ComprehensionExpr:
 		return e.lowerComprehension(v)
+	case *sema.ForExpr:
+		// `let vs = for x in xs { .. }`: the ordinary loop lowering, with the
+		// body's value pushed onto a vector that is the expression's value
+		// (see lowerForStmt).
+		return e.lowerForStmt(v.Loop)
 	case *sema.StructLit:
 		// Build a struct via alloca + store each field
 		ty := e.llvmType(v.Ty)

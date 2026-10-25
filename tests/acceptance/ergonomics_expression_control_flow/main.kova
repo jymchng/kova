@@ -1,0 +1,124 @@
+// ergonomics_expression_control_flow - p2-06 executed end to end.
+//
+// A price list is graded, relabelled and totalled by *expressions*: no
+// temporary is declared to hold a branch's answer, and no mutable vector is
+// declared to build a collection. `if`/`else`, `match`, a bare block and a `for`
+// each stand where a value is consumed, and the value is the one the construct
+// produced.
+//
+// Every printed number is chosen so a wrong lowering cannot match it. A `for`
+// expression that collected nothing prints 0 where a count is expected; a body
+// evaluated twice doubles its contribution; an `if` that took the wrong branch
+// prints the other label; a block that discarded its trailing expression prints
+// 0; and a nested `for` that shared one accumulator loses an entire outer
+// iteration, which changes the total and both counts.
+//
+// The forms are exercised in the order of the PRD's rollout (`if`, block,
+// `match`, `for` over an array, over a range, over a string, nested, with
+// `continue`/`break`), so a failure names its own stage by the last line printed.
+
+struct Band { name: &str, floor: i32 }
+
+// A band chosen by an `if` expression: the function's `let` holds the branch's
+// value, not a temporary written in each branch.
+fn band_name(total: i32) -> &str {
+    let name = if total >= 100 { "bulk" } else { if total >= 50 { "trade" } else { "retail" } }
+    return name
+}
+
+// A grade chosen by a `match` expression, so the arm's value is the answer.
+fn grade(score: i32) -> i32 {
+    let points = match score {
+        1 => 10,
+        2 => 20,
+        3 => 30,
+        _ => 0,
+    }
+    return points
+}
+
+// The collected vector crosses a call boundary unchanged: its length is the
+// iteration count, and every element is read back.
+fn total(prices: &[i32]) -> i32 {
+    let sum = 0
+    let i = 0
+    while i < len(prices) {
+        sum = sum + prices[i]
+        i = i + 1
+    }
+    return sum
+}
+
+fn main() -> i32 {
+    // An `if` expression in a `let` binding: the alarm price of the list.
+    let base = 42
+    let alarm = if base > 40 { base * 2 } else { base }
+    println(alarm)
+
+    // A bare block in expression position yields its final expression, and the
+    // `let` inside it stays inside it.
+    let blocky = {
+        let step = 7
+        step * step + 1
+    }
+    println(blocky)
+
+    // A `match` expression is the value, not a statement writing one.
+    println(grade(3) + grade(1))
+
+    // A `for` expression over an array: one element per element, in order.
+    let prices = [10, 20, 30, 40]
+    let doubled = for p in prices { p * 2 }
+    println(len(doubled))
+    println(total(&doubled))
+
+    // A `for` expression over a range, with the body's value a branch - the
+    // branch is what gets collected.
+    let floor = 25
+    let bands = for i in 0..4 { if i < 2 { i } else { floor * i } }
+    println(len(bands))
+    println(total(&bands))
+
+    // A `for` expression over a string collects one `char` per scalar value.
+    let word = "bÿte"
+    let scalars = for c in word { c as i32 }
+    println(len(scalars))
+    println(total(&scalars))
+
+    // A nested `for` expression: the inner one is the outer body's value, so the
+    // outer loop collects a vector per iteration and each has its own length.
+    let rows = for i in 0..3 { for j in 0..=i { i * 10 + j } }
+    println(len(rows))
+    let flat = 0
+    for row in rows {
+        println(len(row))
+        flat = flat + total(&row)
+    }
+    println(flat)
+
+    // `continue` skips that iteration's element and `break` stops collecting:
+    // the counts are the iteration counts, not the domain's length.
+    let skip = for n in 0..6 { if n % 2 == 0 { continue } n }
+    println(len(skip))
+    let early = for n in 0..6 { if n == 4 { break } n }
+    println(len(early))
+
+    // A `for` over a struct field chosen by an expression: the domain is the
+    // value of a block, not a declared temporary.
+    let chosen = { if base > 40 { prices } else { prices } }
+    let picked = for p in chosen { p + 1 }
+    println(total(&picked))
+
+    // Values that come out of the language's own vocabulary.
+    println(band_name(alarm))
+    println(band_name(70))
+    println(band_name(10))
+    let tuned = Band { name: band_name(alarm), floor: alarm + 1 }
+    println(tuned.floor)
+
+    // Nothing collected is a legitimate answer: a domain that never iterates
+    // yields an empty vector, whose length is zero.
+    let none = for n in 0..0 { n }
+    println(len(none))
+    return 0
+}

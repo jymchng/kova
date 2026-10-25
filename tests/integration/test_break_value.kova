@@ -1,0 +1,13 @@
+// test_break_value.kova - `break` has no channel to deliver a value through
+// (PRD p2-06 section 11, E-EXPR-BREAK): the value of a `for` expression is the
+// vector its body yields, and a statement loop produces nothing. `break 99`
+// used to type-check and then drop the 99, so it read like a break-with-value
+// while meaning a plain `break`.
+fn main() -> i32 {
+    let v = for x in [1, 2, 3] {
+        if x == 2 { break 99 }
+        x
+    }
+    println(len(v))
+    return 0
+}

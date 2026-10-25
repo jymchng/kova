@@ -39,6 +39,10 @@ type checker struct {
 	// introduced, so each gets a distinct name (`__unpack1`, `__unpack2`, ...).
 	unpackTemps int
 
+	// forTemps numbers the hidden collection bindings the `for`-expression
+	// lowering introduces (`__for1`, `__for2`, ...), on the same principle.
+	forTemps int
+
 	// modularNegLit is true while lowering an operand of a folded constant
 	// integer expression that is computed modulo an *unsigned* type's width and
 	// whose folded value the annotation can represent. It is what lets

@@ -134,6 +134,18 @@ func (c *asyncLocalCollector) walkExpr(ex sema.Expr) {
 		c.walkBlock(v.Else)
 	case *sema.BlockExpr:
 		c.walkBlock(v.Block)
+	case *sema.ForExpr:
+		// A `for` value's body runs inside the loop, so an `await` in it still
+		// makes the enclosing function async.
+		if v.Loop != nil {
+			c.walkExpr(v.Loop.Iter)
+			if v.Loop.Range != nil {
+				c.walkExpr(v.Loop.Range.Lo)
+				c.walkExpr(v.Loop.Range.Hi)
+				c.walkExpr(v.Loop.Range.Step)
+			}
+			c.walkBlock(v.Loop.Body)
+		}
 	case *sema.MatchExpr:
 		c.walkExpr(v.Scrutinee)
 		for _, a := range v.Arms {
@@ -264,6 +276,17 @@ func countAwaitsExpr(ex sema.Expr) int {
 		return countAwaitsExpr(v.Cond) + countAwaits(v.Then) + countAwaits(v.Else)
 	case *sema.BlockExpr:
 		return countAwaits(v.Block)
+	case *sema.ForExpr:
+		if v.Loop == nil {
+			return 0
+		}
+		n := countAwaits(v.Loop.Body)
+		if v.Loop.Range != nil {
+			n += countAwaitsExpr(v.Loop.Range.Lo) + countAwaitsExpr(v.Loop.Range.Hi) + countAwaitsExpr(v.Loop.Range.Step)
+		} else {
+			n += countAwaitsExpr(v.Loop.Iter)
+		}
+		return n
 	case *sema.MatchExpr:
 		n := countAwaitsExpr(v.Scrutinee)
 		for _, a := range v.Arms {

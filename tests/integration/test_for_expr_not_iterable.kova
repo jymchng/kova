@@ -1,0 +1,10 @@
+// test_for_expr_not_iterable.kova - a value-producing `for` over something
+// that cannot be walked is rejected rather than silently collecting nothing.
+// (A statement `for` over a non-iterable runs zero times, which is a separate
+// defect; here an empty vector with no explanation is not an acceptable
+// answer.)
+fn main() -> i32 {
+    let v = for x in 5 { x }
+    println(len(v))
+    return 0
+}

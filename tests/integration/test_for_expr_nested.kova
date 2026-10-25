@@ -1,0 +1,44 @@
+// test_for_expr_nested.kova - a collecting `for` inside a collecting `for`, and
+// a block in expression position delivering the value of a trailing `if`.
+//
+// The inner loop is written in statement position (the parser cannot know that
+// the body's value is consumed), so it is promoted to the body's value because
+// the body is a value-consuming block - the same promotion a trailing `match`
+// and a trailing `if` already got. The outer loop then collects one `Vec<i32>`
+// per iteration, so a shared accumulator loses an entire row and the row lengths
+// stop being 1, 2, 3, ...
+fn main() -> i32 {
+    let rows = for i in 0..3 { for j in 0..=i { i * 10 + j } }
+    println(len(rows))
+    let flat = 0
+    for row in rows {
+        println(len(row))
+        for v in row {
+            flat = flat + v
+        }
+    }
+    println(flat)
+
+    // A collected vector is read as a borrowed view: `v[..]` is a `&[T]`, which
+    // is what an index or a slice of it goes through (`v[i]` on a `Vec` is not
+    // an accepted spelling).
+    let counted = for i in 0..4 { i * 3 }
+    let view = counted[..]
+    println(view[1])
+    println(len(view))
+
+    // A block in expression position yields the value of a trailing `if`.
+    let pick = { if 1 > 0 { 7 } else { 9 } }
+    println(pick)
+
+    // The same in a function whose declared value is a `Vec`: the trailing loop
+    // is the body's value.
+    let made = build(3)
+    println(len(made))
+    for v in made { println(v) }
+    return 0
+}
+
+fn build(n: i32) -> Vec<i32> {
+    for i in 0..n { i + 1 }
+}

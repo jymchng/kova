@@ -423,6 +423,21 @@ const (
 	EUnpackRest  Code = "E-UNPACK-REST"
 )
 
+// Expression-oriented control flow (PRD p2-06) has one code of its own: the
+// condition "this construct is being used where a value is consumed, but it
+// cannot produce one". Both spellings - a `while`/`loop` in expression position
+// and a `for` whose body yields nothing to collect - are that same mistake from
+// the reader's point of view, so they share a code the way the p2-05 arity
+// family does.
+const (
+	EExprEmpty Code = "E-EXPR-EMPTY"
+	// EExprBreak is `break` followed by a value. `break` leaves the loop; it has
+	// no channel to deliver a value through - a `for` expression's value is the
+	// vector its body yields, and a statement loop produces nothing - so a
+	// value written after `break` used to be type-checked and then dropped.
+	EExprBreak Code = "E-EXPR-BREAK"
+)
+
 // registryEntries is the single source of truth for code identity. It is a
 // slice rather than a map so that a duplicate code value is a *detected* error
 // (E-DIAG-DUP) instead of being silently collapsed by a map literal.
@@ -516,7 +531,7 @@ var registryEntries = []Entry{
 	{Code: ECall076, Severity: SeverityError, Summary: "block_on takes exactly one argument"},
 	{Code: ECall077, Severity: SeverityError, Summary: "cannot index or slice type <text>"},
 	{Code: ECall078, Severity: SeverityError, Summary: "cannot repeat a non-Copy element <number> times: the element type <text> owns heap storage, so every slot would share it; write the elements out explicitly (e.g. `[a, b, c]`) or use a count of 1"},
-	{Code: ECall079, Severity: SeverityError, Summary: "comprehension requires an iterable type (array, Vec, or string)"},
+	{Code: ECall079, Severity: SeverityError, Summary: "a comprehension or a `for` expression requires an iterable type (array, Vec, slice, or string)"},
 	{Code: ECall080, Severity: SeverityError, Summary: "could not infer type arguments for generic function <text>; use turbofish: <text>[type](args)"},
 	{Code: ECall081, Severity: SeverityError, Summary: "debug_assert condition must be bool, got <text>"},
 	{Code: ECall082, Severity: SeverityError, Summary: "debug_assert expects 1 or 2 arguments (cond[, msg])"},
@@ -731,6 +746,8 @@ var registryEntries = []Entry{
 	{Code: EUnpackDup, Severity: SeverityError, Summary: "duplicate binding `<text>` in one destructuring pattern or assignment"},
 	{Code: EUnpackField, Severity: SeverityError, Summary: "struct pattern names an unknown field `<text>`, or omits fields without `..`"},
 	{Code: EUnpackRest, Severity: SeverityError, Summary: "`..` rest element in an unsupported position"},
+	{Code: EExprEmpty, Severity: SeverityError, Summary: "this construct is used where a value is consumed, but it produces none: <text>"},
+	{Code: EExprBreak, Severity: SeverityError, Summary: "`break` carries no value, so <text> would be discarded"},
 	{Code: WCall001, Severity: SeverityWarning, Summary: "spawn expects a Future<T>, got <text> (will still run)"},
 	{Code: WDiagUnused, Severity: SeverityWarning, Summary: "a registered code is never emitted by any call site"},
 	{Code: WMatch001, Severity: SeverityWarning, Summary: "unreachable match arm: an earlier arm already matches every value"},

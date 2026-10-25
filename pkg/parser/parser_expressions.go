@@ -797,6 +797,31 @@ func (p *Parser) parsePrimary() ast.Expr {
                 // checker needs a real if expression rather than a statement
                 // wrapped in a synthetic block (see parseIfExpr).
                 return p.parseIfExpr()
+        case lexer.KwFor:
+                // for-expression: `let doubled = for x in scores { x * 2 }`
+                // collects one element per iteration (see parseForExpr).
+                // A `for` in *statement* position never reaches here: parseStmt
+                // dispatches on the keyword before any expression is parsed, so
+                // a bare `for` keeps discarding its body values.
+                return p.parseForExpr()
+        case lexer.KwWhile, lexer.KwLoop:
+                // A `while` or a `loop` may run zero times, so it has no value
+                // to deliver in expression position. Parse the loop anyway (so
+                // its body is still checked and a syntax error inside it is
+                // still reported) but say what the problem is, at the loop,
+                // instead of leaving the reader with "expected expression".
+                startTok := p.peek()
+                var loop ast.Stmt
+                if startTok.Kind == lexer.KwWhile {
+                        loop = p.parseWhile()
+                } else {
+                        loop = p.parseLoop()
+                }
+                p.errorf(diagnostics.EExprEmpty, startTok.Span,
+                        "a `%s` may run zero times, so it has no value here; a `for` expression collects one element per iteration",
+                        startTok.Value)
+                blk := &ast.Block{Base: ast.Base{S: loop.Span()}, Stmts: []ast.Stmt{loop}}
+                return &ast.BlockExpr{Base: ast.Base{S: blk.S}, Block: blk}
         case lexer.KwMatch:
                 // match expression
                 startTok := p.expect(lexer.KwMatch, "'match'")
