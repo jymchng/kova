@@ -380,6 +380,9 @@ func (c *checker) checkMatchArms(span diagnostics.Span, scrutTy *Type, aarms []a
 		c.scope = NewScope(oldScope)
 		c.scope.Func = oldScope.Func
 		pat := c.checkPattern(a.Pattern, scrutTy)
+		// One name, one element: `(x, x)` read as an equality test but tested
+		// nothing, and bound whichever element it reached last.
+		c.checkPatternBindings(pat, a.Span)
 		var guard Expr
 		if a.Guard != nil {
 			guard = c.checkExpr(a.Guard)

@@ -2388,6 +2388,20 @@ func (c *checker) checkPattern(p ast.Pattern, ty *Type) Pattern {
 		}
 		name := v.Path[len(v.Path)-1]
 		if nt := c.lookupNamedType(v.Path); nt != nil {
+			// Every field the pattern names must exist. This used to be silent
+			// whenever the pattern also wrote `..`: the count was in range, so no
+			// arity check fired, the emitter's lookup returned -1 and the field was
+			// skipped - and a shorthand bound a unit-typed local that read `undef`.
+			names := make([]string, 0, len(nt.Fields))
+			for _, ff := range nt.Fields {
+				names = append(names, ff.Name)
+			}
+			if bad, ok := unknownStructPatternField(v.Fields, names); ok {
+				c.bag.Error(diagnostics.EUnpackField, bad.Span,
+					"struct pattern %s names no field called `%s`; its fields are %s",
+					name, bad.Name, strings.Join(names, ", "))
+				return &WildPat{Rejected: true}
+			}
 			// A struct pattern must name every field, or say `..` to stand for
 			// the ones it does not. Silently accepting a short pattern bound
 			// nothing for the omitted fields, which is the same "accepted but
@@ -2435,11 +2449,22 @@ func (c *checker) checkPattern(p ast.Pattern, ty *Type) Pattern {
 		c.bag.Error(diagnostics.ECall118, v.S, "unknown type %s", name)
 		return &WildPat{Rejected: true}
 	case *ast.OrPattern:
-		var subs []Pattern
-		for _, a := range v.Alts {
-			subs = append(subs, c.checkPattern(a, ty))
+		// Every alternative must bind the same names at the same types, and all
+		// of them must write the *same* variables: the arm body is compiled once,
+		// so a binding per alternative would leave it reading a slot that the
+		// alternative which matched never wrote (PRD p2-07 section 8). Before the
+		// unification, `(0, y) | (y, 0) => y` matched the tuple, bound nothing
+		// that the body read, and answered 0 for every input.
+		if len(v.Alts) == 0 {
+			return &WildPat{Rejected: true}
 		}
-		return &OrPat{Alts: subs}
+		first := c.checkPattern(v.Alts[0], ty)
+		return &OrPat{Alts: c.unifyOrAlternatives(v.Alts[1:], ty, first)}
+	case *ast.ArrayPattern:
+		// A bracketed sequence pattern in an arm (PRD p2-07). An arm may fail,
+		// so unlike the `let` form of p2-05 the arity is the arm's run-time
+		// length test rather than something that must be provable.
+		return c.checkSeqPattern(v, ty)
 	default:
 		// No other ast.Pattern kind is lowered. This branch used to be a
 		// silent `return &WildPat{}`, which turned every *unhandled* pattern
@@ -2569,14 +2594,6 @@ func patternFormName(p ast.Pattern) string {
 	switch p.(type) {
 	case *ast.RangePattern:
 		return "`lo..=hi` range pattern; match a range with an arm guard such as `n if n >= lo && n <= hi`"
-	case *ast.ArrayPattern:
-		// A bracketed sequence pattern is a *binding* form: it was added in
-		// p2-05 so `let [head, ..tail] = xs` can name the elements of a
-		// sequence. Matching a sequence by position in a `match` arm needs the
-		// element patterns to be refutable and the arity to be checked against
-		// each arm, which is structural pattern matching (p2-07). Say which
-		// construct it belongs to instead of naming a Go type at the user.
-		return "`[a, b]` array pattern; it binds elements in a `let` or a destructuring assignment, and matching a sequence by position in a `match` arm is not supported"
 	}
 	return fmt.Sprintf("%T", p)
 }

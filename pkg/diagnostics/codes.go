@@ -359,6 +359,7 @@ const (
 	EParse026      Code = "E-PARSE-026"
 	EParse027      Code = "E-PARSE-027"
 	EParse028      Code = "E-PARSE-028"
+	EPatOr         Code = "E-PAT-OR"
 	ESliceBound    Code = "E-SLICE-BOUND"
 	ESliceOrder    Code = "E-SLICE-ORDER"
 	ESliceStep     Code = "E-SLICE-STEP"
@@ -697,6 +698,7 @@ var registryEntries = []Entry{
 	{Code: EParse026, Severity: SeverityError, Summary: "unexpected <text> in module body"},
 	{Code: EParse027, Severity: SeverityError, Summary: "unexpected token <text> at top level"},
 	{Code: EParse028, Severity: SeverityError, Summary: "unterminated interpolation in f-string"},
+	{Code: EPatOr, Severity: SeverityError, Summary: "or-pattern alternatives bind different names or types: <text>"},
 	{Code: ESliceBound, Severity: SeverityError, Summary: "slice bound is not a valid index into this sequence: <text>"},
 	{Code: ESliceOrder, Severity: SeverityError, Summary: "slice start <number> is greater than its end <number>"},
 	{Code: ESliceStep, Severity: SeverityError, Summary: "invalid slice or for loop step <text>: a slice is contiguous, so its step must be 1, and a range's step must be positive"},

@@ -28,6 +28,13 @@ func (e *Emitter) emitPatternCond(pat sema.Pattern, val string, ty *sema.Type) (
 		return e.emitTuplePatternCond(p, val, ty)
 	case *sema.StructPat:
 		return e.emitStructPatternCond(p, val, ty)
+	case *sema.SeqPat:
+		return e.emitSeqPatternCond(p, val, ty)
+	case *sema.OrPat:
+		// An or-pattern matches when any alternative does. Only the test is
+		// computed here; which alternative matched decides the bindings, so the
+		// arm path handles an or-pattern itself (see emitPatternTest).
+		return e.emitOrPatternCond(p, val, ty)
 	}
 	// Unknown pattern: conservative "always matches".
 	return "", true

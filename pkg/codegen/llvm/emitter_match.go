@@ -253,6 +253,26 @@ func (e *Emitter) emitPatternTest(pat sema.Pattern, scrutVal string, scrutTy *se
 			return
 		}
 		e.emitf("br i1 %s, label %%%s, label %%%s", cond, matchLabel, nextLabel)
+	case *sema.SeqPat:
+		// A sequence pattern is refutable through its length (and any refutable
+		// element), so it takes the ordinary two-way branch.
+		cond, always := e.emitPatternCond(pat, scrutVal, scrutTy)
+		if always {
+			e.emitf("br label %%%s", matchLabel)
+			return
+		}
+		e.emitf("br i1 %s, label %%%s, label %%%s", cond, matchLabel, nextLabel)
+	case *sema.OrPat:
+		// An or-pattern is the one pattern whose *tests* and *bindings* cannot be
+		// separated: the arm body is compiled once and must read the values of
+		// whichever alternative matched. So each alternative gets its own test and
+		// its own binding block, and every alternative writes the same variables
+		// (the checker unified them onto one set).
+		//
+		// This case used to be missing entirely: an or-pattern arm fell into the
+		// conservative "always match" default, so `(0, y) | (y, 0) => y` matched
+		// every tuple, swallowed the arms after it, and answered 0.
+		e.emitOrPatternTest(p, scrutVal, scrutTy, matchLabel, nextLabel)
 	case *sema.TuplePat, *sema.StructPat:
 		// Destructuring pattern: test every element/field the pattern names
 		// (`(0, ..)` must not match `(1, 2)`), then branch. An irrefutable
@@ -286,11 +306,17 @@ func (e *Emitter) bindPatternVars(pat sema.Pattern, scrutVal string, scrutTy *se
 		// The alloca is placed inside the arm block (which dominates
 		// the arm body that uses the variable).
 		if p.Var != nil {
-			slot := e.fresh("pv")
 			ty := e.llvmType(scrutTy)
-			e.emitf("%s = alloca %s", slot, ty)
+			// The variables of an or-pattern are shared by its alternatives, so a
+			// slot that already exists for this variable is reused and written
+			// again: allocating a second slot per alternative would leave the arm
+			// body reading the slot of an alternative that did not match.
+			// A slot that already exists is reused and written again: the
+			// variables of an or-pattern are shared by its alternatives, and a
+			// second slot per alternative would leave the arm body reading the one
+			// that did not match.
+			slot := e.ensureVarSlot(p.Var, ty)
 			e.emitf("store %s %s, %s* %s", ty, scrutVal, ty, slot)
-			e.cur.varSlots[p.Var] = slot
 		}
 	case *sema.BuiltinVariantPat:
 		switch p.Variant {
@@ -332,6 +358,13 @@ func (e *Emitter) bindPatternVars(pat sema.Pattern, scrutVal string, scrutTy *se
 	case *sema.StructPat:
 		// Struct pattern: extract every named field and bind its sub-pattern.
 		e.bindStructPatternVars(p, scrutVal, scrutTy)
+	case *sema.SeqPat:
+		// Sequence pattern: load the elements it names and build the `..rest` view.
+		e.bindSeqPatternVars(p, scrutVal, scrutTy)
+	case *sema.OrPat:
+		// Nothing to do here: an or-pattern binds in the per-alternative blocks
+		// emitOrPatternTest emitted, so that the alternative which matched is the
+		// one whose values the body reads.
 	}
 }
 

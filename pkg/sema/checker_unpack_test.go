@@ -349,11 +349,12 @@ func TestUnpackComptimeIsRefused(t *testing.T) {
 	requireErrorContaining(t, bag, "`comptime let` binds a single name")
 }
 
-// TestArrayPatternInMatchIsNamed: an array pattern is a *binding* form, so a
-// `match` arm that writes one is rejected with a message that says where the
-// form belongs. Before the diagnostic was extended it reported the Go type name
-// (`unsupported pattern form *ast.ArrayPattern`), which tells a user nothing.
-func TestArrayPatternInMatchIsNamed(t *testing.T) {
+// TestArrayPatternInMatchNeedsASequence: an array pattern in a `match` arm is
+// supported since p2-07, so what is left to report is a scrutinee that is not a
+// sequence. Before p2-07 the arm form was refused outright ("it binds elements in
+// a `let` or a destructuring assignment"); now only the *type* can be wrong, and
+// the message names the three sequence types that work.
+func TestArrayPatternInMatchNeedsASequence(t *testing.T) {
 	_, bag := analyze(t, `fn main() {
     let xs = [1, 2]
     match xs[0] {
@@ -362,5 +363,30 @@ func TestArrayPatternInMatchIsNamed(t *testing.T) {
     }
 }
 `)
-	requireErrorContaining(t, bag, "it binds elements in a `let` or a destructuring assignment")
+	errs := bag.Errors()
+	if len(errs) != 1 {
+		t.Fatalf("expected exactly one diagnostic, got %d: %v", len(errs), errs)
+	}
+	if errs[0].Code != diagnostics.EUnpackArity {
+		t.Fatalf("code = %s, want %s", errs[0].Code, diagnostics.EUnpackArity)
+	}
+	requireErrorContaining(t, bag, "array pattern requires an array, a slice or a `Vec`")
+}
+
+// TestArrayPatternInMatchIsAccepted: the shape p2-07 adds. An arm may fail, so a
+// sequence pattern is a legal arm pattern over an array, a slice or a `Vec`, with
+// or without a rest element, and it binds the elements it names.
+func TestArrayPatternInMatchIsAccepted(t *testing.T) {
+	_, bag := analyze(t, `fn main() {
+    let xs = [1, 2]
+    match xs {
+        [a, b] => println(a + b)
+        [only, ..] => println(only)
+        _ => println(0)
+    }
+}
+`)
+	if errs := bag.Errors(); len(errs) != 0 {
+		t.Fatalf("a sequence pattern in a match arm was rejected: %v", errs)
+	}
 }

@@ -992,6 +992,33 @@ type TuplePat struct {
 
 func (*TuplePat) patternNode() {}
 
+// SeqPat matches a *sequence* - an array, a slice or a `Vec` - by position
+// (PRD p2-07). It is the `match`-arm counterpart of the `let [a, b] = xs` binding
+// form: the same bracketed syntax, but every element pattern may be refutable and
+// the arity is a run-time test, so a pattern whose length does not hold simply
+// does not match instead of being rejected at compile time.
+//
+// Subs holds the element patterns written, in order. The `..` rest, when present,
+// sits at RestIndex and stands for the elements the pattern does not name; it may
+// bind a name, which receives the remaining elements as a `&[T]` view of the
+// scrutinee's own storage (RestVar, nil when the rest is a bare `..`). Nothing is
+// copied, so a rest binding never allocates.
+//
+// StaticLen is the scrutinee's compile-time length for an array and -1 for a slice
+// or a `Vec`, whose length is only known at run time; ElemTy is the element type
+// and SeqTy the scrutinee's own sequence type.
+type SeqPat struct {
+	Subs      []Pattern
+	HasRest   bool
+	RestIndex int
+	RestVar   *LocalVar
+	ElemTy    *Type
+	SeqTy     *Type
+	StaticLen int
+}
+
+func (*SeqPat) patternNode() {}
+
 type StructPat struct {
         Named   *NamedType
         Fields  []StructPatField

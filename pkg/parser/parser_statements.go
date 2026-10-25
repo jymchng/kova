@@ -363,6 +363,16 @@ func (p *Parser) parsePatternAtom() ast.Pattern {
 				} else {
 					tp.HasRest = true
 					tp.RestIndex = len(tp.Subs)
+					// A tuple's `..` stands for fields the pattern does not name,
+					// and those fields may have different types, so there is no
+					// single type a name could have. Naming one used to fail with
+					// a bare "expected ')', found IDENT", which says nothing about
+					// what to write instead.
+					if p.check(lexer.TokenIdent) {
+						nameTok := p.advance()
+						p.errorf(diagnostics.EUnpackRest, nameTok.Span,
+							"a tuple pattern's `..` cannot bind a name: the remaining fields may have different types, so bind them by position, or use a sequence pattern `[head, ..tail]`")
+					}
 				}
 			} else {
 				tp.Subs = append(tp.Subs, p.parsePattern())
