@@ -417,12 +417,19 @@ static char *kova_fmt_pad(const char *body, int64_t blen, int64_t width,
         // A sign or a base prefix stays in front of the zeros: `-0042`,
         // `0x00ff`. Without this the digits moved and `-42` padded to 5 with
         // zeros read `000-42`.
+        //
+        // The two are not alternatives: a negative value written in a base has
+        // both (`-0x2a`), and the zeros belong after both of them. Testing them
+        // with an if/else-if meant the sign matched first and suppressed the
+        // prefix test, so `{neg:08x}` came out `-0000x2a` -- zeros wedged
+        // between the sign and the `0x`, which no reader can parse.
         if (blen > 0 && (body[0] == '-' || body[0] == '+')) {
             head = 1;
-        } else if (blen > 1 && body[0] == '0' &&
-                   (body[1] == 'x' || body[1] == 'X' || body[1] == 'o' ||
-                    body[1] == 'b')) {
-            head = 2;
+        }
+        if (blen > head + 2 && body[head] == '0' &&
+            (body[head + 1] == 'x' || body[head + 1] == 'X' ||
+             body[head + 1] == 'o' || body[head + 1] == 'b')) {
+            head += 2;
         }
     }
     if (head > 0) {
@@ -581,22 +588,49 @@ void kova_print_bool_int(int v) {
     fputs(v ? "true" : "false", stdout);
 }
 
-void kova_print_char(int32_t c) {
-    // Encode as UTF-8 (handles ASCII and codepoints < 0x110000)
+// kova_char_to_utf8 encodes c as UTF-8 into buf and returns the number of bytes
+// written, or 0 for a value that is not a Unicode scalar (negative, or past
+// 0x10FFFF). At most four bytes are written, so buf must have room for four.
+//
+// This is the one place where a Kova char becomes bytes. `println(c)` and an
+// f-string's `{c}` both go through it, so the two spellings of "print this char"
+// cannot disagree -- and they did: interpolation rendered the code point, so
+// `println(f"{c}")` printed `101` for 'e' while `println(c)` printed `e`, and a
+// newline interpolated into a log line became the text `10`.
+int64_t kova_char_to_utf8(int32_t c, char *buf) {
+    if (c < 0) {
+        return 0;
+    }
     if (c < 0x80) {
-        putchar(c);
-    } else if (c < 0x800) {
-        putchar(0xC0 | (c >> 6));
-        putchar(0x80 | (c & 0x3F));
-    } else if (c < 0x10000) {
-        putchar(0xE0 | (c >> 12));
-        putchar(0x80 | ((c >> 6) & 0x3F));
-        putchar(0x80 | (c & 0x3F));
-    } else if (c < 0x110000) {
-        putchar(0xF0 | (c >> 18));
-        putchar(0x80 | ((c >> 12) & 0x3F));
-        putchar(0x80 | ((c >> 6) & 0x3F));
-        putchar(0x80 | (c & 0x3F));
+        buf[0] = (char)c;
+        return 1;
+    }
+    if (c < 0x800) {
+        buf[0] = (char)(0xC0 | (c >> 6));
+        buf[1] = (char)(0x80 | (c & 0x3F));
+        return 2;
+    }
+    if (c < 0x10000) {
+        buf[0] = (char)(0xE0 | (c >> 12));
+        buf[1] = (char)(0x80 | ((c >> 6) & 0x3F));
+        buf[2] = (char)(0x80 | (c & 0x3F));
+        return 3;
+    }
+    if (c < 0x110000) {
+        buf[0] = (char)(0xF0 | (c >> 18));
+        buf[1] = (char)(0x80 | ((c >> 12) & 0x3F));
+        buf[2] = (char)(0x80 | ((c >> 6) & 0x3F));
+        buf[3] = (char)(0x80 | (c & 0x3F));
+        return 4;
+    }
+    return 0;
+}
+
+void kova_print_char(int32_t c) {
+    char buf[4];
+    int64_t n = kova_char_to_utf8(c, buf);
+    if (n > 0) {
+        fwrite(buf, 1, (size_t)n, stdout);
     }
 }
 

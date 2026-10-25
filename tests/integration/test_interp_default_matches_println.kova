@@ -1,0 +1,59 @@
+// test_interp_default_matches_println.kova - positive test.
+//
+// README: "**No spec is the default rendering.** `f"{n}"` and `println(n)`
+// agree, and for a float both write `%g` (`3.14159`), so one number does not
+// have two spellings."
+//
+// That is the first rule a reader checks, and one kind broke it: `println(c)`
+// printed the character while `f"{c}"` printed the decimal code point, so
+// `f"before{nl}after"` with `'\n'` wrote the text `before10after` -- a newline
+// silently replaced by characters that only look like a number. Nothing in the
+// suite compared the two spellings, so the disagreement survived.
+//
+// Every kind this compiler claims is interpolatable is written both ways here.
+// `check` compares what interpolation produced against the text `println`
+// writes for the same value, and prints `same` only when they agree; the
+// `.expected` file records `same` for every line, so a drift in either
+// spelling fails the fixture rather than passing as a plausible-looking number.
+
+fn check(name: &str, got: &str, want: &str) {
+    if got == want {
+        println(f"{name}: same [{got}]")
+    } else {
+        println(f"{name}: DIFFERS got=[{got}] want=[{want}]")
+    }
+}
+
+fn main() {
+    let i = 42
+    let neg = -7
+    let big: u32 = 4000000000
+    let f = 1.5
+    let b = true
+    let s = "hi"
+    let c = 'e'
+
+    check("i32", f"{i}", "42")
+    check("negative", f"{neg}", "-7")
+    check("u32 above i64::MAX", f"{big}", "4000000000")
+    check("f64", f"{f}", "1.5")
+    check("bool", f"{b}", "true")
+    check("String", f"{s}", "hi")
+    check("char", f"{c}", "e")
+
+    // A newline is one byte of text, not the characters `10`. Compared as a
+    // bool so the summary line stays on one line either way.
+    let nl = '\n'
+    let same = f"{nl}" == "\n"
+    println(f"char newline: {same}")
+
+    // The same rule for the other escape that has no visible spelling.
+    let tab = '\t'
+    let tabSame = f"{tab}" == "\t"
+    println(f"char tab: {tabSame}")
+
+    // A spec must not change the reading of the value, only its layout: the
+    // padded form is the default form inside a wider field.
+    check("char padded", f"{c:>3}", "  e")
+    check("i32 padded", f"{i:>4}", "  42")
+}

@@ -1162,18 +1162,20 @@ func (e *Emitter) lowerInterp(v *sema.InterpExpr) string {
                                         Base: 10, Prec: -1, Align: 1, Fill: ' ',
                                 })
                         } else if ty.Kind == sema.TypeChar {
-                                // Render the char as its integer codepoint value.
-                                // ch is i32; zext to i64 and call kova_int_to_str.
+                                // A char's text form is the character, not the
+                                // number behind it: `f"{c}"` must print what
+                                // `println(c)` prints. Both go through
+                                // kova_char_to_utf8, so the encoding lives once.
+                                // (This arm used to zext the code point and call
+                                // kova_int_to_str, so `f"{'e'}"` printed `101`
+                                // and an interpolated newline became `10`.)
                                 bufReg := e.fresh("cbuf")
-                                e.emitf("%s = alloca [32 x i8]", bufReg)
+                                e.emitf("%s = alloca [4 x i8]", bufReg)
                                 ptrReg := e.fresh("cbufptr")
-                                e.emitf("%s = getelementptr [32 x i8], [32 x i8]* %s, i32 0, i32 0", ptrReg, bufReg)
-                                i64Reg := e.fresh("ci64")
-                                e.emitf("%s = zext i32 %s to i64", i64Reg, val)
-                                e.emitf("call void @kova_int_to_str(i64 %s, i8* %s)", i64Reg, ptrReg)
+                                e.emitf("%s = getelementptr [4 x i8], [4 x i8]* %s, i32 0, i32 0", ptrReg, bufReg)
+                                lenReg := e.fresh("clen")
+                                e.emitf("%s = call i64 @kova_char_to_utf8(i32 %s, i8* %s)", lenReg, val, ptrReg)
                                 partPtr = ptrReg
-                                lenReg := e.fresh("cslen")
-                                e.emitf("%s = call i64 @strlen(i8* %s)", lenReg, ptrReg)
                                 partLen = lenReg
                         } else {
                                 continue

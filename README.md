@@ -2003,6 +2003,7 @@ fn main() {
     let n = 255
     let f = 3.14159
     let s = "hi"
+    let c = 'e'
 
     println(f"hex={n:02x} oct={n:o} bin={n:b} up={n:X}")   // hex=0xff oct=0o377 bin=0b11111111 up=0XFF
     println(f"zero={n:08d}")                               // zero=00000255
@@ -2010,6 +2011,7 @@ fn main() {
     println(f"fill=[{n:*>8}]")                             // fill=[*****255]
     println(f"prec={f:.2f} both=[{f:>10.3f}]")             // prec=3.14 both=[     3.142]
     println(f"str=[{s:>6}] strfill=[{s:*^6}]")             // str=[    hi] strfill=[**hi**]
+    println(f"char=[{c:>3}]")                              // char=[  e]
 }
 ```
 
@@ -2019,13 +2021,19 @@ Details worth knowing:
   `0o377`, `0b11111111`. Python's `x` writes the bare digits; Kova has no
   alternate-form flag in this subset, so the prefix is what makes the base
   readable at the call site. The `0` flag inserts zeros *after* the prefix
-  (`0x00ff`), and after a sign (`-00042`).
-- **No spec is the default rendering.** `f"{n}"` and `println(n)` agree, and for
-  a float both write `%g` (`3.14159`), so one number does not have two
-  spellings.
+  (`0x00ff`) and after a sign (`-00042`); a negative value written in a base has
+  both, so `{neg:08x}` is `-0x0002a` — the prefix stays next to the digits
+  rather than being split off by the zeros.
+- **No spec is the default rendering.** `f"{n}"` and `println(n)` agree, for
+  every kind: an integer, a float (`%g`, `3.14159`), a bool (`true`/`false`), a
+  String, and a char, which contributes *the character* — `f"{'e'}"` is `e`,
+  not `101`, and `f"{nl}"` for `'\n'` is a real line break. One value must not
+  have two spellings, so `println` and interpolation share a single encoder
+  (`kova_char_to_utf8`).
 - **Text pads, it does not truncate.** A width, an alignment and a fill apply to
   a string, a bool (`true`/`false`) or a char; a precision or the `0` flag on
-  text is rejected rather than ignored.
+  text is rejected rather than ignored. A char is padded as the one character it
+  is, so `{c:>4}` is `   e`.
 - **A reference shows its pointee.** `f"{&n:>6}"` formats the number: the
   reference is loaded, then the pointee's kind decides which specs are legal.
 - **Unit contributes nothing.** `f"before{push(1)}after"` is legal and prints
@@ -2047,9 +2055,12 @@ The spec diagnostic underlines the spec itself, not the f-string's opening
 quote, so `f"{n:.2f}"` points at the `f`.
 
 Reference tests: `tests/integration/test_interp_format_spec.kova` (positive:
-every base, the `0` flag, all three alignments, a fill character, floats with
-`.2f`/width/`e`, padded text, an unsigned value above `i64::MAX`, a reference,
-and escaped braces), the negative fixtures
+every base, the `0` flag — including a negative value in a base, `-0x0002a` —
+all three alignments, a fill character, floats with `.2f`/width/`e`, padded
+text and a padded char, an unsigned value above `i64::MAX`, a reference, and
+escaped braces), `test_interp_default_matches_println.kova` (the default
+rendering of every kind, compared against the text `println` writes, so one
+value cannot have two spellings), the negative fixtures
 `test_interp_format_spec_neg.kova` (`E-FMT-SPEC`),
 `test_interp_no_text_form.kova` (`E-FMT-DISPLAY`) and
 `test_interp_brace_neg.kova` (`E-FMT-BRACE`). The grammar, the type fit and the
@@ -2057,7 +2068,8 @@ decoded fields the runtime consumes are pinned by
 `pkg/sema/format_spec_test.go`; the checker's acceptance and rejection, the
 spec's span and the pointee rule by
 `pkg/sema/checker_interp_format_test.go`; the brace rule and the escaped
-spellings by `pkg/parser/parser_interp_brace_test.go`.
+spellings by `pkg/parser/parser_interp_brace_test.go`; and the char's text form
+(and that an integer still formats as one) by `pkg/e2e/e2e_interp_char_test.go`.
 
 ### String literals: escapes and the emitted constant
 

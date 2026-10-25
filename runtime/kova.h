@@ -41,6 +41,11 @@ char *kova_fmt_f64(double v, int64_t prec, int64_t ftype, int64_t width,
 char *kova_fmt_str(const char *s, int64_t slen, int64_t width, int64_t align,
                    int64_t fill, int64_t *out_len);
 
+// kova_char_to_utf8 encodes a char as UTF-8 and returns the byte count. It is
+// shared by `println(c)` and by f-string interpolation of a char, so the two
+// spellings cannot disagree about what text a char has (PRD p2-03 section 18).
+int64_t kova_char_to_utf8(int32_t c, char *buf);
+
 // Print helpers (called from generated LLVM IR)
 void kova_print_str(const char *ptr, int64_t len);
 void kova_println_str(const char *ptr, int64_t len);

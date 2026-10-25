@@ -1,0 +1,11 @@
+i32: same [42]
+negative: same [-7]
+u32 above i64::MAX: same [4000000000]
+f64: same [1.5]
+bool: same [true]
+String: same [hi]
+char: same [e]
+char newline: true
+char tab: true
+char padded: same [  e]
+i32 padded: same [  42]

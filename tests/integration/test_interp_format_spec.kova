@@ -10,11 +10,13 @@
 //
 // What is pinned here, one line at a time:
 //   - the integer bases `x`, `X`, `o` and `b`, with the `0x`/`0o`/`0b` prefix
-//     the runtime writes, the `0` flag (zeros after a sign or prefix), the field
-//     width, all three alignments and a fill character;
+//     the runtime writes, the `0` flag (zeros after a sign *and* after a base
+//     prefix: `-0x0002a`), the field width, all three alignments and a fill
+//     character;
 //   - floats: the default (`%g`, the same text `println(1.5)` writes), `.2f`,
 //     a width with a precision, and `e`;
-//   - text: a string, a bool and a char, each padded;
+//   - text: a string, a bool and a char, each padded -- and a char padded as
+//     the character `println` prints, not as the number behind it;
 //   - an unsigned value above i64::MAX, which must not print as a negative
 //     number;
 //   - a reference, which is displayed through its pointee;
@@ -41,8 +43,14 @@ fn main() {
     // Floats.
     println(f"plain={f} prec={f:.2f} both=[{f:>10.3f}] exp={f:e}")
 
-    // Text.
+    // Text. A char shows the character, the same byte `println(c)` writes.
     println(f"str=[{s:>6}] strfill=[{s:*^6}] bool=[{truth:>6}] char=[{c:>4}]")
+    println(f"charfill=[{c:*<4}]")
+
+    // A negative value in a base keeps its sign *and* its prefix in front of
+    // the zeros. Getting this wrong wrote `-0000x2a`: zeros wedged between the
+    // sign and the `0x`, which reads as neither a number nor a format.
+    println(f"neghex=[{neg:08x}] negoct=[{neg:08o}] negbin=[{neg:010b}]")
 
     // Unsigned above i64::MAX keeps its value.
     println(f"unsigned={big} unsigned_hex={big:x}")

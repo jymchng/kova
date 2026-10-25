@@ -170,7 +170,8 @@ disagree about what a spec means.
 1. **A base writes its prefix** (`{n:x}` renders `0xff`, not Python's `ff`).
    This subset has no alternate-form (`#`) flag, so the prefix is the only thing
    that says which base produced the digits. The `0` flag inserts zeros after the
-   prefix (`0x00ff`) and after a sign (`-00042`).
+   prefix (`0x00ff`) and after a sign (`-00042`) — both, for a negative value in
+   a base: `{neg:08x}` is `-0x0002a`.
 2. **Unit interpolates as empty text and is not an error.** `f"before{f()}after"`
    prints `beforeafter`, matching what a call with no result should contribute.
    A struct, an enum, an array or a trait object *is* `E-FMT-DISPLAY`: those the
@@ -200,6 +201,41 @@ disagree about what a spec means.
    is the one operation that *would* split a code point, and section 16 forbids
    that, so the form is refused instead of implemented half-way.
 
+### Two defects verification found, and what they changed
+
+The first commit shipped the spec feature with the suite green, and the first
+commit's own README stated the rule that gave it away ("`f"{n}"` and
+`println(n)` agree"). Two shapes broke that rule silently, so both are fixed
+here as a second `feat(p2-03)` commit rather than an amendment.
+
+1. **A char rendered its code point.** `println('e')` wrote `e`, but
+   `f"{'e'}"` wrote `101`, and `f"before{nl}after"` with `'\n'` wrote
+   `before10after` — a line break replaced by two characters that only look like
+   a number. The interp arm zext'ed the codepoint and called `kova_int_to_str`
+   while `println` went through `kova_print_char`, so the two spellings of "print
+   this char" had two implementations. They now share one
+   (`kova_char_to_utf8`, four bytes, used by both), a char's text form is the
+   character, and a spec pads that character (`{c:>4}` is `   e`). This also
+   removed a contradiction inside the feature: `KindForType` classifies a char as
+   text — it accepts `s` and rejects `x` — while codegen was padding the digits
+   of its code point.
+2. **The `0` flag split a sign from a base prefix.** `{neg:08x}` wrote
+   `-0000x2a`: zeros wedged between the `-` and the `0x`, which reads as neither
+   a number nor a format. `kova_fmt_pad` tested for a sign and a prefix with an
+   if/else-if, so the sign matched first and suppressed the prefix test; it now
+   counts both (`-0x0002a`, `-0o00052`, `-0b0101010`), which is what deviation 1
+   above already promised.
+
+Neither shape had a fixture, which is why the suite stayed green: the char was
+pinned only as `char=[  65]` — the wrong answer recorded as correct — and no
+case combined a negative value, a base and the `0` flag.
+`test_interp_default_matches_println.kova` now compares interpolation against
+`println` for every kind and fails on a difference, and
+`test_interp_format_spec.kova` carries the sign + prefix + `0` case and pads a
+char as a char. `pkg/e2e/e2e_interp_char_test.go` pins the lowering (the char
+part calls the encoder, the integer part still does not), so a future refactor
+cannot reintroduce the numeric path without failing in Go.
+
 ### Tests
 
 - `tests/integration/test_interp_format_spec.kova` -- every base, the `0` flag,
@@ -225,3 +261,11 @@ disagree about what a spec means.
   `test_interp_qualified_call` and `test_interp_nested_string_literal` both used
   `{n:5}` and expected `7`; they expect `    7` now, with the reason recorded in
   the fixture comments.
+- `test_interp_default_matches_println.kova` -- the default rendering of every
+  kind against the text `println` writes (i32, negative, `u32` above
+  `i64::MAX`, f64, bool, String, char, and the `'\n'`/`'\t'` chars compared as
+  values), plus that a spec is layout only.
+- `pkg/e2e/e2e_interp_char_test.go` -- the char part calls `kova_char_to_utf8`
+  into a four-byte buffer and no longer calls `kova_int_to_str`, while an integer
+  part still does (so the guard cannot pass vacuously); a spec on a char keeps
+  the character and pads it through `kova_fmt_str`.

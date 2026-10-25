@@ -207,6 +207,7 @@ func (e *Emitter) emitRuntimeDecls() {
 	e.out.WriteString("declare i8* @kova_fmt_uint(i64, i64, i64, i64, i64, i64, i64, i64*)\n")
 	e.out.WriteString("declare i8* @kova_fmt_f64(double, i64, i64, i64, i64, i64, i64, i64*)\n")
 	e.out.WriteString("declare i8* @kova_fmt_str(i8*, i64, i64, i64, i64, i64*)\n")
+	e.out.WriteString("declare i64 @kova_char_to_utf8(i32, i8*)\n")
 	e.out.WriteString("declare void @kova_u64_to_str(i64, i8*)\n")
 	e.out.WriteString("declare i64 @kova_str_to_int(i8*, i64)\n")
 	e.out.WriteString("declare void @kova_abort_with_msg(i8*)\n")
