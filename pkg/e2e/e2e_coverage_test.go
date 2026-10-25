@@ -287,7 +287,7 @@ fn main() {
 
 // ===== Multiple modules =====
 
-func TestCrateBasic(t *testing.T) {
+func TestNovaBasic(t *testing.T) {
         // This test would normally require multiple files; we use a single-file
         // approach that exercises the module loader's single-file path.
         r := CompileOK(t, `

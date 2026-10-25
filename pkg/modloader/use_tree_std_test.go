@@ -79,7 +79,7 @@ func TestLoadStdUseLoadsEveryGroupMember(t *testing.T) {
 		"io.kova":     "pub fn println(s: &str) {\n}\n",
 		"string.kova": "pub fn is_ascii(s: &str) -> bool {\n    return true;\n}\n",
 	})
-	dir := crateDir(t, map[string]string{
+	dir := novaDir(t, map[string]string{
 		"main.kova": "use std::{string, io};\n\nfn main() {\n    io::println(\"x\");\n}\n",
 	})
 
@@ -103,7 +103,7 @@ func TestLoadStdUseNestedSelfMemberLoadsOnce(t *testing.T) {
 	stdDir(t, map[string]string{
 		"io.kova": "pub trait Read {\n}\n\npub fn println(s: &str) {\n}\n",
 	})
-	dir := crateDir(t, map[string]string{
+	dir := novaDir(t, map[string]string{
 		"main.kova": "use std::io::{self, Read};\n\nfn main() {\n    io::println(\"x\");\n}\n",
 	})
 
@@ -132,7 +132,7 @@ func TestLoadStdUseItemSuffixLoadsEnclosingModule(t *testing.T) {
 	stdDir(t, map[string]string{
 		"collections.kova": "pub fn sum(v: Vec<i32>) -> i32 {\n    return 0;\n}\n",
 	})
-	dir := crateDir(t, map[string]string{
+	dir := novaDir(t, map[string]string{
 		"main.kova": "use std::collections::sum;\n\nfn main() {\n    println(sum(Vec[i32]::new()));\n}\n",
 	})
 
@@ -160,7 +160,7 @@ func TestLoadStdUseUnknownMemberStillNamesTheModule(t *testing.T) {
 	stdDir(t, map[string]string{
 		"io.kova": "pub fn println(s: &str) {\n}\n",
 	})
-	dir := crateDir(t, map[string]string{
+	dir := novaDir(t, map[string]string{
 		"main.kova": "use std::{io, nope};\n\nfn main() {\n    io::println(\"x\");\n}\n",
 	})
 

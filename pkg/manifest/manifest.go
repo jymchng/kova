@@ -1,13 +1,13 @@
-// Package manifest implements kova.toml parsing for the Kova crate system.
+// Package manifest implements kova.toml parsing for the Kova nova system.
 //
 // A kova.toml file looks like:
 //
 //   [package]
-//   name = "my_crate"
+//   name = "my_nova"
 //   edition = "2024"
 //
 //   [dependencies]
-//   # (future: external crate dependencies)
+//   # (future: external nova dependencies)
 //
 // If no kova.toml is found, the compiler infers the package name from the
 // directory and uses main.kova (or lib.kova) as the entry point.
@@ -36,7 +36,7 @@ func Load(dir string) (*Manifest, error) {
                 if os.IsNotExist(err) {
                         pkgName := filepath.Base(dir)
                         if pkgName == "." || pkgName == "" {
-                                pkgName = "kova_crate"
+                                pkgName = "kova_nova"
                         }
                         pkgName = strings.ReplaceAll(pkgName, "-", "_")
                         entry := findEntryPoint(dir)

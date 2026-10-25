@@ -53,7 +53,7 @@ func ExpandDerives(files []*ast.File, bag *diagnostics.Bag) int {
 // remain available as defaults.
 //
 // modulePaths[i] is the source module path of files[i] (or "" for the
-// crate root). When a user-defined derive macro is looked up, the
+// nova root). When a user-defined derive macro is looked up, the
 // caller's module path is compared against the macro's defining module
 // to enforce visibility: a macro must be `pub` to be used outside its
 // defining module.

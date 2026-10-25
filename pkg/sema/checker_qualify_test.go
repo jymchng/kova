@@ -96,7 +96,7 @@ func bodyCallsOf(t *testing.T, fn *Function) []*CallExpr {
 }
 
 // TestQualifiedCandidatesOrder pins the lookup order: the innermost module scope
-// first, the crate root last. That order is what makes a nested module's item
+// first, the nova root last. That order is what makes a nested module's item
 // win over the enclosing module's same-named item.
 func TestQualifiedCandidatesOrder(t *testing.T) {
 	c := &checker{cur: &Module{FullPath: "a"}}

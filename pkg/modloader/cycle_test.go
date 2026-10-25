@@ -17,10 +17,10 @@ import (
 	"github.com/kova/kova-compiler/pkg/diagnostics"
 )
 
-// loadCrate writes the given files (keyed by relative path) into a fresh temp
+// loadNova writes the given files (keyed by relative path) into a fresh temp
 // directory, loads entryFile and returns the loader so tests can inspect both
 // the diagnostics and the resulting load states.
-func loadCrate(t *testing.T, entryFile string, files map[string]string) (*Loader, []*LoadedModule, error) {
+func loadNova(t *testing.T, entryFile string, files map[string]string) (*Loader, []*LoadedModule, error) {
 	t.Helper()
 	dir := t.TempDir()
 	for name, content := range files {
@@ -70,7 +70,7 @@ func requireSingleCycleError(t *testing.T, bag *diagnostics.Bag, wantChain strin
 // TestLoadDirectSelfCycle covers `a.kova` containing `mod a;`, which resolves
 // back to a.kova itself.
 func TestLoadDirectSelfCycle(t *testing.T) {
-	loader, mods, err := loadCrate(t, "main.kova", map[string]string{
+	loader, mods, err := loadNova(t, "main.kova", map[string]string{
 		"main.kova": "mod a;\nfn main() { println(\"hi\"); }\n",
 		"a.kova":    "mod a;\npub fn fa() -> i32 { return 1; }\n",
 	})
@@ -96,7 +96,7 @@ func TestLoadDirectSelfCycle(t *testing.T) {
 
 // TestLoadIndirectTwoModuleCycle covers main -> a -> b -> a.
 func TestLoadIndirectTwoModuleCycle(t *testing.T) {
-	loader, mods, err := loadCrate(t, "main.kova", map[string]string{
+	loader, mods, err := loadNova(t, "main.kova", map[string]string{
 		"main.kova": "mod a;\nfn main() { println(\"hi\"); }\n",
 		"a.kova":    "mod b;\npub fn fa() -> i32 { return 1; }\n",
 		"b.kova":    "mod a;\npub fn fb() -> i32 { return 2; }\n",
@@ -113,7 +113,7 @@ func TestLoadIndirectTwoModuleCycle(t *testing.T) {
 	if filepath.Base(d.Span.Start.File) != "b.kova" {
 		t.Errorf("cycle reported in %s, want b.kova", d.Span.Start.File)
 	}
-	// Every file lives at the crate root, so each module path is its own name:
+	// Every file lives at the nova root, so each module path is its own name:
 	// a.kova is "a", b.kova is "b". The module path is derived from the file's
 	// location (see modulePathForFile), not from the importing module, so the
 	// cycle is reached at "b" rather than at a declaration-nested "a::b".
@@ -124,7 +124,7 @@ func TestLoadIndirectTwoModuleCycle(t *testing.T) {
 
 // TestLoadThreeModuleCycle covers main -> a -> b -> c -> a.
 func TestLoadThreeModuleCycle(t *testing.T) {
-	loader, mods, err := loadCrate(t, "main.kova", map[string]string{
+	loader, mods, err := loadNova(t, "main.kova", map[string]string{
 		"main.kova": "mod a;\nfn main() { println(\"hi\"); }\n",
 		"a.kova":    "mod b;\npub fn fa() -> i32 { return 1; }\n",
 		"b.kova":    "mod c;\npub fn fb() -> i32 { return 2; }\n",
@@ -143,7 +143,7 @@ func TestLoadThreeModuleCycle(t *testing.T) {
 // (`sub/mod.kova` -> `sub/helper.kova` -> `sub/helper.kova`), which exercises the
 // cycle chain rendering for files in subdirectories.
 func TestLoadSelfCycleInNestedModule(t *testing.T) {
-	loader, mods, err := loadCrate(t, "main.kova", map[string]string{
+	loader, mods, err := loadNova(t, "main.kova", map[string]string{
 		"main.kova":       "mod sub;\nfn main() { println(\"hi\"); }\n",
 		"sub/mod.kova":    "mod helper;\npub fn sub_fn() -> i32 { return 1; }\n",
 		"sub/helper.kova": "mod helper;\npub fn helper() -> i32 { return 2; }\n",
@@ -170,7 +170,7 @@ func TestLoadSelfCycleInNestedModule(t *testing.T) {
 func TestLoadCycleReportsExactlyOnce(t *testing.T) {
 	// Two modules import b.kova while a.kova (which b.kova imports back) is
 	// still on the stack, so the same cycle is closed twice.
-	loader, _, err := loadCrate(t, "main.kova", map[string]string{
+	loader, _, err := loadNova(t, "main.kova", map[string]string{
 		"main.kova": "mod a;\nmod x;\nfn main() { println(\"hi\"); }\n",
 		"a.kova":    "mod b;\npub fn fa() -> i32 { return 1; }\n",
 		"b.kova":    "mod a;\nmod x;\npub fn fb() -> i32 { return 2; }\n",
@@ -188,7 +188,7 @@ func TestLoadCycleReportsExactlyOnce(t *testing.T) {
 // and both import c. c is reached twice but never while it is still loading, so
 // this is valid and must not be reported as a cycle.
 func TestLoadSharedDependencyIsNotACycle(t *testing.T) {
-	loader, mods, err := loadCrate(t, "main.kova", map[string]string{
+	loader, mods, err := loadNova(t, "main.kova", map[string]string{
 		"main.kova": "mod a;\nmod b;\nfn main() { println(\"hi\"); }\n",
 		"a.kova":    "mod c;\npub fn fa() -> i32 { return 1; }\n",
 		"b.kova":    "mod c;\npub fn fb() -> i32 { return 2; }\n",
@@ -200,7 +200,7 @@ func TestLoadSharedDependencyIsNotACycle(t *testing.T) {
 	requireNoErrors(t, loader.bag)
 	// c.kova is reached through two `mod c;` declarations (from a and from b)
 	// but is one file, so it is loaded and registered once -- under the path its
-	// location in the crate implies ("c"), not once per importer. It used to be
+	// location in the nova implies ("c"), not once per importer. It used to be
 	// read, parsed and registered twice ("a::c" and "b::c"), which made a
 	// diamond whose shared module declares a type (a trait, struct or enum)
 	// fail with a spurious "duplicate type".
@@ -217,7 +217,7 @@ func TestLoadSharedDependencyIsNotACycle(t *testing.T) {
 // TestLoadRepeatedImportIsNotACycle covers `mod utils; mod utils;` and
 // `mod utils;` in two sibling modules.
 func TestLoadRepeatedImportIsNotACycle(t *testing.T) {
-	loader, mods, err := loadCrate(t, "main.kova", map[string]string{
+	loader, mods, err := loadNova(t, "main.kova", map[string]string{
 		"main.kova":  "mod utils;\nmod utils;\nmod a;\nfn main() { println(\"hi\"); }\n",
 		"utils.kova": "pub fn helper() -> i32 { return 42; }\n",
 		"a.kova":     "pub fn fa() -> i32 { return 1; }\n",
@@ -237,7 +237,7 @@ func TestLoadRepeatedImportIsNotACycle(t *testing.T) {
 // TestLoadNestedModulesAreAllLoaded is the positive control: a valid module
 // tree must end up fully Loaded.
 func TestLoadNestedModulesAreAllLoaded(t *testing.T) {
-	loader, mods, err := loadCrate(t, "main.kova", map[string]string{
+	loader, mods, err := loadNova(t, "main.kova", map[string]string{
 		"main.kova":     "mod a;\nmod math;\nfn main() { println(\"hi\"); }\n",
 		"a.kova":        "mod b;\npub fn fa() -> i32 { return 1; }\n",
 		"b.kova":        "pub fn fb() -> i32 { return 2; }\n",
@@ -250,7 +250,7 @@ func TestLoadNestedModulesAreAllLoaded(t *testing.T) {
 	if len(mods) != 4 {
 		t.Fatalf("expected 4 modules, got %d", len(mods))
 	}
-	// a.kova and b.kova are both at the crate root, so their module paths are
+	// a.kova and b.kova are both at the nova root, so their module paths are
 	// "a" and "b" (derived from the file location), and math/mod.kova is the
 	// directory module "math".
 	for _, path := range []string{"", "a", "b", "math"} {
@@ -332,18 +332,18 @@ func TestLoadStateString(t *testing.T) {
 	}
 }
 
-// TestCycleChainIsRelativeWithRelativeCrateDir pins the display-path rule: the
+// TestCycleChainIsRelativeWithRelativeNovaDir pins the display-path rule: the
 // chain must read "a.kova -> a.kova" even when the loader was constructed from a
-// relative crate directory, which is what happens when a user runs
-// `kova check src/main.kova`. Comparing a relative crate directory against
+// relative nova directory, which is what happens when a user runs
+// `kova check src/main.kova`. Comparing a relative nova directory against
 // absolute file paths used to fail and leak the full absolute paths into the
 // diagnostic.
-func TestCycleChainIsRelativeWithRelativeCrateDir(t *testing.T) {
+func TestCycleChainIsRelativeWithRelativeNovaDir(t *testing.T) {
 	cwd, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The fixture has to live under cwd for a relative crate directory to make
+	// The fixture has to live under cwd for a relative nova directory to make
 	// sense, so it is created there rather than in t.TempDir().
 	root, err := os.MkdirTemp(".", "cycle-rel-")
 	if err != nil {
@@ -354,31 +354,31 @@ func TestCycleChainIsRelativeWithRelativeCrateDir(t *testing.T) {
 	writeFile(t, filepath.Join(root, "a.kova"), "mod a;\npub fn fa() -> i32 { return 1; }\n")
 
 	bag := diagnostics.NewBag()
-	loader := New(root, bag) // relative crate dir, as the CLI would pass it
+	loader := New(root, bag) // relative nova dir, as the CLI would pass it
 	if _, err := loader.Load(filepath.Join(root, "main.kova")); err != nil {
 		t.Fatalf("Load returned error: %v", err)
 	}
 	d := requireSingleCycleError(t, bag, "a.kova -> a.kova")
 	// The location may keep whatever spelling the caller used, but the chain
-	// must never contain a crate-relative file as an absolute path.
+	// must never contain a nova-relative file as an absolute path.
 	if strings.Contains(d.Message, cwd) {
 		t.Errorf("cycle chain leaked an absolute path: %q", d.Message)
 	}
 }
 
-// TestDisplayPathKeepsFilesOutsideTheCrate documents that a file outside the
-// crate has nothing to be relative to and keeps its own path.
-func TestDisplayPathKeepsFilesOutsideTheCrate(t *testing.T) {
+// TestDisplayPathKeepsFilesOutsideTheNova documents that a file outside the
+// nova has nothing to be relative to and keeps its own path.
+func TestDisplayPathKeepsFilesOutsideTheNova(t *testing.T) {
 	cwd, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
 	}
 	loader := New("pkg/modloader", diagnostics.NewBag())
 	if got := loader.displayPath(filepath.Join(cwd, "pkg", "modloader", "a.kova")); got != "a.kova" {
-		t.Errorf("displayPath(inside crate) = %q, want %q", got, "a.kova")
+		t.Errorf("displayPath(inside nova) = %q, want %q", got, "a.kova")
 	}
 	outside := filepath.Join(cwd, "..", "elsewhere", "b.kova")
 	if got := loader.displayPath(outside); got != outside {
-		t.Errorf("displayPath(outside crate) = %q, want %q", got, outside)
+		t.Errorf("displayPath(outside nova) = %q, want %q", got, outside)
 	}
 }

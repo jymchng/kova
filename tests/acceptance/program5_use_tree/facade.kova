@@ -1,4 +1,4 @@
 // tests/acceptance/program5_use_tree/facade.kova
 // A facade republishes utils' items under different names; the entry module
 // reaches `plus` and `Padding` only through this `pub use`.
-pub use crate::utils::{plus as increment, Padding};
+pub use nova::utils::{plus as increment, Padding};

@@ -4,7 +4,7 @@
 // produces.
 //
 // Before the loader descended into inline bodies, the nested `mod missing;` was
-// silently ignored: the crate type-checked "successfully" and the only symptom
+// silently ignored: the nova type-checked "successfully" and the only symptom
 // was an `unknown function` at a later use site, which never named the missing
 // module.
 mod wrap {

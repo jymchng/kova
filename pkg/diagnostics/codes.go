@@ -327,6 +327,7 @@ const (
 	EName005       Code = "E-NAME-005"
 	EName006       Code = "E-NAME-006"
 	EName007       Code = "E-NAME-007"
+	EName008       Code = "E-NAME-008"
 	EParse002      Code = "E-PARSE-002"
 	EParse003      Code = "E-PARSE-003"
 	EParse004      Code = "E-PARSE-004"
@@ -628,6 +629,7 @@ var registryEntries = []Entry{
 	{Code: EName005, Severity: SeverityError, Summary: "the `From` trait is not declared, so `impl <text><text>` cannot be used as an error conversion"},
 	{Code: EName006, Severity: SeverityError, Summary: "unknown trait `<text>`: no trait named `<text>` is declared in this program"},
 	{Code: EName007, Severity: SeverityError, Summary: "unresolved module path: <text>"},
+	{Code: EName008, Severity: SeverityError, Summary: "`crate::` is not a Kova path prefix; write `nova::` for the nova root"},
 	{Code: EParse002, Severity: SeverityError, Summary: "`..` rest pattern is only allowed inside a tuple or enum-variant pattern, e.g. `(first, ..)`"},
 	{Code: EParse003, Severity: SeverityError, Summary: "`const` declarations are only allowed at item level; use `let` for a local binding"},
 	{Code: EParse004, Severity: SeverityError, Summary: "a tuple pattern may contain at most one `..` rest element"},

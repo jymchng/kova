@@ -26,15 +26,15 @@ func writeManifest(t *testing.T, dir, content string) {
 func TestLoadWithFullManifest(t *testing.T) {
         dir := t.TempDir()
         writeManifest(t, dir, `[package]
-name = "my_crate"
+name = "my_nova"
 edition = "2025"
 `)
         m, err := Load(dir)
         if err != nil {
                 t.Fatalf("Load returned error: %v", err)
         }
-        if m.PackageName != "my_crate" {
-                t.Errorf("PackageName = %q, want %q", m.PackageName, "my_crate")
+        if m.PackageName != "my_nova" {
+                t.Errorf("PackageName = %q, want %q", m.PackageName, "my_nova")
         }
         if m.Edition != "2025" {
                 t.Errorf("Edition = %q, want %q", m.Edition, "2025")
@@ -47,7 +47,7 @@ edition = "2025"
 func TestLoadWithLibEntry(t *testing.T) {
         dir := t.TempDir()
         writeManifest(t, dir, `[package]
-name = "lib_crate"
+name = "lib_nova"
 `)
         // Add lib.kova instead of main.kova
         if err := os.WriteFile(filepath.Join(dir, "lib.kova"), []byte("fn lib() {}\n"), 0644); err != nil {

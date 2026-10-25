@@ -6,7 +6,7 @@ package modloader
 // name in ModDecl.Path (`mod foo;` -> Path = "foo") and the loader interpreted
 // any non-empty Path as "this import is resolved elsewhere, skip it", which made
 // the `module '%s' not found` branch unreachable for every ordinary `mod`
-// declaration. A crate could therefore declare an import that does not exist --
+// declaration. A nova could therefore declare an import that does not exist --
 // `mod nope;` in an otherwise empty directory -- and type-check "successfully"
 // (`OK: 1 file(s) type-checked`, exit 0); when the ignored module was then used,
 // the only diagnostic was an `unknown function f` at the call site, which never

@@ -136,6 +136,7 @@ const (
         KwStatic
         KwExtern
         KwDyn
+        KwNova // the nova root, the head of a `nova::path`
 )
 
 var keywordMap = map[string]TokenKind{
@@ -180,6 +181,13 @@ var keywordMap = map[string]TokenKind{
         "extern":       KwExtern,
         "static":       KwStatic,
         "dyn":          KwDyn,
+        // `nova` is the root a program's modules live under, so it is a
+        // keyword and not an identifier: nothing may take the name, and a path
+        // that starts with it can mean only one thing. `crate` is deliberately
+        // *not* a keyword -- it stays an ordinary identifier so that
+        // pkg/parser can reject it as a path prefix with E-NAME-008, which is
+        // what lets the diagnostic name the replacement.
+        "nova": KwNova,
 }
 
 // keywordText maps every keyword token kind back to the source spelling the

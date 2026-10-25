@@ -1,5 +1,5 @@
 // Part of test_walk_std_use. This file has no special name on purpose: the
-// crate deliberately has no main.kova/lib.kova, so the harness (and a user
+// nova deliberately has no main.kova/lib.kova, so the harness (and a user
 // pointing kova at the directory) reaches it through the flat directory walk
 // rather than through an entry file.
 mod x;

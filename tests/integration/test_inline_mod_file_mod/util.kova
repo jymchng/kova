@@ -1,6 +1,6 @@
 // Part of test_inline_mod_file_mod. A sibling file module reached from *inside*
 // an inline body (`mod util;` in main.kova's `mod wrap { ... }`). It keeps its
-// crate-relative module name ("util"), exactly as a top-level `mod util;` would
+// nova-relative module name ("util"), exactly as a top-level `mod util;` would
 // name it, so `util::v()` resolves the same way from either declaration.
 pub fn v() -> i32 {
     return 11;

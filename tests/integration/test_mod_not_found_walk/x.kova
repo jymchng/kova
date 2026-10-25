@@ -1,5 +1,5 @@
 // Part of test_mod_not_found_walk - Negative test for the flat directory-walk
-// entry mode (this crate deliberately has no main.kova/lib.kova, so the harness
+// entry mode (this nova deliberately has no main.kova/lib.kova, so the harness
 // points the compiler at the directory and pkg/modloader.LoadWalk loads it).
 //
 // The same dangling `mod` that is reported in entry-file mode must be reported

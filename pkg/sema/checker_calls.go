@@ -516,10 +516,10 @@ func (c *checker) checkCall(v *ast.CallExpr) Expr {
 		}
 		// A name the module brought into scope with `use` names a function of
 		// the module its `use` points at; see pkg/sema/checker_imports.go.
-		// This is consulted before the crate-wide short-name slot because an
-		// import *selects*: `use crate::right::value;` must call right's
-		// `value` even when another module's `value` is what the crate-wide
-		// slot happens to hold. The crate-wide slot is the fallback for a name
+		// This is consulted before the nova-wide short-name slot because an
+		// import *selects*: `use nova::right::value;` must call right's
+		// `value` even when another module's `value` is what the nova-wide
+		// slot happens to hold. The nova-wide slot is the fallback for a name
 		// the module did not import -- checking it first made an explicit
 		// import silently call an unrelated function of the same name.
 		if fn == nil {

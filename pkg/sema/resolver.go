@@ -290,7 +290,7 @@ func (r *resolver) findModule(start *Module, parts []string) *Module {
         return nil
 }
 
-// findModuleFromRoot finds a module starting from the crate root.
+// findModuleFromRoot finds a module starting from the nova root.
 // Handles absolute paths like "std::string" by looking up the module
 // tree (which the modloader populates from the std/ directory).
 func (r *resolver) findModuleFromRoot(parts []string) *Module {

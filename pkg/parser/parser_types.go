@@ -102,8 +102,10 @@ func (p *Parser) parseTypePrec(_ int) ast.Type {
                 return &ast.SelfType{Base: ast.Base{S: tok.Span}}
         }
         // Named type with optional path
-        if p.check(lexer.TokenIdent) {
+        if p.check(lexer.TokenIdent) || p.check(lexer.KwNova) {
+                headTok := p.peek()
                 path := []string{p.advance().Value}
+                p.rejectPathPrefix(path[0], headTok.Span)
                 for p.accept(lexer.OpDoubleColon) {
                         tok := p.expect(lexer.TokenIdent, "type path segment")
                         path = append(path, tok.Value)

@@ -932,8 +932,11 @@ func (p *Parser) parseUse(attrs []ast.Attribute, vis ast.Visibility) *ast.UseDec
 func (p *Parser) parseUsePath() ast.UsePath {
 	start := p.peek().Span
 	up := ast.UsePath{Span: start}
-	// Parse path segments
+	// Parse path segments. The first one is a path *head* in this member, so it
+	// is where a retired root prefix is reported (`use crate::x;`).
+	headTok := p.peek()
 	up.Parts = append(up.Parts, p.parseUseSegment())
+	p.rejectPathPrefix(up.Parts[0], headTok.Span)
 	for p.accept(lexer.OpDoubleColon) {
 		if p.accept(lexer.OpStar) {
 			up.Glob = true
@@ -961,19 +964,42 @@ func (p *Parser) parseUsePath() ast.UsePath {
 }
 
 // parseUseSegment reads one segment of a use path. Besides a plain identifier a
-// use path may name one of the path keywords `self`, `super` and `crate`, so
-// `use self::config::Config`, `use super::io` and `use crate::api::Client` all
+// use path may name one of the path keywords `self`, `super` and `nova`, so
+// `use self::config::Config`, `use super::io` and `use nova::api::Client` all
 // parse. The keyword is kept verbatim in the segment list: pkg/sema's use-tree
 // expansion is what gives it a meaning (a leading `self` denotes the module the
-// `use` is written in, a leading `super` its parent, `crate` the crate root),
-// so the parser stays a pure syntax pass and needs no module tree of its own.
+// `use` is written in, a leading `super` its parent, `nova` the nova root), so
+// the parser stays a pure syntax pass and needs no module tree of its own.
 func (p *Parser) parseUseSegment() string {
 	switch p.peek().Kind {
-	case lexer.TokenIdent, lexer.KwSelf, lexer.KwSuper:
+	case lexer.TokenIdent, lexer.KwSelf, lexer.KwSuper, lexer.KwNova:
 		return p.advance().Value
 	}
 	p.expect(lexer.TokenIdent, "use path segment")
 	return ""
+}
+
+// retirablePathPrefix is the one spelling Kova used to accept as a path root
+// and no longer does. It is not a keyword: keeping it an ordinary identifier is
+// what lets a program *write* it, so the compiler can answer with a diagnostic
+// that names the replacement instead of a bare "expected expression, found
+// crate". Every path parser calls rejectPathPrefix on the head segment, so
+// there is exactly one rule and one message.
+const retirablePathPrefix = "crate"
+
+// pathPrefixReplacement is the spelling a retired prefix must be written as.
+const pathPrefixReplacement = "nova::"
+
+// rejectPathPrefix reports E-NAME-008 when a path is written with the retired
+// root prefix. It is called on the *first* segment of a path only: a later
+// segment spells a module or an item, and `a::crate` is an ordinary unresolved
+// name rather than a root prefix.
+func (p *Parser) rejectPathPrefix(seg string, span diagnostics.Span) {
+	if seg != retirablePathPrefix {
+		return
+	}
+	p.errorf(diagnostics.EName008, span,
+		"`crate::` is not a Kova path prefix; write `%s` for the nova root", pathPrefixReplacement)
 }
 
 func (p *Parser) parseComptimeLet(attrs []ast.Attribute) ast.Item {

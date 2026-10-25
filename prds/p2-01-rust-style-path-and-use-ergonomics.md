@@ -17,7 +17,7 @@ Improve module paths and `use` imports with grouped imports, aliases, nested pat
 ## 2. Status and Relationship to Existing Kova
 
 **Implemented.** The parser records the full use tree (groups, aliases, nested
-groups, `self`, `super`, `crate`, glob); `pkg/sema/use_tree.go` expands it into a
+groups, `self`, `super`, `nova`, glob); `pkg/sema/use_tree.go` expands it into a
 canonical import list and resolves it against the module tree, and the checker
 reads the resulting bindings back in value, type, constant and qualifier
 position (`pkg/sema/checker_imports.go`).
@@ -54,13 +54,13 @@ Deviations from the original spec, both recorded rather than silent:
   directly.
 
 One rule the first cut got wrong, fixed here rather than left as a limitation:
-an import **selects**. The bindings were read back only after the crate-wide
-short-name slot had been consulted, so `use crate::right::value;` followed by
+an import **selects**. The bindings were read back only after the nova-wide
+short-name slot had been consulted, so `use nova::right::value;` followed by
 `value()` called another module's `value` — a program naming one item and
 running another, and silent. Constants already had the right order
 (`importedConst` before `Symbols.Consts`), which is how the inconsistency
 surfaced. Function and type position now consult the module's bindings first;
-the crate-wide fallback remains for names a module did not import.
+the nova-wide fallback remains for names a module did not import.
 
 ## 3. Problem Statement
 
@@ -92,8 +92,8 @@ Kova imports are verbose and repetitive, especially when many items come from th
 
 ```kova
 use std::{io::{self, Read}, collections::HashMap as Map}
-use crate::config::{Config, load as load_config}
-pub use crate::api::Client
+use nova::config::{Config, load as load_config}
+pub use nova::api::Client
 ```
 
 *Not as written:* the first line is the original spec's spelling, and it is
@@ -139,6 +139,16 @@ Library` → `### Use trees` in README.md.
 - `E-USE-VIS`: private item imported.
 - `E-USE-CYCLE`: import cycle.
 - `E-USE-GLOB`: glob import not enabled.
+- `E-NAME-008`: the path is written with the retired root prefix, `crate::`
+  (rejected, not aliased; the message names `nova::`). Covered by
+  `pkg/parser/parser_nova_prefix_test.go:TestParseRejectsRetiredRootPrefix` and
+  `TestParseRetiredRootPrefixNamesTheReplacement` (reported at the head of a
+  `use`, expression, type and pattern path, with the replacement in the text),
+  `pkg/sema/nova_root_test.go:TestRetiredRootPrefixIsRejected` (the import binds
+  nothing) and `TestRetiredRootPrefixRejectedInExpressionAndTypePath` (the old
+  spelling was accepted in those positions by an accidental fallback, so
+  rejecting only the `use` form would have left it half-alive), and the negative
+  integration fixture `tests/integration/use_nova_prefix_rejected`.
 
 ## 13. Acceptance Criteria
 
@@ -158,7 +168,7 @@ Library` → `### Use trees` in README.md.
   qualifier `utils::plus(1, 2)`.
 - Re-exports are visible to downstream modules. **Covered by**
   `TestReexportVisibleDownstream` (item, including an aliased re-export) and
-  `TestReexportedModuleIsVisibleDownstream` (`pub use crate::io::{self}` then
+  `TestReexportedModuleIsVisibleDownstream` (`pub use nova::io::{self}` then
   `use facade::io::shout`). Mutation-checked: removing the re-export follow
   fails both.
 - Unresolved paths produce clear diagnostics. **Covered by**
@@ -173,14 +183,14 @@ Library` → `### Use trees` in README.md.
   it was written.
 - An imported name selects the item the import names. **Covered by**
   `pkg/sema/use_tree_precedence_test.go` in three positions —
-  `TestImportSelectsOverCrateWideFunction` (the same-name rival returns a
+  `TestImportSelectsOverNovaWideFunction` (the same-name rival returns a
   different type, so `let s: String = value();` type-checks only if the import
-  answered), `TestImportSelectsOverCrateWideType` (the literal must use the
-  imported struct's field), `TestImportSelectsOverCrateWideConst` — plus
+  answered), `TestImportSelectsOverNovaWideType` (the literal must use the
+  imported struct's field), `TestImportSelectsOverNovaWideConst` — plus
   `TestImportedTypeFieldOfOtherModuleIsRejected` (the *other* module's field is
-  not a field of the imported type) and `TestCrateWideShortNameStillResolves`
+  not a field of the imported type) and `TestNovaWideShortNameStillResolves`
   (the fallback an unimported name relies on is intact). Mutation-checked: with
-  the crate-wide slot consulted first, the function and type tests fail.
+  the nova-wide slot consulted first, the function and type tests fail.
 - The documented example is the program the suite runs. **Covered by**
   `pkg/harness/TestReadmeUseTreeExampleIsTheAcceptanceProgram`, which compares
   the `## Standard Library` → `### Use trees` code block to
@@ -197,18 +207,18 @@ Library` → `### Use trees` in README.md.
   nowhere. Module *loading* is unchanged by this PRD and keeps
   `pkg/modloader`'s cycle tests.
 - Binding precedence: `pkg/sema/use_tree_precedence_test.go` — the import wins
-  over a same-named crate-wide item in value, type and constant position, and
+  over a same-named nova-wide item in value, type and constant position, and
   the fallback still answers where nothing was imported.
 - Visibility tests: `TestUsePrivateItemDiagnostic`.
 - Integration tests for multi-file projects: `tests/integration/use_tree/`.
-- Acceptance program: `tests/acceptance/program5_use_tree/` — a crate that
+- Acceptance program: `tests/acceptance/program5_use_tree/` — a nova that
   compiles, links and *runs*, covering a group with aliased members, the `self`
   member, two records that exist only as re-exports, a grouped `std::` import
   and an import that selects between two same-named `pub` functions. Three
   mutations were applied and each turned it red: dropping the aliased group
   member (`E-CALL-114 unknown function sum`), dropping `string` from the std
   group (`E-CALL-114 unknown function is_ascii`), and restoring the
-  crate-wide-first precedence (prints 99 where the recording is 2).
+  nova-wide-first precedence (prints 99 where the recording is 2).
 - Negative tests for duplicate/unresolved imports:
   `TestUseDuplicateNameDiagnostic`, `TestUseUnresolvedItemDiagnostic`,
   `TestUseUnresolvedModuleDiagnostic`, and the
@@ -259,7 +269,7 @@ Start with grouped imports and aliases, then nested groups, then re-exports.
 
 The PRD asks for a canonical expansion "during parsing or an early pass". It is
 done in `pkg/sema`, not in the parser, for one reason: an expansion has to know
-the module tree to give `self`, `super` and `crate` a meaning, and the parser has
+the module tree to give `self`, `super` and `nova` a meaning, and the parser has
 no module tree. The parser therefore only records the tree, and the resolver
 decides. This also keeps `use` diagnostics next to the module diagnostics that
 share their vocabulary.
@@ -268,22 +278,22 @@ Two rules the PRD does not state but the shipped behaviour requires:
 
 - A path the module tree consumes *entirely* names a module, not an item in it.
   Without that rule `use std::string;` and `use self;`-style members have to be
-  special-cased, and `use crate::utils;` (a module) is indistinguishable from
-  `use crate::utils::add` (an item) by segment count alone.
-- An import **selects**, and must be consulted before the crate-wide
-  short-name slot. The first implementation asked the crate-wide slot first and
+  special-cased, and `use nova::utils;` (a module) is indistinguishable from
+  `use nova::utils::add` (an item) by segment count alone.
+- An import **selects**, and must be consulted before the nova-wide
+  short-name slot. The first implementation asked the nova-wide slot first and
   the import second, so with `left::value -> i32` and `right::value -> String`,
-  `use crate::right::value;` then `value()` called *left's* function — a program
+  `use nova::right::value;` then `value()` called *left's* function — a program
   that names one item and runs another. Constants were already right
   (`lookupConstName` asks `importedConst` before `Symbols.Consts`), which is what
   made the inconsistency visible. Function and type position now ask the
-  module's bindings first and use the crate-wide slot only for a name the module
+  module's bindings first and use the nova-wide slot only for a name the module
   did not import; the fallback itself is unchanged, so existing code that leans
-  on it still compiles (`TestCrateWideShortNameStillResolves`).
-- A bare `use Name` with no module part falls back to the crate-wide reach a
+  on it still compiles (`TestNovaWideShortNameStillResolves`).
+- A bare `use Name` with no module part falls back to the nova-wide reach a
   `pub` item already has elsewhere in the checker. Two `pub` items of one name in
   different modules are disambiguated by a *path-qualified* import
-  (`use crate::right::value;`) but not by a bare `use value;`; that is the
+  (`use nova::right::value;`) but not by a bare `use value;`; that is the
   general short-name rule rather than a property of imports.
 
 Re-exports are collected for every module *before* any import is resolved. A

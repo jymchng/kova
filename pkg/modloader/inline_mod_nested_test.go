@@ -20,7 +20,7 @@ package modloader
 // walkChildren), resolving a nested declaration relative to the declaring file
 // exactly as the top-level spelling is resolved. These tests pin both entry
 // modes, the missing-module diagnostic, the standard-library resolution and the
-// fact that a body's sibling file keeps its crate-relative module name.
+// fact that a body's sibling file keeps its nova-relative module name.
 
 import (
 	"path/filepath"
@@ -32,7 +32,7 @@ import (
 
 // TestLoadInlineBodyNestedModResolvesSiblingFile is the entry-file half of the
 // first reported symptom: a `mod util;` inside a body must load the sibling
-// util.kova and give it the crate-relative module name, so the body's
+// util.kova and give it the nova-relative module name, so the body's
 // `util::v()` resolves.
 func TestLoadInlineBodyNestedModResolvesSiblingFile(t *testing.T) {
 	dir := t.TempDir()
@@ -52,7 +52,7 @@ func TestLoadInlineBodyNestedModResolvesSiblingFile(t *testing.T) {
 	}
 	requireNoErrors(t, bag)
 	if got := strings.Join(modulePaths(mods), ","); got != ",util" {
-		t.Errorf("module paths = %q, want the root and the crate-relative \"util\"", got)
+		t.Errorf("module paths = %q, want the root and the nova-relative \"util\"", got)
 	}
 	if state := loader.State("util"); state != Loaded {
 		t.Errorf(`State("util") = %v, want loaded (a nested `+"`mod util;`"+` must load the sibling file)`, state)
@@ -164,7 +164,7 @@ func TestLoadInlineBodyStdUseLoadsStdModule(t *testing.T) {
 // the walked files themselves is found with no descent at all. Here x.kova's
 // `mod a;` sits inside an inline body, and before checkWalkImports descended
 // into bodies it never saw that edge: the walk loaded both files, reported
-// nothing and the crate type-checked "successfully", while the same crate
+// nothing and the nova type-checked "successfully", while the same nova
 // reached through an entry file was rejected. The cycle is reported at the
 // nested declaration, with the same chain and location entry-file mode uses.
 func TestLoadWalkInlineBodyNestedModClosesACycle(t *testing.T) {

@@ -14,8 +14,8 @@ import (
 //
 // Every test here compiles a small multi-file project through the real front
 // end (AnalyzeModules), the way `kova check main.kova` does. The module the
-// import is written in is listed first, and its module path is "" (the crate
-// root), so `crate::` prefixes and relative spellings are both exercised.
+// import is written in is listed first, and its module path is "" (the nova
+// root), so `nova::` prefixes and relative spellings are both exercised.
 
 // analyzeUseProject compiles a set of files. The entry point is always the file
 // named "main" (module path ""), every other file is a top-level module named
@@ -168,7 +168,7 @@ pub fn inner() -> i32 { return 2; }
 `
 	mainSrc := `
 mod io;
-use crate::io::{self, shout};
+use nova::io::{self, shout};
 
 fn main() -> i32 {
     return shout() + io::nested::inner();
@@ -177,7 +177,7 @@ fn main() -> i32 {
 	bag, prog := analyzeUseProject(t, map[string]string{
 		"main": mainSrc, "io": ioSrc, "nested": nestedSrc,
 	})
-	// `nested` is a file of the crate declared by io.kova; the modloader is
+	// `nested` is a file of the nova declared by io.kova; the modloader is
 	// not part of this harness, so drive the import through the module path
 	// the entry file sees.
 	if bag.HasErrors() {
@@ -194,12 +194,12 @@ fn main() -> i32 {
 }
 
 // TestNestedGroupImportsInnermostMember covers the nested-group spelling from
-// PRD p2-01 section 7: `use crate::{utils::{add, plus as inc}}`. One
+// PRD p2-01 section 7: `use nova::{utils::{add, plus as inc}}`. One
 // declaration, two levels of group, two bindings carrying the full prefix.
 func TestNestedGroupImportsInnermostMember(t *testing.T) {
 	mainSrc := `
 mod utils;
-use crate::{utils::{add, plus as inc}};
+use nova::{utils::{add, plus as inc}};
 
 fn main() -> i32 {
     return add(1, 2) + inc(0, 0);
@@ -230,13 +230,13 @@ pub fn client() -> i32 { return 5; }
 pub struct Session { pub id: i32 }
 `
 	facadeSrc := `
-pub use crate::api::client;
-pub use crate::api::Session as ApiSession;
+pub use nova::api::client;
+pub use nova::api::Session as ApiSession;
 `
 	mainSrc := `
 mod api;
 mod facade;
-use crate::facade::{client, ApiSession};
+use nova::facade::{client, ApiSession};
 
 fn main() -> i32 {
     let s: ApiSession = ApiSession { id: 1 };
@@ -252,19 +252,19 @@ fn main() -> i32 {
 }
 
 // TestReexportedModuleIsVisibleDownstream covers the module half of the same
-// rule: `pub use crate::io::{self}` republishes a *module*, so a downstream
+// rule: `pub use nova::io::{self}` republishes a *module*, so a downstream
 // `use facade::io::shout` has to walk through the re-export.
 func TestReexportedModuleIsVisibleDownstream(t *testing.T) {
 	ioSrc := `
 pub fn shout() -> i32 { return 3; }
 `
 	facadeSrc := `
-pub use crate::io::{self};
+pub use nova::io::{self};
 `
 	mainSrc := `
 mod io;
 mod facade;
-use crate::facade::io::{shout};
+use nova::facade::io::{shout};
 
 fn main() -> i32 {
     return shout();
@@ -378,15 +378,15 @@ fn main() -> i32 { return 0; }
 // recursing.
 func TestUseReexportCycleDiagnostic(t *testing.T) {
 	oneSrc := `
-pub use crate::two::thing;
+pub use nova::two::thing;
 `
 	twoSrc := `
-pub use crate::one::thing;
+pub use nova::one::thing;
 `
 	mainSrc := `
 mod one;
 mod two;
-use crate::one::thing;
+use nova::one::thing;
 
 fn main() -> i32 { return 0; }
 `
@@ -408,12 +408,12 @@ func TestBrokenReexportChainIsNotACycle(t *testing.T) {
 pub fn client() -> i32 { return 5; }
 `
 	facadeSrc := `
-pub use crate::api::missing;
+pub use nova::api::missing;
 `
 	mainSrc := `
 mod api;
 mod facade;
-use crate::facade::missing;
+use nova::facade::missing;
 
 fn main() -> i32 { return 0; }
 `
@@ -432,7 +432,7 @@ fn main() -> i32 { return 0; }
 func codes(bag *diagnostics.Bag) []string { return errorCodes(bag) }
 
 // TestUseSuperPrefixReachesParentModule covers the `super::` prefix: a module
-// imports an item from its own parent rather than from the crate root.
+// imports an item from its own parent rather than from the nova root.
 func TestUseSuperPrefixReachesParentModule(t *testing.T) {
 	mainSrc := `
 pub fn root_item() -> i32 { return 9; }

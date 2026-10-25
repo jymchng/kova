@@ -99,7 +99,7 @@ expected output must not move.
 The case totals themselves (446 and 27) are what the harnesses actually run.
 That is worth stating explicitly, because they are *larger* than the counts
 usually quoted for these suites: `tests/integration` holds 440 `.kova` cases and
-single-file crates, plus 6 directory cases with no `main.kova`
+single-file novas, plus 6 directory cases with no `main.kova`
 (`test_import_cycle_walk`, `test_import_cycle_walk_self`, `test_inline_mod_walk`,
 `test_mod_not_found_walk`, `test_walk_std_unknown`, `test_walk_std_use`) that are
 compiled through the flat directory-walk entry mode. Any future "the suite count

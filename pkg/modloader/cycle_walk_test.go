@@ -23,9 +23,9 @@ import (
 	"github.com/kova/kova-compiler/pkg/diagnostics"
 )
 
-// walkCrate writes files (keyed by path relative to the crate root) into a
+// walkNova writes files (keyed by path relative to the nova root) into a
 // fresh temp directory and loads that directory with LoadDirectory.
-func walkCrate(t *testing.T, files map[string]string) (*Loader, []*LoadedModule, error) {
+func walkNova(t *testing.T, files map[string]string) (*Loader, []*LoadedModule, error) {
 	t.Helper()
 	dir := t.TempDir()
 	for name, content := range files {
@@ -41,7 +41,7 @@ func walkCrate(t *testing.T, files map[string]string) (*Loader, []*LoadedModule,
 // directory holds only a.kova (`mod b;`) and b.kova (`mod a;`), so there is no
 // entry file at all and the walk is the only loader involved.
 func TestLoadDirectoryRejectsMutualCycle(t *testing.T) {
-	loader, mods, err := walkCrate(t, map[string]string{
+	loader, mods, err := walkNova(t, map[string]string{
 		"a.kova": "mod b;\npub fn fa() -> i32 { return b::fb(); }\n",
 		"b.kova": "mod a;\npub fn fb() -> i32 { return 2; }\n",
 	})
@@ -50,7 +50,7 @@ func TestLoadDirectoryRejectsMutualCycle(t *testing.T) {
 	}
 	// The walk still reports the flat module list: both files, loaded once,
 	// under their path-derived names. Cyclic or not, this mode does not
-	// restructure the crate.
+	// restructure the nova.
 	if len(mods) != 2 {
 		t.Fatalf("expected 2 modules (flat walk), got %d", len(mods))
 	}
@@ -68,10 +68,10 @@ func TestLoadDirectoryRejectsMutualCycle(t *testing.T) {
 		t.Errorf("cycle location = %s:%d:%d, want b.kova:1:1",
 			d.Span.Start.File, d.Span.Start.Line, d.Span.Start.Column)
 	}
-	// Nothing that takes part in the cycle may be left Loaded: the crate did
+	// Nothing that takes part in the cycle may be left Loaded: the nova did
 	// not load successfully, it was rejected.
 	for _, name := range []string{"a.kova", "b.kova"} {
-		if got := loader.FileState(filepath.Join(loader.crateDir, name)); got != Failed {
+		if got := loader.FileState(filepath.Join(loader.novaDir, name)); got != Failed {
 			t.Errorf("FileState(%s) = %v, want failed", name, got)
 		}
 	}
@@ -80,7 +80,7 @@ func TestLoadDirectoryRejectsMutualCycle(t *testing.T) {
 // TestLoadDirectoryRejectsSelfCycle covers `a.kova` containing `mod a;`, which
 // resolves back to a.kova itself.
 func TestLoadDirectoryRejectsSelfCycle(t *testing.T) {
-	loader, mods, err := walkCrate(t, map[string]string{
+	loader, mods, err := walkNova(t, map[string]string{
 		"a.kova": "mod a;\npub fn fa() -> i32 { return a::fa(); }\n",
 	})
 	if err != nil {
@@ -97,7 +97,7 @@ func TestLoadDirectoryRejectsSelfCycle(t *testing.T) {
 
 // TestLoadDirectoryRejectsThreeModuleCycle covers a -> b -> c -> a.
 func TestLoadDirectoryRejectsThreeModuleCycle(t *testing.T) {
-	loader, _, err := walkCrate(t, map[string]string{
+	loader, _, err := walkNova(t, map[string]string{
 		"a.kova": "mod b;\npub fn fa() -> i32 { return 1; }\n",
 		"b.kova": "mod c;\npub fn fb() -> i32 { return 2; }\n",
 		"c.kova": "mod a;\npub fn fc() -> i32 { return 3; }\n",
@@ -112,7 +112,7 @@ func TestLoadDirectoryRejectsThreeModuleCycle(t *testing.T) {
 // reach the same cycle (a and b are the cycle; c imports b, d imports a), and
 // two *disjoint* cycles must each be named exactly once.
 func TestLoadDirectoryReportsEachCycleOnce(t *testing.T) {
-	loader, _, err := walkCrate(t, map[string]string{
+	loader, _, err := walkNova(t, map[string]string{
 		"a.kova": "mod b;\npub fn fa() -> i32 { return 1; }\n",
 		"b.kova": "mod a;\npub fn fb() -> i32 { return 2; }\n",
 		"c.kova": "mod b;\npub fn fc() -> i32 { return 3; }\n",
@@ -147,7 +147,7 @@ func TestLoadDirectoryReportsEachCycleOnce(t *testing.T) {
 // shape here is legal and must stay legal: a diamond (a -> c, b -> c), a
 // repeated `mod` declaration, a deeper chain, and a nested directory module.
 func TestLoadDirectoryKeepsAcyclicGraphsValid(t *testing.T) {
-	loader, mods, err := walkCrate(t, map[string]string{
+	loader, mods, err := walkNova(t, map[string]string{
 		"a.kova":          "mod c;\nmod c;\npub fn fa() -> i32 { return c::fc(); }\n",
 		"b.kova":          "mod c;\npub fn fb() -> i32 { return c::fc(); }\n",
 		"c.kova":          "mod d;\npub fn fc() -> i32 { return d::fd(); }\n",
@@ -164,7 +164,7 @@ func TestLoadDirectoryKeepsAcyclicGraphsValid(t *testing.T) {
 	}
 	// Every file loaded completely, so every file state is Loaded.
 	for _, rel := range []string{"a.kova", "b.kova", "c.kova", "d.kova", "sub/mod.kova", "sub/helper.kova"} {
-		if got := loader.FileState(filepath.Join(loader.crateDir, rel)); got != Loaded {
+		if got := loader.FileState(filepath.Join(loader.novaDir, rel)); got != Loaded {
 			t.Errorf("FileState(%s) = %v, want loaded", rel, got)
 		}
 	}
@@ -176,16 +176,16 @@ func TestLoadDirectoryKeepsAcyclicGraphsValid(t *testing.T) {
 // not load such a file, and it is never turned into a cycle) -- but it is still
 // a broken reference, so it is reported at the `mod` declaration with the same
 // "module 'x' not found" message entry-file mode produces. Before that the
-// reference was silently ignored and the crate type-checked "successfully"
+// reference was silently ignored and the nova type-checked "successfully"
 // (exit 0).
 func TestLoadDirectoryReportsMissingModsWithoutInventingCycles(t *testing.T) {
-	loader, mods, err := walkCrate(t, map[string]string{
+	loader, mods, err := walkNova(t, map[string]string{
 		"a.kova": "mod nonexistent;\npub fn fa() -> i32 { return 1; }\n",
 	})
 	if err != nil {
 		t.Fatalf("LoadWalk returned error: %v", err)
 	}
-	// The walked file is still a module of the crate: the walk did not follow
+	// The walked file is still a module of the nova: the walk did not follow
 	// the broken import, it only reported it.
 	if len(mods) != 1 {
 		t.Fatalf("expected 1 module, got %d", len(mods))
@@ -211,7 +211,7 @@ func TestLoadDirectoryReportsMissingModsWithoutInventingCycles(t *testing.T) {
 		}
 	}
 	// A file whose import did not resolve is not reported as Loaded either.
-	if state := loader.FileState(filepath.Join(loader.crateDir, "a.kova")); state == Loaded {
+	if state := loader.FileState(filepath.Join(loader.novaDir, "a.kova")); state == Loaded {
 		t.Errorf("FileState(a.kova) = loaded, want not loaded with a missing module")
 	}
 }

@@ -1,0 +1,15 @@
+// test_use_nova_prefix_rejected - Negative test: the retired root prefix.
+//
+// `nova::` is the only spelling of the root of the path a program lives in.
+// The older spelling is not silently aliased: it is an ordinary identifier
+// that the parser recognises as a retired root prefix and reports, with the
+// replacement named in the message, so a reader is told what to write rather
+// than left with `undefined name crate` or a resolution that happens to work.
+
+mod utils;
+
+use crate::utils::add;
+
+fn main() {
+    println(add(1, 2));
+}

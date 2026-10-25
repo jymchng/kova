@@ -7,7 +7,7 @@
 // ModDecl.Path (`mod nope;` -> Path = "nope") and loadModule read any non-empty
 // Path as "this import is resolved elsewhere, skip it", which made the
 // `module '%s' not found` branch unreachable for every ordinary `mod`
-// declaration. The crate therefore type-checked "successfully"
+// declaration. The nova therefore type-checked "successfully"
 // (`OK: 1 file(s) type-checked`, exit 0) with an import that does not exist.
 //
 // The entry file itself is still loaded -- only the unresolvable import is

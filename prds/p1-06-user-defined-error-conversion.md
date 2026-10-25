@@ -145,4 +145,4 @@ Maintain conversion table invariants; add new impls only with ambiguity tests.
 
 - Should `?` support a custom conversion function?
 - Can conversions be fallible?
-- How are conversions resolved across crates?
+- How are conversions resolved across novas?

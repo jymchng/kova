@@ -7,7 +7,7 @@
 // a spurious "duplicate type T" -- so this ordinary three-module program, in
 // which each module names the module it imports, could not be compiled at all.
 //
-// The module path is now derived from where the file lives in the crate (see
+// The module path is now derived from where the file lives in the nova (see
 // modloader.modulePathForFile), so both declarations name the file "a" and it
 // is loaded once. Pinned at the loader level by
 // pkg/modloader.TestLoadSiblingImportLoadsSharedFileOnce and

@@ -1,0 +1,29 @@
+// test_use_nova_prefix - Positive test: `nova::` is the root of the path a
+// program lives in.
+//
+// Every position a path may appear in is exercised, because the root prefix is
+// read by one rule per position: a `use` path, a `type` path, a call in value
+// position and an enum-variant pattern. The name `value` exists in two modules
+// so the qualified spelling has to name the right one: `nova::right::value`
+// prints 2, and the number below would be 99 if the prefix were ignored and the
+// nova-wide short name answered instead.
+
+mod left;
+mod right;
+mod shapes;
+
+use nova::shapes::Shape;
+
+fn main() {
+    println(nova::right::value());
+    println(nova::shapes::triple(4));
+
+    let s: nova::shapes::Size = nova::shapes::Size { w: 3 };
+    println(s.w);
+
+    let sh = Shape::Circle(2);
+    match sh {
+        nova::shapes::Shape::Circle(r) => println(r),
+        nova::shapes::Shape::Point => println(0),
+    }
+}

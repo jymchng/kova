@@ -604,7 +604,7 @@ func (p *Parser) parsePrimary() ast.Expr {
                 lexer.TokenRawString, lexer.TokenRuneLit, lexer.TokenBoolLit,
                 lexer.TokenInterpLit, lexer.TokenNullLit:
                 return p.parseLit()
-        case lexer.TokenIdent:
+        case lexer.TokenIdent, lexer.KwNova:
                 // Check for name!(args) macro invocation BEFORE consuming the ident
                 if p.peekN(1).Kind == lexer.OpNot {
                         nameTok := p.advance()
@@ -612,7 +612,9 @@ func (p *Parser) parsePrimary() ast.Expr {
                         args, raw := p.parseMacroArgs()
                         return &ast.MacroCallExpr{Base: ast.Base{S: p.spanFrom(startTok)}, Name: nameTok.Value, Args: args, Raw: raw}
                 }
+                headTok := p.peek()
                 path := []string{p.advance().Value}
+                p.rejectPathPrefix(path[0], headTok.Span)
                 for p.accept(lexer.OpDoubleColon) {
                         tok := p.expect(lexer.TokenIdent, "path segment")
                         path = append(path, tok.Value)

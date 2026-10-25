@@ -428,11 +428,23 @@ func (c *checker) typeAccessible(nt *NamedType, span diagnostics.Span) bool {
 // can hold only one of them, so a single-segment name is first tried as
 // `<current module>::name` and then as `<ancestor module>::name` before the
 // bare slot, exactly as a local item shadows an outer one. A multi-segment
-// path is resolved relative to the current module before the crate-root
+// path is resolved relative to the current module before the nova-root
 // spelling, the same order qualifiedCandidates uses for functions and
 // constants.
 func (c *checker) lookupNamedType(path []string) *NamedType {
 	if len(path) == 0 {
+		return nil
+	}
+	// `nova::A` names `A` at the nova root, so the module-relative search a
+	// bare name gets must not run: the prefix is dropped and the rest is looked
+	// up root-relative, exactly as qualifiedCandidates does for functions and
+	// constants.
+	if len(path) > 1 && path[0] == novaRootHead {
+		for _, cand := range c.qualifiedCandidates(path) {
+			if nt, ok := c.prog.Symbols.Types[cand]; ok {
+				return nt
+			}
+		}
 		return nil
 	}
 	if len(path) == 1 {
@@ -449,8 +461,8 @@ func (c *checker) lookupNamedType(path []string) *NamedType {
 		// A type the module imported, possibly under an alias:
 		// `use utils::Widget as W;` makes `W` name utils' `Widget`. This is
 		// consulted before the bare-name slot because an import *selects*:
-		// `use crate::right::Item;` must name right's Item even when a
-		// different module's Item is the one the crate-wide slot holds. The
+		// `use nova::right::Item;` must name right's Item even when a
+		// different module's Item is the one the nova-wide slot holds. The
 		// bare slot is the fallback for a name the module did not import, so
 		// it cannot be allowed to answer first -- that made an explicit
 		// import silently resolve to an unrelated type.

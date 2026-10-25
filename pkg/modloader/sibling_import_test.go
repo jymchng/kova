@@ -3,12 +3,12 @@ package modloader
 // Tests for loading one file that is reached through several `mod` declarations.
 //
 // `findModuleFile` resolves `mod a;` in the *directory* of the declaring file,
-// so `b.kova` at the crate root and `main.kova` at the crate root both resolve
+// so `b.kova` at the nova root and `main.kova` at the nova root both resolve
 // `mod a;` to the same root-level a.kova. Deriving the module path from the
 // importing module ("a" from main, "b::a" from b) made the loader read, parse
 // and register that one file twice, and the resolver then rejected its
 // declarations with a spurious "duplicate type". The module path is now derived
-// from the file's location in the crate (modulePathForFile), so every
+// from the file's location in the nova (modulePathForFile), so every
 // declaration of a file names it the same way and it is loaded once.
 
 import (
@@ -36,7 +36,7 @@ func dupFilePaths(mods []*LoadedModule) []string {
 // Both `mod a;` declarations name the same root-level a.kova, so it must be
 // loaded (and therefore registered) exactly once.
 func TestLoadSiblingImportLoadsSharedFileOnce(t *testing.T) {
-	loader, mods, err := loadCrate(t, "main.kova", map[string]string{
+	loader, mods, err := loadNova(t, "main.kova", map[string]string{
 		"main.kova": "mod a;\nmod b;\nfn main() { println(1); }\n",
 		"a.kova":    "pub trait T { fn f(self) -> i32; }\n",
 		"b.kova":    "mod a;\npub struct S { pub v: i32 }\n",
@@ -71,7 +71,7 @@ func TestLoadSiblingImportIsOrderIndependent(t *testing.T) {
 	}
 	for name, main := range cases {
 		t.Run(name, func(t *testing.T) {
-			loader, mods, err := loadCrate(t, "main.kova", map[string]string{
+			loader, mods, err := loadNova(t, "main.kova", map[string]string{
 				"main.kova": main,
 				"a.kova":    "pub trait T { fn f(self) -> i32; }\n",
 				"b.kova":    "mod a;\npub struct S { pub v: i32 }\n",
@@ -103,7 +103,7 @@ func TestLoadSiblingImportIsOrderIndependent(t *testing.T) {
 // two modules ("a::shared" and "b::shared") and a "duplicate type" from the
 // resolver.
 func TestLoadSharedDependencyWithTypeIsLoadedOnce(t *testing.T) {
-	loader, mods, err := loadCrate(t, "main.kova", map[string]string{
+	loader, mods, err := loadNova(t, "main.kova", map[string]string{
 		"main.kova":   "mod a;\nmod b;\nfn main() { println(1); }\n",
 		"a.kova":      "mod shared;\npub fn ta() -> i32 { return 1; }\n",
 		"b.kova":      "mod shared;\npub fn tb() -> i32 { return 2; }\n",
@@ -131,7 +131,7 @@ func TestLoadSharedDependencyWithTypeIsLoadedOnce(t *testing.T) {
 // and a nested file after its path (foo/bar.kova -> foo::bar), so the shared-file
 // fix did not disturb the ordinary nested layout.
 func TestLoadDirectorySubmoduleKeepsItsDirectoryName(t *testing.T) {
-	loader, mods, err := loadCrate(t, "main.kova", map[string]string{
+	loader, mods, err := loadNova(t, "main.kova", map[string]string{
 		"main.kova":    "mod foo;\nfn main() { println(1); }\n",
 		"foo/mod.kova": "mod bar;\npub fn f() -> i32 { return 1; }\n",
 		"foo/bar.kova": "pub fn g() -> i32 { return 2; }\n",

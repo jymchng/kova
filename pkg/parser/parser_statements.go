@@ -370,9 +370,11 @@ func (p *Parser) parsePatternAtom() ast.Pattern {
 		p.errorf(diagnostics.EParse002, startTok.Span, "`..` rest pattern is only allowed inside a tuple or enum-variant pattern, e.g. `(first, ..)`")
 		p.advance()
 		return &ast.WildPattern{Base: ast.Base{S: p.spanFrom(startTok)}}
-	case lexer.TokenIdent:
+	case lexer.TokenIdent, lexer.KwNova:
 		// Could be: identifier, path::Enum::Variant, or struct pattern
+		headTok := p.peek()
 		path := []string{p.advance().Value}
+		p.rejectPathPrefix(path[0], headTok.Span)
 		// Optional turbofish on a path segment, e.g. `Shape::Circle[i32](r)`,
 		// `Maybe[i32]::Just(x)` or the payload-less `Shape::Point[i32]`.
 		// A pattern contains no indexing, so a `[` after a path segment is

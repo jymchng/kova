@@ -503,7 +503,7 @@ type MacroContext struct {
         Table  *ProcMacroTable
         // Module is the source module path of the call site, used for
         // macro resolution and diagnostics. Empty string means the
-        // crate root.
+        // nova root.
         Module string
 }
 

@@ -1,4 +1,4 @@
-// main.kova - root module of a multi-file crate
+// main.kova - root module of a multi-file nova
 mod math_utils;
 mod greetings;
 

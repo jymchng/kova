@@ -4,7 +4,7 @@
 // The compiler is pointed at the directory, so this pair is loaded by the flat
 // directory walk (pkg/modloader.LoadDirectory), which never follows a `mod`
 // declaration. Before that walk validated the import graph, both files were
-// simply loaded and the crate type-checked "OK" -- so choosing the directory
+// simply loaded and the nova type-checked "OK" -- so choosing the directory
 // entry mode silently bypassed the cycle detection the entry-file mode
 // performs. See the sibling fixture test_import_cycle_mutual, which reaches the
 // same cycle through main.kova.

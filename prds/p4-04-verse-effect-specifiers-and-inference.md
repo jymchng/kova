@@ -35,7 +35,7 @@ Kova function signatures describe parameter and return types but not observable 
 - Full capability-based security effects in the first release.
 - Formal effect polymorphism beyond documented generic bounds.
 - Runtime enforcement of effects after compilation.
-- Effect inference across separately compiled crates without metadata.
+- Effect inference across separately compiled novas without metadata.
 
 ## 6. Target Users and Use Cases
 

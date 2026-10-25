@@ -103,11 +103,11 @@ install: build
 #
 # An "example program" is:
 #   * any *.kova file directly under examples/ (a single-file example), and
-#   * any main.kova inside an example directory (a multi-file crate such as
+#   * any main.kova inside an example directory (a multi-file nova such as
 #     examples/multimod/main.kova, which pulls in math_utils.kova and
 #     greetings.kova).
-# The other modules of a crate (e.g. examples/multimod/math_utils.kova) have no
-# entry point of their own and are compiled through their crate's main.kova, so
+# The other modules of a nova (e.g. examples/multimod/math_utils.kova) have no
+# entry point of their own and are compiled through their nova's main.kova, so
 # they are deliberately not each run directly.
 #
 # Each program is run with the freshly built `kova` binary; the target fails

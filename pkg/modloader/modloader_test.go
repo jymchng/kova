@@ -101,7 +101,7 @@ func TestLoadWithMissingSubmodule(t *testing.T) {
         // silently skipped: pkg/parser stored the module name in ModDecl.Path
         // (`mod missing;` -> Path = "missing") and the loader read any non-empty
         // Path as "this import is resolved elsewhere, skip it", so the
-        // `module not found` branch was unreachable and the crate type-checked
+        // `module not found` branch was unreachable and the nova type-checked
         // successfully.
         dir := t.TempDir()
         entry := filepath.Join(dir, "main.kova")

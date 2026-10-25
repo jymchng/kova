@@ -7,7 +7,7 @@ import (
 )
 
 // Tests for the use-tree grammar of PRD p2-01. The parser's job is only to
-// record the tree faithfully: groups, aliases, `self`/`super`/`crate` segments
+// record the tree faithfully: groups, aliases, `self`/`super`/`nova` segments
 // and globs. pkg/sema expands and resolves it (see pkg/sema/use_tree.go), so
 // these tests assert the shape of the tree, not its meaning.
 
@@ -86,14 +86,16 @@ func TestParseNestedUseGroupWithSelf(t *testing.T) {
 }
 
 func TestParseUsePathKeywords(t *testing.T) {
-	// `crate`, `super` and `self` are path keywords. They are recorded verbatim
-	// as segments; `crate` is an ordinary identifier to the lexer, the other
-	// two are keywords, and all three have to be accepted here.
+	// `nova`, `super` and `self` are all path keywords, and all three are
+	// recorded verbatim as segments. `nova` names the root of the path a
+	// program lives in; the retired spelling of that root is not a keyword (it
+	// stays an identifier so the rejection can name its replacement) and is
+	// covered by TestParseRejectsRetiredRootPrefix below.
 	for _, tc := range []struct {
 		src  string
 		want []string
 	}{
-		{`use crate::config::Config;`, []string{"crate", "config", "Config"}},
+		{`use nova::config::Config;`, []string{"nova", "config", "Config"}},
 		{`use super::io;`, []string{"super", "io"}},
 		{`use self::config::Config;`, []string{"self", "config", "Config"}},
 		{`use super::super::root_item;`, []string{"super", "super", "root_item"}},
@@ -120,7 +122,7 @@ func TestParseUseGlob(t *testing.T) {
 }
 
 func TestParsePubUse(t *testing.T) {
-	ud := useDeclOf(t, `pub use crate::api::Client;`)
+	ud := useDeclOf(t, `pub use nova::api::Client;`)
 	if ud.Visibility != ast.VisPub {
 		t.Fatalf("visibility = %v, want pub", ud.Visibility)
 	}

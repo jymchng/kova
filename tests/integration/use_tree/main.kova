@@ -3,8 +3,8 @@ mod facade;
 
 // A grouped import, the `self` member (binds the module `utils`), and two
 // names that arrive through the facade's re-exports.
-use crate::utils::{self, add};
-use crate::facade::{increment, W};
+use nova::utils::{self, add};
+use nova::facade::{increment, W};
 
 fn main() {
     let wid: W = W { w: 4 };

@@ -26,8 +26,8 @@ import (
 // flatImport is one canonical import produced by expanding a `use` tree.
 type flatImport struct {
 	// Parts is the full segment list the import names after group expansion.
-	// `use crate::config::{Config, load as load_config}` expands to
-	// {Parts: [crate config Config]} and {Parts: [crate config load],
+	// `use nova::config::{Config, load as load_config}` expands to
+	// {Parts: [nova config Config]} and {Parts: [nova config load],
 	// Alias: "load_config"}.
 	Parts []string
 	// Alias is the local name written after `as`, if any.
@@ -56,7 +56,7 @@ type flatImport struct {
 //
 // A *leading* `self::` denotes the module the `use` is written in and is folded
 // away; the resolver then treats the remaining path as relative, which resolves
-// against that same module first. `super` and `crate` are kept verbatim because
+// against that same module first. `super` and `nova` are kept verbatim because
 // only the resolver knows the module tree.
 func expandUseTree(paths []ast.UsePath) []flatImport {
 	var out []flatImport
@@ -105,9 +105,9 @@ func expandUseTree(paths []ast.UsePath) []flatImport {
 	return out
 }
 
-// crateRoot returns the module whose FullPath is "" (the crate root), falling
+// novaRoot returns the module whose FullPath is "" (the nova root), falling
 // back to the first module the way findModuleFromRoot does.
-func (r *resolver) crateRoot() *Module {
+func (r *resolver) novaRoot() *Module {
 	for _, m := range r.prog.Modules {
 		if m.FullPath == "" {
 			return m
@@ -123,7 +123,7 @@ func (r *resolver) crateRoot() *Module {
 // the module it reached and the segments that are not module names.
 //
 // A segment may also name a module the current module *re-exports*
-// (`pub use crate::io;`), which is how a facade republishes a module instead of
+// (`pub use nova::io;`), which is how a facade republishes a module instead of
 // an item: without the Reexports check, `use facade::io::shout` stopped at
 // `facade` and reported `facade::io` as an unresolved module path.
 func (r *resolver) walkModules(start *Module, parts []string) (*Module, []string) {
@@ -132,7 +132,7 @@ func (r *resolver) walkModules(start *Module, parts []string) (*Module, []string
 	}
 	if len(parts) == 0 {
 		// Nothing left to name: the prefix itself is the module, as in
-		// `super::root_item` (the parent module) and `crate::x` where x is
+		// `super::root_item` (the parent module) and `nova::x` where x is
 		// reached after the root.
 		return start, nil
 	}
@@ -191,11 +191,17 @@ func (r *resolver) findModuleBySegments(parts []string) (*Module, []string) {
 	return best, parts[bestLen:]
 }
 
+// novaRootHead is the path prefix that names the nova root: `nova::a::b` is
+// `a::b` resolved from the root module rather than from the importing module.
+// It is the only root prefix; the older spelling is rejected by pkg/parser with
+// E-NAME-008, so nothing here has to consider it.
+const novaRootHead = "nova"
+
 // lookupUseModule resolves the longest module prefix of parts. The spelling
-// rules are the ones PRD p2-01 section 8 asks for: `crate::` is the crate root,
+// rules are the ones PRD p2-01 section 8 asks for: `nova::` is the nova root,
 // each leading `super` climbs one parent, and an unprefixed path is relative to
 // the module the `use` is written in -- tried against that module first, then
-// each of its ancestors, then the crate root, so an inner module shadows an
+// each of its ancestors, then the nova root, so an inner module shadows an
 // outer one exactly as every other name lookup in the checker does.
 //
 // It returns the module reached and the segments that name something inside it
@@ -208,8 +214,8 @@ func (r *resolver) lookupUseModule(m *Module, parts []string) (*Module, []string
 		return m, nil
 	}
 
-	if len(parts) > 0 && parts[0] == "crate" {
-		if mod, rest := r.walkModules(r.crateRoot(), parts[1:]); mod != nil {
+	if len(parts) > 0 && parts[0] == novaRootHead {
+		if mod, rest := r.walkModules(r.novaRoot(), parts[1:]); mod != nil {
 			return mod, rest
 		}
 		return r.findModuleBySegments(parts[1:])
@@ -399,7 +405,7 @@ func (r *resolver) followReexport(src *Module, item string, seen map[string]bool
 	return r.followReexport(target, re.OriginalName, seen)
 }
 
-// findExportedItem searches the whole crate for a public item of the given
+// findExportedItem searches the whole nova for a public item of the given
 // name, in module order so the result is deterministic. It is the import-side
 // twin of the short-name slot the symbol table keeps for `pub` declarations.
 func (r *resolver) findExportedItem(item string) (*Module, ast.Visibility, bool) {
@@ -450,7 +456,7 @@ func (r *resolver) bindUse(m *Module, ud *ast.UseDecl, fi flatImport) {
 	}
 
 	// A path the module tree consumes completely names the module itself:
-	// `use std::io`, `use crate::utils`, and the `self` member of a group.
+	// `use std::io`, `use nova::utils`, and the `self` member of a group.
 	// This is tried first because the last segment of such a path is part of
 	// the module name, not an item in it.
 	if mod, rest := r.lookupUseModule(m, fi.Parts); mod != nil && len(rest) == 0 {
@@ -503,7 +509,7 @@ func (r *resolver) bindUse(m *Module, ud *ast.UseDecl, fi flatImport) {
 	}
 	if !ok && len(modParts) == 0 {
 		// A bare `use Name` has no module to be relative to. Fall back to the
-		// crate-wide short-name reach the rest of the checker already gives a
+		// nova-wide short-name reach the rest of the checker already gives a
 		// `pub` item, so `use Shape;` beside a `shape::Shape` declaration
 		// keeps working; a name nothing declares still fails below.
 		if target, vis2, found := r.findExportedItem(item); found {
@@ -576,14 +582,14 @@ func (r *resolver) bindName(m *Module, fi flatImport, local string, src *Module,
 	}
 }
 
-// moduleDisplayName is the name a diagnostic uses for a module. The crate root
+// moduleDisplayName is the name a diagnostic uses for a module. The nova root
 // has the empty full path, which reads badly in a message.
 func moduleDisplayName(m *Module) string {
 	if m == nil {
 		return ""
 	}
 	if m.FullPath == "" {
-		return "<crate root>"
+		return "<nova root>"
 	}
 	return m.FullPath
 }

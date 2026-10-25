@@ -1,7 +1,7 @@
-// Part of test_walk_std_use - Positive test: a crate with no entry file whose
+// Part of test_walk_std_use - Positive test: a nova with no entry file whose
 // module uses the standard library.
 //
-// The compiler is pointed at the directory, so this crate is loaded by the flat
+// The compiler is pointed at the directory, so this nova is loaded by the flat
 // directory walk (pkg/modloader.LoadDirectory). That walk used to parse only the
 // files it found and never resolve `use std.X;`, so this file was rejected with
 // `unresolved module path: std` even though the identical `use std::io;` inside

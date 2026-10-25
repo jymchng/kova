@@ -1,5 +1,5 @@
 // tests/acceptance/program5_use_tree/left.kova
-// Declares `value` only so that the crate-wide short name for `value` is this
+// Declares `value` only so that the nova-wide short name for `value` is this
 // one: the entry module imports `right::value`, and 99 is the number the
 // recorded output would show if the import lost to the fallback.
 pub fn value() -> i32 {

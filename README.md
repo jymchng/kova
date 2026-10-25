@@ -101,7 +101,7 @@ keyword \`use\``) and the rest of the file is still parsed.
 | `pkg/sema/checker.go` | Type checker + HIR lowering |
 | `pkg/sema/checker_calls.go` | Builtin function & method dispatch (incl. `Vec.map/filter/fold`, UTF-8 helpers) |
 | `pkg/sema/hir.go` | HIR node definitions (typed, name-resolved) |
-| `pkg/modloader/modloader.go` | Module discovery: `mod` submodules + `use std::X` imports, with import-cycle detection (Unseen/Loading/Loaded/Failed states + active import stack); a module path is derived from the file's crate-relative location, so one file reached through several `mod` declarations is loaded and registered once |
+| `pkg/modloader/modloader.go` | Module discovery: `mod` submodules + `use std::X` imports, with import-cycle detection (Unseen/Loading/Loaded/Failed states + active import stack); a module path is derived from the file's nova-relative location, so one file reached through several `mod` declarations is loaded and registered once |
 | `pkg/codegen/llvm/emitter.go` | LLVM IR text emitter |
 | `pkg/codegen/llvm/emitter_statements.go` | For-loop lowering (UTF-8 scalar iteration, Vec/array/slice) |
 | `pkg/codegen/llvm/emitter_calls.go` | Method-call lowering (incl. `vec_map`/`vec_filter`/`vec_fold`) |
@@ -116,7 +116,7 @@ keyword \`use\``) and the rest of the file is still parsed.
 | `std/net/tcp.kova` | Nested std module for testing multi-segment imports |
 | `std/crypto/hash/sha256.kova` | 3-segment nested std module for testing |
 | `runtime/kova.c`, `runtime/kova.h` | C runtime: GC allocator, string helpers, print stubs, UTF-8 helpers, I/O helpers, errno-mapped fs I/O |
-| `examples/*.kova`, `examples/*/main.kova` | Single-file examples (Hello, Fibonacci, structs, enums, loops, async, attributes) and multi-file crate examples (`multimod/`, `acceptance/result_io/`) |
+| `examples/*.kova`, `examples/*/main.kova` | Single-file examples (Hello, Fibonacci, structs, enums, loops, async, attributes) and multi-file nova examples (`multimod/`, `acceptance/result_io/`) |
 | `Makefile` | `build`, `test`, `clean`, `examples`, `install`, `runtime` |
 
 ---
@@ -147,7 +147,7 @@ make test       # runs go test ./...
 make test-integration   # runs the end-to-end integration suite
 make test-acceptance    # runs the Section 8 acceptance programs
 make runtime    # builds runtime/libkova.a (static archive of the C runtime)
-make examples   # builds & runs every example program (single-file + multi-file crates)
+make examples   # builds & runs every example program (single-file + multi-file novas)
 make install    # installs ./kova into $(PREFIX)/bin and the C runtime into $(PREFIX)/share/kova/runtime (may need sudo)
 make clean      # removes ./kova, *.o, *.ll, a.out, runtime artifacts
 ```
@@ -226,7 +226,7 @@ When none of them exists the compiler reports `cannot find the Kova C runtime
 # Compile and run in one shot:
 ^kova run examples/enums.kova
 
-# A multi-file example crate is run through its entry file main.kova;
+# A multi-file example nova is run through its entry file main.kova;
 # `make examples` discovers and runs these too, not only examples/*.kova:
 ^kova run examples/multimod/main.kova
 ```
@@ -384,7 +384,7 @@ byte-identical apart from the prefix.
 | ✅ | **Debug info** — DWARF line tables via LLVM `!DICompileUnit` metadata for gdb/lldb integration |
 | ✅ | **Pub visibility** — non-`pub` items are not visible by short name outside their declaring module |
 | ✅ | **Metaprogramming** — unified attribute system with `@Namespace.Name` syntax, `@derive(Debug)` macro, typed `@annotation` schemas with field validation, declarative `macro name!($a:expr)` expansion with substitution, built-in attribute recognition (`@inline`, `@derive`, `@deprecated`, `@cfg`, `@proc_macro`) |
-| ✅ | **Cross-module crate system** — `mod foo;` loads submodules from `foo.kova` or `foo/mod.kova`; `mod foo { ... }` declares a module inline, with no file to resolve, whose body items are reached as `foo::item`; `use foo::bar;` imports symbols; `pub` visibility; `kova.toml` manifest support; multi-file compilation with recursive module discovery |
+| ✅ | **Cross-module nova system** — `mod foo;` loads submodules from `foo.kova` or `foo/mod.kova`; `mod foo { ... }` declares a module inline, with no file to resolve, whose body items are reached as `foo::item`; `use foo::bar;` imports symbols; `pub` visibility; `kova.toml` manifest support; multi-file compilation with recursive module discovery |
 | ✅ | **First-class closures** — non-capturing and capturing closures, `move` semantics, block-bodied closures whose `return` returns from the closure itself, capturing async closures with full state-machine lowering, returning capturing closures from functions declared with `fn(...)` return types (auto-coercion via per-site thunk + heap-allocated env) |
 | ✅ | **Callable trait objects** — built-in `Fn(Args) -> Ret`, `FnMut(Args) -> Ret`, `FnOnce(Args) -> Ret` trait types with vtable-based dynamic dispatch; any function pointer or closure can be coerced into a `dyn Fn(...)` fat pointer and called uniformly |
 | 🚧 | **Procedural macros** — `@proc_macro` attribute is recognized but compile-time execution is limited |
@@ -4218,12 +4218,43 @@ Done
 
 ---
 
-## Modules and Crates
+## Modules and Novas
 
 A program is a tree of modules rooted at the entry file. The module graph is
 resolved before type checking, so a missing file, a duplicate name or an import
 cycle is reported as a module error rather than as a confusing cascade of
 "undefined type" diagnostics later.
+
+### Terminology: nova, package, module
+
+Three nouns, and this page uses each in exactly one sense:
+
+* a **nova** is the unit the compiler is pointed at and compiles as a whole: one
+  entry file, every module it reaches, one linked binary. Its modules can name
+  each other from the **nova root**, `nova::` (`nova::utils::add` is `add` in the
+  root-level `utils`, whichever module writes the path), and a `pub` item is
+  reachable *nova-wide* by its short name. `nova` is a keyword, so no module,
+  type, function or local may take the name.
+* a **module** is one node of that tree: a file reached by `mod name;`, an inline
+  `mod name { ... }` body, or the entry file itself (the root module).
+* a **package** is the *generic* noun from packaging in general -- a directory
+  with a `kova.toml`, the thing `make package` produces. Every Kova package
+  contains exactly one nova today, so the two are not distinguished anywhere
+  else. When this page says "nova", it means the compiled unit.
+
+The root prefix has exactly one spelling, and the old one is **not** kept as an
+alias: the compiler rejects it with `error[E-NAME-008]`, whose message names the
+replacement, because a silently-accepted second spelling would leave half the
+programs in the world teaching a form this compiler does not document. The
+retired word is an ordinary identifier, so a program that writes it gets that
+diagnostic rather than something vague like `undefined name`:
+
+```sh
+$ kova check main.kova
+main.kova:11:5: error[E-NAME-008]: `crate::` is not a Kova path prefix; write `nova::` for the nova root
+  | use crate::utils::add;
+  |     ^
+```
 
 ### Declaring modules
 
@@ -4304,7 +4335,7 @@ so the import to break is visible without instrumenting the loader.
 ### Flat walk mode
 
 For a directory of loose files with no `mod` declarations, `kova check <dir>` and
-`kova run <dir>` compile every `.kova` file in the directory as one crate, in
+`kova run <dir>` compile every `.kova` file in the directory as one nova, in
 sorted order. `std` imports resolve in this mode too, which is how the
 integration suite compiles its mixed-file fixtures.
 
@@ -4378,9 +4409,9 @@ mod facade;
 mod left;
 mod right;
 
-use crate::utils::{self, add as sum, Widget as W};   // a group: the module and two items
-use crate::facade::{increment, Padding};             // both arrive through a `pub use`
-use crate::right::value;                             // this `value`, not `left`'s
+use nova::utils::{self, add as sum, Widget as W};   // a group: the module and two items
+use nova::facade::{increment, Padding};             // both arrive through a `pub use`
+use nova::right::value;                             // this `value`, not `left`'s
 use std::{io::{self, print}, string};                // two std modules, and `io` itself
 
 fn main() {
@@ -4399,17 +4430,17 @@ fn main() {
 `facade.kova` is what makes the second line work:
 
 ```kova
-pub use crate::utils::{plus as increment, Padding};
+pub use nova::utils::{plus as increment, Padding};
 ```
 
 This is the code of `tests/acceptance/program5_use_tree/main.kova`, which the
 acceptance suite compiles, links and runs, so the example cannot drift from the
 shipped behaviour without a test going red — `pkg/harness` compares this block
 against that file. The `utils`, `facade`, `left` and `right` modules are the
-ones the program imports; `left` exists only to give `value` a crate-wide
+ones the program imports; `left` exists only to give `value` a nova-wide
 rival, because an import has to *select*.
 
-Path spellings resolve the same way everywhere: `crate::` is the crate root,
+Path spellings resolve the same way everywhere: `nova::` is the nova root,
 each leading `super::` climbs one parent, `self::` is the module the `use` is
 written in, and an unprefixed path is relative to that module first and then to
 each of its ancestors, so an inner module shadows an outer one. An
@@ -4418,12 +4449,12 @@ type position (`let w: W = W { w: 4 };`), as a constant, and as a path qualifier
 (`str_util::is_ascii(s)` after `use std::string as str_util`).
 
 An import **selects**: the name a `use` binds means the item that declaration
-names, ahead of the crate-wide short-name reach a `pub` item otherwise has. So
-`use crate::right::value;` calls `right`'s `value` even when another module's
-`value` is the one the crate-wide lookup would have found — a program that
+names, ahead of the nova-wide short-name reach a `pub` item otherwise has. So
+`use nova::right::value;` calls `right`'s `value` even when another module's
+`value` is the one the nova-wide lookup would have found — a program that
 names one function and runs another is the one failure mode an import must not
 have. A name the module did *not* import keeps the fallback, so existing code
-that leans on the crate-wide reach is unchanged.
+that leans on the nova-wide reach is unchanged.
 
 Diagnostics, all reported at the `use` declaration:
 
@@ -4435,6 +4466,7 @@ Diagnostics, all reported at the `use` declaration:
 | `E-USE-VIS` | the item exists but is private to another module |
 | `E-USE-CYCLE` | a `pub use` chain leads back to a link it has already walked |
 | `E-USE-GLOB` | `use a::*` — glob imports are not enabled; name the items |
+| `E-NAME-008` | the path is written with the retired root prefix; the message names `nova::` |
 
 A grouped `std::` import loads every module it names, not just the first:
 `use std::{string, io};` reads both `std/string.kova` and `std/io.kova`, so both
@@ -4451,7 +4483,7 @@ A member of a nested group is reported by the member as written *and* the path
 it expanded to, so the offending member of `use std::{io, nope::Thing}` is
 identifiable from the message alone. Once an import fails, the names it would
 have bound stay unbound: the checker never silently falls back to a
-same-named item elsewhere in the crate.
+same-named item elsewhere in the nova.
 
 
 ### `std::result`
@@ -4829,7 +4861,7 @@ Reaching a module that is already *loaded* is not a cycle, so a diamond
 `tests/acceptance/program5_*`.
 
 The same check covers the **directory-walk entry mode** - `kova check <dir>` for
-a directory with no `main.kova`/`lib.kova` and no `kova.toml`, i.e. a crate
+a directory with no `main.kova`/`lib.kova` and no `kova.toml`, i.e. a nova
 whose modules are found by walking the directory rather than from an entry
 file. That walk is deliberately flat (it never follows a `mod` declaration, so
 it can never recurse), but the walked files' import graph is validated with the
@@ -4856,20 +4888,20 @@ walk-mode companions of the entry-file fixtures
 
 The walk resolves the **standard library** as well. A `use std.X;` in a walked
 file is loaded through the same `findStdModuleFile` + `loadModule` path the
-entry-file loader uses, at module path `std::X`, so a library-style crate - one
+entry-file loader uses, at module path `std::X`, so a library-style nova - one
 with neither an entry file nor a `main.kova`/`lib.kova` - can use `std` without
-being rewritten as an entry-file crate:
+being rewritten as an entry-file nova:
 
 ```sh
 $ kova check <dir>          # dir holds only x.kova: `use std::io;` + a library fn
 OK: 1 file(s) type-checked
-$ kova run <dir>            # and the crate's own main builds and runs
+$ kova run <dir>            # and the nova's own main builds and runs
 walk mode can use std::io
 ```
 
 Before that, the walk parsed only the files it found and left `use std.X;` to
 the type checker, which has no module named `std` in the flat module list, so
-the identical crate was rejected with `error: unresolved module path: std`
+the identical nova was rejected with `error: unresolved module path: std`
 while the same `use std::io;` inside an entry file type-checked. Two properties
 are what make sharing the machinery safe, and both are pinned by tests:
 
@@ -4878,13 +4910,13 @@ are what make sharing the machinery safe, and both are pinned by tests:
   (`standard-library module 'std::nope' not found: no std/nope.kova or
   std/nope/mod.kova found`, pointing at the `use`);
 - **bounded, like entry-file mode.** A std module that `mod`-imports a name only
-  the crate has is resolved next to the *std* file, so the crate's same-named
+  the nova has is resolved next to the *std* file, so the nova's same-named
   file is not pulled into the std module and no cycle is invented; a cyclic pair
   inside the `std` directory is reported as an ordinary
   `import cycle detected: ...` instead of being followed forever; and two walked
   files that both `use std::io;` add one `std::io` to the module list.
 
-The directory cases `tests/integration/test_walk_std_use` (positive - the crate
+The directory cases `tests/integration/test_walk_std_use` (positive - the nova
 is type-checked, linked and run) and `test_walk_std_unknown` (negative) cover
 this mode end to end; the loader behaviour is pinned by
 `pkg/modloader/walk_std_test.go`.
@@ -4943,7 +4975,7 @@ named after the declaration, so its items are reached as `inner::helper` and
 other modules, and the loader descends into a body to resolve the imports it
 declares, each relative to the declaring file exactly as the top-level spelling
 is: a `mod foo;` written *inside* a body loads the sibling `foo.kova` (or
-`foo/mod.kova`) and registers it under the crate-relative name `foo`, so the
+`foo/mod.kova`) and registers it under the nova-relative name `foo`, so the
 body's `foo::item` resolves, and a `use std::io;` written inside a body loads
 `std/io.kova` as `std::io` just as the top-level spelling does. A nested
 `mod foo;` whose file is absent is a broken reference like any other, reported at
@@ -4968,7 +5000,7 @@ pub fn shout() -> i32 { return wrap::shout() + 100; }
 `wrap::shout()` called `a::shout`, which called itself: `./kova check` accepted the
 program and `./kova run` died of a stack overflow (exit status 255) instead of
 printing `131`. A qualified name is now tried relative to the module being checked
-and each of its ancestors before the crate-relative spelling, so the innermost
+and each of its ancestors before the nova-relative spelling, so the innermost
 module scope wins and the enclosing module's same-named item can no longer shadow
 a nested module's item -- the order a single-segment name already follows. The
 rule covers the qualified spellings that share the lookup: a `const` (`wrap::N`
@@ -5012,7 +5044,7 @@ so the remaining declarations are read as usual. This used to be silently
 accepted: `pkg/parser` stored the module *name* in `ModDecl.Path` (`mod nope;` →
 `Path = "nope"`) and the loader read any non-empty `Path` as "this import is
 resolved elsewhere, skip it", which made the module-not-found branch unreachable
-for every ordinary `mod` declaration. A crate in an otherwise empty directory
+for every ordinary `mod` declaration. A nova in an otherwise empty directory
 therefore type-checked as `OK: 1 file(s) type-checked` (exit 0) with an import
 that does not exist, and if the ignored module was later used the only
 diagnostic was `unknown function f` at the call site, which never named the
@@ -5031,8 +5063,8 @@ declaration alone), `test_mod_not_found_used` (a missing module that is used),
 A file reached through more than one `mod` declaration is loaded and registered
 **once**. `mod` resolution is directory-based, so `mod a;` in `b.kova` and
 `mod a;` in `main.kova` both resolve to the same root-level `a.kova`. The module
-path is derived from where the file actually lives in the crate — its
-crate-relative path, with `foo/mod.kova` mapping to its directory `foo` and
+path is derived from where the file actually lives in the nova — its
+nova-relative path, with `foo/mod.kova` mapping to its directory `foo` and
 `main.kova`/`lib.kova` to the root module — not from the importing module.
 Deriving `a` from main's declaration but `b::a` from b's read, parsed and
 registered that one file twice, and the resolver then rejected its declarations
@@ -5209,7 +5241,7 @@ Reproducing the whole checklist takes four commands:
 go test ./...                    # Go unit tests, all packages
 ./tests/run_integration.sh       # 477 passed, 0 failed (0 skipped)
 ./tests/run_acceptance.sh        # 27 passed, 0 failed (the programs below)
-make examples                    # 20 example programs (single-file + multi-file crates)
+make examples                    # 20 example programs (single-file + multi-file novas)
 ```
 
 | # | Feature | Status | Evidence to run | Constraints still tracked |
@@ -5218,12 +5250,12 @@ make examples                    # 20 example programs (single-file + multi-file
 | 2 | User-defined enum payloads (unit / 1-field / multi-field / nested / generic / imported) | ✅ | `tests/acceptance/program2_*` (match in the owner module and in the importing module), `test_enum_payload_*` | recursive payloads must be indirected; a type that stores itself by value is rejected at check time (see the inline-recursion row below) |
 | 3 | Match exhaustiveness over finite enum/`Option`/`Result` scrutinees | ✅ | `tests/acceptance/program3_*`, `test_exhaustive_*`, `test_match_arity_no_cascade` | dead-arm diagnostics are warnings; a rejected pattern suppresses the derived warnings for its whole match; a pattern form the checker does not implement is reported as `unsupported pattern form` and never treated as a catch-all, and a *range* (`1..=5`) is not a pattern form at all — it is rejected at its span (`expected '=>', found ..=`, since `..`/`..=` in pattern position is only the rest element of a tuple/enum-variant pattern) — so write `n if n >= 1 && n <= 5` instead |
 | 4 | User-defined error conversion (`?` + `trait From[T]` / `impl From<E> for E2`) | ✅ | `tests/acceptance/program4_*`, `tests/integration/test_from_*` (positive and negative), `pkg/sema/checker_from*_test.go`, `pkg/e2e/e2e_from_test.go` | generic `From` impls **are** selected at `?` (instantiated per concrete source type — see the constraints below), and the one rule that looks like a limit is deliberate: when two equally specific conversions match one `?` site the program is rejected (`E-CONV-001`) instead of picking one |
-| 5 | Import cycle detection (direct / 2-module / 3-module, with chain + location) | ✅ | `tests/acceptance/program5_*`, `pkg/modloader` unit tests | only imports *between the files the walk found* are followed, so a `mod` resolving outside the walked directory is not part of that crate (such a `mod` is still *reported* as `module 'x' not found` at its declaration, in both entry modes — see the missing-`mod` row below — it is just never followed) |
+| 5 | Import cycle detection (direct / 2-module / 3-module, with chain + location) | ✅ | `tests/acceptance/program5_*`, `pkg/modloader` unit tests | only imports *between the files the walk found* are followed, so a `mod` resolving outside the walked directory is not part of that nova (such a `mod` is still *reported* as `module 'x' not found` at its declaration, in both entry modes — see the missing-`mod` row below — it is just never followed) |
 | 6 | Reliable EOF semantics (`io::read_line_result()`) | ✅ | `tests/acceptance/program6_*`, `e2e_io_rlr_*` | `read_line()` / `eof()` remain legacy |
-| — | The directory-walk entry mode (`kova check <dir>`, i.e. a crate with no `main.kova`/`lib.kova`) resolves the standard library: a `use std.X;` in a walked file loads `std/X.kova` (or `std/X/mod.kova`) as the module `std::X`, so a library-style crate can use `std` instead of failing with `unresolved module path: std`; an unknown `std.nope` gets the same source-spanned `standard-library module 'std::nope' not found: …` diagnostic as in entry-file mode, and the resolution stays bounded (a std module that `mod`-imports a name only the crate has invents no cycle; a cyclic pair inside the `std` directory is reported as an ordinary `import cycle detected: …`; two walked files importing one std module add it once) | ✅ | `tests/integration/test_walk_std_use` (positive: checked, linked and run), `tests/integration/test_walk_std_unknown` (negative), `pkg/modloader/walk_std_test.go`, `pkg/modloader/std_search_test.go` | the *search path* for the std directory is independent of the cwd (see the standard-library search row below); `KOVA_STD` still overrides every candidate |
+| — | The directory-walk entry mode (`kova check <dir>`, i.e. a nova with no `main.kova`/`lib.kova`) resolves the standard library: a `use std.X;` in a walked file loads `std/X.kova` (or `std/X/mod.kova`) as the module `std::X`, so a library-style nova can use `std` instead of failing with `unresolved module path: std`; an unknown `std.nope` gets the same source-spanned `standard-library module 'std::nope' not found: …` diagnostic as in entry-file mode, and the resolution stays bounded (a std module that `mod`-imports a name only the nova has invents no cycle; a cyclic pair inside the `std` directory is reported as an ordinary `import cycle detected: …`; two walked files importing one std module add it once) | ✅ | `tests/integration/test_walk_std_use` (positive: checked, linked and run), `tests/integration/test_walk_std_unknown` (negative), `pkg/modloader/walk_std_test.go`, `pkg/modloader/std_search_test.go` | the *search path* for the std directory is independent of the cwd (see the standard-library search row below); `KOVA_STD` still overrides every candidate |
 | — | A `mod foo;` whose file/directory is absent is a broken reference, reported at the declaration with `module 'foo' not found: no foo.kova or foo/mod.kova found` in **both** entry modes (the entry file is still loaded, and in the walk mode the import is still never followed, so no cycle is invented for it) | ✅ | `tests/integration/test_mod_not_found`, `test_mod_not_found_used`, `test_mod_not_found_walk` (all negative), `pkg/modloader/TestLoadWithMissingSubmodule`, `TestLoadMissingModuleUsedLaterNamesTheModule`, `TestLoadWalkMissingModuleIsReportedOncePerDeclaration` | `ModDecl.Path` was removed from the AST: the grammar has no explicit-path `mod` spelling, so "an import that is resolved elsewhere" never existed |
-| — | One source file reached through several `mod` declarations is loaded and registered **once**: the module path is derived from the file's crate-relative location (`foo/mod.kova` → `foo`, `main.kova`/`lib.kova` → the root module), not from the importing module, so `main.kova`'s `mod a;` and `b.kova`'s `mod a;` both name the root-level `a.kova` "a" and it is read, parsed and registered once | ✅ | `tests/integration/test_sibling_module_import/`, `tests/integration/test_shared_module_diamond/` (both positive), `pkg/modloader/TestLoadSiblingImportLoadsSharedFileOnce`, `TestLoadSiblingImportIsOrderIndependent`, `TestLoadSharedDependencyWithTypeIsLoadedOnce`, `TestLoadDirectorySubmoduleKeepsItsDirectoryName`, `TestLoadSharedDependencyIsNotACycle` | a three-module program in which each module names the module it imports, and a diamond whose shared module declares a type, used to be rejected with a spurious `duplicate type`; a shared file is now one module named after its location (`c`), not one per importer (`a::c`, `b::c`) |
-| — | A `use` declaration is a tree and every member of it is imported: groups (`use std::{io, fs};`), aliases (`use std::string as str_util;`), the `self` member (`use std::{io::{self, print}};` binds both the module `io` and its `print`), nested groups (`use crate::{utils::{add, plus as inc}};`), and re-exports (`pub use crate::utils::add;` makes `add` reachable as `facade::add`, and `pub use crate::io::{self}` republishes a *module* so `facade::io::shout` resolves). Paths agree everywhere: `crate::` is the crate root, each leading `super::` climbs one parent, `self::` is the importing module, and an unprefixed path is tried against the importing module first, then each ancestor, then the root, so an inner module shadows an outer one. An imported name — alias included — works in value position (`add(5, 10)`), type position (`let w: W = W { w: 4 };`), as a constant, and as a path qualifier (`str_util::is_ascii(s)`). Before this the tree was only half read: `use std::{string, io};` parsed and bound *nothing* (the call then failed with `unknown function is_ascii`, a message that never mentions the import), `add` imported from a sibling module was `unknown function add`, an alias worked only where a built-in happened to share the name, and `pub use` was rejected as `unresolved module path`. | ✅ | `tests/integration/use_tree/` (positive, multi-file: grouped import, `self` member, two re-exported names, compiled and run), `tests/integration/use_tree_std/` (positive: one grouped `std::` import loads both standard-library modules), `tests/integration/use_tree_glob/` (negative), `tests/acceptance/program5_use_tree/` (acceptance program: group with aliased members, `self` member, two names that exist only as re-exports, a grouped `std::` import, and an import that selects between two same-named `pub` functions), `pkg/sema/use_tree_precedence_test.go` (`TestImportSelectsOverCrateWideFunction`, `TestImportSelectsOverCrateWideType`, `TestImportSelectsOverCrateWideConst`, `TestImportedTypeFieldOfOtherModuleIsRejected`, `TestCrateWideShortNameStillResolves`, `TestAliasedImportSelectsOverCrateWideName`), `pkg/harness/readme_use_tree_test.go` (`TestReadmeUseTreeExampleIsTheAcceptanceProgram`), `pkg/modloader/use_tree_std_test.go` (`TestExpandStdUseTreeGroupPrefix`, `TestExpandStdUseTreeNestedWithSelf`, `TestLoadStdUseLoadsEveryGroupMember`, `TestLoadStdUseNestedSelfMemberLoadsOnce`, `TestLoadStdUseItemSuffixLoadsEnclosingModule`, `TestLoadStdUseUnknownMemberStillNamesTheModule`), `pkg/sema/use_tree_test.go` (`TestGroupedUseTreeBindsEveryMember`, `TestNestedGroupImportsInnermostMember`, `TestUseAliasWorksInTypeAndValuePosition`, `TestUseSelfMemberImportsModule`, `TestReexportVisibleDownstream`, `TestReexportedModuleIsVisibleDownstream`, `TestUseSuperPrefixReachesParentModule`, and the negative `TestUseUnresolvedItemDiagnostic`, `TestUseUnresolvedModuleDiagnostic`, `TestUseDuplicateNameDiagnostic`, `TestUseSameImportTwiceIsNotDuplicate`, `TestUsePrivateItemDiagnostic`, `TestUseGlobRejected`, `TestUseReexportCycleDiagnostic`, `TestBrokenReexportChainIsNotACycle`), `pkg/parser/parser_use_tree_test.go` (`TestParseGroupedUse`, `TestParseUseAlias`, `TestParseNestedUseGroupWithSelf`, `TestParseUsePathKeywords`, `TestParseUseGlob`, `TestParsePubUse`) | glob imports (`use a::*`) are refused with `E-USE-GLOB` rather than binding everything; built-in types (`HashMap`, `Vec`, `Set`, `String`, `Option`, `Result`) are not importable, so `use std::collections::HashMap as Map;` is `E-USE-UNRESOLVED` — write the built-in name; `use` is still item-level only (not inside a function body); a *path-qualified* import selects: `use crate::right::value;` calls right's `value` even when another module's `value` is what the crate-wide short-name slot holds, while a bare `use value;` keeps the crate-wide reach a `pub` item already had and so does not select between two same-named `pub` items
+| — | One source file reached through several `mod` declarations is loaded and registered **once**: the module path is derived from the file's nova-relative location (`foo/mod.kova` → `foo`, `main.kova`/`lib.kova` → the root module), not from the importing module, so `main.kova`'s `mod a;` and `b.kova`'s `mod a;` both name the root-level `a.kova` "a" and it is read, parsed and registered once | ✅ | `tests/integration/test_sibling_module_import/`, `tests/integration/test_shared_module_diamond/` (both positive), `pkg/modloader/TestLoadSiblingImportLoadsSharedFileOnce`, `TestLoadSiblingImportIsOrderIndependent`, `TestLoadSharedDependencyWithTypeIsLoadedOnce`, `TestLoadDirectorySubmoduleKeepsItsDirectoryName`, `TestLoadSharedDependencyIsNotACycle` | a three-module program in which each module names the module it imports, and a diamond whose shared module declares a type, used to be rejected with a spurious `duplicate type`; a shared file is now one module named after its location (`c`), not one per importer (`a::c`, `b::c`) |
+| — | A `use` declaration is a tree and every member of it is imported: groups (`use std::{io, fs};`), aliases (`use std::string as str_util;`), the `self` member (`use std::{io::{self, print}};` binds both the module `io` and its `print`), nested groups (`use nova::{utils::{add, plus as inc}};`), and re-exports (`pub use nova::utils::add;` makes `add` reachable as `facade::add`, and `pub use nova::io::{self}` republishes a *module* so `facade::io::shout` resolves). Paths agree everywhere: `nova::` is the nova root, each leading `super::` climbs one parent, `self::` is the importing module, and an unprefixed path is tried against the importing module first, then each ancestor, then the root, so an inner module shadows an outer one. An imported name — alias included — works in value position (`add(5, 10)`), type position (`let w: W = W { w: 4 };`), as a constant, and as a path qualifier (`str_util::is_ascii(s)`). Before this the tree was only half read: `use std::{string, io};` parsed and bound *nothing* (the call then failed with `unknown function is_ascii`, a message that never mentions the import), `add` imported from a sibling module was `unknown function add`, an alias worked only where a built-in happened to share the name, and `pub use` was rejected as `unresolved module path`. | ✅ | `tests/integration/use_tree/` (positive, multi-file: grouped import, `self` member, two re-exported names, compiled and run), `tests/integration/use_tree_std/` (positive: one grouped `std::` import loads both standard-library modules), `tests/integration/use_tree_glob/` (negative), `tests/acceptance/program5_use_tree/` (acceptance program: group with aliased members, `self` member, two names that exist only as re-exports, a grouped `std::` import, and an import that selects between two same-named `pub` functions), `pkg/sema/use_tree_precedence_test.go` (`TestImportSelectsOverNovaWideFunction`, `TestImportSelectsOverNovaWideType`, `TestImportSelectsOverNovaWideConst`, `TestImportedTypeFieldOfOtherModuleIsRejected`, `TestNovaWideShortNameStillResolves`, `TestAliasedImportSelectsOverNovaWideName`), `pkg/harness/readme_use_tree_test.go` (`TestReadmeUseTreeExampleIsTheAcceptanceProgram`), `pkg/modloader/use_tree_std_test.go` (`TestExpandStdUseTreeGroupPrefix`, `TestExpandStdUseTreeNestedWithSelf`, `TestLoadStdUseLoadsEveryGroupMember`, `TestLoadStdUseNestedSelfMemberLoadsOnce`, `TestLoadStdUseItemSuffixLoadsEnclosingModule`, `TestLoadStdUseUnknownMemberStillNamesTheModule`), `pkg/sema/use_tree_test.go` (`TestGroupedUseTreeBindsEveryMember`, `TestNestedGroupImportsInnermostMember`, `TestUseAliasWorksInTypeAndValuePosition`, `TestUseSelfMemberImportsModule`, `TestReexportVisibleDownstream`, `TestReexportedModuleIsVisibleDownstream`, `TestUseSuperPrefixReachesParentModule`, and the negative `TestUseUnresolvedItemDiagnostic`, `TestUseUnresolvedModuleDiagnostic`, `TestUseDuplicateNameDiagnostic`, `TestUseSameImportTwiceIsNotDuplicate`, `TestUsePrivateItemDiagnostic`, `TestUseGlobRejected`, `TestUseReexportCycleDiagnostic`, `TestBrokenReexportChainIsNotACycle`), `pkg/parser/parser_use_tree_test.go` (`TestParseGroupedUse`, `TestParseUseAlias`, `TestParseNestedUseGroupWithSelf`, `TestParseUsePathKeywords`, `TestParseUseGlob`, `TestParsePubUse`) | glob imports (`use a::*`) are refused with `E-USE-GLOB` rather than binding everything; built-in types (`HashMap`, `Vec`, `Set`, `String`, `Option`, `Result`) are not importable, so `use std::collections::HashMap as Map;` is `E-USE-UNRESOLVED` — write the built-in name; `use` is still item-level only (not inside a function body); a *path-qualified* import selects: `use nova::right::value;` calls right's `value` even when another module's `value` is what the nova-wide short-name slot holds, while a bare `use value;` keeps the nova-wide reach a `pub` item already had and so does not select between two same-named `pub` items
 | — | Built-in `Ok`/`Err`/`Some`/`None` patterns test their sub-patterns recursively (literal, binding and nested, e.g. `Ok(0)`, `Ok(Some(1))`) | ✅ | `tests/integration/test_match_builtin_subpatterns`, `pkg/codegen/llvm` unit tests | — |
 | — | `Self { field: value }` is accepted as a struct literal inside an `impl`: the parser recognises the `Self` keyword followed by a literal brace (`parser.parseStructLitBody`) and emits the literal path `Self`, which the checker resolves to the impl's owner — the monomorphised owner while a generic method's body is checked, else the enclosing function's impl owner (`checkStructLit` / `selfOwnerNamed`), so the generic-inference path behaves exactly as for the explicit `Wrapper[T] { .. }` spelling; `Self` followed by anything else stays an identifier, and outside an impl the literal is rejected with `` `Self { .. }` is only valid inside an impl block `` | ✅ | `tests/integration/test_self_struct_literal` (positive, plain + generic + empty owner), `tests/integration/test_self_literal_outside_impl` (negative), `pkg/parser/parser_self_literal_test.go`, `pkg/sema/checker_self_literal_test.go` | `Self` in a *type* position (`-> Self`, `let x: Self`) already resolved and is unchanged; a `Self[T] { .. }` turbofish is not accepted (the supported spelling is `Self { .. }`) |
 | — | `Self::assoc` in expression position (`Self::make()`, `Self::make(v)`, `Self::make[i32](v)`, `Self::assoc` as a value) parses as a qualified path whose literal head segment `Self` the checker rewrites to the current impl owner (`checker.selfQualifiedPath`), so it resolves to exactly the same `Owner::assoc` symbol as the explicit `Owner::assoc()` spelling — plain, generic (the *declaration* owner name is used, so the associated function is found and monomorphised) and inside a trait-impl method (owner = the implementing type, not the trait); outside an impl there is no owner, so the path is left unchanged and rejected by the ordinary resolver rather than `expected expression, found ::` | ✅ | `tests/integration/test_self_assoc_path` (positive: call, call-with-argument, bound and chained results), `pkg/parser/parser_self_path_test.go`, `pkg/sema/checker_self_path_test.go` | a bare `Self` and `Self` in a type position are unchanged; the turbofish follows the segments (`Self::make[i32](v)`) — `Self[i32]::assoc` is not accepted, write the explicit `Owner[i32]::assoc` |
@@ -5245,7 +5277,7 @@ make examples                    # 20 example programs (single-file + multi-file
 | — | The CLI locates the C runtime (`runtime/kova.c`) independently of the current working directory: it looks beside the running executable first (both the in-tree layout and the installed `<prefix>/bin` one), then falls back to the project root baked in at build time by `make build` (`-ldflags "-X main.buildRuntimeDir=$(ROOT_DIR)"`), then the cwd and `/usr/local/share/kova/runtime/kova.c`; `$KOVA_RUNTIME` / `$KOVA_RUNTIME_DIR` override the search, and when nothing exists the compiler names every path it tried (`cannot find the Kova C runtime (runtime/kova.c)` … `hint: set KOVA_RUNTIME=…`) instead of letting `gcc` fail with `cc1: fatal error: runtime/kova.c: No such file or directory`. `make install` now installs the runtime next to the binary so an installed compiler works too | ✅ | `pkg/harness/cli_runtime_test.go` (built binary run from a foreign cwd: in-tree, relocated, installed layout, overrides, missing-runtime diagnostic), `cmd/kova/runtime_lookup_test.go`, `make install` | the *standard library* search (`pkg/modloader`) is a separate candidate list that follows the same rule (executable-relative first, then the baked build-time root); see the standard-library search row below |
 | — | The standard-library search is independent of the current working directory: `use std.X;` resolves `$KOVA_STD` first, then the `std/` directory beside the running executable (`<exe-dir>/std`, plus the installed `<exe-dir>/../std` and `<exe-dir>/../share/kova/std`), then `<build-root>/std` for the project root baked in by `make build` (`-ldflags "-X main.buildRuntimeDir=$(ROOT_DIR)"`), then the historical cwd walk (up to 8 parents) and `/usr/local/share/kova/std` — so the cwd is only a fallback and a program that imports the standard library builds and runs from any directory (before: `standard-library module 'std::string' not found` unless the cwd sat inside the source tree or `KOVA_STD` was set); when nothing matches the diagnostic lists every candidate path it tried plus a `KOVA_STD` hint instead of the bare `no std/<name>.kova found` | ✅ | `pkg/harness/cli_std_test.go` (a built binary run from a foreign cwd: in-tree, relocated through the baked root, `std/` beside the binary with no baked root at all, and the missing-std diagnostic listing the searched paths), `pkg/modloader/std_search_test.go` (candidate order, `$KOVA_STD` precedence, resolution through the build-time root from a foreign cwd, the `<name>/mod.kova` form, a directory named like the module is not a module, the multi-segment error listing) | the module spelling stays `use std::X;` — a directory that is not named `std` is still not found; `make install` copies only the binary, so an installed compiler relies on the build-time root baked in by `make build` |
 | — | An integer literal's magnitude is carried without narrowing to `int64`, so the whole of `u64`'s domain is writable: `9223372036854775808u64` and `18446744073709551615u64` (and the same values unsuffixed under a `u64`/`usize` annotation, or with no annotation at all) print their exact values, an unsuffixed literal above `i64::MAX` is typed `u64`, and `-9223372036854775808` (i64::MIN) is accepted under an `i64` annotation; a magnitude no Kova integer type can hold (`18446744073709551616`) is still rejected, now with `integer literal … is out of range for u64`, and a magnitude that fits `u64` but not the declared `i64` is reported as `integer literal … does not fit in i64` | ✅ | `tests/integration/test_int_lit_u64_magnitude`, `test_int_lit_u64_overflow` (negative), `test_int_lit_u64_into_i64` (negative), `pkg/parser/parser_intlit_magnitude_test.go`, `pkg/sema/checker_intlit_magnitude_test.go`, `pkg/e2e/e2e_intlit_magnitude_test.go` | an unsigned value is printed through `kova_print_u64` (`%llu`) rather than the signed helper, so a u64 above `i64::MAX` no longer prints as a negative number; composite-expression literals (`let u: u8 = 1 + 2`) are still a separate tracked gap |
-| — | Inline module bodies (`mod foo { ... }`) declare a module in place: the body is parsed as a list of **items** (not a statement block) and becomes a real module named after the declaration, so its items are reached as `foo::item` (functions, structs, and `use` inside the body all behave like a file module's), inline modules nest (`mod outer { mod deep { .. } }` → `outer::deep::three()`), and the body is expanded before the macro passes so an `@derive`/attribute inside it is expanded like one in a file. The loader descends into a body to resolve the imports it declares, each relative to the declaring file as the top-level spelling is: a nested `mod foo;` loads the sibling `foo.kova`/`foo/mod.kova` under the crate-relative name `foo` (so the body's `foo::item` resolves, and a missing one is reported at the nested declaration with the usual `module 'foo' not found: no foo.kova or foo/mod.kova found` instead of being silently dropped), and a nested `use std::io;` loads `std/io.kova` as `std::io` instead of failing with `unresolved module path: std`. No file is resolved for an inline body, so the misleading `module 'inner' not found: no inner.kova or inner/mod.kova found` and the three cascading `expected expression` parse errors for `pub`/`fn`/`->` are gone, and a name that is already taken is reported at the second declaration as `duplicate module "inner": a module of that name is already declared`. A name written inside a body is resolved relative to the module the body belongs to, so a nested module's item is not shadowed by the enclosing module's same-named item: `mod wrap { pub fn shout() -> i32 { return 31; } }` plus `pub fn shout() -> i32 { return wrap::shout() + 100; }` in `a.kova` used to resolve `wrap::shout()` to `a.kova`'s own `shout`, which called itself — `./kova check` accepted the program and `./kova run` died of a stack overflow (exit status 255) instead of printing `131`; a qualified name is now tried relative to the current module and its ancestors before the crate-relative spelling (the innermost scope wins, as for a single-segment name), and the same rule covers a qualified `const` (`wrap::N` folds to the nested module's constant even when the enclosing module declares an `N` of its own) and a compile-time array length (`[i32; wrap::N]`) | ✅ | `tests/integration/test_inline_mod` (positive: qualified calls, a struct literal, a nested inline module), `pkg/modloader/inline_mod_test.go` (`TestLoadInlineModuleIsNotLookedUpAsAFile`, `TestLoadWalkInlineModuleIsNotLookedUpAsAFile`, `TestLoadInlineModuleKeepsFileModuleResolutionWorking`), `tests/integration/test_inline_mod_file_mod` and `test_inline_mod_std_use` (positive: a body's `mod util;` and `use std::io;`), `test_inline_mod_missing` (negative: a nested `mod` with no file), `pkg/modloader/inline_mod_nested_test.go` (the seven `TestLoad{,Walk}InlineBody*` cases), `tests/integration/test_inline_mod_shadow` (positive: prints `131`, `31`, `7`, `7`, `7`; the same program exits 255 on the pre-fix compiler), `pkg/sema/checker_qualify_test.go` (`TestQualifiedCandidatesOrder`, `TestNestedInlineModuleCallResolvesToNestedModule` — pins that `a::shout` and `a::wrap::shout` keep the distinct LLVM symbols `kova_a_shout` and `kova_a__wrap_shout` — and `TestQualifiedConstInNestedInlineModule`) | the loader resolves a body's nested imports but declares no module for the body itself — pkg/sema's `expandInlineModules` is what turns the body into a module, modelled as a file with no path; a `pub fn main` inside an inline body is still treated as the entry point, exactly as a `pub fn main` in a file module is |
+| — | Inline module bodies (`mod foo { ... }`) declare a module in place: the body is parsed as a list of **items** (not a statement block) and becomes a real module named after the declaration, so its items are reached as `foo::item` (functions, structs, and `use` inside the body all behave like a file module's), inline modules nest (`mod outer { mod deep { .. } }` → `outer::deep::three()`), and the body is expanded before the macro passes so an `@derive`/attribute inside it is expanded like one in a file. The loader descends into a body to resolve the imports it declares, each relative to the declaring file as the top-level spelling is: a nested `mod foo;` loads the sibling `foo.kova`/`foo/mod.kova` under the nova-relative name `foo` (so the body's `foo::item` resolves, and a missing one is reported at the nested declaration with the usual `module 'foo' not found: no foo.kova or foo/mod.kova found` instead of being silently dropped), and a nested `use std::io;` loads `std/io.kova` as `std::io` instead of failing with `unresolved module path: std`. No file is resolved for an inline body, so the misleading `module 'inner' not found: no inner.kova or inner/mod.kova found` and the three cascading `expected expression` parse errors for `pub`/`fn`/`->` are gone, and a name that is already taken is reported at the second declaration as `duplicate module "inner": a module of that name is already declared`. A name written inside a body is resolved relative to the module the body belongs to, so a nested module's item is not shadowed by the enclosing module's same-named item: `mod wrap { pub fn shout() -> i32 { return 31; } }` plus `pub fn shout() -> i32 { return wrap::shout() + 100; }` in `a.kova` used to resolve `wrap::shout()` to `a.kova`'s own `shout`, which called itself — `./kova check` accepted the program and `./kova run` died of a stack overflow (exit status 255) instead of printing `131`; a qualified name is now tried relative to the current module and its ancestors before the nova-relative spelling (the innermost scope wins, as for a single-segment name), and the same rule covers a qualified `const` (`wrap::N` folds to the nested module's constant even when the enclosing module declares an `N` of its own) and a compile-time array length (`[i32; wrap::N]`) | ✅ | `tests/integration/test_inline_mod` (positive: qualified calls, a struct literal, a nested inline module), `pkg/modloader/inline_mod_test.go` (`TestLoadInlineModuleIsNotLookedUpAsAFile`, `TestLoadWalkInlineModuleIsNotLookedUpAsAFile`, `TestLoadInlineModuleKeepsFileModuleResolutionWorking`), `tests/integration/test_inline_mod_file_mod` and `test_inline_mod_std_use` (positive: a body's `mod util;` and `use std::io;`), `test_inline_mod_missing` (negative: a nested `mod` with no file), `pkg/modloader/inline_mod_nested_test.go` (the seven `TestLoad{,Walk}InlineBody*` cases), `tests/integration/test_inline_mod_shadow` (positive: prints `131`, `31`, `7`, `7`, `7`; the same program exits 255 on the pre-fix compiler), `pkg/sema/checker_qualify_test.go` (`TestQualifiedCandidatesOrder`, `TestNestedInlineModuleCallResolvesToNestedModule` — pins that `a::shout` and `a::wrap::shout` keep the distinct LLVM symbols `kova_a_shout` and `kova_a__wrap_shout` — and `TestQualifiedConstInNestedInlineModule`) | the loader resolves a body's nested imports but declares no module for the body itself — pkg/sema's `expandInlineModules` is what turns the body into a module, modelled as a file with no path; a `pub fn main` inside an inline body is still treated as the entry point, exactly as a `pub fn main` in a file module is |
 | — | Nested tuple field access works: `c.0.0`, `t.1.1` and deeper chains (`d.0.0.0`) are two (or more) chained tuple indexes rather than a parse error, on a local, a call result (`pair().1.0`), an array element (`arr[0].0.1`) and in every expression position (condition, loop, `match` scrutinee, arithmetic). The lexer has no context for the second `.`, so the digits after it are scanned as one float literal (`c.0.0` arrives as `c` `.` `FLOAT("0.0")`) and the parser splits such a FLOAT into its two indexes when both sides of its dot are plain decimal digit runs; each index keeps its own source span, so `c.0.5` (no field 5 in the inner tuple) is `tuple index out of range` underlining just the `5`. A *genuine* float in field position (`x.0.5f32`, `x.0.0e3`) is not reinterpreted and still reports `expected field or method name, found FLOAT` | ✅ | `tests/integration/test_tuple_nested_field` (positive), `test_tuple_nested_field_range` and `test_tuple_nested_field_float` (negative), `pkg/parser/parser_tuplefield_test.go`, `pkg/sema/checker_tuplelit_test.go` (`TestNestedTupleFieldAccessIsTyped`, `TestNestedTupleFieldOutOfRangeIsReported`) | a single numeric field (`.0`) was already accepted and is unchanged; only digit-only index pairs are split, so an index cannot carry a type suffix or an exponent |
 | — | A tuple field is reachable through a reference receiver: `r.0` on a `&(i32, i32)` (and `r.1`, the nested `r.0.1` / `r.1.0`, `r.0.0.0`, a `&mut` receiver, a reference local, a `&(i32, i32)` stored in a struct field and `self.v.1` inside a method) is the field of the pointed-to value — the checker inserts the same `DerefExpr` the explicit `(*r).0` names, one per reference level, so the emitter lowers it exactly like an explicit `*`. Before, only a `TypeTuple` receiver was accepted, so a tuple behind a reference could not be read at all and the rejected access was reported as `tuple index out of range`, blaming an index that was in range (a `&((i32, i32), i32)` is not a tuple). A receiver that is not a tuple now names the receiver type (`type i32 is not a tuple, so it has no field 0`), while an index the tuple genuinely lacks still reports `tuple index out of range` | ✅ | `tests/integration/test_tuple_ref_field` (positive), `test_tuple_ref_field_out_of_range` and `test_tuple_field_non_tuple` (negative) | only `&T`/`&mut T` are followed, matching struct field access and every other receiver position, so a receiver of any other type keeps its own diagnostic and `x.0` on an `i32` is never silently accepted |
 | — | Indexing through a reference receiver: `r[i]` on a `&[i32; 3]` (and a `&mut [i32; 3]`, a reference local, a parameter, a reference to a reference, a nested array behind a reference, a reference stored in a struct field, one read through `self`, and a `&str`/`String` behind a reference) is the element of the value the reference points at — the checker inserts the same `DerefExpr` the explicit `(*r)[i]` names, one per reference level, so the emitter lowers it exactly like an explicit `*`, on the value path and on the address path behind `r[i] = x` (the write stores through the pointer loaded from the reference). Before, the index case accepted only a bare array, slice or string receiver, so an array one dereference away was rejected with `cannot index type &[i32; 3]`, even though the field behind the same reference (`r.b` on a `&P`, `r.0` on a `&(i32, i32)`) was always readable. A receiver that is a reference to something not indexable is still rejected, and the message names the type the dereference reached (`cannot index type i32` for `x[0]` on a `&i32`) | ✅ | `tests/integration/test_index_ref` (positive: a `&[T; N]` local, a parameter, a `&mut [T; N]` write, a slice parameter read through a `&[T]` local, a `&mut [T]` element write, a reference to a reference, a nested array, a reference in a struct field, a reference read through `self`, a `&str` behind a reference, and every integer index width), `test_index_ref_non_indexable` (negative), `pkg/e2e/e2e_index_ref_test.go` (the index GEPs through the pointer loaded from the reference, on the read and the store path, a slice element write stores through the slice's data pointer rather than `undef`, and `r[0]`/`(*r)[0]` emit the same instructions), `pkg/sema/checker_index_test.go` (`TestIndexThroughReferenceDerefsReceiver`, `TestSliceReceiverIsAlreadyASlice`, `TestIndexReferenceToNonIndexableRejected`) | only `&T`/`&mut T` are followed, matching field access and every other receiver position; a `&[T]` receiver is the borrowed view itself (not a reference), so it inserts no dereference and keeps the slice path; `v[i]` on a `Vec` is not an accepted spelling at all, with or without a reference, and keeps its own diagnostic; the mutability of a write is the checker's existing local-mutability rule, unchanged — a write through a shared reference is no more rejected than `r.v = 7` on a `&P` already was |
@@ -5275,7 +5307,7 @@ The compiler is now feature-complete for v1. Remaining work for future versions:
 - **Generic traits** — trait methods that use the trait's own type params
 - **Trait object downcasting** — `dyn Trait` → concrete type
 - **Macro system** — full procedural and declarative macros
-- **Cross-module crate system** — external crate dependencies via `kova.toml`
+- **Cross-module nova system** — external nova dependencies via `kova.toml`
 - **Per-instance closure-to-fn coercion** — the current `TypeClosure -> TypeFn` coercion uses per-CoerceExpr-site globals, so calling a closure-returning function multiple times overwrites earlier envs. Per-instance thunks (via JIT or fat-pointer `TypeFn` representation) would remove this limitation.
 
 ---
@@ -5307,7 +5339,7 @@ by pointing the compiler at the directory itself (`./kova check <dir>`), which i
 the flat directory-walk entry mode - that is how the walk-mode import-cycle cases
 `test_import_cycle_walk` and `test_import_cycle_walk_self` are expressed, and
 how the walk-mode standard-library cases `test_walk_std_use` (positive: the
-crate is built and run), `test_walk_std_unknown` (negative: an unknown
+nova is built and run), `test_walk_std_unknown` (negative: an unknown
 `std.nope` is reported) and `test_mod_not_found_walk` (negative: a `mod` whose
 file is absent is reported, with the entry-file companions `test_mod_not_found`
 and `test_mod_not_found_used`) are expressed.

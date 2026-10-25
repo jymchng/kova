@@ -7,7 +7,7 @@ import "strings"
 // A multi-segment name written in a body (`wrap::shout`, `Point::new`) is
 // spelled *relative to the module the body belongs to*, but the symbol table
 // stores declarations under a name derived from the declaring module's own
-// path. For a module that is a file of the crate the two spellings agree
+// path. For a module that is a file of the nova the two spellings agree
 // (`b::shout` in b.kova is stored as `b::shout`), so the direct lookup worked.
 //
 // They disagree as soon as the declaring module is *nested inside another one*:
@@ -32,9 +32,19 @@ import "strings"
 // qualifiedCandidates lists the spellings under which a multi-segment path can
 // be registered, innermost scope first: the path relative to the module
 // currently being checked, then relative to each of its ancestors, and finally
-// as written (which is the path relative to the crate root). A path with a
+// as written (which is the path relative to the nova root). A path with a
 // single segment has exactly one spelling and is returned as-is.
 func (c *checker) qualifiedCandidates(path []string) []string {
+	// `nova::a::b` names `a::b` at the nova root, so the prefix is dropped and
+	// the remaining path is looked up root-relative -- *not* against the current
+	// module, which a bare multi-segment path would be. Before the rename the
+	// old spelling was read as an ordinary first segment, so it matched no
+	// symbol at all and only the last-segment fallbacks of the individual
+	// callers made it appear to work -- and select the wrong item when two
+	// modules declared the same name.
+	if len(path) > 1 && path[0] == novaRootHead {
+		path = path[1:]
+	}
 	joined := strings.Join(path, "::")
 	if len(path) <= 1 {
 		return []string{joined}
@@ -54,7 +64,7 @@ func (c *checker) qualifiedCandidates(path []string) []string {
 		}
 	}
 	// Root-relative last, so a nested module's own declaration wins over a
-	// same-named one at the crate root (the shadowing order of every other
+	// same-named one at the nova root (the shadowing order of every other
 	// name lookup in the checker).
 	return append(out, joined)
 }

@@ -1,4 +1,4 @@
-// Package modloader discovers and loads Kova source modules in a crate.
+// Package modloader discovers and loads Kova source modules in a nova.
 //
 // Module discovery:
 //   - Root: main.kova or lib.kova
@@ -6,8 +6,8 @@
 //   - foo.kova (single file module)
 //   - foo/mod.kova (directory module with mod.kova as root)
 //   - Nested: `mod bar;` in foo.kova looks for foo/bar.kova or foo/bar/mod.kova
-//   - A module path is derived from the file's location in the crate (its
-//     crate-relative path), not from the importing module, so one file reached
+//   - A module path is derived from the file's location in the nova (its
+//     nova-relative path), not from the importing module, so one file reached
 //     through several `mod` declarations -- `main.kova`'s `mod a;` and
 //     `b.kova`'s `mod a;` both resolve to the root-level a.kova -- is loaded and
 //     registered once, under one path, whichever declaration is visited first.
@@ -32,10 +32,10 @@
 // instead of recursing without bound.
 //
 // The same state machine validates the flat directory-walk entry mode
-// (LoadDirectory/LoadWalk, used when a crate has no entry file at all). That
+// (LoadDirectory/LoadWalk, used when a nova has no entry file at all). That
 // walk deliberately does not follow `mod` declarations, so it can never
 // recurse; the price used to be that a `mod` cycle written in that layout went
-// unreported, and the crate type-checked "successfully". The walked files'
+// unreported, and the nova type-checked "successfully". The walked files'
 // import graph is therefore checked separately with the same states and the
 // same message.
 //
@@ -116,7 +116,7 @@ type importFrame struct {
 }
 
 type Loader struct {
-	crateDir string
+	novaDir string
 	bag      *diagnostics.Bag
 	// states maps a module path to its load state; it is what makes repeated
 	// imports and shared dependencies cheap.
@@ -147,13 +147,13 @@ func newReportedError(format string, args ...any) *reportedError {
 	return &reportedError{msg: fmt.Sprintf(format, args...)}
 }
 
-func New(crateDir string, bag *diagnostics.Bag) *Loader {
+func New(novaDir string, bag *diagnostics.Bag) *Loader {
 	return &Loader{
-		// The crate directory is normalised so that cycle chains render paths
-		// relative to the crate whether the caller passed an absolute entry
+		// The nova directory is normalised so that cycle chains render paths
+		// relative to the nova whether the caller passed an absolute entry
 		// file (as the test harness does) or a relative one (as a user typing
 		// `kova check src/main.kova` does).
-		crateDir:       canonicalPath(crateDir),
+		novaDir:       canonicalPath(novaDir),
 		bag:            bag,
 		states:         make(map[string]LoadState),
 		fileStates:     make(map[string]LoadState),
@@ -277,7 +277,7 @@ func (l *Loader) loadModule(modPath, filePath string, declSpan diagnostics.Span)
 	// An inline body is not a file: its `mod` declarations are resolved relative
 	// to the file the body is written in, exactly as if they had been written at
 	// the top level of that file (so `mod util;` inside a body finds util.kova
-	// next to the declaring file, and the file keeps its crate-relative module
+	// next to the declaring file, and the file keeps its nova-relative module
 	// name). Before the descent a nested `mod util;` was never followed, so
 	// `util::v()` was reported as an unknown function even though util.kova sat
 	// beside the declaring file -- and the missing-module diagnostic that the
@@ -307,13 +307,13 @@ func (l *Loader) loadModule(modPath, filePath string, declSpan diagnostics.Span)
 				continue
 			}
 			// The module path is derived from where the file actually lives in
-			// the crate, not from the declaring module's path. `main.kova`'s
+			// the nova, not from the declaring module's path. `main.kova`'s
 			// `mod a;` and `b.kova`'s `mod a;` both resolve to the root-level
 			// a.kova, so both must name it "a": deriving "a" and "b::a" from the
 			// importer instead loaded and registered the same file twice, and the
 			// resolver then rejected its declarations with a spurious "duplicate
 			// type". An inline body is treated as part of its declaring file for
-			// the same reason: a `mod util;` inside it names the crate-relative
+			// the same reason: a `mod util;` inside it names the nova-relative
 			// util.kova, not a body-qualified path.
 			subModPath := l.modulePathForFile(subFile, modPath, md.Name)
 			if err := l.loadModule(subModPath, subFile, md.S); err != nil {
@@ -383,13 +383,13 @@ func (l *Loader) cycleChain(cycleFile string) []string {
 	return chain
 }
 
-// displayPath renders a file path relative to the crate directory when it lives
+// displayPath renders a file path relative to the nova directory when it lives
 // inside it, so cycle chains read as "a.kova -> b.kova -> a.kova".
 func (l *Loader) displayPath(path string) string {
-	if l.crateDir == "" {
+	if l.novaDir == "" {
 		return filepath.Base(path)
 	}
-	rel, err := filepath.Rel(l.crateDir, path)
+	rel, err := filepath.Rel(l.novaDir, path)
 	if err != nil || rel == "" || strings.HasPrefix(rel, "..") {
 		return path
 	}
@@ -397,7 +397,7 @@ func (l *Loader) displayPath(path string) string {
 }
 
 // canonicalPath normalises a path so that two spellings of the same file (for
-// example "./a.kova" and "/tmp/crate/a.kova") share one identity.
+// example "./a.kova" and "/tmp/nova/a.kova") share one identity.
 func canonicalPath(path string) string {
 	if abs, err := filepath.Abs(path); err == nil {
 		return filepath.Clean(abs)
@@ -523,7 +523,7 @@ func (l *Loader) loadStdUseLeaf(leaf stdUseLeaf) {
 			// Shorter prefixes may still name a module; keep looking.
 			continue
 		}
-		// A std module that imports back into the crate (or into itself)
+		// A std module that imports back into the nova (or into itself)
 		// is a cycle like any other, and loadModule reports it with the
 		// same chain and location.
 		if err := l.loadModule(stdModPath, stdFile, leaf.Span); err != nil {
@@ -692,29 +692,29 @@ func (l *Loader) findModuleFile(modName, parentFile string) (string, error) {
 }
 
 // modulePathForFile derives a module's path from the source file's location in
-// the crate, so that one file reached through two different `mod` declarations
+// the nova, so that one file reached through two different `mod` declarations
 // gets one module path. `findModuleFile` resolves `mod a;` in the parent
-// directory of the declaring file, which for `b.kova` at the crate root is the
-// crate root itself: `main.kova`'s `mod a;` and `b.kova`'s `mod a;` both name
+// directory of the declaring file, which for `b.kova` at the nova root is the
+// nova root itself: `main.kova`'s `mod a;` and `b.kova`'s `mod a;` both name
 // the same a.kova. Deriving "a" from main's declaration but "b::a" from b's
 // used to read, parse and register that one file twice, and the resolver then
 // rejected its declarations with a spurious "duplicate type" -- an ordinary
 // three-module program (each module naming the module it imports) was
 // unwritable.
 //
-// A file inside the crate maps to its crate-relative path with the extension
+// A file inside the nova maps to its nova-relative path with the extension
 // dropped and separators turned into "::" (utils.kova -> "utils",
 // sub/x.kova -> "sub::x"). A directory module root (foo/mod.kova) maps to its
 // directory ("foo"), and main.kova/lib.kova map to the root module (""). This
 // is the same naming the flat directory walk already uses, and it is
 // independent of which declaration happens to be visited first.
 //
-// A file outside the crate has no crate-relative identity (a standard-library
+// A file outside the nova has no nova-relative identity (a standard-library
 // module installed at /usr/local/share/kova/std, say), so the declaring
 // module's child path is used instead -- that is the explicit path the
 // standard-library loader already passes.
 func (l *Loader) modulePathForFile(filePath, declModPath, declName string) string {
-	rel, err := filepath.Rel(l.crateDir, canonicalPath(filePath))
+	rel, err := filepath.Rel(l.novaDir, canonicalPath(filePath))
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return childModulePath(declModPath, declName)
 	}
@@ -730,7 +730,7 @@ func (l *Loader) modulePathForFile(filePath, declModPath, declName string) strin
 }
 
 // childModulePath is the historical "declaring module + child name" spelling,
-// used only when the resolved file has no crate-relative identity.
+// used only when the resolved file has no nova-relative identity.
 func childModulePath(modPath, name string) string {
 	if modPath == "" {
 		return name
@@ -741,18 +741,18 @@ func childModulePath(modPath, name string) string {
 // LoadDirectory loads every `.kova` file under dir as a top-level module. It is
 // the entry mode `cmd/kova` falls back to when a directory argument has neither
 // a kova.toml nor a main.kova/lib.kova, so there is no entry file to start a
-// `mod`-driven traversal from: the directory *is* the crate.
+// `mod`-driven traversal from: the directory *is* the nova.
 //
 // The module list it returns is unchanged from the historical flat walk (every
 // `.kova` file, named after its path relative to dir, with main.kova/lib.kova
 // mapping to the root module). What is no longer missing is cycle detection:
-// because the walk never follows a `mod` declaration, a crate whose files
+// because the walk never follows a `mod` declaration, a nova whose files
 // import each other in a loop -- `a.kova` declaring `mod b;` and `b.kova`
 // declaring `mod a;` -- used to be loaded flat and type-checked "successfully",
 // silently accepting in this mode exactly what the entry-file loader rejects
 // with "import cycle detected". See LoadWalk for how that is diagnosed; the same
-// method also resolves `use std.X;`, so a library-style crate can use the
-// standard library without being rewritten as an entry-file crate.
+// method also resolves `use std.X;`, so a library-style nova can use the
+// standard library without being rewritten as an entry-file nova.
 func LoadDirectory(dir string, bag *diagnostics.Bag) ([]*LoadedModule, error) {
 	return New(dir, bag).LoadWalk(dir)
 }
@@ -771,11 +771,11 @@ func LoadDirectory(dir string, bag *diagnostics.Bag) ([]*LoadedModule, error) {
 // path-derived module names and the std modules are appended to the list.
 //
 // Only edges between walked files are followed: a `mod` declaration that
-// resolves outside dir is not part of this crate, and a file that resolves to
+// resolves outside dir is not part of this nova, and a file that resolves to
 // itself, or a chain that returns to a file still on the active import stack,
 // is reported with the same chain and the same source location as entry-file
 // mode would produce. The walk stays flat (each file is loaded once, under its
-// path-derived module name), so a cyclic crate is now *rejected* rather than
+// path-derived module name), so a cyclic nova is now *rejected* rather than
 // silently accepted, but the module list itself does not change and a diamond
 // (`a -> c` and `b -> c`) or a repeated `mod` stays valid.
 //
@@ -828,7 +828,7 @@ func (l *Loader) LoadWalk(dir string) ([]*LoadedModule, error) {
 	// Validate the import graph. The walk order is lexical, so the chain in the
 	// diagnostic always starts at the alphabetically first walked file that
 	// reaches the cycle -- deterministic, and the same file order the entry-file
-	// mode reports for the equivalent crate.
+	// mode reports for the equivalent nova.
 	for _, path := range paths {
 		l.checkWalkImports(canonicalPath(path), parsed, fileOf)
 	}
@@ -836,7 +836,7 @@ func (l *Loader) LoadWalk(dir string) ([]*LoadedModule, error) {
 	// Resolve the standard library the same way the entry-file loader does.
 	// Without this, `use std.X;` in a walked file was left to the type checker,
 	// which has no module "std" in the flat module list and rejects it with
-	// "unresolved module path: std" -- so a library-style crate could not use
+	// "unresolved module path: std" -- so a library-style nova could not use
 	// the standard library at all, while the identical `use std.X;` inside an
 	// entry file worked. Each `std.X` is loaded at module path "std::X" and
 	// appended to the flat list, exactly as Load produces it.

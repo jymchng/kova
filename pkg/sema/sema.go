@@ -68,7 +68,7 @@ type Module struct {
 	UseImports map[string]*UseImport
 	// Reexports records the items this module republishes with `pub use`,
 	// keyed by the name the re-export makes visible. A downstream module that
-	// writes `use facade::add` where facade.kova says `pub use crate::utils::add`
+	// writes `use facade::add` where facade.kova says `pub use nova::utils::add`
 	// resolves `add` through this map (see resolver.followReexport).
 	Reexports map[string]*UseImport
 }

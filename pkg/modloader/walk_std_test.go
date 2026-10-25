@@ -6,14 +6,14 @@ package modloader
 // a directory argument has no kova.toml and no main.kova/lib.kova. It only ever
 // parsed the files it found, so a `use std.X;` in a walked file was left to the
 // type checker, which has no module named `std` in the flat module list: a
-// library-style crate compiled as `./kova check <dir>` was rejected with
+// library-style nova compiled as `./kova check <dir>` was rejected with
 // `unresolved module path: std` while the identical `use std.X;` inside an
 // entry file type-checked. The walk now resolves std through the entry-file
 // loader's own machinery (findStdModuleFile + loadModule), and the tests below
-// pin both halves of that: a std-using crate is accepted in this mode and gets
+// pin both halves of that: a std-using nova is accepted in this mode and gets
 // the *same* diagnostics as entry-file mode when the module is unknown, and the
 // resolution stays bounded -- a std module that `mod`-imports a name only the
-// crate has, or a cyclic pair inside the std directory, must not hang the walk
+// nova has, or a cyclic pair inside the std directory, must not hang the walk
 // or be turned into an invented cycle.
 
 import (
@@ -38,10 +38,10 @@ func stdDir(t *testing.T, files map[string]string) string {
 	return dir
 }
 
-// crateDir writes an entry-less crate (so the loader uses the walk) and returns
+// novaDir writes an entry-less nova (so the loader uses the walk) and returns
 // its directory. Loading is left to the caller, which may use either
 // LoadDirectory or LoadWalk on it.
-func crateDir(t *testing.T, files map[string]string) string {
+func novaDir(t *testing.T, files map[string]string) string {
 	t.Helper()
 	dir := t.TempDir()
 	for name, content := range files {
@@ -59,13 +59,13 @@ func modulePaths(mods []*LoadedModule) []string {
 	return out
 }
 
-// TestLoadWalkResolvesStdUses is the case the goal was filed for: a crate with
+// TestLoadWalkResolvesStdUses is the case the goal was filed for: a nova with
 // no entry file whose module uses the standard library.
 func TestLoadWalkResolvesStdUses(t *testing.T) {
 	stdDir(t, map[string]string{
 		"io.kova": "pub fn println(s: &str) {\n}\n",
 	})
-	dir := crateDir(t, map[string]string{
+	dir := novaDir(t, map[string]string{
 		"x.kova": "use std::io;\n\npub fn shout(s: &str) {\n    io::println(s);\n}\n",
 	})
 
@@ -92,7 +92,7 @@ func TestLoadWalkLoadsStdModuleOnce(t *testing.T) {
 	std := stdDir(t, map[string]string{
 		"io.kova": "pub fn println(s: &str) {\n}\n",
 	})
-	dir := crateDir(t, map[string]string{
+	dir := novaDir(t, map[string]string{
 		"a.kova": "use std::io;\n\npub fn fa() {\n    io::println(\"a\");\n}\n",
 		"b.kova": "use std::io;\n\npub fn fb() {\n    io::println(\"b\");\n}\n",
 	})
@@ -122,13 +122,13 @@ func TestLoadWalkLoadsStdModuleOnce(t *testing.T) {
 }
 
 // TestLoadWalkUnknownStdModuleMatchesEntryMode pins the diagnostic and proves
-// the two entry modes agree: the same crate loaded as a directory and through
+// the two entry modes agree: the same nova loaded as a directory and through
 // an entry file must report the identical message.
 func TestLoadWalkUnknownStdModuleMatchesEntryMode(t *testing.T) {
 	stdDir(t, map[string]string{
 		"io.kova": "pub fn println(s: &str) {\n}\n",
 	})
-	dir := crateDir(t, map[string]string{
+	dir := novaDir(t, map[string]string{
 		"x.kova": "use std::nope;\n\npub fn f() -> i32 {\n    return 0;\n}\n",
 	})
 
@@ -157,7 +157,7 @@ func TestLoadWalkUnknownStdModuleMatchesEntryMode(t *testing.T) {
 			walkErrs[0].Span.Start.File, walkErrs[0].Span.Start.Line)
 	}
 
-	// Same crate, same file as an entry file: identical message.
+	// Same nova, same file as an entry file: identical message.
 	entryBag := diagnostics.NewBag()
 	entryLoader := New(dir, entryBag)
 	if _, err := entryLoader.Load(filepath.Join(dir, "x.kova")); err != nil {
@@ -169,13 +169,13 @@ func TestLoadWalkUnknownStdModuleMatchesEntryMode(t *testing.T) {
 	}
 }
 
-// TestLoadWalkStdModuleImportingACrateOnlyNameStaysBounded covers the case the
-// goal calls out: the walked crate's `use std.X` reaches a std module that
+// TestLoadWalkStdModuleImportingANovaOnlyNameStaysBounded covers the case the
+// goal calls out: the walked nova's `use std.X` reaches a std module that
 // itself `mod`-imports a name. That name is resolved next to the *std* file, so
-// a same-named file in the crate is not pulled into the std module and no cycle
-// is invented; the walk terminates and the crate's own file keeps its own
+// a same-named file in the nova is not pulled into the std module and no cycle
+// is invented; the walk terminates and the nova's own file keeps its own
 // module.
-func TestLoadWalkStdModuleImportingACrateOnlyNameStaysBounded(t *testing.T) {
+func TestLoadWalkStdModuleImportingANovaOnlyNameStaysBounded(t *testing.T) {
 	// The std module declares `mod helper;` and the *std* directory holds that
 	// file: an unresolvable `mod` is a real diagnostic now, so the fake std tree
 	// has to be complete for this test to be about name collision only.
@@ -183,8 +183,8 @@ func TestLoadWalkStdModuleImportingACrateOnlyNameStaysBounded(t *testing.T) {
 		"back.kova":   "mod helper;\n\npub fn h() -> i32 {\n    return 1;\n}\n",
 		"helper.kova": "pub fn sh() -> i32 {\n    return 2;\n}\n",
 	})
-	dir := crateDir(t, map[string]string{
-		// The crate has a module named exactly like the std module's `mod`,
+	dir := novaDir(t, map[string]string{
+		// The nova has a module named exactly like the std module's `mod`,
 		// but the two are unrelated: `mod helper;` inside std/back.kova looks
 		// for std/helper.kova.
 		"helper.kova": "pub fn v() -> i32 {\n    return 7;\n}\n",
@@ -205,9 +205,9 @@ func TestLoadWalkStdModuleImportingACrateOnlyNameStaysBounded(t *testing.T) {
 		}
 	}
 	// The unresolved `mod helper;` in the std file must not be reported as a
-	// cycle, and the crate's own helper.kova must still be its own module.
+	// cycle, and the nova's own helper.kova must still be its own module.
 	if state := loader.FileState(filepath.Join(dir, "helper.kova")); state != Loaded {
-		t.Errorf("FileState(crate helper.kova) = %v, want loaded", state)
+		t.Errorf("FileState(nova helper.kova) = %v, want loaded", state)
 	}
 }
 
@@ -221,7 +221,7 @@ func TestLoadWalkRejectsCyclicStdModules(t *testing.T) {
 		"cyc.kova":  "mod cyc2;\n\npub fn f() -> i32 {\n    return 1;\n}\n",
 		"cyc2.kova": "mod cyc;\n\npub fn g() -> i32 {\n    return 2;\n}\n",
 	})
-	dir := crateDir(t, map[string]string{
+	dir := novaDir(t, map[string]string{
 		"x.kova": "use std::cyc;\n\npub fn f() -> i32 {\n    return cyc::f();\n}\n",
 	})
 

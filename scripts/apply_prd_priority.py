@@ -57,7 +57,7 @@ PRIORITY: dict[str, tuple[int, int, str, tuple[str, ...], tuple[str, ...]]] = {
     "cross-module-crate-system": (
         1, 1,
         "Every other PRD lands as code that spans modules. The module graph, "
-        "visibility rules, import resolution and crate boundaries must be stable "
+        "visibility rules, import resolution and nova boundaries must be stable "
         "before feature work is layered on top of them, otherwise every later PRD "
         "needs to be re-validated against a moving module model.",
         (),

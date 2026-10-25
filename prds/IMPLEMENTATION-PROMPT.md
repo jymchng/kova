@@ -20,7 +20,7 @@ You are the implementing engineer for the Kova compiler. Forty-one PRDs define t
 
 The sequence, grouped by tier (the index is still authoritative):
 
-- **P1 Foundation** — `p1-00` stable diagnostic codes · `p1-01` cross-module crate system · `p1-02` borrow checker · `p1-03` generics and monomorphization · `p1-04` enums, payloads, pattern matching · `p1-05` match exhaustiveness · `p1-06` user-defined error conversion · `p1-07` first-class closures · `p1-08` traits and dynamic dispatch · `p1-09` mark-and-sweep GC
+- **P1 Foundation** — `p1-00` stable diagnostic codes · `p1-01` cross-module nova system · `p1-02` borrow checker · `p1-03` generics and monomorphization · `p1-04` enums, payloads, pattern matching · `p1-05` match exhaustiveness · `p1-06` user-defined error conversion · `p1-07` first-class closures · `p1-08` traits and dynamic dispatch · `p1-09` mark-and-sweep GC
 - **P2 Fast ergonomics** — `p2-01` path and use ergonomics · `p2-02` keyword arguments and defaults · `p2-03` string formatting and f-strings · `p2-04` slicing and ranges · `p2-05` unpacking and multiple assignment · `p2-06` expression-oriented control flow · `p2-07` structural pattern matching · `p2-08` if-let and while-let · `p2-09` match guards and or-patterns · `p2-10` comprehensions
 - **P3 Type-system depth** — `p3-01` where clauses · `p3-02` associated types · `p3-03` attributes and derive · `p3-04` closure capture modes · `p3-05` turbofish and type ascription · `p3-06` raw and byte string literals · `p3-07` const generics · `p3-08` exception handling ergonomics · `p3-09` context managers · `p3-10` decorators · `p3-11` generators and lazy iteration
 - **P4 Advanced** — `p4-01` async/await architecture · `p4-02` structured concurrency · `p4-03` failure as control flow and decides · `p4-04` effect specifiers and inference · `p4-05` live variables · `p4-06` open-world and closed-world functions · `p4-07` persistable types · `p4-08` code evolution and compatibility · `p4-09` archetypes and value semantics · `p4-10` persistent weak maps
@@ -59,7 +59,7 @@ One hygiene commit is owed before the first PRD, because the baseline commit has
    Docs: <README section and other files updated>
    ```
 
-   Verification-path PRDs use `verify(p1-01): cross-module crate system hardening` and must state what was audited, what gap was found, and what was fixed or added.
+   Verification-path PRDs use `verify(p1-01): cross-module nova system hardening` and must state what was audited, what gap was found, and what was fixed or added.
 
 ## 3. The loop for each PRD
 

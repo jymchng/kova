@@ -1,10 +1,10 @@
-# PRD: Cross-Module Crate System
+# PRD: Cross-Module Nova System
 
 ## Priority and Implementation Order
 
 - **Priority:** P1-01 (tier 1 of 4 — Foundation)
 - **Tier rationale:** Blocking substrate. Every later PRD lowers onto these; a change here invalidates later work.
-- **Why this position:** Every other PRD lands as code that spans modules. The module graph, visibility rules, import resolution and crate boundaries must be stable before feature work is layered on top of them, otherwise every later PRD needs to be re-validated against a moving module model.
+- **Why this position:** Every other PRD lands as code that spans modules. The module graph, visibility rules, import resolution and nova boundaries must be stable before feature work is layered on top of them, otherwise every later PRD needs to be re-validated against a moving module model.
 - **Must be implemented after:** P1-00
 - **Unblocks:** P1-03, P2-01, P4-08
 - **Sequencing rule:** do not start this PRD until every PRD listed under "Must be implemented after" has landed and its acceptance criteria are green in CI.
@@ -16,7 +16,7 @@ Define module discovery, `mod`/`use` resolution, visibility, inline modules, cyc
 
 ## 2. Status and Relationship to Existing Kova
 
-Implemented in Kova v1. Landed in the commit `verify(p1-01): cross-module crate system hardening`. This PRD expands the resolver contract and acceptance coverage.
+Implemented in Kova v1. Landed in the commit `verify(p1-01): cross-module nova system hardening`. This PRD expands the resolver contract and acceptance coverage.
 
 **What was audited, criterion by criterion (§13):**
 

@@ -1,7 +1,7 @@
 // test_import_cycle_nested - Negative test: cycle below a directory module.
 //
 // sub/mod.kova -> sub/helper.kova -> sub/helper.kova. The chain must render the
-// files by their path relative to the crate so nested modules are readable.
+// files by their path relative to the nova so nested modules are readable.
 
 mod sub;
 

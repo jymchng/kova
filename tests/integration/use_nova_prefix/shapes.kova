@@ -1,0 +1,12 @@
+pub struct Size {
+    pub w: i32,
+}
+
+pub enum Shape {
+    Circle(i32),
+    Point,
+}
+
+pub fn triple(n: i32) -> i32 {
+    return n * 3;
+}
