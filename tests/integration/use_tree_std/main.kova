@@ -1,0 +1,9 @@
+// Both standard-library modules arrive through one grouped import, and both
+// have to be *loaded* for their members to be bindable.
+use std::{io, string};
+
+fn main() {
+    println(string::is_ascii("abc"));
+    io::println("grouped std import");
+    println(string::byte_len("abcd"));
+}

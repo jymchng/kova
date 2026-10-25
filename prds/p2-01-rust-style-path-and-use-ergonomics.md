@@ -31,6 +31,28 @@ declaration was the only one the resolver read, so `use std::{string, io};` left
 alias appeared to work only when a built-in happened to share the leaf name, and
 `pub use facade::x` was rejected as `unresolved module path`.
 
+Deviations from the original spec, both recorded rather than silent:
+
+- **Standard-library members of a group are loaded, not just bound.** Binding a
+  name is useless if the module it names was never read, and `pkg/modloader`'s
+  `loadStdUse` only ever looked at the first `Parts` list of a declaration. It
+  now expands the same tree (`expandStdUseTree`) and loads, for each member, the
+  *longest prefix that names an existing standard-library module* — so
+  `use std::{string, io};` loads both files, `use std::collections::sum;` loads
+  `std/collections.kova` and leaves `sum` to the resolver, and
+  `use std::io::{self, Read}` loads `std/io.kova` once for both members. A
+  member that names no module keeps its source-spanned
+  `standard-library module 'std::nope' not found` diagnostic.
+- **Built-in types are not importable.** §7's example writes
+  `collections::HashMap as Map`, but `HashMap`, `Vec`, `Set`, `String`, `Option`
+  and `Result` are compiler built-ins in Kova, not items of a module, so
+  `use std::collections::HashMap as Map;` is rejected by `E-USE-UNRESOLVED`
+  (`module 'std::collections' declares no item 'HashMap' and does not re-export
+  one`). Importing a built-in would also have to rename its constructors and
+  associated functions (`Map::new[i32, i32]()`), which is a change to the
+  built-in type system and not to import ergonomics. Write the built-in name
+  directly.
+
 ## 3. Problem Statement
 
 Kova imports are verbose and repetitive, especially when many items come from the same module. Long paths clutter signatures and make refactoring harder. Rust-style `use` grouping and aliases improve readability.

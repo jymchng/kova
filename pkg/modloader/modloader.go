@@ -439,48 +439,111 @@ func (l *Loader) loadStdUsesIn(items []ast.Item) {
 	}
 }
 
+// stdUseLeaf is one member of a `use` tree, expanded. It carries the span of
+// the member it came from so a diagnostic points at the member and not at the
+// whole declaration.
+type stdUseLeaf struct {
+	Parts []string
+	Span  diagnostics.Span
+}
+
+// expandStdUseTree flattens a use tree into its leaf paths, applying the same
+// rules pkg/sema's expandUseTree applies to the same syntax: a group member
+// inherits the prefix of the path it is written in, nesting recurses, and a
+// `self` member names the prefix module itself.
+//
+// The two expansions have to agree, and they are deliberately written to: this
+// one decides which standard-library files get *loaded*, the other decides
+// which names get *bound*. A `use std::{string, io}` that loaded nothing would
+// bind nothing, and the program would be rejected with `unresolved module
+// path: std` for a group whose members name real modules.
+func expandStdUseTree(paths []ast.UsePath) []stdUseLeaf {
+	var out []stdUseLeaf
+	var walk func(prefix []string, up ast.UsePath)
+	walk = func(prefix []string, up ast.UsePath) {
+		segs := up.Parts
+		selfHead := false
+		for len(segs) > 0 && segs[0] == "self" {
+			segs = segs[1:]
+			selfHead = true
+		}
+		full := append(append([]string{}, prefix...), segs...)
+		if len(up.Group) > 0 {
+			for _, g := range up.Group {
+				walk(full, g)
+			}
+			return
+		}
+		if selfHead && len(segs) == 0 {
+			if len(prefix) == 0 {
+				return
+			}
+			out = append(out, stdUseLeaf{Parts: full, Span: up.Span})
+			return
+		}
+		out = append(out, stdUseLeaf{Parts: full, Span: up.Span})
+	}
+	for _, p := range paths {
+		walk(nil, p)
+	}
+	return out
+}
+
 // loadStdUse loads the standard-library modules referenced by one `use`
 // declaration (each `std::X` at module path "std::X").
+//
+// The members of a tree are loaded, not just its prefix: `use std::{string,
+// io};` names two standard-library modules and both are read. For one member
+// the *longest prefix that names an existing standard-library module* is the
+// module to load, and the rest of the path names an item in it -- so
+// `use std::collections::HashMap as Map;` loads std/collections.kova and leaves
+// `HashMap` to the resolver, and `use std::io::{self, Read}` loads std/io.kova
+// once for both members. A prefix that names no module at all is still the
+// source-spanned `standard-library module 'std::nope' not found` error it was.
 func (l *Loader) loadStdUse(ud *ast.UseDecl) {
-	for _, up := range ud.Paths {
-		if len(up.Parts) == 0 {
+	for _, leaf := range expandStdUseTree(ud.Paths) {
+		if len(leaf.Parts) < 2 || leaf.Parts[0] != "std" {
 			continue
 		}
-		if up.Parts[0] != "std" {
-			continue
-		}
-		// Use path: std::X::Y -> load std/X/Y.kova (or std/X/Y/mod.kova).
-		// For now we only support single-segment std modules (std::string,
-		// std::collections). Multi-segment paths would resolve to
-		// nested directories inside the std directory.
-		subPath := strings.Join(up.Parts[1:], "/")
-		if subPath == "" {
-			continue
-		}
-		stdModPath := "std::" + strings.Join(up.Parts[1:], "::")
+		l.loadStdUseLeaf(leaf)
+	}
+}
+
+// loadStdUseLeaf loads the module one expanded use-path names.
+func (l *Loader) loadStdUseLeaf(leaf stdUseLeaf) {
+	parts := leaf.Parts
+	for i := len(parts); i >= 2; i-- {
+		subPath := strings.Join(parts[1:i], "/")
+		stdModPath := "std::" + strings.Join(parts[1:i], "::")
 		if l.states[stdModPath] != Unseen {
-			continue
+			return
 		}
 		stdFile, err := l.findStdModuleFile(subPath)
 		if err != nil {
-			l.bag.Error(diagnostics.EModNotFound, up.Span,
-				"standard-library module 'std::%s' not found: %v",
-				subPath, err)
+			// Shorter prefixes may still name a module; keep looking.
 			continue
 		}
 		// A std module that imports back into the crate (or into itself)
 		// is a cycle like any other, and loadModule reports it with the
 		// same chain and location.
-		if err := l.loadModule(stdModPath, stdFile, up.Span); err != nil {
+		if err := l.loadModule(stdModPath, stdFile, leaf.Span); err != nil {
 			var re *reportedError
 			if errors.As(err, &re) {
-				continue
+				return
 			}
-			l.bag.Error(diagnostics.EMod002, up.Span,
+			l.bag.Error(diagnostics.EMod002, leaf.Span,
 				"failed to load standard-library module 'std::%s': %v",
-				subPath, err)
+				strings.Join(parts[1:i], "::"), err)
 		}
+		return
 	}
+	// No prefix of the path names a standard-library module: report the member
+	// as written, with the search detail findStdModuleFile produces.
+	subPath := strings.Join(parts[1:], "/")
+	_, err := l.findStdModuleFile(subPath)
+	l.bag.Error(diagnostics.EModNotFound, leaf.Span,
+		"standard-library module 'std::%s' not found: %v",
+		strings.Join(parts[1:], "::"), err)
 }
 
 // buildRoot is the project root at *build* time, injected by the Makefile with

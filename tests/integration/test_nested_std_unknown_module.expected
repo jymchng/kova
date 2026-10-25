@@ -1,1 +1,1 @@
-error[E-MOD-NOTFOUND]: standard-library module 'std::net/nonexistent' not found
+error[E-MOD-NOTFOUND]: standard-library module 'std::net::nonexistent' not found
