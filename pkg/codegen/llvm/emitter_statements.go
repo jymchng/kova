@@ -86,7 +86,7 @@ func (e *Emitter) lowerStmt(s sema.Stmt) {
                                 e.lowerReturnThroughFinally(v)
                                 return
                         }
-                        e.emitFinallysAbove(e.pendingFinallyDepth() - 1)
+                        e.emitFinallysAbove(e.pendingFinallyBase() - 1)
                 }
                 if e.cur.isAsync {
                         // Store the return value into the state struct's result field,

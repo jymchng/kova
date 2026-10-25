@@ -1,0 +1,62 @@
+// Two typed clauses select by error type. Each clause returns a number that
+// identifies it, so a program that picked the wrong clause (or always the
+// first) prints a distinguishable value rather than merely failing to compile.
+struct IoErr {
+    code: i32,
+}
+
+struct ParseErr {
+    code: i32,
+}
+
+fn io(b: bool) -> Result<i32, IoErr> {
+    if b {
+        return Err(IoErr { code: 1 })
+    }
+    return Ok(10)
+}
+
+fn parse(b: bool) -> Result<i32, ParseErr> {
+    if b {
+        return Err(ParseErr { code: 2 })
+    }
+    return Ok(3)
+}
+
+fn main() {
+    // Only the io call fails: the IoErr clause must run.
+    let a = try {
+        let x: i32 = io(true)?
+        let y: i32 = parse(false)?
+        x + y
+    } catch e: IoErr {
+        111
+    } catch e: ParseErr {
+        222
+    }
+    println(a)
+
+    // Only the parse call fails: the second clause must run.
+    let b = try {
+        let x: i32 = io(false)?
+        let y: i32 = parse(true)?
+        x + y
+    } catch e: IoErr {
+        111
+    } catch e: ParseErr {
+        222
+    }
+    println(b)
+
+    // Neither fails: the body's value is the result.
+    let c = try {
+        let x: i32 = io(false)?
+        let y: i32 = parse(false)?
+        x + y
+    } catch e: IoErr {
+        111
+    } catch e: ParseErr {
+        222
+    }
+    println(c)
+}

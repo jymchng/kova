@@ -1,0 +1,34 @@
+// A failing `?` transfers to the matching `catch`, and the catch block's value
+// becomes the value of the `try`. The `finally` block runs on both edges.
+struct ParseError {
+    code: i32,
+}
+
+fn parse(s: str) -> Result<i32, ParseError> {
+    if len(s) == 0 {
+        return Err(ParseError { code: 7 })
+    }
+    return Ok(30)
+}
+
+fn main() {
+    let good = try {
+        let a: i32 = parse("abc")?
+        a
+    } catch e: ParseError {
+        -1
+    } finally {
+        println("cleanup good")
+    }
+    println(good)
+
+    let bad = try {
+        let a: i32 = parse("")?
+        a
+    } catch e: ParseError {
+        e.code * 100
+    } finally {
+        println("cleanup bad")
+    }
+    println(bad)
+}

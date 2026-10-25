@@ -62,10 +62,17 @@ func (e *Emitter) hasPendingFinally() bool {
 	return false
 }
 
-// pendingFinallyDepth is the index below which no frame of the current function
-// remains.
-func (e *Emitter) pendingFinallyDepth() int {
-	for i := len(e.tryStack) - 1; i >= 0; i-- {
+// pendingFinallyBase is the index of the OUTERMOST `try` frame belonging to the
+// current function, or len(e.tryStack) when it is inside none. Passing
+// `base - 1` to emitFinallysAbove therefore leaves every frame of this function,
+// so a `return` or an escaping error runs all of them, innermost first.
+//
+// The innermost index is deliberately not used: with nested regions such as
+// `try { try { return 1 } finally { inner } } finally { outer }` both cleanups
+// must run, and keeping the innermost frame would leave `outer` out entirely --
+// which is exactly what happened while this returned the innermost index.
+func (e *Emitter) pendingFinallyBase() int {
+	for i := 0; i < len(e.tryStack); i++ {
 		if e.tryStack[i].ctx == e.cur {
 			return i
 		}
@@ -122,7 +129,7 @@ func (e *Emitter) lowerReturnThroughFinally(v *sema.ReturnStmt) {
 	slot := e.fresh("ret.park")
 	e.emitf("%s = alloca %s", slot, lt)
 	e.emitf("store %s %s, %s* %s", lt, val, lt, slot)
-	e.emitFinallysAbove(e.pendingFinallyDepth() - 1)
+	e.emitFinallysAbove(e.pendingFinallyBase() - 1)
 	if e.cur.curBB == nil || e.cur.curBB.terminated {
 		return
 	}

@@ -1,0 +1,24 @@
+// E-TRY-FINALLY: a `return` inside `finally` would replace the result the try
+// was delivering, so it cannot complete normally.
+struct E1 {
+    code: i32,
+}
+
+fn f1(b: bool) -> Result<i32, E1> {
+    if b {
+        return Err(E1 { code: 1 })
+    }
+    return Ok(5)
+}
+
+fn main() {
+    let v = try {
+        let a: i32 = f1(false)?
+        a
+    } catch e: E1 {
+        0
+    } finally {
+        return
+    }
+    println(v)
+}

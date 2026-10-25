@@ -1,0 +1,1 @@
+error[E-TRY-FINALLY]: a `finally` block cannot complete normally: this one contains a `return`, which would replace the result the `try` was delivering

@@ -374,6 +374,7 @@ byte-identical apart from the prefix.
 | ✅ | **Match exhaustiveness** — a match over a finite enum/`Option`/`Result` scrutinee must cover every variant unless a `_` or binding catch-all is present; the missing variants are named and obviously dead arms warn (`unreachable match arm`) |
 | ✅ | **Match arm result types** — the arms of a match are unified and coerced, so every arm the phi selects has the same LLVM type: integer widths widen, `&str`/`String` and `Result`/`Option` payload slots are rebuilt, and arms of *different* concrete types join at the declared result type when it is a trait object both of them implement (`fn pick(n: i32) -> dyn Shape { match n { 0 => Circle { r: 2 }, _ => Square { s: 3 } } }` boxes each arm into a `dyn Shape` fat pointer); arms with no such common type keep the `match arm result type X does not match the other arms' type Y` error |
 | ✅ | **User-defined error conversion** — `?` returns early with the enclosing function's error type, applying the built-in `&str`→`String` coercion or a declared `impl From<E> for E2` conversion; a missing, ambiguous, or malformed conversion is a compile-time error, and a second `impl` of the same trait for the same type is rejected at its declaration |
+| ✅ | **`try` / `catch` / `finally`** — Python-shaped ergonomics over the same `Result` model, for the case where several fallible steps share one recovery path: `try { … } catch e: E { … } finally { … }`, with several typed `catch` clauses, `_` to catch without naming the error, a catch block's value as the `try`'s value, and `finally` running on the success edge, the error edge, the escaping-error edge and an early `return` — lowered to Result tags and branches, with no setjmp/longjmp and no exception table — see [`try`, `catch`, and `finally`](#try-catch-and-finally) |
 | ✅ | **Import cycle detection** — direct, indirect, and 3-module `mod` cycles are rejected with the full chain (`a.kova -> b.kova -> a.kova`) and a source location; diamond and repeated imports stay valid |
 | ✅ | **Reliable EOF semantics** — `io::read_line_result()` distinguishes `Ok(Some(line))` / `Ok(None)` / `Err`; a blank line is never EOF, and CRLF/UTF-8/large input plus repeated reads after EOF follow the documented contract |
 | ✅ | **Control flow**: `if` / `else if` / `else`, `while`, `loop`, `for x in iter`, `for i in lo..hi` / `lo..=hi` / `lo..hi..step` (a runtime numeric range, lowered to an induction-variable loop; the start, the end and the optional step are ordinary runtime expressions evaluated once, the step must be positive, and the loop variable takes their common numeric type); `xs[lo..hi]` / `xs[..]` slicing with checked bounds (see [Slicing and Ranges](#slicing-and-ranges)), `break`, `continue`, `return`, and a bare block statement `{ ... }` (its body is emitted in order and it has its own scope; a trailing bare block delivers the enclosing block's value, a non-trailing one discards its own); every one of `if`/`else`, a bare block, `match` and `for` is also an *expression* where its value is consumed - the branches and arms are unified at the declared type, a bare block yields its last expression, and a `for` collects one element per iteration into a `Vec<T>` (see [Expression-Oriented Control Flow](#expression-oriented-control-flow-blocks-if-match-and-for-as-values)) |
@@ -3452,6 +3453,120 @@ rejected by the ordinary resolver instead of `expected expression, found ::`
 `pkg/sema/checker_self_path_test.go` the resolution plus the negative case).
 The turbofish, if any, belongs to the associated function after the segments
 (`Self::make[i32](v)`); a `Self[i32]::assoc` spelling is not accepted.
+
+### `try`, `catch`, and `finally`
+
+`?` is the right tool when every failure in a function has the same destination.
+It is the wrong tool when several fallible steps share *one* recovery path,
+because each one then needs its own `match` to say the same thing. `try` groups
+them:
+
+```kova
+struct ParseError {
+    code: i32,
+}
+
+fn read(path: str) -> Result<i32, ParseError> {
+    if len(path) == 0 {
+        return Err(ParseError { code: 1 })
+    }
+    return Ok(30)
+}
+
+fn load(n: i32) -> Result<i32, ParseError> {
+    if n < 0 {
+        return Err(ParseError { code: 2 })
+    }
+    return Ok(n)
+}
+
+fn run() -> i32 {
+    let v = try {
+        let a: i32 = read("config")?
+        let b: i32 = load(a)?
+        b
+    } catch e: ParseError {
+        e.code * 100
+    } finally {
+        println("cleanup")
+    }
+    return v
+}
+```
+
+`run()` prints `cleanup` and then `30`: `read` succeeds with `30`, `load`
+succeeds with `30`, and `b` (the block's trailing expression) is the value of the
+whole `try`. Had `read` failed, the `catch` would run instead and its value would
+become the `try`'s value.
+
+**This is not an exception mechanism.** Kova errors are ordinary values with no
+run-time type tag, so nothing compares an error against a clause's type at run
+time. It does not need to: a `?` site's error type is known when the body is
+checked, so the compiler picks the clause that site transfers to and emits a
+branch to it. There is no `setjmp`, no `longjmp` and no exception table, and no
+allocation on the success path. One consequence is worth knowing: because the
+`?` transfers to a clause rather than out of the function, a handled `?` is legal
+in a function that does not itself return `Result`.
+
+#### The forms
+
+| Form | Meaning |
+| --- | --- |
+| `try { … } catch e: E { … }` | the body's value, or the catch block's when the body fails with `E` |
+| `try { … } catch _: E { … }` | the same, without naming the error — `_` is a discard, not a variable |
+| `try { … } catch a: E1 { … } catch b: E2 { … }` | clauses are tried **in source order**; each `?` transfers to the clause matching its own error type |
+| `try { … } finally { … }` | no recovery: the error still leaves the function, but cleanup always runs |
+| `try { … } catch e: E { … } finally { … }` | both |
+| `try { … }` | rejected — it would discard its errors rather than handle them (`E-PARSE-006`) |
+
+A clause's type is mandatory: it is what the clause dispatches on. A `try` in
+statement position discards its value; in expression position — including as a
+block's trailing expression — that value is used.
+
+#### What `finally` guarantees
+
+`finally` runs on **every** exit from the try region, exactly once:
+
+| Exit edge | Does `finally` run? |
+| --- | --- |
+| the body completes normally | yes, then the body's value is the try's value |
+| the body fails and a clause handles it | yes, after the catch block's body |
+| the body fails and **no clause handles it** | yes, then the error leaves the function |
+| `return` from inside the body | yes, then the function returns |
+| `break` / `continue` out of the body | yes, then the loop continues |
+| an error raised *inside* a catch block | yes, then the error leaves the function |
+
+With nested regions the cleanups run innermost first, and each runs exactly once.
+A `finally` therefore may not take an exit of its own: a `return`, `break` or
+`continue` there would replace the result the try was delivering
+(`E-TRY-FINALLY`), and neither may it yield a value that could be mistaken for
+that result — `finally { println(x) }` is fine because its trailing expression is
+unit, but `finally { 1 }` is not.
+
+Catch bodies are checked *outside* their try region, so an error raised while
+handling one propagates outwards rather than to a sibling clause.
+
+#### What the error union is
+
+A try body's **error union** is the set of error types its own `?` sites can
+produce. An error a nested `try` catches never reaches the outer one, so it is
+not in the outer union. That set is what makes the two "this clause can never
+run" questions decidable without running anything, and it is what an unmatched
+error escapes through: an error no clause names propagates to the caller, which
+is why the enclosing function may still be declared `Result<_, E2>`.
+
+#### Diagnose before you run
+
+| Code | Reported when |
+| --- | --- |
+| `E-TRY-TYPE` | a clause names a type the body cannot fail with; the message names both the clause's type and the body's union |
+| `E-TRY-UNREACH` | an earlier clause already catches that type |
+| `E-TRY-FINALLY` | the `finally` block contains `return`/`break`/`continue`, or yields a non-unit value |
+| `E-PARSE-006` | a `try` with neither a `catch` nor a `finally` |
+| `W-TRY-NOERR` | the body contains no `?`, so no clause can ever run (a warning) |
+
+`W-TRY-NOERR` always accompanies `E-TRY-TYPE`, because an empty error union means
+no clause type can be in it — the warning explains why the errors are there.
 
 ---
 

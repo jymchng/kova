@@ -1,0 +1,1 @@
+error[E-PARSE-006]: a `try` block must be followed by at least one `catch` clause or a `finally` block; without one its errors are discarded rather than handled

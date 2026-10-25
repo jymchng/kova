@@ -46,11 +46,18 @@ func (p *Parser) parseTryCatch() *ast.TryCatch {
 func (p *Parser) parseCatchClause() ast.CatchClause {
 	startTok := p.advance() // 'catch'
 	cc := ast.CatchClause{}
-	if p.check(lexer.OpUnderscore) {
-		p.advance()
-	} else if tok, ok := p.expectName("a name to bind the caught error to, or `_`"); ok {
-		cc.Binding = tok.Value
+	// `_` is a discard, not a name. The lexer hands it back as an ordinary
+	// identifier -- isIdentStart accepts `_`, so the underscore token kind is
+	// never produced for a lone `_` -- which means it is recognised by its
+	// value here, exactly as the pattern parser recognises a wildcard
+	// (ast.IdentPattern.IsWild). Testing the token kind instead left `_`
+	// recorded as a binding, so `catch _: E { _.code }` resolved `_` to the
+	// caught error; the AST contract says the binding is empty for `_`.
+	if tok, ok := p.expectName("a name to bind the caught error to, or `_`"); ok {
 		cc.BindSpan = tok.Span
+		if tok.Value != "_" {
+			cc.Binding = tok.Value
+		}
 	}
 	p.expect(lexer.OpColon, "':' before the caught error type")
 	cc.ErrType = p.parseType()

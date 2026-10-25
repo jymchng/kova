@@ -115,8 +115,18 @@ func (e *Emitter) lowerTryExpr(v *sema.TryExpr) string {
 		e.emitf("%s = insertvalue %s %s, %s zeroinitializer, 1", earlyRet2, fnResLL, earlyRet, fnOkLL)
 		earlyRet3 := e.fresh("try.ret3")
 		e.emitf("%s = insertvalue %s %s, %s %s, 2", earlyRet3, fnResLL, earlyRet2, fnErrLL, errVal)
-		// Emit the early return.
-		e.emitf("ret %s %s", fnResLL, earlyRet3)
+		// An error that no clause handles leaves the enclosing function -- PRD
+		// p3-08 section 13, "unmatched errors propagate to the caller". This is
+		// an exit edge like any other, so the `finally` blocks of every try
+		// region being left must run before the function actually returns.
+		// Leaving them out dropped cleanup on precisely the path where an error
+		// escapes and the caller is least able to compensate. The value being
+		// returned is computed first and stays in an SSA register, so running
+		// the blocks in between cannot lose or duplicate it (section 16).
+		e.emitFinallysAbove(e.pendingFinallyBase() - 1)
+		if e.cur.curBB == nil || !e.cur.curBB.terminated {
+			e.emitf("ret %s %s", fnResLL, earlyRet3)
+		}
 	} else {
 		// No enclosing Result return type — this is a type error already
 		// reported by the checker. Emit unreachable to keep the IR valid.

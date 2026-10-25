@@ -1,0 +1,31 @@
+// `catch _: T` handles the error without naming it. The statement form of the
+// whole construct discards the try's value.
+struct E1 {
+    code: i32,
+}
+
+fn f1(b: bool) -> Result<i32, E1> {
+    if b {
+        return Err(E1 { code: 1 })
+    }
+    return Ok(5)
+}
+
+fn main() {
+    try {
+        let a: i32 = f1(true)?
+        println(a)
+    } catch _: E1 {
+        println("wildcard caught")
+    } finally {
+        println("fin")
+    }
+
+    let v = try {
+        let a: i32 = f1(false)?
+        a
+    } catch _: E1 {
+        0
+    }
+    println(v)
+}

@@ -1,0 +1,7 @@
+// E-PARSE-006: a `try` with neither a `catch` nor a `finally` would discard its
+// errors rather than handle them, so the form is rejected at parse time.
+fn main() {
+    try {
+        println(1)
+    }
+}

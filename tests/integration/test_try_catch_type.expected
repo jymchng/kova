@@ -1,0 +1,1 @@
+error[E-TRY-TYPE]: `catch` clause binds .::E2, which `try` cannot fail with; its errors are .::E1

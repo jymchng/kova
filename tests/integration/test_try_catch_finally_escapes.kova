@@ -1,0 +1,50 @@
+// `finally` must run on the edge where the error leaves the function unhandled:
+// an error no clause names still passes through every `finally` it is leaving,
+// innermost first. Skipping that edge silently drops cleanup on exactly the
+// path where the caller is least able to compensate.
+struct E1 {
+    code: i32,
+}
+
+fn io() -> Result<i32, E1> {
+    return Err(E1 { code: 5 })
+}
+
+// One region, no clause: the error escapes and the cleanup still runs.
+fn outer() -> Result<i32, E1> {
+    try {
+        let a: i32 = io()?
+        println(a)
+    } finally {
+        println("inner cleanup")
+    }
+    return Ok(0)
+}
+
+// Two nested regions: both cleanups run, innermost first, and neither runs
+// twice.
+fn nested_outer() -> Result<i32, E1> {
+    try {
+        try {
+            let a: i32 = io()?
+            println(a)
+        } finally {
+            println("inner")
+        }
+        println("after inner")
+    } finally {
+        println("outer")
+    }
+    return Ok(0)
+}
+
+fn main() {
+    match outer() {
+        Ok(v) => println(f"ok {v}"),
+        Err(e) => println(f"err {e.code}"),
+    }
+    match nested_outer() {
+        Ok(v) => println(f"ok {v}"),
+        Err(e) => println(f"err {e.code}"),
+    }
+}

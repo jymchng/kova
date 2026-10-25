@@ -1,0 +1,46 @@
+// A nested `try`: the inner one catches E1, so E1 never escapes it and the
+// outer `catch` only ever sees E2. A caught error that kept travelling outwards
+// would reach the outer clause and print 200 instead of 106.
+struct E1 {
+    code: i32,
+}
+
+struct E2 {
+    code: i32,
+}
+
+fn f1(b: bool) -> Result<i32, E1> {
+    if b {
+        return Err(E1 { code: 1 })
+    }
+    return Ok(5)
+}
+
+fn f2(b: bool) -> Result<i32, E2> {
+    if b {
+        return Err(E2 { code: 2 })
+    }
+    return Ok(6)
+}
+
+fn outer(a: bool, b: bool) -> i32 {
+    let v = try {
+        let x: i32 = try {
+            let p: i32 = f1(a)?
+            p
+        } catch e: E1 {
+            100
+        }
+        let q: i32 = f2(b)?
+        x + q
+    } catch e: E2 {
+        200
+    }
+    return v
+}
+
+fn main() {
+    println(outer(false, false))
+    println(outer(true, false))
+    println(outer(false, true))
+}

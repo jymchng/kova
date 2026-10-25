@@ -1,0 +1,51 @@
+// An error no clause names escapes the `try` and reaches the caller, which is
+// why the enclosing function may still be declared `Result<_, E2>`.
+struct E1 {
+    code: i32,
+}
+
+struct E2 {
+    code: i32,
+}
+
+fn f1(b: bool) -> Result<i32, E1> {
+    if b {
+        return Err(E1 { code: 1 })
+    }
+    return Ok(5)
+}
+
+fn f2(b: bool) -> Result<i32, E2> {
+    if b {
+        return Err(E2 { code: 2 })
+    }
+    return Ok(6)
+}
+
+fn outer(mode: i32) -> Result<i32, E2> {
+    let v = try {
+        let a: i32 = f1(mode == 1)?
+        let c: i32 = f2(mode == 2)?
+        a + c
+    } catch e: E1 {
+        0
+    } finally {
+        println("fin")
+    }
+    return Ok(v + 100)
+}
+
+fn main() {
+    match outer(0) {
+        Ok(v) => println(f"ok {v}"),
+        Err(e) => println(f"err {e.code}"),
+    }
+    match outer(1) {
+        Ok(v) => println(f"ok {v}"),
+        Err(e) => println(f"err {e.code}"),
+    }
+    match outer(2) {
+        Ok(v) => println(f"ok {v}"),
+        Err(e) => println(f"err {e.code}"),
+    }
+}

@@ -1,0 +1,36 @@
+// `finally` runs on all three exit edges: the body succeeding, the body
+// failing to a catch, and an early `return` out of the body.
+fn g(n: i32) -> i32 {
+    let v = try {
+        if n > 0 {
+            return 111
+        }
+        222
+    } finally {
+        println(f"fin {n}")
+    }
+    return v
+}
+
+struct E1 {
+    code: i32,
+}
+
+fn fail() -> Result<i32, E1> {
+    return Err(E1 { code: 9 })
+}
+
+fn main() {
+    println(g(1))
+    println(g(0))
+
+    let h = try {
+        let a: i32 = fail()?
+        a
+    } catch e: E1 {
+        e.code
+    } finally {
+        println("fin error")
+    }
+    println(h)
+}

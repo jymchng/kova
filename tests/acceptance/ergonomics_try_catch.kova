@@ -1,0 +1,125 @@
+// ergonomics_try_catch.kova - try / catch / finally end to end (PRD p3-08)
+//
+// Demonstrates:
+//   - a grouped recovery path: several fallible steps share one catch, instead
+//     of a `?`-per-call match
+//   - two typed catch clauses selecting by error type
+//   - `finally` running on the success edge, the error edge and an early return
+//   - a nested try, where the inner catch handles one error type and the outer
+//     catch only ever sees the other
+//   - an error no clause names escaping to the caller, with cleanup still run
+//
+// Every printed number identifies the branch that produced it, so a clause that
+// fires when it should not, a `finally` that is skipped, or an error that is
+// swallowed instead of propagated shows up as a different number rather than as
+// a silent difference.
+
+struct IoErr {
+    code: i32,
+}
+
+struct ParseErr {
+    code: i32,
+}
+
+// A fallible step that reports IoErr. n <= 0 is the failure.
+fn load(n: i32) -> Result<i32, IoErr> {
+    if n <= 0 {
+        return Err(IoErr { code: 40 - n })
+    }
+    return Ok(n * 10)
+}
+
+// A fallible step that reports ParseErr. A multiple of 3 is the failure.
+fn parse(v: i32) -> Result<i32, ParseErr> {
+    if v % 3 == 0 {
+        return Err(ParseErr { code: v / 3 })
+    }
+    return Ok(v + 1)
+}
+
+// Two fallible steps behind one recovery path. The success value, the IoErr
+// recovery and the ParseErr recovery land on numbers far apart.
+fn pipeline(n: i32) -> i32 {
+    let out = try {
+        let a: i32 = load(n)?
+        let b: i32 = parse(a)?
+        b
+    } catch e: IoErr {
+        100 + e.code
+    } catch e: ParseErr {
+        200 + e.code
+    } finally {
+        println(f"cleanup {n}")
+    }
+    return out
+}
+
+// The inner try catches IoErr, so the outer catch only sees ParseErr.
+fn nested(n: i32) -> i32 {
+    let v = try {
+        let x: i32 = try {
+            let p: i32 = load(n)?
+            p
+        } catch e: IoErr {
+            7
+        }
+        let q: i32 = parse(x)?
+        q
+    } catch e: ParseErr {
+        900
+    }
+    return v
+}
+
+// No catch at all: the error escapes to the caller, but `finally` still runs.
+fn guarded(n: i32) -> Result<i32, IoErr> {
+    try {
+        let a: i32 = load(n)?
+        println(f"loaded {a}")
+    } finally {
+        println(f"always {n}")
+    }
+    return Ok(0)
+}
+
+// An early `return` out of the try body still passes through `finally`.
+fn early(n: i32) -> i32 {
+    let v = try {
+        if n > 100 {
+            return 1
+        }
+        n
+    } finally {
+        println(f"early fin {n}")
+    }
+    return v
+}
+
+fn main() {
+    // Success edge: load(4) = 40, parse(40) = 41.
+    println(pipeline(4))
+    // IoErr edge: load(-2) fails with 42, so the IoErr clause prints 142.
+    println(pipeline(-2))
+    // ParseErr edge: load(3) = 30, parse(30) fails with 10, so 210.
+    println(pipeline(3))
+
+    // Nested: load(5) = 50, parse(50) = 51 - neither clause runs.
+    println(nested(5))
+    // Nested: load(0) fails, the inner clause recovers with 7, parse(7) = 8.
+    println(nested(0))
+    // Nested: load(3) = 30, parse(30) fails, only the outer clause can take it.
+    println(nested(3))
+
+    match guarded(5) {
+        Ok(v) => println(f"guarded ok {v}"),
+        Err(e) => println(f"guarded err {e.code}"),
+    }
+    match guarded(0) {
+        Ok(v) => println(f"guarded ok {v}"),
+        Err(e) => println(f"guarded err {e.code}"),
+    }
+
+    println(early(150))
+    println(early(150 - 100))
+}

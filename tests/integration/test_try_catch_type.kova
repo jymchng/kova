@@ -1,0 +1,30 @@
+// E-TRY-TYPE: the body can only fail with E1, so the clause written for E2 can
+// never run. The message names both the clause's type and the body's union.
+// The E1 clause is present and live, so the `?` is handled and the only error is
+// the dead E2 clause.
+struct E1 {
+    code: i32,
+}
+
+struct E2 {
+    code: i32,
+}
+
+fn f1(b: bool) -> Result<i32, E1> {
+    if b {
+        return Err(E1 { code: 1 })
+    }
+    return Ok(5)
+}
+
+fn main() {
+    let v = try {
+        let a: i32 = f1(false)?
+        a
+    } catch e: E1 {
+        1
+    } catch e: E2 {
+        0
+    }
+    println(v)
+}
