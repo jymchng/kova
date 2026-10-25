@@ -1,0 +1,68 @@
+// Raw and byte string literals (PRD p3-06), executed end to end.
+//
+// Each spelling is here to be *read back*, because the failure mode of this
+// feature is a literal that lexes without complaint and holds the wrong bytes:
+//
+//   - `r"\d+\.\d+"` must keep every backslash (a lexer that still processed
+//     escapes would print `\d+\.\d+` as `d+.d+`);
+//   - `r#"{"name": "Ada"}"#` must keep its bare quotes, which is the reason the
+//     hash form exists at all;
+//   - `r##"tag "a"#b"##` must keep `"#` inside the value, which is what one more
+//     hash buys;
+//   - a raw string may span lines, and the newline is content (byte_len 12 for
+//     "first\nsecond", not 11 and not an E-LEX-011).
+//
+// The byte forms are checked by length *and* by element value: `b"GET / HTTP/1.1\r\n"`
+// processes its escapes (so the last two bytes are 13 and 10), `b"\xFF\x00\x7F"`
+// keeps arbitrary bytes (255, 0, 127 - not a UTF-8 re-encoding), and
+// `br#"\x00"#` processes nothing at all (four bytes: backslash, 'x', '0', '0').
+// Summing a slice makes any single wrong byte change a printed total.
+
+fn sum_bytes(b: &[u8]) -> i32 {
+    let mut total = 0
+    let mut i = 0
+    while i < len(b) {
+        total = total + b[i]
+        i = i + 1
+    }
+    return total
+}
+
+fn main() {
+    let pattern = r"\d+\.\d+"
+    println(pattern)
+    println(byte_len(pattern))
+
+    let json = r#"{"name": "Ada"}"#
+    println(json)
+    println(byte_len(json))
+
+    let nested = r##"tag "a"#b"##
+    println(nested)
+
+    let multiline = r"first
+second"
+    println(byte_len(multiline))
+
+    let request = b"GET / HTTP/1.1\r\n"
+    println(len(request))
+    println(request[0])
+    println(request[4])
+    println(request[15])
+
+    let binary = b"\xFF\x00\x7F"
+    println(len(binary))
+    println(binary[0])
+    println(binary[1])
+    println(binary[2])
+
+    let literal = br#"\x00"#
+    println(len(literal))
+    println(literal[0])
+    println(literal[1])
+
+    let view: &[u8] = request[..]
+    println(len(view))
+    println(sum_bytes(view))
+    println(sum_bytes(b"GET"[..]))
+}

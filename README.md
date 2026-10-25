@@ -301,14 +301,16 @@ current areas and their entry counts:
 | `E-WHERE` | 4 | `where` clauses and generic bounds |
 | `E-DIAG` | 3 | the registry itself |
 | `E-FMT` | 3 | f-string interpolation and format specs |
+| `E-STR` | 2 | raw string delimiters and termination |
 | `E-EXPR` | 2 | a construct used where a value is consumed but produces none |
 | `W-MATCH` | 2 | unreachable match arms |
+| `E-BYTES` | 1 | a byte string used where text is required |
 | `E-PAT` | 1 | or-pattern alternative rules |
 | `W-CALL` | 1 | `spawn` on a non-`Future` |
 | `W-DIAG` | 1 | an unregistered/unused registry entry |
 | `W-LET` | 1 | an `if let` whose `else` branch can never run |
 
-That is 316 codes in total: 311 errors and 5 warnings. The counts are a snapshot,
+That is 325 codes in total: 320 errors and 5 warnings. The counts are a snapshot,
 not a contract — `TestEveryRegisteredCodeIsEmitted` fails the build if a
 registered code has no call site, so this table can only go stale by
 under-reporting a code that was just added.
@@ -376,6 +378,7 @@ byte-identical apart from the prefix.
 | ✅ | **Reliable EOF semantics** — `io::read_line_result()` distinguishes `Ok(Some(line))` / `Ok(None)` / `Err`; a blank line is never EOF, and CRLF/UTF-8/large input plus repeated reads after EOF follow the documented contract |
 | ✅ | **Control flow**: `if` / `else if` / `else`, `while`, `loop`, `for x in iter`, `for i in lo..hi` / `lo..=hi` / `lo..hi..step` (a runtime numeric range, lowered to an induction-variable loop; the start, the end and the optional step are ordinary runtime expressions evaluated once, the step must be positive, and the loop variable takes their common numeric type); `xs[lo..hi]` / `xs[..]` slicing with checked bounds (see [Slicing and Ranges](#slicing-and-ranges)), `break`, `continue`, `return`, and a bare block statement `{ ... }` (its body is emitted in order and it has its own scope; a trailing bare block delivers the enclosing block's value, a non-trailing one discards its own); every one of `if`/`else`, a bare block, `match` and `for` is also an *expression* where its value is consumed - the branches and arms are unified at the declared type, a bare block yields its last expression, and a `for` collects one element per iteration into a `Vec<T>` (see [Expression-Oriented Control Flow](#expression-oriented-control-flow-blocks-if-match-and-for-as-values)) |
 | ✅ | **String interpolation** `f"{x}"` with format spec support `f"{x:02x}"`; the body is a full expression, so module-qualified and nested calls work (`f"{io::eof()}"`, `f"{byte_len(io::read_line())}"`) |
+| ✅ | **Raw and byte string literals** — `r"..."` and `r#"..."#` (and deeper: the closing `#` count must match the opening one), with a raw string allowed to span lines and keep its newlines, plus `b"..."`, `br"..."` and `br#"..."#` byte strings typed `[u8; N]` with the length known at compile time (index one for a `u8`, write `[..]` for a `&[u8]`); raw means no escape is processed, so `r"\d+"` keeps its backslash and `br"\x41"` is four bytes where `b"\x41"` is one, and a byte string keeps arbitrary bytes including invalid UTF-8; a byte string used where text is required is `E-BYTES-TYPE` at every position that declares text, and a malformed raw literal is `E-STR-RAWTERM` or `E-STR-DELIM` — see [Raw strings and byte strings](#raw-strings-and-byte-strings) |
 | ✅ | **Custom attributes** `@attribute struct Foo {}` and `@Name(key: value)` |
 | ✅ | **Generics** — monomorphization of generic functions, structs, AND struct methods with type inference and turbofish syntax `Stack::new[i32]()`; a method of a generic owner whose signature says `Self` (return or parameter type) is specialised for the concrete owner, so `impl[T] Wrap[T] { fn dup(self) -> Self }` returns `Wrap<i32>` and emits `{i32}` rather than a `define {void}`/`alloca {void}` that llc rejects (`tests/integration/test_generic_method_self_return`); the same specialisation works when the generic owner is declared in another module — the declaring struct's field type expressions are looked up program-wide (`checker.structDeclFor`), so an imported `Wrap[i32]` is instantiated as `Wrap$i32` and not as a unit-valued `Wrap$unit`, whether the method returns `Self`/`Wrap[T]`, returns the type argument itself, or is a literal written in the importing module (`tests/integration/test_generic_method_xmod`); an impl method may also *build* its owner with the `Self { field: value }` literal spelling (`tests/integration/test_self_struct_literal`) |
 | ✅ | **Traits** — trait definitions, `impl Trait for Type`, `dyn Trait` fat pointers with vtable-based dynamic dispatch, trait upcasting (`dyn SubTrait` → `dyn SuperTrait`), and wrapper functions for type-safe dispatch |
@@ -2123,6 +2126,96 @@ declared-length/decoded-text agreement by `pkg/e2e/e2e_string_escape_test.go`
 (`TestStringConstantLengthMatchesDecodedText`, which decodes each emitted
 `c"..."` the way the LLVM lexer does and compares the byte count with the declared
 array length).
+
+### Raw strings and byte strings
+
+Four literal spellings cover text that fights the escape rules and data that is
+not text at all:
+
+| Spelling | Kind | Escapes | May contain |
+| :--- | :--- | :--- | :--- |
+| `"..."` | text | processed | anything, written escaped |
+| `r"..."` | text, raw | **none** | a `"` only as its own closing quote |
+| `r#"..."#`, `r##"..."##`, … | text, raw | **none** | a bare `"`, and `"#`, once you open with the matching `#` count |
+| `b"..."` | bytes | processed | arbitrary bytes, including invalid UTF-8 |
+| `br"..."`, `br#"..."#`, … | bytes, raw | **none** | arbitrary bytes, verbatim |
+
+A raw string is raw: a backslash is an ordinary byte, so `r"\d+\.\d+"` is the eight
+bytes a regex engine needs and `r"a\nb"` is four characters rather than three. The
+closing delimiter must repeat the opening `#` count exactly, which is what lets a
+raw string contain the quote that delimits it:
+
+```kova
+let pattern = r"\d+\.\d+"              // \d+\.\d+ (byte_len 8)
+let json    = r#"{"name": "Ada"}"#  // {"name": "Ada"}
+let nested  = r##"see "a"#b"##       // see "a"#b
+```
+
+A raw string may also span lines: unlike `"..."`, a real newline inside `r"..."` is
+content rather than the end of the literal, so a raw string written across two lines
+(`KOVA/1` then `READY`) has `byte_len` 12 rather than failing to lex. Indentation is
+*not* stripped - PRD p3-06 section 5 makes indentation stripping a non-goal.
+
+A byte string denotes the fixed-size array `[u8; N]`, where `N` is the number of
+bytes the literal holds and is therefore known at compile time. `b"..."` still
+processes escapes, so `b"GET / HTTP/1.1\r\n"` ends with a CR and an LF; `br"..."` processes
+nothing, so `br"\x41"` is the four bytes `\`, `x`, `4`, `1` while `b"\x41"` is the single
+byte 65. Byte strings keep arbitrary bytes: `b"\xFF\x00"` is two bytes, 255 and 0,
+and it is *not* a UTF-8 re-encoding of anything.
+
+Because the type is an array, everything an array already does works here -
+`len`, indexing (which yields a `u8`) and the array-to-slice view:
+
+```kova
+let frame = b"KOVA\x02\x00\x0F"
+println(len(frame))       // 7
+println(frame[0])         // 75, 'K'
+let payload: &[u8] = frame[4..]
+println(len(payload))     // 3
+```
+
+At a `&[u8]` parameter, pass the view: `take(payload)` and `take(frame[..])` are
+both accepted, while `take(frame)` is a type mismatch, because `[u8; 7]` is not
+`&[u8]` - the same rule every other array follows.
+
+The three diagnostics:
+
+| Code | When |
+| :--- | :--- |
+| `E-STR-RAWTERM` | a raw string's opening delimiter is never closed: ``unterminated raw string: the opening `#"` has no closing `"#` `` |
+| `E-STR-DELIM` | the closing delimiter's `#` count differs from the opening one: `mismatched raw string delimiter: opened with 1 '#' and closed with 2` |
+| `E-BYTES-TYPE` | a byte string stands where text is required - a `let`/assignment annotation, a `return`, a struct-literal field or a call argument: `a byte string is bytes, not text: it cannot be used where &str is required; use a string literal for text or [u8; 3] for the bytes` |
+
+`E-BYTES-TYPE` is about the *literal*, not about arrays of bytes. `let a = b"GET"`
+is an ordinary `[u8; 3]`, so `let s: &str = a` reports the ordinary assignment
+mismatch (`E-TYPE-014`): there is no "byte string type" that could be checked
+later, only a spelling whose value the checker can explain at the position where
+it is used.
+
+Reference tests: `tests/integration/test_raw_and_byte_strings.kova` (positive:
+every spelling read back, the escapes, the arbitrary bytes and the slice view);
+the negative fixtures `test_raw_string_unterminated`,
+`test_raw_string_delim_mismatch`, `test_raw_byte_string_delim_mismatch`,
+`test_byte_string_let_as_str`, `test_byte_string_return_as_str`,
+`test_byte_string_field_as_str` and `test_byte_string_arg_as_str` (one per
+diagnostic and per text position); `pkg/lexer/lexer_raw_bytes_test.go` (kinds,
+values, spans, byte-exactness, the closing-count rule and the rule that a prefix
+does not steal an identifier: `let b = 2.5` still lexes `b` as a name);
+`pkg/sema/checker_byte_string_test.go` (the `[u8; N]` type and one diagnostic per
+text position); and the acceptance program
+`tests/acceptance/ergonomics_raw_and_byte_strings.kova`.
+
+**Deviation: no `E-STR-UTF8`.** PRD p3-06 section 12 lists a code for invalid
+UTF-8 in a normal string, and it is deliberately not implemented: `"..."` keeps
+accepting `\xNN` byte escapes, because `std/string.kova` exposes
+`is_valid_utf8(s: &str)`, `utf8_char_count(s: &str)` and
+`String::from_utf8(bytes: &str)`, and five fixtures (`test_utf8_validation`,
+`e2e_utf8_validation`, `test_string_chars`, `test_string_is_ascii` and
+`test_module_imports`) feed those a deliberately invalid `"\x80"`. Rejecting the
+escape in the lexer would make the standard library's own UTF-8 validation
+untestable and unreachable, so validation stays where the library puts it - in a
+function a program calls - and `b"..."` is the spelling for bytes that are not
+text. The decision and its consequences are recorded in the PRD's section 21.
 
 ---
 

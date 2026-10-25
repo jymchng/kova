@@ -1,0 +1,10 @@
+// A byte string bound where the annotation says text (PRD p3-06 section 12).
+//
+// The value is a [u8; 3] and every position that declares text would reject it
+// anyway, but "cannot assign [u8; 3] to &str" says nothing about why. The
+// message states the rule - bytes are not text - and offers both spellings that
+// do work: a string literal for text, `[..]` (here `[u8; 3]`) for the bytes.
+fn main() {
+    let s: &str = b"GET"
+    println(s)
+}

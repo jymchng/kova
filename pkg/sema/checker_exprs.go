@@ -535,6 +535,11 @@ func (c *checker) checkDeclaredValue(e Expr, target *Type, span diagnostics.Span
 	if e == nil || target == nil {
 		return e
 	}
+	// A byte string where text is required (PRD p3-06 section 12). Report the
+	// rule, not the two types, and do not also report the assignment mismatch.
+	if c.byteStringAsText(e, target, span) {
+		return e
+	}
 	e = c.tryCoerce(e, target)
 	if !c.assignable(e.Type(), target) {
 		if c.intLitDoesNotFit(e, target) {
@@ -545,6 +550,40 @@ func (c *checker) checkDeclaredValue(e Expr, target *Type, span diagnostics.Span
 		}
 	}
 	return e
+}
+
+// isTextType reports whether t is one of the two text types, `&str` and
+// `String`. They are the positions a byte string may not occupy (PRD p3-06
+// section 12's E-BYTES-TYPE).
+func isTextType(t *Type) bool {
+	if t == nil {
+		return false
+	}
+	return t.Kind == TypeStrRef || t.Kind == TypeString
+}
+
+// byteStringAsText reports E-BYTES-TYPE when e is a byte string literal and
+// target is a text type, and returns true when it did.
+//
+// The value of `b"..."` is a `[u8; N]`, so every position that declares text
+// would reject it anyway - but "cannot assign [u8; 3] to &str" says nothing
+// about *why*, and the answer is that the two are different kinds of thing
+// rather than two spellings of one. PRD p3-06 section 12 states the rule as
+// "byte string used where `str` is required", and section 16 forbids the
+// implicit reading, so the rule is applied at every position where the checker
+// knows the type is text (a `let`, an assignment, a `return`, a struct-literal
+// field and a call argument) rather than only where the sentence was first
+// written. The caller returns immediately on true so the position gets one
+// diagnostic, the one that names the rule, instead of that plus a generic
+// type-mismatch message about the same value.
+func (c *checker) byteStringAsText(e Expr, target *Type, span diagnostics.Span) bool {
+	al, ok := e.(*ArrayLit)
+	if !ok || !al.FromByteString || !isTextType(target) {
+		return false
+	}
+	c.bag.Error(diagnostics.EBytesType, span,
+		"a byte string is bytes, not text: it cannot be used where %s is required; use a string literal for text or %s for the bytes", target, al.Type())
+	return true
 }
 
 // isCharI32Identity reports whether src and dest are the char/i32 pair, which
@@ -735,6 +774,11 @@ func (c *checker) checkDeclaredReturn(val Expr, rt *Type, span diagnostics.Span,
 	// the full matrix and README "Declared return boundaries" for the
 	// rationale (and for why this is more permissive than a `let`).
 	if _, ok := boundaryValueConversion(vt, rt); ok {
+		return
+	}
+	// A byte string where the declared return type is *text* says so in its own
+	// words (PRD p3-06 section 12), exactly as a `let` and an assignment do.
+	if c.byteStringAsText(literalCheckTarget(val), rt, span) {
 		return
 	}
 	c.bag.Error(diagnostics.EType015, span, "cannot return %s from a %s declared to return %s", vt, what, rt)
@@ -1377,6 +1421,8 @@ func (c *checker) checkExpr(e ast.Expr) Expr {
 		return c.checkSlice(v)
 	case *ast.ArrayLit:
 		return c.checkArrayLit(v, expected)
+	case *ast.ByteStringLit:
+		return c.checkByteStringLit(v)
 	case *ast.TupleLit:
 		return c.checkTupleLit(v, expected)
 	case *ast.IfExpr:

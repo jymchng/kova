@@ -1,0 +1,9 @@
+// The raw byte form shares the delimiter rule (PRD p3-06 section 8).
+//
+// `br#"..."#` is a raw string that denotes bytes; there is no separate rule for
+// closing it, so a miscounted closer is E-STR-DELIM here exactly as it is for
+// `r#"..."#`.
+fn main() {
+    let a = br#"abc"##
+    println(len(a))
+}

@@ -1,0 +1,11 @@
+// A raw string opened with one '#' and closed with two (PRD p3-06 section 8:
+// the counts must match).
+//
+// The near miss is worth its own code: the input does contain a `"##`, so a
+// lexer that only looked for a quote would have accepted it, and a lexer that
+// only said "unterminated" would not tell the reader that the count is what is
+// wrong. E-STR-DELIM reports both numbers.
+fn main() {
+    let a = r#"abc"##
+    println(a)
+}

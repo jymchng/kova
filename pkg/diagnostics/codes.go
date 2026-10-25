@@ -484,6 +484,24 @@ const (
 	EAssocObject Code = "E-ASSOC-OBJECT"
 )
 
+// String literal forms (PRD p3-06) get their own area: each code names one way
+// a raw or byte literal can be malformed, and none of them is a general lexing
+// failure. `E-STR-UTF8`, which PRD p3-06 section 12 lists, is deliberately
+// absent - see the deviations section of that PRD: `std/string.kova` exposes
+// `is_valid_utf8(s: &str)`, `utf8_char_count(s: &str)` and
+// `String::from_utf8(bytes: &str)`, and five fixtures feed those a `"\x80"` on
+// purpose, so a normal string literal must keep carrying arbitrary bytes. A code
+// with no call site is not registered (see TestEveryRegisteredCodeIsEmitted).
+const (
+	// EStrRawTerm is a raw string whose closing delimiter never appears.
+	EStrRawTerm Code = "E-STR-RAWTERM"
+	// EStrDelim is a raw string closed with a different number of '#' than it
+	// opened with, so no matching delimiter exists.
+	EStrDelim Code = "E-STR-DELIM"
+	// EBytesType is a byte string used where text is required.
+	EBytesType Code = "E-BYTES-TYPE"
+)
+
 // registryEntries is the single source of truth for code identity. It is a
 // slice rather than a map so that a duplicate code value is a *detected* error
 // (E-DIAG-DUP) instead of being silently collapsed by a map literal.
@@ -810,6 +828,10 @@ var registryEntries = []Entry{
 	{Code: WMatch001, Severity: SeverityWarning, Summary: "unreachable match arm: an earlier arm already matches every value"},
 	{Code: WMatch002, Severity: SeverityWarning, Summary: "unreachable match arm: variant `<text>` is already matched by an earlier arm"},
 	{Code: WLetExhaust, Severity: SeverityWarning, Summary: "the `else` branch of this `if let` can never run: the pattern always matches"},
+	{Code: EStrRawTerm, Severity: SeverityError, Summary: "unterminated raw string: the opening delimiter has no closing one"},
+	{Code: EStrDelim, Severity: SeverityError, Summary: "mismatched raw string delimiter: opened with <number> '#' and closed with <number>"},
+	{Code: EBytesType, Severity: SeverityError, Summary: "a byte string is bytes, not text: it cannot be used where <text> is required"},
+
 }
 
 // registry is the validated lookup table used at emit time. mustRegistry lives

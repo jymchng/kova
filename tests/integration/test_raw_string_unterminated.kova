@@ -1,0 +1,10 @@
+// A raw string whose opening delimiter is never closed (PRD p3-06 section 12).
+//
+// E-STR-RAWTERM is its own code rather than E-LEX-011 because it can name the
+// delimiter the reader has to close: with `r#"` open, the terminator is `"#`,
+// and "unterminated string literal" would leave the required '#' count
+// unstated.
+fn main() {
+    let a = r#"abc
+    println(a)
+}

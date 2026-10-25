@@ -631,11 +631,17 @@ func (e *DerefExpr) Type() *Type { return e.Ty }
 func (e *DerefExpr) Span() diagnostics.Span { return e.SpanV }
 
 type ArrayLit struct {
-        SpanV diagnostics.Span
-        Elems []Expr
+        SpanV     diagnostics.Span
+        Elems     []Expr
         RepeatVal Expr
         RepeatCnt Expr
-        Ty    *Type
+        Ty        *Type
+        // FromByteString marks an array built from a byte string literal
+        // `b"..."` (PRD p3-06). The value is an ordinary `[u8; N]` and behaves
+        // like one everywhere; the marker exists so a position that requires
+        // *text* can say "a byte string is bytes, not text" (E-BYTES-TYPE)
+        // instead of reporting a bare `cannot assign [u8; 3] to &str`.
+        FromByteString bool
 }
 
 func (*ArrayLit) exprNode() {}

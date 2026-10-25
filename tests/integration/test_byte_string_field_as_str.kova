@@ -1,0 +1,11 @@
+// A byte string in a struct-literal field whose declared type is text (PRD p3-06
+// section 12). The field's value is checked by its own path, so the rule has to
+// be applied there too rather than only at `let`.
+struct Request {
+    method: &str,
+}
+
+fn main() {
+    let r = Request { method: b"GET" }
+    println(r.method)
+}

@@ -1,0 +1,12 @@
+// A byte string returned from a function declared to return text (PRD p3-06
+// section 12). The rule is applied at every position where the checker knows the
+// target type, and a `return` is one of them, so this reports E-BYTES-TYPE and
+// not the generic "cannot return [u8; 3] from a function declared to return
+// String".
+fn label() -> String {
+    return b"GET"
+}
+
+fn main() {
+    println(label())
+}

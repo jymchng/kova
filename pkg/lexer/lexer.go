@@ -137,6 +137,13 @@ const (
         KwExtern
         KwDyn
         KwNova // the nova root, the head of a `nova::path`
+        // The byte string literal forms (PRD p3-06) are token kinds, not a
+        // prefix flag on the token value: `b"..."` and `br"..."` denote bytes,
+        // while `"..."` and `r"..."` denote text, and the difference has to
+        // survive to the parser so it can build the right node. They are kept
+        // at the end for the same reason as the keywords above.
+        TokenByteString    // b"..." (escapes processed, bytes kept verbatim)
+        TokenRawByteString // br"..." / br#"..."# (no escapes)
 )
 
 var keywordMap = map[string]TokenKind{
@@ -259,6 +266,7 @@ var kindNames = []string{
         "?", "::", ":", ";", ".", "..", "..=", ",", "(", ")", "{", "}", "[", "]",
         "@", "$", "_", "#",
         "static", "extern", "dyn",
+        "BYTESTRING", "RAWBYTESTRING",
 }
 
 // Token is a single lexed token with source span.
@@ -373,14 +381,46 @@ func (l *Lexer) Lex() []Token {
                 // Raw and interpolated string prefixes (r"...", f"...") must be
                 // checked before identifiers since both 'r' and 'f' are valid
                 // identifier starts.
+                //
+                // PRD p3-06 adds the delimiter and byte forms. Each test only
+                // commits when the *whole* prefix is present (`r` + `"`, `r` +
+                // one or more `#` + `"`, `b` + `"`, `b` + `r` + ...), so a
+                // variable named `r`, `b` or `br` keeps lexing as an identifier:
+                // `let b = 2.5` must not become a byte string.
                 if c == 'r' && l.peek(1) == '"' {
                         l.pos += 2 // consume r"
-                        l.lexString(start, true, false)
+                        l.lexString(start, true, false, false)
                         continue
+                }
+                if c == 'r' && l.peek(1) == '#' {
+                        if hashes, ok := l.rawDelimAt(l.pos + 1); ok {
+                                l.pos += 1 + hashes + 1 // r, the #s, and the "
+                                l.lexRawDelim(start, hashes, false)
+                                continue
+                        }
+                }
+                if c == 'b' && l.peek(1) == '"' {
+                        l.pos += 2 // consume b"
+                        l.lexString(start, false, false, true)
+                        continue
+                }
+                if c == 'b' && l.peek(1) == 'r' {
+                        if l.peek(2) == '"' {
+                                l.pos += 3 // consume br"
+                                l.lexString(start, true, true, true)
+                                continue
+                        }
+                        if l.peek(2) == '#' {
+                                if hashes, ok := l.rawDelimAt(l.pos + 2); ok {
+                                        l.pos += 2 + hashes + 1 // br, the #s, and the "
+                                        l.lexRawDelim(start, hashes, true)
+                                        continue
+                                }
+                        }
                 }
                 if c == 'f' && l.peek(1) == '"' {
                         l.pos += 2 // consume f"
-                        l.lexString(start, false, true)
+                        l.lexString(start, false, true, false)
                         continue
                 }
                 // Identifiers / keywords
@@ -396,7 +436,7 @@ func (l *Lexer) Lex() []Token {
                 // Strings
                 if c == '"' {
                         l.pos++ // consume opening quote
-                        l.lexString(start, false, false)
+                        l.lexString(start, false, false, false)
                         continue
                 }
                 // Rune literal
@@ -541,7 +581,7 @@ func (l *Lexer) lexIntSuffix() {
         }
 }
 
-func (l *Lexer) lexString(start int, raw, interp bool) {
+func (l *Lexer) lexString(start int, raw, interp, bytesLit bool) {
         // On entry: l.pos points just past the opening quote (or r"/f").
         // start is the position of r/f/".
         var sb strings.Builder
@@ -597,9 +637,14 @@ func (l *Lexer) lexString(start int, raw, interp bool) {
                 if c == '"' {
                         l.pos++
                         kind := TokenStringLit
-                        if raw {
+                        switch {
+                        case bytesLit && raw:
+                                kind = TokenRawByteString
+                        case bytesLit:
+                                kind = TokenByteString
+                        case raw:
                                 kind = TokenRawString
-                        } else if interp {
+                        case interp:
                                 kind = TokenInterpLit
                         }
                         if interp {
@@ -609,7 +654,7 @@ func (l *Lexer) lexString(start int, raw, interp bool) {
                         }
                         return
                 }
-                if c == '\n' {
+                if c == '\n' && !raw {
                         l.errorf(diagnostics.ELex011, start, l.pos, "unterminated string literal")
                         return
                 }
@@ -681,6 +726,85 @@ func (l *Lexer) lexString(start int, raw, interp bool) {
                 l.pos++
         }
         l.errorf(diagnostics.ELex011, start, l.pos, "unterminated string literal")
+}
+
+// hashRunAt reports the number of consecutive '#' bytes starting at offset off.
+func (l *Lexer) hashRunAt(off int) int {
+        n := 0
+        for off+n < len(l.content) && l.content[off+n] == '#' {
+                n++
+        }
+        return n
+}
+
+// rawDelimAt checks whether a raw-string prefix with delimiters starts at offset
+// off: one or more '#' immediately followed by the opening `"`. It reports the
+// number of '#' on success, which is the count the closing delimiter must match.
+func (l *Lexer) rawDelimAt(off int) (int, bool) {
+        n := l.hashRunAt(off)
+        if n == 0 {
+                return 0, false
+        }
+        if off+n < len(l.content) && l.content[off+n] == '"' {
+                return n, true
+        }
+        return 0, false
+}
+
+// closingDelimAt reports whether the closing delimiter `"` followed by exactly
+// hashes '#' bytes sits at offset off. "Exactly" is what makes the count
+// significant: in `r#"a"##` the `"` is followed by two '#' and so does not
+// close a one-'#' string (PRD p3-06 section 8).
+func (l *Lexer) closingDelimAt(off, hashes int) bool {
+        if off >= len(l.content) || l.content[off] != '"' {
+                return false
+        }
+        return l.hashRunAt(off+1) == hashes
+}
+
+// lexRawDelim scans a raw string whose opening delimiter carries an explicit
+// number of '#' bytes: `r#"..."#`, `r##"..."##`, and the byte forms
+// `br#"..."#` / `br##"..."##`. On entry l.pos points just past the opening
+// delimiter (`r#"""` -> just past the `"`); start is the position of the
+// leading `r` or `b`, so the token's span covers the whole literal.
+//
+// Raw means raw: no escape is processed, a backslash is an ordinary byte, and
+// (PRD p3-06 section 5's non-goal is only about stripping indentation) a newline
+// is ordinary content too. The only thing that ends the literal is the closing
+// `"` followed by the same number of '#' the opening had.
+func (l *Lexer) lexRawDelim(start, hashes int, bytesLit bool) {
+        var sb strings.Builder
+        // A `"` followed by a *different* number of '#' is a near miss. Recording
+        // the count lets an unterminated literal say what it actually saw
+        // (E-STR-DELIM) instead of only that the input ran out, which is the
+        // difference between "you miscounted" and "you forgot the terminator".
+        mismatched := 0
+        for l.pos < len(l.content) {
+                if l.closingDelimAt(l.pos, hashes) {
+                        l.pos += 1 + hashes
+                        kind := TokenRawString
+                        if bytesLit {
+                                kind = TokenRawByteString
+                        }
+                        l.emit(kind, start, l.pos, sb.String())
+                        return
+                }
+                if l.content[l.pos] == '"' {
+                        if k := l.hashRunAt(l.pos + 1); k > 0 && k != hashes {
+                                mismatched = k
+                        }
+                }
+                sb.WriteByte(l.content[l.pos])
+                l.pos++
+        }
+        if mismatched > 0 {
+                l.errorf(diagnostics.EStrDelim, start, l.pos,
+                        "mismatched raw string delimiter: opened with %d '#' and closed with %d", hashes, mismatched)
+                return
+        }
+        marks := strings.Repeat("#", hashes)
+        l.errorf(diagnostics.EStrRawTerm, start, l.pos,
+                "unterminated raw string: the opening `%s\"` has no closing `\"%s`", marks, marks)
 }
 
 // peekByte returns the byte n positions after l.pos, or 0 at end of input.

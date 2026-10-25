@@ -843,6 +843,24 @@ type StringLit struct {
 
 func (*StringLit) isExpr() {}
 
+// ByteStringLit is a byte string literal: `b"GET \r\n"` and its raw form
+// `br#"..."#`. The two spellings produce the same node because, once the bytes
+// are decoded, they denote the same value - the difference is only whether
+// escapes were processed, which the lexer has already settled.
+//
+// Bytes holds the decoded content, so it may be any byte sequence, including one
+// that is not valid UTF-8: that is the whole point of the form (PRD p3-06
+// section 16 - a byte string must not be implicitly interpreted as text). The
+// checker gives it the type `[u8; N]`, with N = len(Bytes) known at compile
+// time, which is what section 8 means by "literal length is known at compile
+// time"; a `&[u8]` is obtained through the ordinary array-to-slice coercion.
+type ByteStringLit struct {
+        Base
+        Bytes []byte
+}
+
+func (*ByteStringLit) isExpr() {}
+
 // InterpString is an f"..." interpolated string. Parts is an alternating
 // list of literal text and embedded expressions; the parser produces one
 // element per piece in source order.

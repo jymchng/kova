@@ -899,6 +899,9 @@ func (c *checker) checkArgValue(callee string, arg Expr, pt *Type, pos int) {
 		if c.compositeArgCompatible(at, pt) {
 			return
 		}
+		if c.byteStringAsText(arg, pt, arg.Span()) {
+			return
+		}
 		c.bag.Error(diagnostics.ECall112, arg.Span(), "type mismatch in call to `%s`: argument %d has type %s, but the parameter has type %s",
 			callee, pos, at, pt)
 		return
@@ -911,6 +914,11 @@ func (c *checker) checkArgValue(callee string, arg Expr, pt *Type, pos int) {
 	case bothIntegerLike(at, pt):
 		return
 	case c.intLitDoesNotFit(arg, pt):
+		return
+	}
+	// A byte string passed where the parameter is text says what it is rather
+	// than naming the two types (PRD p3-06 section 12).
+	if c.byteStringAsText(arg, pt, arg.Span()) {
 		return
 	}
 	c.bag.Error(diagnostics.ECall112, arg.Span(), "type mismatch in call to `%s`: argument %d has type %s, but the parameter has type %s",
@@ -1964,6 +1972,34 @@ func (c *checker) arrayRepeatCount(cnt ast.Expr, ce Expr) (int, bool) {
 	return int(mag.M), true
 }
 
+// checkByteStringLit lowers a byte string literal `b"..."` / `br#"..."#` to the
+// `[u8; N]` array it denotes (PRD p3-06 section 8: "fixed-size array or byte
+// slice according to context"; the array is chosen because the length is known
+// at compile time and a `&[u8]` is one existing coercion away).
+//
+// Lowering to the *ordinary* array-literal HIR rather than to a new node is what
+// makes the feature small: element typing, indexing, `len()`, Copy semantics,
+// the array-to-slice coercion and codegen all already work for `[u8; N]`, so a
+// byte string inherits them instead of reimplementing them. The only thing the
+// marker adds is that E-BYTES-TYPE can recognise the value came from bytes.
+//
+// The elements are emitted as `u8` integer literals directly, so no element can
+// widen the array's element type away from u8 the way `[1, 300]` widens to i32:
+// a byte string's element type is fixed by its spelling.
+func (c *checker) checkByteStringLit(v *ast.ByteStringLit) Expr {
+	u8 := c.prog.Types.U8
+	elems := make([]Expr, len(v.Bytes))
+	for i, b := range v.Bytes {
+		elems[i] = &IntLit{SpanV: v.S, Val: int64(b), UVal: uint64(b), Ty: u8}
+	}
+	return &ArrayLit{
+		SpanV:          v.S,
+		Elems:          elems,
+		Ty:             c.prog.Types.makeArray(u8, len(v.Bytes)),
+		FromByteString: true,
+	}
+}
+
 func (c *checker) checkArrayLit(v *ast.ArrayLit, expected *Type) Expr {
 	if v.RepeatVal != nil {
 		// `[val; count]` is the repeat form: an array of `count` copies of
@@ -2950,6 +2986,11 @@ func (c *checker) checkStructFieldValue(structName string, span diagnostics.Span
 		// checkIntLitFits already reported this literal against this field
 		// type; the generic message would only repeat it.
 	default:
+		// A byte string in a text field says what it is rather than naming the
+		// two types (PRD p3-06 section 12).
+		if c.byteStringAsText(val, ft, span) {
+			return val
+		}
 		c.bag.Error(diagnostics.ECall110, span, "type mismatch in `%s`: field `%s` has type %s, but the value has type %s",
 			structName, fld.Name, ft, at)
 	}

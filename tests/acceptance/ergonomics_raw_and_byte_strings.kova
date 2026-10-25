@@ -1,0 +1,74 @@
+// PRD p3-06 acceptance: raw and byte string literals, end to end.
+//
+// The program is a miniature protocol reader. Every printed number is chosen so
+// that a wrong literal shows up as a *different* number rather than as a build
+// failure:
+//
+//   * the regex and the JSON template are printed verbatim, so an escape that was
+//     processed when it should not have been changes the text;
+//   * the nested-hash string proves one more '#' lets a value contain `"#`;
+//   * `byte_len(banner)` is 12 for two lines, so a dropped newline changes it;
+//   * the frame's bytes are read individually and through a checksum, so a
+//     single wrong byte (an escape processed in the wrong form, or a value
+//     decoded as UTF-8) changes the total;
+//   * `b"\x41"` and `br#"\x41"#` are printed side by side: the first is one byte
+//     65 ('A'), the second is four bytes beginning with the backslash (92), and
+//     '4' is 52;
+//   * the payload view is a `&[u8]` slice of the array, so the same bytes through
+//     a different route must produce the same checksum as the literal `b"KOVA"`.
+
+fn checksum(b: &[u8]) -> i32 {
+    let mut h = 0
+    let mut i = 0
+    while i < len(b) {
+        h = (h * 31 + b[i]) % 100003
+        i = i + 1
+    }
+    return h
+}
+
+fn main() {
+    let re = r"^\d{3}-[A-Z]{2}$"
+    println(re)
+    println(byte_len(re))
+
+    let template = r#"{"id": 7, "name": "Ada"}"#
+    println(template)
+
+    let trick = r##"see "a"#b"##
+    println(trick)
+
+    let banner = r"KOVA/1
+READY"
+    println(byte_len(banner))
+
+    let frame = b"KOVA\x02\x00\x0F"
+    println(len(frame))
+    println(frame[0])
+    println(frame[4])
+    println(frame[5])
+    println(frame[6])
+
+    let blob = b"\xFF\xFE\x80"
+    println(blob[0])
+    println(blob[1])
+    println(blob[2])
+    println(checksum(blob[..]))
+
+    let escaped = b"\x41"
+    let verbatim = br#"\x41"#
+    println(len(escaped))
+    println(escaped[0])
+    println(len(verbatim))
+    println(verbatim[0])
+    println(verbatim[2])
+
+    let payload = frame[4..]
+    println(len(payload))
+    println(checksum(frame[..]))
+    println(checksum(payload))
+    println(checksum(b"KOVA"[..]))
+
+    let owned = "KOVA"
+    println(byte_len(owned))
+}

@@ -674,7 +674,8 @@ func (p *Parser) parsePrimary() ast.Expr {
         startTok := p.peek()
         switch p.peek().Kind {
         case lexer.TokenIntLit, lexer.TokenFloatLit, lexer.TokenStringLit,
-                lexer.TokenRawString, lexer.TokenRuneLit, lexer.TokenBoolLit,
+                lexer.TokenRawString, lexer.TokenByteString, lexer.TokenRawByteString,
+                lexer.TokenRuneLit, lexer.TokenBoolLit,
                 lexer.TokenInterpLit, lexer.TokenNullLit:
                 return p.parseLit()
         case lexer.TokenIdent, lexer.KwNova:
@@ -1055,6 +1056,13 @@ func (p *Parser) parseLit() ast.Expr {
         case lexer.TokenStringLit, lexer.TokenRawString:
                 p.advance()
                 return &ast.StringLit{Base: ast.Base{S: tok.Span}, Value: tok.Value}
+        case lexer.TokenByteString, lexer.TokenRawByteString:
+                // A byte string keeps its bytes exactly. The token value is a Go
+                // string, which holds arbitrary bytes, so the conversion is a
+                // copy and not a decode - `b"\xFF"` really is the single byte
+                // 0xFF and not the replacement character.
+                p.advance()
+                return &ast.ByteStringLit{Base: ast.Base{S: tok.Span}, Bytes: []byte(tok.Value)}
         case lexer.TokenInterpLit:
                 p.advance()
                 return p.parseInterpString(tok)

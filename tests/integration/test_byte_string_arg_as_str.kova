@@ -1,0 +1,13 @@
+// A byte string passed to a parameter declared as text (PRD p3-06 section 12).
+//
+// The parameter's type is known at the call site, so the argument position
+// applies the same rule as a binding. The neighbouring positive fixture
+// (test_raw_and_byte_strings) shows the spelling that does work: `b"GET"[..]`
+// at a `&[u8]` parameter.
+fn shout(s: &str) -> i32 {
+    return byte_len(s)
+}
+
+fn main() {
+    println(shout(b"GET"))
+}
