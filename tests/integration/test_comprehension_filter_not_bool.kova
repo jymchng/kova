@@ -1,0 +1,9 @@
+// test_comprehension_filter_not_bool.kova - a filter is a condition, so it must
+// be bool, exactly as an `if` condition must be. Nothing checked this before
+// p2-10: `if x` on an i32 was accepted in a comprehension while the same test as
+// a statement `if` was rejected, and the comprehension then pushed on the
+// integer's low bit.
+fn main() {
+    let evens = [x for x in [1, 2, 3] if x];
+    println(len(evens));
+}

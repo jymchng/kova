@@ -380,216 +380,264 @@ func (e *Emitter) lowerForStmt(v *sema.ForStmt) string {
                 e.lowerForRange(v)
                 return e.endForCollect(slot)
         }
-        // Iterate over an array/slice/string/Vec. The loop variable is
-        // bound to the element value (for arrays/slices/Vecs) or to
-        // the Unicode scalar value (for &str/String — UTF-8 decoded).
+        // Iterate over an array/slice/string/Vec. The loop variable is bound to
+        // the element value (for an array/slice/Vec) or to the Unicode scalar
+        // value (for a `&str`/`String`, which is UTF-8 decoded). The body is the
+        // ordinary statement body; a value `for` adds only the accumulator that
+        // lowerForBody pushes into.
         iter := e.lowerExpr(v.Iter)
         iterTy := v.Iter.Type()
         if iterTy == nil {
                 return e.endForCollect(slot)
         }
-        switch iterTy.Kind {
-        case sema.TypeStrRef, sema.TypeString:
-                // UTF-8 scalar-value iteration.
-                // State: byte-offset `pos` starting at 0, advancing by
-                // the number of bytes consumed by kova_utf8_decode_at.
-                // Loop var type is `char` (i32).
-                sp, sl := e.extractStrPtrLenFromExpr(iter, v.Iter)
-                posSlot := e.fresh("forpos")
-                e.emitf("%s = alloca i64", posSlot)
-                e.emitf("store i64 0, i64* %s", posSlot)
-                cpSlot := e.fresh("forcp")
-                e.emitf("%s = alloca i32", cpSlot)
-                // Allocate a slot for the loop variable so the body can
-                // read it. The slot is i32 (char type).
-                if v.Var != nil {
-                        charSlot := e.fresh("forvar")
-                        e.emitf("%s = alloca i32", charSlot)
-                        e.cur.varSlots[v.Var] = charSlot
-                }
-                condLabel := fmt.Sprintf("for_cond%d", e.freshId)
-                bodyLabel := fmt.Sprintf("for_body%d", e.freshId)
-                endLabel := fmt.Sprintf("for_end%d", e.freshId)
-                e.freshId++
-                e.emitf("br label %%%s", condLabel)
-                e.newBB(condLabel)
-                posReg := e.fresh("forpos.r")
-                e.emitf("%s = load i64, i64* %s", posReg, posSlot)
-                cmpReg := e.fresh("forcmp")
-                e.emitf("%s = icmp slt i64 %s, %s", cmpReg, posReg, sl)
-                e.emitf("br i1 %s, label %%%s, label %%%s", cmpReg, bodyLabel, endLabel)
-                e.newBB(bodyLabel)
-                // Push loop labels for break/continue.
-                e.cur.loopStack = append(e.cur.loopStack, loopLabels{
-                        continueLabel: condLabel,
-                        breakLabel:    endLabel,
-                })
-                if v.Var != nil {
-                        // Decode one scalar value at `pos`. n = decode_at(ptr, len, pos, &cp).
-                        nReg := e.fresh("forn")
-                        e.emitf("%s = call i64 @kova_utf8_decode_at(i8* %s, i64 %s, i64 %s, i32* %s)",
-                                nReg, sp, sl, posReg, cpSlot)
-                        // Load the decoded codepoint and store into the var's slot.
-                        cpReg := e.fresh("forcp.r")
-                        e.emitf("%s = load i32, i32* %s", cpReg, cpSlot)
-                        if slot, ok := e.cur.varSlots[v.Var]; ok {
-                                e.emitf("store i32 %s, i32* %s", cpReg, slot)
-                        }
-                        // Save nReg for the increment step. Stash the position
-                        // increment in a temp alloca to avoid SSA issues.
-                        advSlot := e.fresh("foradv")
-                        e.emitf("%s = alloca i64", advSlot)
-                        e.emitf("store i64 %s, i64* %s", nReg, advSlot)
-                        e.lowerForBody(v)
-                        if !e.cur.curBB.terminated {
-                                // pos = pos + advance
-                                advReg := e.fresh("foradv.r")
-                                e.emitf("%s = load i64, i64* %s", advReg, advSlot)
-                                newPos := e.fresh("forpos.new")
-                                e.emitf("%s = add i64 %s, %s", newPos, posReg, advReg)
-                                e.emitf("store i64 %s, i64* %s", newPos, posSlot)
-                                e.emitf("br label %%%s", condLabel)
-                        }
-                } else {
-                        // No loop variable — still need to advance pos
-                        // to make progress and avoid an infinite loop.
-                        nReg := e.fresh("forn")
-                        e.emitf("%s = call i64 @kova_utf8_decode_at(i8* %s, i64 %s, i64 %s, i32* %s)",
-                                nReg, sp, sl, posReg, cpSlot)
-                        advSlot := e.fresh("foradv")
-                        e.emitf("%s = alloca i64", advSlot)
-                        e.emitf("store i64 %s, i64* %s", nReg, advSlot)
-                        e.lowerForBody(v)
-                        if !e.cur.curBB.terminated {
-                                advReg := e.fresh("foradv.r")
-                                e.emitf("%s = load i64, i64* %s", advReg, advSlot)
-                                newPos := e.fresh("forpos.new")
-                                e.emitf("%s = add i64 %s, %s", newPos, posReg, advReg)
-                                e.emitf("store i64 %s, i64* %s", newPos, posSlot)
-                                e.emitf("br label %%%s", condLabel)
-                        }
-                }
-                // Pop loop labels.
-                e.cur.loopStack = e.cur.loopStack[:len(e.cur.loopStack)-1]
-                e.newBB(endLabel)
-        case sema.TypeArray:
-                // Index-based iteration: 0 .. array length.
-                lenReg := strconv.Itoa(iterTy.Len)
-                iSlot := e.fresh("i")
-                e.emitf("%s = alloca i64", iSlot)
-                e.emitf("store i64 0, i64* %s", iSlot)
-                // Allocate slot for the loop variable.
-                if v.Var != nil {
-                        elemLlTy := e.llvmType(iterTy.Elem)
-                        varSlot := e.fresh("forvar")
-                        e.emitf("%s = alloca %s", varSlot, elemLlTy)
-                        e.cur.varSlots[v.Var] = varSlot
-                }
-                condLabel := fmt.Sprintf("for_cond%d", e.freshId)
-                bodyLabel := fmt.Sprintf("for_body%d", e.freshId)
-                endLabel := fmt.Sprintf("for_end%d", e.freshId)
-                e.freshId++
-                e.emitf("br label %%%s", condLabel)
-                e.newBB(condLabel)
-                iReg := e.fresh("i")
-                e.emitf("%s = load i64, i64* %s", iReg, iSlot)
-                cmpReg := e.fresh("cmp")
-                e.emitf("%s = icmp slt i64 %s, %s", cmpReg, iReg, lenReg)
-                e.emitf("br i1 %s, label %%%s, label %%%s", cmpReg, bodyLabel, endLabel)
-                e.newBB(bodyLabel)
-                e.cur.loopStack = append(e.cur.loopStack, loopLabels{
-                        continueLabel: condLabel,
-                        breakLabel:    endLabel,
-                })
-                if v.Var != nil {
-                        // Bind v.Var = iter[i] (array element).
-                        arrAddr := e.lowerAddr(v.Iter)
-                        elemPtr := e.fresh("aep")
-                        e.emitf("%s = getelementptr inbounds %s, %s* %s, i64 0, i64 %s",
-                                elemPtr, e.llvmType(iterTy), e.llvmType(iterTy), arrAddr, iReg)
-                        elemReg := e.fresh("aev")
-                        e.emitf("%s = load %s, %s* %s", elemReg, e.llvmType(iterTy.Elem), e.llvmType(iterTy.Elem), elemPtr)
-                        if slot, ok := e.cur.varSlots[v.Var]; ok {
-                                e.emitf("store %s %s, %s* %s", e.llvmType(iterTy.Elem), elemReg, e.llvmType(iterTy.Elem), slot)
-                        }
-                }
-                e.lowerForBody(v)
-                e.cur.loopStack = e.cur.loopStack[:len(e.cur.loopStack)-1]
-                if !e.cur.curBB.terminated {
-                        oneReg := e.fresh("one")
-                        e.emitf("%s = add i64 %s, 1", oneReg, iReg)
-                        e.emitf("store i64 %s, i64* %s", oneReg, iSlot)
-                        e.emitf("br label %%%s", condLabel)
-                }
-                e.newBB(endLabel)
-        case sema.TypeVec:
-                // Vec<T>: { i8* data, i64 len, i64 cap }. Iterate by index.
-                dataPtr := e.fresh("vdat")
-                e.emitf("%s = extractvalue %s %s, 0", dataPtr, e.llvmType(iterTy), iter)
-                vecLen := e.fresh("vlen")
-                e.emitf("%s = extractvalue %s %s, 1", vecLen, e.llvmType(iterTy), iter)
-                iSlot := e.fresh("i")
-                e.emitf("%s = alloca i64", iSlot)
-                e.emitf("store i64 0, i64* %s", iSlot)
-                // Allocate slot for the loop variable.
-                if v.Var != nil {
-                        elemLlTy := e.llvmType(iterTy.Elem)
-                        varSlot := e.fresh("forvar")
-                        e.emitf("%s = alloca %s", varSlot, elemLlTy)
-                        e.cur.varSlots[v.Var] = varSlot
-                }
-                condLabel := fmt.Sprintf("for_cond%d", e.freshId)
-                bodyLabel := fmt.Sprintf("for_body%d", e.freshId)
-                endLabel := fmt.Sprintf("for_end%d", e.freshId)
-                e.freshId++
-                e.emitf("br label %%%s", condLabel)
-                e.newBB(condLabel)
-                iReg := e.fresh("i")
-                e.emitf("%s = load i64, i64* %s", iReg, iSlot)
-                cmpReg := e.fresh("cmp")
-                e.emitf("%s = icmp slt i64 %s, %s", cmpReg, iReg, vecLen)
-                e.emitf("br i1 %s, label %%%s, label %%%s", cmpReg, bodyLabel, endLabel)
-                e.newBB(bodyLabel)
-                e.cur.loopStack = append(e.cur.loopStack, loopLabels{
-                        continueLabel: condLabel,
-                        breakLabel:    endLabel,
-                })
-                if v.Var != nil {
-                        elemTy := iterTy.Elem
-                        elemSize := e.llvmType(elemTy)
-                        elemPtr := e.fresh("vep")
-                        e.emitf("%s = getelementptr inbounds %s, %s* %s, i64 %s",
-                                elemPtr, elemSize, elemSize, dataPtr, iReg)
-                        elemReg := e.fresh("vev")
-                        e.emitf("%s = load %s, %s* %s", elemReg, elemSize, elemSize, elemPtr)
-                        if slot, ok := e.cur.varSlots[v.Var]; ok {
-                                e.emitf("store %s %s, %s* %s", elemSize, elemReg, elemSize, slot)
-                        }
-                }
-                e.lowerForBody(v)
-                e.cur.loopStack = e.cur.loopStack[:len(e.cur.loopStack)-1]
-                if !e.cur.curBB.terminated {
-                        oneReg := e.fresh("one")
-                        e.emitf("%s = add i64 %s, 1", oneReg, iReg)
-                        e.emitf("store i64 %s, i64* %s", oneReg, iSlot)
-                        e.emitf("br label %%%s", condLabel)
-                }
-                e.newBB(endLabel)
-        }
+        e.lowerIterFor(v.Var, v.Iter, iterTy, iter, func() { e.lowerForBody(v) })
         return e.endForCollect(slot)
 }
 
-// beginForCollect allocates the vector a value-producing `for` collects into and
-// registers its slot for the collection binding, so the enclosing expression can
-// read it. It returns the slot, or "" for a statement loop.
+// lowerIterFor lowers the iteration *structure* over `iter`: body runs once per
+// element, with vr bound to the element's value before each run. It reports
+// whether the iterable's kind is one this back end walks.
 //
-// The vector starts empty - a null data pointer, length 0, capacity 0, which is
-// the representation `Vec::new[T]()` builds - so a loop that runs zero times
-// yields an empty vector that can still be read, pushed onto and dropped.
+// This is the one iteration every looping construct shares. A statement `for` and
+// a value `for` supply lowerForBody, and a comprehension supplies "evaluate the
+// filter, then push", so an iterable a `for` can walk is an iterable a
+// comprehension can walk - which is exactly what the checker promises when it
+// accepts an array, a slice, a `Vec` or a string for either of them (p2-06,
+// p2-10). The per-kind helpers own how the elements are found; what an iteration
+// *does* with the element is the caller's, and the only part that differs.
+func (e *Emitter) lowerIterFor(vr *sema.LocalVar, iterExpr sema.Expr, iterTy *sema.Type, iter string, body func()) bool {
+        switch iterTy.Kind {
+        case sema.TypeStrRef, sema.TypeString:
+                e.lowerStringFor(vr, iterExpr, iter, body)
+        case sema.TypeArray:
+                // An array value lives in storage, so its elements are read
+                // through its address and the count is the static length.
+                arrLL := e.llvmType(iterTy)
+                elemLL := e.llvmType(iterTy.Elem)
+                arrAddr := e.lowerAddr(iterExpr)
+                e.lowerIndexFor(vr, strconv.Itoa(iterTy.Len), func(idx string) {
+                        elemPtr := e.fresh("aep")
+                        e.emitf("%s = getelementptr inbounds %s, %s* %s, i64 0, i64 %s",
+                                elemPtr, arrLL, arrLL, arrAddr, idx)
+                        elemReg := e.fresh("aev")
+                        e.emitf("%s = load %s, %s* %s", elemReg, elemLL, elemLL, elemPtr)
+                        e.storeLoopVar(vr, elemLL, elemReg)
+                }, body)
+        case sema.TypeSlice:
+                e.lowerSliceFor(vr, iter, iterTy, body)
+        case sema.TypeVec:
+                // Vec<T> is { i8* data, i64 len, i64 cap }: the elements are the
+                // first `len` slots the data pointer addresses, and the capacity
+                // is irrelevant to iteration.
+                dataPtr := e.fresh("vdat")
+                e.emitf("%s = extractvalue { i8*, i64, i64 } %s, 0", dataPtr, iter)
+                vecLen := e.fresh("vlen")
+                e.emitf("%s = extractvalue { i8*, i64, i64 } %s, 1", vecLen, iter)
+                elemLL := e.llvmType(iterTy.Elem)
+                e.lowerIndexFor(vr, vecLen, func(idx string) {
+                        elemPtr := e.fresh("vep")
+                        e.emitf("%s = getelementptr inbounds %s, %s* %s, i64 %s",
+                                elemPtr, elemLL, elemLL, dataPtr, idx)
+                        elemReg := e.fresh("vev")
+                        e.emitf("%s = load %s, %s* %s", elemReg, elemLL, elemLL, elemPtr)
+                        e.storeLoopVar(vr, elemLL, elemReg)
+                }, body)
+        default:
+                return false
+        }
+        return true
+}
+
+// storeLoopVar writes the element an iteration produced into the loop variable's
+// slot, which is where the body reads it from. A loop written without a binding
+// (`for _ in xs`, or a pattern the checker did not reduce to one variable) has no
+// slot, and the element is then simply not stored.
+func (e *Emitter) storeLoopVar(vr *sema.LocalVar, elemLL, val string) {
+        if vr == nil {
+                return
+        }
+        if slot, ok := e.cur.varSlots[vr]; ok {
+                e.emitf("store %s %s, %s* %s", elemLL, val, elemLL, slot)
+        }
+}
+
+// lowerStringFor lowers `for ch in s` for a `&str`/`String` receiver: one
+// iteration per UTF-8 scalar value, so the loop variable is a `char` and the
+// counter is a *byte offset* that advances by however many bytes the scalar it
+// just produced occupied. Decoding happens once per iteration through
+// kova_utf8_decode_at, which is also what rejects malformed input, so a
+// multi-byte scalar is visited exactly once rather than once per byte.
+//
+// The offset lives in an alloca instead of an SSA register for the same reason
+// every other counter here does: `continue` jumps back to the condition and
+// `break` leaves the loop, and neither may skip or repeat the advance.
+func (e *Emitter) lowerStringFor(vr *sema.LocalVar, iterExpr sema.Expr, iter string, body func()) {
+        sp, sl := e.extractStrPtrLenFromExpr(iter, iterExpr)
+        posSlot := e.fresh("forpos")
+        e.emitf("%s = alloca i64", posSlot)
+        e.emitf("store i64 0, i64* %s", posSlot)
+        cpSlot := e.fresh("forcp")
+        e.emitf("%s = alloca i32", cpSlot)
+        // The loop variable is a `char` (i32), so its slot holds the decoded
+        // scalar value.
+        if vr != nil {
+                charSlot := e.fresh("forvar")
+                e.emitf("%s = alloca i32", charSlot)
+                e.cur.varSlots[vr] = charSlot
+        }
+        condLabel := fmt.Sprintf("for_cond%d", e.freshId)
+        bodyLabel := fmt.Sprintf("for_body%d", e.freshId)
+        incLabel := fmt.Sprintf("for_inc%d", e.freshId)
+        endLabel := fmt.Sprintf("for_end%d", e.freshId)
+        e.freshId++
+        e.emitf("br label %%%s", condLabel)
+        e.newBB(condLabel)
+        posReg := e.fresh("forpos.r")
+        e.emitf("%s = load i64, i64* %s", posReg, posSlot)
+        cmpReg := e.fresh("forcmp")
+        e.emitf("%s = icmp slt i64 %s, %s", cmpReg, posReg, sl)
+        e.emitf("br i1 %s, label %%%s, label %%%s", cmpReg, bodyLabel, endLabel)
+        e.newBB(bodyLabel)
+        e.cur.loopStack = append(e.cur.loopStack, loopLabels{
+                continueLabel: incLabel,
+                breakLabel:    endLabel,
+        })
+        // n is how many bytes the scalar at `pos` occupies - the advance this
+        // iteration has to make. It is spilled because the advance is emitted
+        // after the body, which may have opened blocks of its own.
+        nReg := e.fresh("forn")
+        e.emitf("%s = call i64 @kova_utf8_decode_at(i8* %s, i64 %s, i64 %s, i32* %s)",
+                nReg, sp, sl, posReg, cpSlot)
+        if vr != nil {
+                cpReg := e.fresh("forcp.r")
+                e.emitf("%s = load i32, i32* %s", cpReg, cpSlot)
+                e.storeLoopVar(vr, "i32", cpReg)
+        }
+        advSlot := e.fresh("foradv")
+        e.emitf("%s = alloca i64", advSlot)
+        e.emitf("store i64 %s, i64* %s", nReg, advSlot)
+        body()
+        e.cur.loopStack = e.cur.loopStack[:len(e.cur.loopStack)-1]
+        if !e.cur.curBB.terminated {
+                e.emitf("br label %%%s", incLabel)
+        }
+        // The advance block is the `continue` target, so a `continue` skips the
+        // rest of the body *and* still moves past the scalar it just read. A
+        // `continue` aimed at the condition would leave the offset where it was
+        // and read the same scalar forever.
+        e.newBB(incLabel)
+        advReg := e.fresh("foradv.r")
+        e.emitf("%s = load i64, i64* %s", advReg, advSlot)
+        newPos := e.fresh("forpos.new")
+        e.emitf("%s = add i64 %s, %s", newPos, posReg, advReg)
+        e.emitf("store i64 %s, i64* %s", newPos, posSlot)
+        e.emitf("br label %%%s", condLabel)
+        e.newBB(endLabel)
+}
+
+// lowerIndexFor lowers the shape every counter-driven iterable shares: an i64
+// index from 0 up to `n`, where n is a length register (a slice's or a `Vec`'s
+// length word) or a static length literal (an array's). bind runs at the top of
+// each iteration to copy the element at the current index into the loop
+// variable's slot, and is called only when the loop actually binds a variable.
+//
+// The index is an alloca rather than an SSA register so the three ways out of a
+// body stay distinct: falling off the end advances and jumps back, `continue`
+// jumps to the condition without advancing twice, and `break` reaches the end
+// label without touching the index at all.
+func (e *Emitter) lowerIndexFor(vr *sema.LocalVar, n string, bind func(idx string), body func()) {
+        iSlot := e.fresh("i")
+        e.emitf("%s = alloca i64", iSlot)
+        e.emitf("store i64 0, i64* %s", iSlot)
+        if vr != nil {
+                elemLL := e.llvmType(vr.Type)
+                if elemLL == "" {
+                        elemLL = "i64"
+                }
+                varSlot := e.fresh("forvar")
+                e.emitf("%s = alloca %s", varSlot, elemLL)
+                e.cur.varSlots[vr] = varSlot
+        }
+        condLabel := fmt.Sprintf("for_cond%d", e.freshId)
+        bodyLabel := fmt.Sprintf("for_body%d", e.freshId)
+        incLabel := fmt.Sprintf("for_inc%d", e.freshId)
+        endLabel := fmt.Sprintf("for_end%d", e.freshId)
+        e.freshId++
+        e.emitf("br label %%%s", condLabel)
+        e.newBB(condLabel)
+        iReg := e.fresh("i")
+        e.emitf("%s = load i64, i64* %s", iReg, iSlot)
+        cmpReg := e.fresh("cmp")
+        e.emitf("%s = icmp slt i64 %s, %s", cmpReg, iReg, n)
+        e.emitf("br i1 %s, label %%%s, label %%%s", cmpReg, bodyLabel, endLabel)
+        e.newBB(bodyLabel)
+        e.cur.loopStack = append(e.cur.loopStack, loopLabels{
+                continueLabel: incLabel,
+                breakLabel:    endLabel,
+        })
+        if vr != nil {
+                bind(iReg)
+        }
+        body()
+        e.cur.loopStack = e.cur.loopStack[:len(e.cur.loopStack)-1]
+        if !e.cur.curBB.terminated {
+                e.emitf("br label %%%s", incLabel)
+        }
+        // The advance block is the `continue` target: the rest of the body is
+        // skipped, but the index still moves. Aiming `continue` at the condition
+        // instead left the index where it was, so `for x in xs { if ... {
+        // continue } }` re-ran the same iteration forever - the loop never
+        // reached its own increment.
+        e.newBB(incLabel)
+        iCur := e.fresh("i")
+        e.emitf("%s = load i64, i64* %s", iCur, iSlot)
+        oneReg := e.fresh("one")
+        e.emitf("%s = add i64 %s, 1", oneReg, iCur)
+        e.emitf("store i64 %s, i64* %s", oneReg, iSlot)
+        e.emitf("br label %%%s", condLabel)
+        e.newBB(endLabel)
+}
+
+// lowerSliceFor lowers `for x in xs` for a `&[T]` receiver. A slice is the
+// borrowed fat pointer { i8*, i64 } - a data pointer and an element count - so
+// iteration is the index walk an array takes, with the length word standing in
+// for the static length. Elements are read through the data pointer the value
+// holds rather than through the value's own alloca: the slice points at storage
+// it does not own, so there is no array storage to GEP into.
+func (e *Emitter) lowerSliceFor(vr *sema.LocalVar, iter string, iterTy *sema.Type, body func()) {
+        dataPtr := e.fresh("sdat")
+        e.emitf("%s = extractvalue { i8*, i64 } %s, 0", dataPtr, iter)
+        sliceLen := e.fresh("slen")
+        e.emitf("%s = extractvalue { i8*, i64 } %s, 1", sliceLen, iter)
+        elemLL := e.llvmType(iterTy.Elem)
+        e.lowerIndexFor(vr, sliceLen, func(idx string) {
+                elemPtr := e.fresh("sep")
+                e.emitf("%s = getelementptr inbounds %s, %s* %s, i64 %s",
+                        elemPtr, elemLL, elemLL, dataPtr, idx)
+                elemReg := e.fresh("sev")
+                e.emitf("%s = load %s, %s* %s", elemReg, elemLL, elemLL, elemPtr)
+                e.storeLoopVar(vr, elemLL, elemReg)
+        }, body)
+}
+
+// beginForCollect allocates the vector a value-producing `for` collects into.
 func (e *Emitter) beginForCollect(v *sema.ForStmt) string {
         if v == nil || v.Collect == nil {
                 return ""
         }
+        return e.beginVecSlot(v.Collect)
+}
+
+// beginVecSlot allocates an empty `Vec<T>` on the stack and, when collect is not
+// nil, registers the slot for that binding so the enclosing expression can read
+// the result. It is the accumulator a value `for` and a comprehension both start
+// from; the two differ only in what they push.
+//
+// The vector starts empty - a null data pointer, length 0, capacity 0, which is
+// the representation `Vec::new[T]()` builds - so a loop or comprehension that
+// runs zero times yields an empty vector that can still be read, pushed onto and
+// dropped.
+func (e *Emitter) beginVecSlot(collect *sema.LocalVar) string {
         slot := e.fresh("for.collect")
         e.emitf("%s = alloca { i8*, i64, i64 }", slot)
         v0 := e.fresh("for.collect.v")
@@ -599,7 +647,9 @@ func (e *Emitter) beginForCollect(v *sema.ForStmt) string {
         v2 := e.fresh("for.collect.v")
         e.emitf("%s = insertvalue { i8*, i64, i64 } %s, i64 0, 2", v2, v1)
         e.emitf("store { i8*, i64, i64 } %s, { i8*, i64, i64 }* %s", v2, slot)
-        e.cur.varSlots[v.Collect] = slot
+        if collect != nil {
+                e.cur.varSlots[collect] = slot
+        }
         return slot
 }
 
@@ -631,6 +681,16 @@ func (e *Emitter) lowerForBody(v *sema.ForStmt) {
         if v.Body != nil && v.Body.Expr != nil {
                 val = e.coerce(val, v.Body.Expr.Type(), elemTy)
         }
+        e.pushVecElem(slot, elemLL, val)
+}
+
+// pushVecElem appends one element of LLVM type elemLL to the vector in vecSlot,
+// growing it through the runtime's kova_vec_push, which owns the reallocation and
+// returns the vector's new data pointer.
+func (e *Emitter) pushVecElem(vecSlot, elemLL, val string) {
+        if elemLL == "" {
+                elemLL = "i64"
+        }
         elemSize, _ := llvmTypeSizeAlign(elemLL)
         if elemSize == 0 {
                 elemSize = 1
@@ -641,11 +701,11 @@ func (e *Emitter) lowerForBody(v *sema.ForStmt) {
         elemCast := e.fresh("for.elemc")
         e.emitf("%s = bitcast %s* %s to i8*", elemCast, elemLL, elemSlot)
         dataAddr := e.fresh("for.pd")
-        e.emitf("%s = getelementptr inbounds { i8*, i64, i64 }, { i8*, i64, i64 }* %s, i32 0, i32 0", dataAddr, slot)
+        e.emitf("%s = getelementptr inbounds { i8*, i64, i64 }, { i8*, i64, i64 }* %s, i32 0, i32 0", dataAddr, vecSlot)
         lenAddr := e.fresh("for.pl")
-        e.emitf("%s = getelementptr inbounds { i8*, i64, i64 }, { i8*, i64, i64 }* %s, i32 0, i32 1", lenAddr, slot)
+        e.emitf("%s = getelementptr inbounds { i8*, i64, i64 }, { i8*, i64, i64 }* %s, i32 0, i32 1", lenAddr, vecSlot)
         capAddr := e.fresh("for.pc")
-        e.emitf("%s = getelementptr inbounds { i8*, i64, i64 }, { i8*, i64, i64 }* %s, i32 0, i32 2", capAddr, slot)
+        e.emitf("%s = getelementptr inbounds { i8*, i64, i64 }, { i8*, i64, i64 }* %s, i32 0, i32 2", capAddr, vecSlot)
         dataVal := e.fresh("for.pdv")
         e.emitf("%s = load i8*, i8** %s", dataVal, dataAddr)
         newData := e.fresh("for.nd")

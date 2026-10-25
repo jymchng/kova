@@ -759,24 +759,31 @@ func (p *Parser) parsePrimary() ast.Expr {
                         p.expect(lexer.OpRBracket, "']'")
                         return &ast.ArrayLit{Base: ast.Base{S: p.spanFrom(startTok)}, RepeatVal: first, RepeatCnt: cnt}
                 }
-                // Check for comprehension: [expr for pattern in iter] or [expr for pattern in iter if cond]
+                // Check for comprehension: [expr for pattern in iter if cond],
+                // with one or more `for` clauses and one or more `if` filters
+                // per clause. A clause's iterable is parsed as an ordinary
+                // expression, which stops at `for`/`if` because neither is an
+                // infix operator, so the clause structure reads itself off the
+                // token stream.
                 if p.check(lexer.KwFor) {
-                        p.advance() // consume 'for'
-                        pat := p.parsePattern()
-                        p.expect(lexer.KwIn, "'in'")
-                        iter := p.parseExpr()
-                        var filter ast.Expr
-                        if p.check(lexer.KwIf) {
-                                p.advance()
-                                filter = p.parseExpr()
+                        var clauses []*ast.ComprehensionClause
+                        for p.check(lexer.KwFor) {
+                                p.advance() // consume 'for'
+                                pat := p.parsePattern()
+                                p.expect(lexer.KwIn, "'in'")
+                                iter := p.parseExpr()
+                                clause := &ast.ComprehensionClause{Pattern: pat, Iter: iter}
+                                for p.check(lexer.KwIf) {
+                                        p.advance() // consume 'if'
+                                        clause.Filters = append(clause.Filters, p.parseExpr())
+                                }
+                                clauses = append(clauses, clause)
                         }
                         p.expect(lexer.OpRBracket, "']'")
                         return &ast.ComprehensionExpr{
                                 Base:    ast.Base{S: p.spanFrom(startTok)},
                                 Expr:    first,
-                                Pattern: pat,
-                                Iter:    iter,
-                                Filter:  filter,
+                                Clauses: clauses,
                         }
                 }
                 elems := []ast.Expr{first}

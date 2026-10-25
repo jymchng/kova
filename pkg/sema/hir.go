@@ -789,15 +789,23 @@ func (*TryExpr) exprNode() {}
 func (e *TryExpr) Type() *Type { return e.Ty }
 func (e *TryExpr) Span() diagnostics.Span { return e.SpanV }
 
+// ComprehensionClause is one `for pattern in iter` clause of a comprehension:
+// the iterable, the loop variable its pattern bound, and the `if` guards written
+// after it. The clauses are ordered as written; a clause's iterable and filters
+// were resolved in the scope the clauses before it created.
+type ComprehensionClause struct {
+        Iter    Expr      // the iterable (an array, a slice, a Vec or a string)
+        Var     *LocalVar // the loop variable
+        Filters []Expr    // the guards, in source order (empty when there are none)
+}
+
 // ComprehensionExpr is [expr for x in iter if cond] lowered to a Vec<T>.
-// At codegen time, this emits a Vec::new + loop with push.
+// At codegen time, this emits a Vec::new + nested loops with push.
 type ComprehensionExpr struct {
-        SpanV diagnostics.Span
-        Expr  Expr      // the value to push
-        Iter  Expr      // the iterable (array or Vec)
-        Var   *LocalVar // the loop variable
-        Filter Expr      // optional filter (nil = no filter)
-        Ty    *Type      // Vec<T> result type
+        SpanV   diagnostics.Span
+        Expr    Expr                  // the value to push
+        Clauses []ComprehensionClause // one entry per `for`, outermost first
+        Ty      *Type                 // Vec<T> result type
 }
 
 func (*ComprehensionExpr) exprNode() {}

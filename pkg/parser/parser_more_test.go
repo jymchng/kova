@@ -873,8 +873,44 @@ func TestParseComprehensionWithFilter(t *testing.T) {
         if !ok {
                 t.Fatalf("expected *ast.ComprehensionExpr, got %T", letStmt.Init)
         }
-        if comp.Filter == nil {
-                t.Error("expected filter expression")
+        if len(comp.Clauses) != 1 {
+                t.Fatalf("Clauses = %d, want 1", len(comp.Clauses))
+        }
+        if len(comp.Clauses[0].Filters) != 1 {
+                t.Errorf("Filters = %d, want 1", len(comp.Clauses[0].Filters))
+        }
+}
+
+// TestParseComprehensionNestedClauses pins the clause list: `[.. for x in xs for
+// y in ys]` is two clauses, outermost first, and a clause may carry more than one
+// filter.
+func TestParseComprehensionNestedClauses(t *testing.T) {
+        f, bag := parse(t, `fn main() {
+    let xs = [(x, y) for x in [1, 2] for y in [3, 4] if y > x if x > 0]
+}`)
+        requireNoErrors(t, bag)
+        fn := f.Items[0].(*ast.FnDecl)
+        letStmt := fn.Body.Stmts[0].(*ast.LetStmt)
+        comp, ok := letStmt.Init.(*ast.ComprehensionExpr)
+        if !ok {
+                t.Fatalf("expected *ast.ComprehensionExpr, got %T", letStmt.Init)
+        }
+        if len(comp.Clauses) != 2 {
+                t.Fatalf("Clauses = %d, want 2", len(comp.Clauses))
+        }
+        first, _ := comp.Clauses[0].Pattern.(*ast.IdentPattern)
+        if first == nil || first.Name != "x" {
+                t.Fatalf("first clause binds %v, want x", comp.Clauses[0].Pattern)
+        }
+        second, _ := comp.Clauses[1].Pattern.(*ast.IdentPattern)
+        if second == nil || second.Name != "y" {
+                t.Fatalf("second clause binds %v, want y", comp.Clauses[1].Pattern)
+        }
+        if got := len(comp.Clauses[1].Filters); got != 2 {
+                t.Fatalf("second clause has %d filters, want 2", got)
+        }
+        if got := len(comp.Clauses[0].Filters); got != 0 {
+                t.Fatalf("first clause has %d filters, want 0", got)
         }
 }
 

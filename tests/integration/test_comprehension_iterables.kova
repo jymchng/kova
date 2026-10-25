@@ -1,0 +1,70 @@
+// test_comprehension_iterables.kova - a comprehension collects from every
+// iterable a `for` loop walks: an array, a `Vec`, a slice (`&[T]`) and a string
+// (`&str`). The checker has always accepted all four (ECall079 names them); the
+// emitter used to lower only the first two, and silently used a length of 0 for
+// the rest, so the slice and string cases here produced no IR at all.
+//
+// Every number is chosen to disagree with a plausible wrong implementation: a
+// byte-wise string walk would report 6 for "héllo" instead of 5, an array rather
+// than a slice walk of `xs[1..4]` would report 5 instead of 3, and a filter that
+// did not advance would hang instead of printing 1.
+fn main() {
+    let xs = [1, 2, 3, 4, 5];
+
+    // An array: the iterable that already worked, kept as a regression guard.
+    let doubled = [x * 2 for x in xs];
+    println(f"array {doubled.len()} {doubled.get(0)} {doubled.get(4)}");
+
+    // A Vec: the other iterable that already worked.
+    let mut v = Vec::new[i32]();
+    v.push(10);
+    v.push(20);
+    v.push(30);
+    let plus = [x + 1 for x in v];
+    println(f"vec {plus.len()} {plus.get(0)} {plus.get(2)}");
+
+    // A slice view over 2, 3, 4.
+    let mid = xs[1..4];
+    let sq = [x * x for x in mid];
+    println(f"slice {sq.len()} {sq.get(0)} {sq.get(1)} {sq.get(2)}");
+
+    // The same view, filtered: only 4 survives, and the loop still terminates.
+    let big = [x * 10 for x in mid if x > 3];
+    println(f"slice-filter {big.len()} {big.get(0)}");
+
+    // A filter that keeps nothing yields an empty vector that is still readable.
+    let none = [x for x in mid if x > 99];
+    println(f"slice-empty {none.len()}");
+
+    // A string is 5 scalars in 6 bytes.
+    let text = "héllo";
+    let chars = [c for c in text];
+    println(f"str {chars.len()}");
+    let no_l = [c for c in text if c != 'l'];
+    println(f"str-filter {no_l.len()}");
+
+    // The same slice through a `for` statement: the iteration half of the same
+    // lowering, so the loop's sum is the view's sum. `continue` and `break` are
+    // only legal in this form, not inside a comprehension.
+    let mut sum = 0;
+    for x in mid {
+        if x == 4 {
+            break;
+        }
+        sum = sum + x;
+    }
+    println(f"for-sum {sum}");
+
+    // `continue` on the same view: the skipped element contributes nothing and
+    // the loop still advances. The index loops used to send `continue` straight
+    // to the condition, past their own increment, so this loop re-ran the same
+    // element forever instead of printing 6.
+    let mut rest = 0;
+    for x in mid {
+        if x == 3 {
+            continue;
+        }
+        rest = rest + x;
+    }
+    println(f"for-continue {rest}");
+}

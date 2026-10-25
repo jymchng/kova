@@ -1,0 +1,9 @@
+// test_comprehension_not_iterable.kova - a comprehension over something that
+// cannot be walked is rejected rather than silently collecting nothing.
+// Before p2-10 the message named only arrays, `Vec`s and strings, although a
+// slice was accepted too; the diagnostic now names the set the `for` expression
+// names, because a comprehension is that loop.
+fn main() {
+    let xs = [x for x in 5];
+    println(len(xs));
+}

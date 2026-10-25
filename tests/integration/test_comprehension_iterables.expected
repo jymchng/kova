@@ -1,0 +1,9 @@
+array 5 2 10
+vec 3 11 31
+slice 3 4 9 16
+slice-filter 1 40
+slice-empty 0
+str 5
+str-filter 3
+for-sum 5
+for-continue 6

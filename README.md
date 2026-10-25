@@ -379,7 +379,7 @@ byte-identical apart from the prefix.
 | ✅ | **Standard library: Vec\<T\>** — growable heap-backed array with `push`, `pop`, `get`, `len`, `is_empty`, and `Vec::new[T]()` turbofish construction; runtime-backed dynamic allocation with automatic growth |
 | ✅ | **Standard library: HashMap\<K,V\>** — hash table with `insert`, `get`, `contains`, `remove`, `len`, `is_empty`; FNV-1a hashing, open addressing with linear probing, automatic resize at 75% load factor |
 | ✅ | **Standard library: Set\<T\>** — hash set (HashMap\<T, unit\>) with `insert`, `contains`, `remove`, `len`, `is_empty` |
-| ✅ | **List comprehensions** — `[expr for x in iter]` and `[expr for x in iter if cond]` syntax producing `Vec<T>` |
+| ✅ | **List comprehensions** — `[expr for x in iter]`, `[expr for x in iter if cond]` and nested clauses (`[f(x, y) for x in xs for y in ys if cond]`, several filters per clause) producing `Vec<T>`, lowered as the `for` loop they describe so they walk exactly what a `for` walks |
 | ✅ | **Standard library: Option\<T\>** — `Some(T)` / `None` with `unwrap`, `is_some`, `is_none` |
 | ✅ | **Standard library: Result\<T,E\>** — `Ok(T)` / `Err(E)` with `unwrap`, `is_ok`, `is_err` |
 | ✅ | **Standard library: String** — growable UTF-8 string with `String::new()`, `push_str`, `len` |
@@ -4221,6 +4221,107 @@ Known limits, all pre-existing or intentional:
   break-with-value).
 - `first(...)` from the PRD's proposed syntax is not implemented; nothing in Kova
   spells it, and it would need the search semantics PRD p4-03 describes.
+
+---
+
+## Comprehensions
+
+A comprehension is a `for` loop that collects, written where a value is expected:
+`[expr for x in iter]` is the `Vec<T>` that appending `expr` once per element
+produces. The point is not new machinery - the lowering *is* the loop, with an
+accumulator and a push added - it is that a map, a filter or a cross product is
+stated once, in one expression, instead of in a temporary `Vec`, a `mut` binding
+and a body that only pushes.
+
+```kova
+let temps = [12, 25, 31, 8, 19, 40]
+let doubled = [t * 2 for t in temps]                  // map: every element
+let hot = [t for t in temps if t > 25]                // filter: keep some
+let grid = [[1, 2, 3], [4, 5, 6]]
+let cells = [c * 10 for row in grid for c in row]     // cross product
+```
+
+The result is an ordinary `Vec<T>`, element type inferred from the value
+expression, so it is read the way any vector is - `len(v)`, `for x in v`, `&v` for
+a `&[T]` parameter, `v[..][i]` for an element view.
+
+### Clauses and filters
+
+A comprehension has one or more `for` clauses and, after each, zero or more `if`
+filters:
+
+```kova
+let pairs = [x * 100 + y for x in [1, 2] for y in [10, 20, 30]]
+// 110, 120, 130, 210, 220, 230 - six pairs, the *outer* clause varying slowest
+
+let upper = [x * 100 + y for x in [1, 2] if x == 2 for y in [10, 20, 30] if y >= 20]
+// 220, 230
+```
+
+The clauses nest left to right and their scopes nest with them, so a later clause
+may walk something an earlier one bound (`for row in grid for c in row`) and a
+later clause's iterable is evaluated once per element of the clause above it. A
+filter belongs to the clause it follows, which is what makes the two filters above
+different: the first drops a whole `x` sweep, the second drops single pairs. Two
+filters on one clause are both applied, in source order.
+
+The element variable of a clause is scoped to the comprehension - it does not
+survive it, and two comprehensions may reuse the same name without sharing a
+variable.
+
+### What it walks
+
+A comprehension walks exactly what a `for` loop walks, because it is that loop:
+an array by its static length, a slice and a `Vec` by their length word, a
+`&str`/`String` by UTF-8 scalar values (so `"héllo"` yields five `char`s, not six
+bytes).
+
+```kova
+let xs = [1, 2, 3, 4, 5]
+let mid = xs[1..4]                 // a &[i32] view: 2, 3, 4
+let squares = [x * x for x in mid]                     // 4, 9, 16
+let letters = [c for c in "abc"]                       // three chars
+let mut v = Vec::new[i32](); v.push(7); v.push(8)
+let scaled = [x * b for x in xs for b in v]            // ten products
+```
+
+### Diagnose before you run
+
+| Diagnostic | When |
+| ---------- | ---- |
+| ``error[E-CALL-079]: a comprehension needs an iterable type (an array, a slice, a `Vec` or a string), but this is i32`` | `[x for x in 5]` |
+| `error[E-TYPE-021]: comprehension filter must be bool, got i32` | `[x for x in xs if x]` - a filter is a condition, checked like an `if` condition |
+| `error[E-TYPE-035]: undefined name a` | a clause whose pattern is not a plain identifier, e.g. `[a for (a, b) in pairs]` |
+
+Working coverage: `tests/integration/test_comprehension_basic.kova` and
+`test_comprehension_filter.kova` (the original forms), `test_comprehension_iterables.kova`
+(an array, a `Vec`, a slice view and a string, a filter that keeps nothing, and the
+same slice through a statement `for`), `test_comprehension_clauses.kova` (the cross
+product, an outer filter against an inner one, two filters on one clause, nesting
+over a grid, a string, a slice and a `Vec`); the rejections are pinned by
+`test_comprehension_not_iterable.kova` and `test_comprehension_filter_not_bool.kova`.
+`pkg/e2e/e2e_comprehension_iterables_test.go` pins the emitted walk (the slice's
+length word, the string's scalar decode, the filter's branch) and
+`pkg/sema/checker_comprehension_scope_test.go` pins the scoping rules.
+`tests/acceptance/ergonomics_comprehensions.kova` runs the whole surface as one
+program.
+
+Known limits:
+
+- Only the **list** form exists. `{k: v for ...}` and `(expr for ...)` are parse
+  errors; the set form has no target until `Set<T>` is a desugaring target, and the
+  lazy generator form belongs to PRD p3-11.
+- **A range is not yet a comprehension source**: `[x * x for x in 0..10]` is
+  rejected by the range expression's own rule ("a range expression is only
+  supported as the iterable of a `for` loop"). Write the loop, or collect from the
+  array the range produces.
+- `break`, `continue` and `return` are not rejected inside a comprehension (they
+  are not reachable from the value expression, but the rule PRD p2-10 section 8
+  asks for is not enforced).
+- Capacity is not reserved: the accumulator starts empty and grows by
+  `kova_vec_push`, so a large comprehension pays the growth steps.
+- A clause binds a single identifier. A destructuring clause pattern is rejected
+  (as an undefined name) rather than supported.
 
 ---
 

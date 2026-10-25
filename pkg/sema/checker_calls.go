@@ -2604,53 +2604,81 @@ func patternFormName(p ast.Pattern) string {
 
 // checkComprehension lowers [expr for x in iter if cond] to a Vec<T>.
 // The result is a ComprehensionExpr HIR node that codegen lowers to
-// a Vec::new + loop + push.
+// a Vec::new + nested loops + push.
+//
+// The clauses nest left to right, and so do their scopes: clause i's variable is
+// visible to clause i's filters and to every clause after it, which is what makes
+// `[(x, y) for x in xs for y in ys]` and `[y for x in xs for y in ys if y > x]`
+// mean what they read as. Each clause binds in a scope of its own rather than in
+// the enclosing block, for two reasons that were both live defects before p2-10:
+// the variable leaked afterwards, and a second comprehension (or a second clause)
+// reusing the name kept the first one's variable - `Scope.Define` refuses to
+// overwrite a name, so the new `LocalVar` was carried but never resolved, and the
+// body read the previous loop's slot. `[x * 2 for x in [1, 2, 3]]` followed by
+// `[x * 3 for x in [10, 20, 30]]` collected 9, 9, 9 instead of 30, 60, 90.
 func (c *checker) checkComprehension(v *ast.ComprehensionExpr) Expr {
-	// Check the iterable
-	iter := c.checkExpr(v.Iter)
-	iterTy := iter.Type()
-	// Determine the element type
-	var elemTy *Type
-	if iterTy != nil {
-		switch iterTy.Kind {
-		case TypeArray, TypeSlice:
-			elemTy = iterTy.Elem
-		case TypeVec:
-			elemTy = iterTy.Elem
-		case TypeStrRef, TypeString:
-			elemTy = c.prog.Types.Char
-		}
-	}
-	if elemTy == nil {
-		c.bag.Error(diagnostics.ECall079, v.S, "comprehension requires an iterable type (array, Vec, or string)")
+	// The parser requires at least one `for`, so an empty list can only come
+	// from a hand-built node.
+	if len(v.Clauses) == 0 {
+		c.bag.Error(diagnostics.ECall079, v.S, "a comprehension needs at least one `for` clause")
 		return &UnitLit{SpanV: v.S}
 	}
-	// Bind the pattern variable
-	var lv *LocalVar
-	if ip, ok := v.Pattern.(*ast.IdentPattern); ok {
-		lv = &LocalVar{Name: ip.Name, Type: elemTy, Index: c.scope.NewSlot(), Span: ip.S}
-		c.scope.Define(ip.Name, &Symbol{Kind: SymLocal, Name: ip.Name, Typ: elemTy, Var: lv, Span: ip.S})
+	oldScope := c.scope
+	defer func() { c.scope = oldScope }()
+	clauses := make([]ComprehensionClause, 0, len(v.Clauses))
+	for _, ac := range v.Clauses {
+		// The iterable is resolved in the scope of the clauses before it, so a
+		// later clause may walk something derived from an earlier variable
+		// (`[.. for row in rows for cell in row]`).
+		iter := c.checkExpr(ac.Iter)
+		if !isForIterable(iter.Type()) {
+			c.bag.Error(diagnostics.ECall079, iter.Span(),
+				"a comprehension needs an iterable type (an array, a slice, a `Vec` or a string), but this is %s", iter.Type())
+			return &UnitLit{SpanV: v.S}
+		}
+		elemTy := c.forElemType(iter.Type())
+		c.scope = NewScope(c.scope)
+		c.scope.Func = oldScope.Func
+		// Only an identifier pattern is reduced to a variable here; the other
+		// pattern shapes shared with `for` are not part of this PRD's surface.
+		var lv *LocalVar
+		if ip, ok := ac.Pattern.(*ast.IdentPattern); ok {
+			lv = &LocalVar{Name: ip.Name, Type: elemTy, Index: c.scope.NewSlot(), Span: ip.S}
+			c.scope.Define(ip.Name, &Symbol{Kind: SymLocal, Name: ip.Name, Typ: elemTy, Var: lv, Span: ip.S})
+		}
+		// The filters belong to their own clause: they run once per element
+		// this clause produced, before any later clause is entered.
+		filters := make([]Expr, 0, len(ac.Filters))
+		for _, f := range ac.Filters {
+			cond := c.checkExpr(f)
+			// A filter is a condition, so it is checked exactly as an `if`
+			// condition is (PRD section 8: "filters are evaluated in source
+			// order and short-circuit the current element"). Reporting it in
+			// the comprehension rather than silently accepting an `i32` keeps
+			// the promise the `for` expression makes about its domain: a
+			// non-bool guard is a type error, not a truthiness rule this
+			// language does not have.
+			if ct := cond.Type(); ct != nil && ct.Kind != TypeBool {
+				c.bag.Error(diagnostics.EType021, cond.Span(),
+					"comprehension filter must be bool, got %s", ct)
+			}
+			filters = append(filters, cond)
+		}
+		clauses = append(clauses, ComprehensionClause{Iter: iter, Var: lv, Filters: filters})
 	}
-	// Check the value expression
+	// The value expression sees every clause's variable, so it is checked in
+	// the innermost scope.
 	val := c.checkExpr(v.Expr)
 	valTy := val.Type()
 	if valTy == nil {
 		valTy = c.prog.Types.Unit
 	}
-	// Check the filter if present
-	var filter Expr
-	if v.Filter != nil {
-		filter = c.checkExpr(v.Filter)
-	}
-	// Result type is Vec<valTy>
 	resultTy := c.prog.Types.makeVec(valTy)
 	return &ComprehensionExpr{
-		SpanV:  v.S,
-		Expr:   val,
-		Iter:   iter,
-		Var:    lv,
-		Filter: filter,
-		Ty:     resultTy,
+		SpanV:   v.S,
+		Expr:    val,
+		Clauses: clauses,
+		Ty:      resultTy,
 	}
 }
 

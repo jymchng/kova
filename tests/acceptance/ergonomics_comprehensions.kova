@@ -1,0 +1,48 @@
+// ergonomics_comprehensions.kova - eager comprehensions, executed end to end.
+//
+// Every printed number is chosen so a wrong implementation disagrees with it: a
+// map that pushes once per element instead of once per pair, a filter applied to
+// the wrong clause, an accumulator that survives from one comprehension to the
+// next, or a nested clause that re-walks the outer source instead of the inner
+// one all change at least one line.
+fn main() {
+    let temps = [12, 25, 31, 8, 19, 40];
+
+    // A map over the whole sample.
+    let doubled = [t * 2 for t in temps];
+    println(f"doubled {doubled.len()} {doubled.get(0)} {doubled.get(5)}");
+
+    // A filter over a slice view of the middle of the sample.
+    let window = temps[1..5];
+    let hot = [t for t in window if t > 20];
+    println(f"hot {hot.len()} {hot.get(0)} {hot.get(1)}");
+
+    // Two filters on one clause: anything between 10 and 26, exclusive of the
+    // readings at the ends of the sample.
+    let mild = [t for t in temps if t > 10 if t < 26];
+    println(f"mild {mild.len()} {mild.get(0)} {mild.get(2)}");
+
+    // Two stations by three slots: the cross product, outer clause slowest.
+    let stations = [1, 2];
+    let slots = [10, 20, 30];
+    let table = [s * 100 + n for s in stations for n in slots];
+    println(f"table {table.len()} {table.get(0)} {table.get(3)} {table.get(5)}");
+
+    // The same table restricted to the second station and the upper slots: a
+    // filter on the outer clause keeps the pair count honest.
+    let upper = [s * 100 + n for s in stations if s == 2 for n in slots if n >= 20];
+    println(f"upper {upper.len()} {upper.get(0)} {upper.get(1)}");
+
+    // A later clause walking something the earlier one bound.
+    let grid = [[1, 2, 3], [4, 5, 6]];
+    let flat = [c * 2 for row in grid for c in row if c != 2];
+    println(f"flat {flat.len()} {flat.get(0)} {flat.get(4)}");
+
+    // A string as the inner iterable: `a` is 1 and `b` is 2, so the codes are
+    // 11, 12, 21, 22.
+    let codes = [s * 10 + (c as i32 - 96) for s in stations for c in "ab"];
+    println(f"codes {codes.len()} {codes.get(0)} {codes.get(3)}");
+
+    // A comprehension that keeps nothing still yields a readable vector.
+    println(f"none {temps.len() - [t for t in temps if t > 99].len()}");
+}

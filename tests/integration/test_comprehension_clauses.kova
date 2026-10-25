@@ -1,0 +1,54 @@
+// test_comprehension_clauses.kova - a comprehension's clauses, in order.
+//
+// `[e for x in xs for y in ys]` is the cross product with the *outer* clause
+// varying slowest, and a filter belongs to the clause it is written after: an
+// outer filter drops the whole inner sweep, an inner filter drops one pair, and
+// two filters on one clause are both applied. Every number here changes if the
+// clauses are swapped, if a filter is applied to the wrong clause, or if the
+// accumulator push happens once per outer element instead of once per pair
+// (2 x 3 = 6 pairs, and the first and last are 110 and 230).
+fn main() {
+    let xs = [1, 2];
+    let ys = [10, 20, 30];
+
+    // The plain cross product: 110, 120, 130, 210, 220, 230.
+    let pairs = [x * 100 + y for x in xs for y in ys];
+    println(f"pairs {pairs.len()} {pairs.get(0)} {pairs.get(5)}");
+
+    // A filter on the outer clause drops the whole first sweep, and a filter on
+    // the inner clause drops the pairs it rejects within the second.
+    let narrowed = [x * 100 + y for x in xs if x > 1 for y in ys if y > 10];
+    println(f"narrowed {narrowed.len()} {narrowed.get(0)} {narrowed.get(1)}");
+
+    // The same inner filter without the outer one: both sweeps, minus 110.
+    let inner = [x * 100 + y for x in xs for y in ys if y > 10];
+    println(f"inner {inner.len()} {inner.get(0)} {inner.get(3)}");
+
+    // Two filters on one clause: both must hold, so only y = 20 survives. An
+    // implementation that applied only the first would print 4 and 120.
+    let both = [x * 100 + y for x in xs for y in ys if y > 10 if y < 30];
+    println(f"both {both.len()} {both.get(0)} {both.get(1)}");
+
+    // A later clause walks something the earlier clause bound: every cell of
+    // every row, minus the 2, doubled.
+    let grid = [[1, 2, 3], [4, 5, 6]];
+    let flat = [c * 2 for row in grid for c in row if c != 2];
+    println(f"flat {flat.len()} {flat.get(0)} {flat.get(4)}");
+
+    // The same nesting over a string, whose elements are scalars.
+    let text = "ab";
+    let codes = [x * 10 + (c as i32 - 96) for x in xs for c in text];
+    println(f"codes {codes.len()} {codes.get(0)} {codes.get(3)}");
+
+    // And over a slice view and a `Vec`, so the walk is the `for` walk in a
+    // nested position too.
+    let mid = ys[1..3];
+    let sliced = [a * b for a in xs for b in mid];
+    println(f"sliced {sliced.len()} {sliced.get(0)} {sliced.get(3)}");
+
+    let mut v = Vec::new[i32]();
+    v.push(7);
+    v.push(8);
+    let cross = [a * b for a in xs for b in v if a * b > 8];
+    println(f"cross {cross.len()} {cross.get(0)} {cross.get(1)}");
+}

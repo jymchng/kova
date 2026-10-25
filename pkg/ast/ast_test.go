@@ -229,16 +229,19 @@ func TestTupleFieldExprIdx(t *testing.T) {
 // TestComprehensionExprFields verifies the comprehension syntax fields.
 func TestComprehensionExprFields(t *testing.T) {
         c := &ComprehensionExpr{
-                Expr:    &Ident{Path: []string{"x"}},
-                Pattern: &IdentPattern{Name: "x"},
-                Iter:    &Ident{Path: []string{"items"}},
-                Filter:  nil,
+                Expr: &Ident{Path: []string{"x"}},
+                Clauses: []*ComprehensionClause{
+                        {Pattern: &IdentPattern{Name: "x"}, Iter: &Ident{Path: []string{"items"}}},
+                },
         }
-        if c.Pattern == nil {
+        if len(c.Clauses) != 1 {
+                t.Fatalf("Clauses = %d, want 1", len(c.Clauses))
+        }
+        if c.Clauses[0].Pattern == nil {
                 t.Fatal("Pattern should not be nil")
         }
-        if c.Filter != nil {
-                t.Fatal("Filter should be nil")
+        if len(c.Clauses[0].Filters) != 0 {
+                t.Fatalf("Filters = %v, want none", c.Clauses[0].Filters)
         }
 }
 

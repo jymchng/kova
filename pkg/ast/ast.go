@@ -1167,14 +1167,26 @@ type PanicExpr struct {
 
 func (*PanicExpr) isExpr() {}
 
-// ComprehensionExpr represents [expr for x in iter if cond] syntax.
-// Produces a Vec<T> where T is the type of Expr.
+// ComprehensionClause is one `for pattern in iter` clause of a comprehension,
+// together with the `if` filters written after it. A clause may carry more than
+// one filter (`[.. for x in xs if p if q]` keeps the elements both accept) and a
+// comprehension may carry more than one clause (`[.. for x in xs for y in ys]`
+// is the cross product), so a comprehension is a list of these rather than a
+// single header.
+type ComprehensionClause struct {
+        Pattern Pattern // the binding pattern (e.g. `x`)
+        Iter    Expr    // the iterable expression
+        Filters []Expr  // the `if` guards, in source order (empty when there are none)
+}
+
+// ComprehensionExpr represents [expr for pattern in iter if cond] syntax, with
+// one or more `for` clauses. Produces a Vec<T> where T is the type of Expr.
+// Clauses are ordered as written, and each may see the variables the clauses
+// before it bound.
 type ComprehensionExpr struct {
         Base
-        Expr     Expr       // the value expression
-        Pattern  Pattern    // the binding pattern (e.g. `x`)
-        Iter     Expr       // the iterable expression
-        Filter   Expr       // optional filter condition (nil if no `if`)
+        Expr    Expr                   // the value expression
+        Clauses []*ComprehensionClause // one entry per `for`, outermost first
 }
 
 func (*ComprehensionExpr) isExpr() {}

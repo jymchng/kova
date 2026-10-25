@@ -153,6 +153,22 @@ func isForIterable(t *Type) bool {
 	return false
 }
 
+// forElemType is the element type a loop binds for an iterable type: the element
+// for a sequence, the Unicode scalar value (a `char`) for a string. It is the
+// counterpart of isForIterable and answers nil for a type that cannot be walked.
+func (c *checker) forElemType(t *Type) *Type {
+	if t == nil {
+		return nil
+	}
+	switch t.Kind {
+	case TypeArray, TypeSlice, TypeVec:
+		return t.Elem
+	case TypeStrRef, TypeString:
+		return c.prog.Types.Char
+	}
+	return nil
+}
+
 // forIterSpan is the span to report an unusable domain at: the iterable itself
 // when the parser recorded one, the whole loop otherwise.
 func forIterSpan(v *ast.ForExpr) diagnostics.Span {
