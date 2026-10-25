@@ -134,6 +134,10 @@ func (c *checker) monomorphize(fn *Function, typeArgs []*Type) *Function {
 			env[gp.Name] = typeArgs[i]
 		}
 	}
+	// The type parameters are bound now, so the declaration's bounds finally have
+	// arguments to judge (PRD p3-01 section 8: predicates are checked at
+	// instantiation).
+	c.checkBoundsAtInstantiation(fn, env)
 	// Create a new Function with mangled name.
 	mangled := mangleMono(fn, typeArgs)
 	spec := &Function{
@@ -277,6 +281,9 @@ func (c *checker) monomorphizeWithComptime(fn *Function, typeArgs []*Type, compt
 			typeArgIdx++
 		}
 	}
+	// Same bound check as monomorphize: this path also binds the type
+	// parameters, to the same arguments, so the same bounds apply.
+	c.checkBoundsAtInstantiation(fn, env)
 	// Mangled name includes comptime values.
 	mangled := mangleMono(fn, typeArgs)
 	for _, gp := range genericParams {

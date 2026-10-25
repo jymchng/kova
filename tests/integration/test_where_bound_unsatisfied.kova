@@ -1,0 +1,16 @@
+// test_where_bound_unsatisfied.kova - a `where` bound the instantiation does
+// not satisfy is reported at the bound, naming the type argument and the trait.
+// Before p3-01 this program was accepted: the clause was parsed and then read by
+// no pass, so `i32` was happily passed to a function that requires `Named`.
+trait Named {
+    fn name(self) -> i32;
+}
+
+fn describe[T](x: T) -> i32 where T: Named {
+    return 1
+}
+
+fn main() {
+    let n = 5
+    println(describe(n))
+}

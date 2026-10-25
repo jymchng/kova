@@ -1,0 +1,13 @@
+// test_where_duplicate.kova - the same predicate stated twice in one list is
+// reported where it is repeated, rather than being silently merged.
+trait Named {
+    fn name(self) -> i32;
+}
+
+fn f[T](x: T) -> i32 where T: Named, T: Named {
+    return 1
+}
+
+fn main() {
+    println(f(1))
+}

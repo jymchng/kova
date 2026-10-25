@@ -135,17 +135,28 @@ func TestVariadicGeneric(t *testing.T) {
 // ===== Where predicates =====
 
 func TestWherePredicate(t *testing.T) {
+        // The bound names a trait this program must declare: since p3-01 a where
+        // predicate that names no declared trait is reported (E-WHERE-UNKNOWN)
+        // rather than parsed and ignored, and a bound is checked against the
+        // instantiation's type arguments (E-WHERE-BOUND). This test used to say
+        // `where T: Ord` with no `trait Ord` and no impl, which compiled only
+        // because neither spelling was checked at all.
         r := CompileOK(t, `
-fn max[T](a: T, b: T) -> T where T: Ord {
-    if a > b {
-        return a
-    }
+trait Ord {}
+
+struct N {
+    v: i32
+}
+
+impl Ord for N {}
+
+fn pick[T](a: T, b: T) -> T where T: Ord {
     return b
 }
 
 fn main() {
-    let r = max[i32](10, 20)
-    println(f"r = {r}")
+    let r = pick[N](N { v: 10 }, N { v: 20 })
+    println(f"r = {r.v}")
 }
 `, true)
         if !r.HasIR {

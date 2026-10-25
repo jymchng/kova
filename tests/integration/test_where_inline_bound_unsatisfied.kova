@@ -1,0 +1,15 @@
+// test_where_inline_bound_unsatisfied.kova - the inline spelling of the same
+// constraint is the same constraint, so it must produce the same diagnostic as
+// `where T: Named` (test_where_bound_unsatisfied) for the same call.
+trait Named {
+    fn name(self) -> i32;
+}
+
+fn describe[T: Named](x: T) -> i32 {
+    return 1
+}
+
+fn main() {
+    let n = 5
+    println(describe(n))
+}

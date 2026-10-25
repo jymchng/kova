@@ -20,7 +20,7 @@
 //	^[EW]-[A-Z0-9]+-[A-Z0-9]+(-[A-Z0-9]+)*$
 //
 // The area is a subsystem noun (TYPE, CALL, MATCH, MOD, BORROW, LEX, PARSE,
-// META, CONV, ENUM, CONST, CTOR, NAME, DIAG, CLI, TRAIT). The name is either a
+// META, CONV, ENUM, CONST, CTOR, NAME, DIAG, CLI, TRAIT, WHERE). The name is either a
 // mnemonic (E-DIAG-UNREG) or a zero-padded number (E-TYPE-014), never both in
 // one code: a mnemonic reads better for the handful of codes a user is expected
 // to handle by hand, a number keeps the long tail collision-free.
@@ -443,6 +443,25 @@ const (
 	EExprBreak Code = "E-EXPR-BREAK"
 )
 
+// `where` clauses (PRD p3-01) have their own area, and its four names are the
+// four conditions section 12 asks for. They are kept apart from E-TYPE-* because
+// every one of them points at a *constraint the user wrote* rather than at a
+// value whose type is wrong: an unsatisfied bound is not a type error in the
+// body, it is the declaration's promise being broken at an instantiation, and a
+// reader who sees E-WHERE-BOUND knows to look at the signature rather than at
+// the expression.
+const (
+	// EWhereParse is a `where` that states no constraint at all, e.g. `where T {`.
+	EWhereParse Code = "E-WHERE-PARSE"
+	// EWhereUnknown is a predicate whose target is not one of the declaration's
+	// type parameters, or whose bound does not name a declared trait.
+	EWhereUnknown Code = "E-WHERE-UNKNOWN"
+	// EWhereBound is a bound the instantiation's type argument does not satisfy.
+	EWhereBound Code = "E-WHERE-BOUND"
+	// EWhereDup is the same predicate stated twice for one declaration.
+	EWhereDup Code = "E-WHERE-DUP"
+)
+
 // registryEntries is the single source of truth for code identity. It is a
 // slice rather than a map so that a duplicate code value is a *detected* error
 // (E-DIAG-DUP) instead of being silently collapsed by a map literal.
@@ -754,6 +773,10 @@ var registryEntries = []Entry{
 	{Code: EUnpackRest, Severity: SeverityError, Summary: "`..` rest element in an unsupported position"},
 	{Code: EExprEmpty, Severity: SeverityError, Summary: "this construct is used where a value is consumed, but it produces none: <text>"},
 	{Code: EExprBreak, Severity: SeverityError, Summary: "`break` carries no value, so <text> would be discarded"},
+	{Code: EWhereParse, Severity: SeverityError, Summary: "a `where` clause needs a bound (`T: Trait`) or a compile-time predicate (`N > 0`)"},
+	{Code: EWhereUnknown, Severity: SeverityError, Summary: "`where` names a type parameter or trait the declaration does not have: <text>"},
+	{Code: EWhereBound, Severity: SeverityError, Summary: "type `<text>` does not satisfy the `<text>` bound on type parameter `<text>` of `<text>`"},
+	{Code: EWhereDup, Severity: SeverityError, Summary: "duplicate `where` predicate `<text>`"},
 	{Code: WCall001, Severity: SeverityWarning, Summary: "spawn expects a Future<T>, got <text> (will still run)"},
 	{Code: WDiagUnused, Severity: SeverityWarning, Summary: "a registered code is never emitted by any call site"},
 	{Code: WMatch001, Severity: SeverityWarning, Summary: "unreachable match arm: an earlier arm already matches every value"},

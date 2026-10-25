@@ -1,0 +1,81 @@
+// test_where_clause.kova - `where` clauses: one predicate, several in one
+// list, on a function and on an impl, and the same constraint written inline.
+//
+// The two spellings are one constraint (inline `[T: Named]` and `where T:
+// Named`), so the same call must print the same number through either. Before
+// p3-01 only the first predicate of a `where` list even parsed, and neither
+// spelling was checked at all.
+trait Named {
+    fn name(self) -> i32;
+}
+
+trait Tagged {
+    fn tag(self) -> i32;
+}
+
+struct Thing { v: i32 }
+
+impl Named for Thing {
+    fn name(self) -> i32 { return self.v }
+}
+
+impl Tagged for Thing {
+    fn tag(self) -> i32 { return self.v * 10 }
+}
+
+struct Box[T] { v: T }
+
+// A where clause on an impl: every `Box[T]` whose `T` is Named is itself Named.
+// The bound is checked when the impl is instantiated (`Box[Thing]` here), not
+// when it is written.
+impl[T] Named for Box[T] where T: Named {
+    fn name(self) -> i32 { return self.v.name() * 2 }
+}
+
+impl[T] Tagged for Box[T] where T: Named {
+    fn tag(self) -> i32 { return self.v.name() + 100 }
+}
+
+// One predicate, written after the signature.
+fn named_only[T](x: T) -> i32 where T: Named {
+    return x.name()
+}
+
+// Several predicates in one `where`, one line and two lines.
+fn named_and_tagged[T](x: T) -> i32 where T: Named, T: Tagged {
+    return x.name() + x.tag()
+}
+
+fn named_and_tagged_split[T](x: T) -> i32
+where
+    T: Named,
+    T: Tagged,
+{
+    return x.tag() - x.name()
+}
+
+// The same constraint, inline. `inline_only(t)` and `named_only(t)` must agree.
+fn inline_only[T: Named](x: T) -> i32 {
+    return x.name()
+}
+
+// A bound forwarded through another generic function: `forward` restates the
+// bound its callee requires, so the call is legal, and the callee's own check
+// is what proves it.
+fn forward[T](x: T) -> i32 where T: Named {
+    return named_only(x)
+}
+
+fn main() {
+    let t = Thing { v: 7 }
+    println(f"named {named_only(t)}")
+    println(f"inline {inline_only(t)}")
+    println(f"forward {forward(t)}")
+    println(f"both {named_and_tagged(t)}")
+    println(f"split {named_and_tagged_split(t)}")
+
+    // The impl's own where clause decides whether Box[Thing] is Named at all.
+    let b = Box { v: Thing { v: 3 } }
+    println(f"boxed {named_only(b)}")
+    println(f"boxed_both {named_and_tagged(b)}")
+}

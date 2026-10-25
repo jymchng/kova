@@ -1,0 +1,1 @@
+error[E-WHERE-UNKNOWN]: the bound `Thing` on `T` in `fn f` does not name a declared trait

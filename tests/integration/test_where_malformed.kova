@@ -1,0 +1,9 @@
+// test_where_malformed.kova - a `where` that states no constraint at all:
+// `T` is neither a `T: Trait` bound nor a `N > 0` predicate.
+fn f[T](x: T) -> i32 where T {
+    return 1
+}
+
+fn main() {
+    println(f(1))
+}

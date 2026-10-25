@@ -1,0 +1,17 @@
+// test_where_impl_bound_unsatisfied.kova - an impl's where clause is enforced
+// when the impl is instantiated. `Box[i32]` is only Named if `i32` is, which it
+// is not, so asking for the method is the error.
+trait Named {
+    fn name(self) -> i32;
+}
+
+struct Box[T] { v: T }
+
+impl[T] Named for Box[T] where T: Named {
+    fn name(self) -> i32 { return self.v.name() }
+}
+
+fn main() {
+    let b = Box { v: 3 }
+    println(b.name())
+}

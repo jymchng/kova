@@ -811,18 +811,7 @@ func (c *checker) resolveImplMethods(im *Impl) {
 	//   1. impl[T] Foo — explicit impl-level generics (im.Decl.Generics)
 	//   2. impl Foo[T] — the type args of the impl target (im.Decl.Type)
 	// Both should be treated as the impl's generic params.
-	implGenerics := append([]ast.GenericParam{}, im.Decl.Generics...)
-	if nt, ok := im.Decl.Type.(*ast.NamedType); ok {
-		// The type args (e.g. [T] in Stack[T]) are the impl's generic params.
-		// We synthesize GenericParam entries for them.
-		for _, arg := range nt.Args {
-			if pt, ok := arg.(*ast.PrimitiveType); ok {
-				implGenerics = append(implGenerics, ast.GenericParam{Name: pt.Name})
-			} else if nt2, ok := arg.(*ast.NamedType); ok && len(nt2.Path) == 1 {
-				implGenerics = append(implGenerics, ast.GenericParam{Name: nt2.Path[0]})
-			}
-		}
-	}
+	implGenerics := implGenericParams(im.Decl)
 	implIsGeneric := len(implGenerics) > 0 || len(im.Owner.Generics) > 0
 	for _, m := range im.Decl.Methods {
 		// Build a HIR Function for this method

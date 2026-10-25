@@ -1,0 +1,1 @@
+error[E-WHERE-DUP]: duplicate where predicate `T: Named` in `fn f`

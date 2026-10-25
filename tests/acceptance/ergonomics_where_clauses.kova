@@ -1,0 +1,90 @@
+// ergonomics_where_clauses.kova - `where` clauses, executed end to end.
+//
+// Every printed number changes if a constraint is ignored, if only the first
+// predicate of a list is applied, if a supertrait does not stand in for its
+// supertrait's bound when a generic function forwards its parameter, or if an
+// impl's own where clause is not checked before its method runs.
+trait Measured {
+    fn weight(self) -> i32;
+}
+
+trait Labelled {
+    fn label(self) -> i32;
+}
+
+// `Weighed : Measured` - a bound on the subtrait must be enough to call a
+// function that asks only for the supertrait.
+trait Weighed : Measured {
+    fn scale(self) -> i32;
+}
+
+struct Sample { id: i32, w: i32 }
+
+impl Measured for Sample {
+    fn weight(self) -> i32 { return self.w }
+}
+
+impl Labelled for Sample {
+    fn label(self) -> i32 { return self.id }
+}
+
+impl Weighed for Sample {
+    fn scale(self) -> i32 { return self.w * 3 }
+}
+
+// A container whose impl carries its own where clause: a Crate is Measured only
+// when its contents are.
+struct Crate[T] { inner: T, factor: i32 }
+
+impl[T] Measured for Crate[T] where T: Measured {
+    fn weight(self) -> i32 { return self.inner.weight() * self.factor }
+}
+
+// One predicate, after the signature.
+fn weight_of[T](x: T) -> i32 where T: Measured {
+    return x.weight()
+}
+
+// Two predicates in one list. `describe` needs both, so dropping the second
+// would make the label part of the number collide with the weight part.
+fn describe[T](x: T) -> i32 where T: Measured, T: Labelled {
+    return x.label() * 1000 + x.weight()
+}
+
+// The same constraint written inline: `inline_weight(s)` must equal
+// `weight_of(s)`, because the two spellings are one constraint.
+fn inline_weight[T: Measured](x: T) -> i32 {
+    return x.weight()
+}
+
+fn scale_of[T](x: T) -> i32 where T: Weighed {
+    return x.scale()
+}
+
+// A `Weighed` bound implies `Measured`, so forwarding to `weight_of` is legal
+// without restating the supertrait.
+fn scaled_weight[T](x: T) -> i32 where T: Weighed {
+    return weight_of(x) + scale_of(x)
+}
+
+fn main() {
+    let s = Sample { id: 7, w: 11 }
+    println(f"weight {weight_of(s)}")
+    println(f"inline {inline_weight(s)}")
+    println(f"both {describe(s)}")
+    println(f"scaled {scale_of(s)}")
+    println(f"sum {scaled_weight(s)}")
+
+    // The impl's where clause is what makes this legal: Crate[Sample] is
+    // Measured because Sample is.
+    let c = Crate { inner: Sample { id: 2, w: 5 }, factor: 4 }
+    println(f"crate {weight_of(c)}")
+
+    // Two levels of the same impl: Crate[Crate[Sample]] is Measured only if
+    // Crate[Sample] is, which is only Measured if Sample is. A check that
+    // stopped after one level would still accept this, but one that ignored the
+    // bound would not multiply the factors.
+    let nested = Crate { inner: Crate { inner: Sample { id: 1, w: 3 }, factor: 2 }, factor: 5 }
+    println(f"nested {weight_of(nested)}")
+    println(f"nested_both {describe(Sample { id: 9, w: 4 })}")
+}

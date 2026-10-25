@@ -1,0 +1,14 @@
+// test_where_unknown_param.kova - a predicate must name a type parameter of the
+// declaration it is written on. `U` is not one of `f`'s parameters, so the
+// constraint has nothing to constrain.
+trait Named {
+    fn name(self) -> i32;
+}
+
+fn f[T](x: T) -> i32 where U: Named {
+    return 1
+}
+
+fn main() {
+    println(f(1))
+}

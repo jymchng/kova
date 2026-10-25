@@ -370,6 +370,12 @@ func (c *checker) checkModule(m *Module) {
 			}
 		}
 	}
+	// Validate every declaration's where clauses against its own generic
+	// parameters (PRD p3-01). This is decidable without any instantiation, so it
+	// runs before the bodies: a clause that names a parameter the declaration
+	// does not have, or states the same predicate twice, is reported once here
+	// rather than once per call site.
+	c.validateWhereClauses(m)
 	// With the impl methods resolved, each impl can be checked against the trait
 	// it names: a method the trait declares and the impl omits would leave a null
 	// vtable slot, and a method whose signature differs would give the dyn call

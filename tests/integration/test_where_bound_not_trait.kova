@@ -1,0 +1,15 @@
+// test_where_bound_not_trait.kova - a bound has to name a trait. `Thing` is a
+// struct, so `where T: Thing` states no constraint that could ever be checked.
+trait Named {
+    fn name(self) -> i32;
+}
+
+struct Thing { v: i32 }
+
+fn f[T](x: T) -> i32 where T: Thing {
+    return 1
+}
+
+fn main() {
+    println(f(Thing { v: 1 }))
+}

@@ -279,27 +279,35 @@ current areas and their entry counts:
 
 | Area | Codes | Covers |
 | :--- | ---: | :--- |
-| `E-CALL` | 118 | calls, arguments, overloads, arity, argument types |
+| `E-CALL` | 119 | calls, arguments, overloads, arity, argument types |
 | `E-TYPE` | 41 | type checking, inference, assignment, generics arity |
 | `E-PARSE` | 27 | syntax and parser recovery |
 | `E-ENUM` | 16 | enum declarations, payloads, constructors |
 | `E-CONV` | 13 | `?`/`From` error conversion |
 | `E-META` | 13 | derive macros and `TokenStream` |
 | `E-LEX` | 11 | literal and token lexing |
-| `E-NAME` | 7 | name resolution and trait lookup |
+| `E-NAME` | 8 | name resolution, trait lookup, conflicting impls |
 | `E-BORROW` | 7 | borrow and move checking |
 | `E-CLI` | 6 | command line, input/output files, toolchain, program exit |
+| `E-USE` | 6 | public-item access, `use` path resolution, re-export visibility and cycles, glob imports |
 | `E-CONST` | 5 | `const`, `comptime`, associated constants |
 | `E-CTOR` | 5 | struct/enum constructor fields |
 | `E-MOD` | 5 | module graph and imports |
-| `E-DIAG` | 3 | the registry itself |
 | `E-MATCH` | 4 | match compilation |
+| `E-SLICE` | 4 | slice bounds, order, step, UTF-8 boundary |
+| `E-TRAIT` | 4 | impl conformance, object safety, trait default bodies |
+| `E-UNPACK` | 4 | destructuring arity, fields, repeated bindings, rest placement |
+| `E-WHERE` | 4 | `where` clauses and generic bounds |
+| `E-DIAG` | 3 | the registry itself |
+| `E-FMT` | 3 | f-string interpolation and format specs |
+| `E-EXPR` | 2 | a construct used where a value is consumed but produces none |
 | `W-MATCH` | 2 | unreachable match arms |
-| `E-USE` | 1 | private item access across modules |
+| `E-PAT` | 1 | or-pattern alternative rules |
 | `W-CALL` | 1 | `spawn` on a non-`Future` |
 | `W-DIAG` | 1 | an unregistered/unused registry entry |
+| `W-LET` | 1 | an `if let` whose `else` branch can never run |
 
-That is 286 codes in total: 282 errors and 4 warnings. The counts are a snapshot,
+That is 316 codes in total: 311 errors and 5 warnings. The counts are a snapshot,
 not a contract — `TestEveryRegisteredCodeIsEmitted` fails the build if a
 registered code has no call site, so this table can only go stale by
 under-reporting a code that was just added.
@@ -370,6 +378,7 @@ byte-identical apart from the prefix.
 | ✅ | **Custom attributes** `@attribute struct Foo {}` and `@Name(key: value)` |
 | ✅ | **Generics** — monomorphization of generic functions, structs, AND struct methods with type inference and turbofish syntax `Stack::new[i32]()`; a method of a generic owner whose signature says `Self` (return or parameter type) is specialised for the concrete owner, so `impl[T] Wrap[T] { fn dup(self) -> Self }` returns `Wrap<i32>` and emits `{i32}` rather than a `define {void}`/`alloca {void}` that llc rejects (`tests/integration/test_generic_method_self_return`); the same specialisation works when the generic owner is declared in another module — the declaring struct's field type expressions are looked up program-wide (`checker.structDeclFor`), so an imported `Wrap[i32]` is instantiated as `Wrap$i32` and not as a unit-valued `Wrap$unit`, whether the method returns `Self`/`Wrap[T]`, returns the type argument itself, or is a literal written in the importing module (`tests/integration/test_generic_method_xmod`); an impl method may also *build* its owner with the `Self { field: value }` literal spelling (`tests/integration/test_self_struct_literal`) |
 | ✅ | **Traits** — trait definitions, `impl Trait for Type`, `dyn Trait` fat pointers with vtable-based dynamic dispatch, trait upcasting (`dyn SubTrait` → `dyn SuperTrait`), and wrapper functions for type-safe dispatch |
+| ✅ | **Generic bounds and `where` clauses** — `fn f[T](x: T) -> i32 where T: Measured, T: Labelled` states the same constraint as the inline `[T: Measured]` spelling, and both are flattened into one bound list checked by one pass: a comma-separated list applies every predicate, `+` combines bounds inside one, and `where` is accepted on functions, methods, `impl` blocks, traits, structs and enums. Shape errors (unknown parameter, bound that names no declared trait, duplicate predicate, malformed clause) are reported once at the declaration as `E-WHERE-UNKNOWN` / `E-WHERE-DUP` / `E-WHERE-PARSE`; satisfaction is checked per instantiation at monomorphization (`E-WHERE-BOUND`, "type i32 does not satisfy the `Named` bound on type parameter `T` of `describe`"), where a supertrait bound stands in for its supertraits, an impl's clause constrains its methods, and `dyn` objects satisfy the bounds they name. `where N > 0` on a `comptime` parameter stays the compile-time predicate path (`E-TYPE-042`). Not yet enforced: bounds on a primitive argument (`impl Trait for i32` registers no owner) and satisfaction at struct/enum instantiation. See "Generic bounds and where clauses" |
 | ✅ | **`async fn`** — full state-machine lowering: each async fn becomes a state struct + init function + poll function; `await` polls the sub-future and suspends on Pending |
 | ✅ | **Async runtime** — `block_on(future)`, `spawn(future)`, `make_future(value)` builtins; runtime executor with poll loop |
 | ✅ | **`comptime let` / `comptime fn`** — compile-time evaluation skeleton |
@@ -3386,6 +3395,94 @@ errors the user could not act on:
   replaces that same `:0:0` internal error for a trait object built from an
   object-unsafe trait: one located `E-TRAIT-OBJECT` at the `dyn` spelling instead
   of an unlocated internal error.
+
+### Generic bounds and where clauses
+
+A generic declaration can state its constraints inline, on the parameter, or in a
+`where` list after the signature. The two spellings are **one constraint**: they
+are flattened into a single bound list and checked by one pass, so a bound cannot
+be enforced in one spelling and ignored in the other (PRD p3-01).
+
+```kova
+trait Measured { fn weight(self) -> i32; }
+trait Labelled { fn label(self) -> i32; }
+struct Sample { id: i32, w: i32 }
+
+impl Measured for Sample { fn weight(self) -> i32 { return self.w } }
+impl Labelled for Sample { fn label(self) -> i32 { return self.id } }
+
+fn weight_of[T](x: T) -> i32 where T: Measured { return x.weight() }
+
+// the same constraint, inline: every call that compiles for one compiles for the other
+fn inline_weight[T: Measured](x: T) -> i32 { return x.weight() }
+
+// one list, several predicates, each checked on its own
+fn describe[T](x: T) -> i32 where T: Measured, T: Labelled {
+    return x.label() * 1000 + x.weight()
+}
+
+// `+` combines bounds inside one predicate, as it does inline
+fn both[T](x: T) -> i32 where T: Measured + Labelled {
+    return x.weight() + x.label()
+}
+```
+
+`where` is accepted wherever a generic declaration can appear: functions,
+methods, `impl` blocks, traits, structs and enums. An impl's clause constrains
+its methods, so `impl[T] Measured for Crate[T] where T: Measured` is what makes
+`Crate[Sample]` Measured *because* `Sample` is, and the same rule recurses
+through `Crate[Crate[Sample]]`.
+
+**Satisfaction is checked at instantiation.** Monomorphization binds the type
+parameters, so it is the first point at which "does this argument implement that
+trait?" has an answer; that is where each predicate is checked against the impl
+registry, and each unsatisfied predicate is reported separately, at the bound:
+
+| Program | Diagnostic |
+| --- | --- |
+| `fn describe[T](x: T) -> i32 where T: Named` called as `describe(5)` | ``type `i32` does not satisfy the `Named` bound on type parameter `T` of `describe` `` (`E-WHERE-BOUND`) |
+| the same bound written inline (`fn describe[T: Named]`) | the same `E-WHERE-BOUND`, with the same text |
+| a bound on an impl method (`impl[T] Named for Box[T] where T: Named`) instantiated with `i32` | ``type `i32` does not satisfy the `Named` bound on type parameter `T` of `name` `` (`E-WHERE-BOUND`) |
+| `where U: Named` for a parameter the declaration does not have | `` `U` is not a type parameter of `fn f` `` (`E-WHERE-UNKNOWN`) |
+| `where T: Thing` where `Thing` is a struct or enum, or not declared | ``the bound `Thing` on `T` in `fn f` does not name a declared trait`` (`E-WHERE-UNKNOWN`) |
+| `where T: Named, T: Named` | ``duplicate where predicate `T: Named` in `fn f` `` (`E-WHERE-DUP`) |
+| `fn f[T](x: T) -> i32 where T` | ``a where clause needs a bound (`T: Trait`) or a compile-time predicate (`N > 0`)`` (`E-WHERE-PARSE`) |
+
+The shape checks — unknown parameter, non-trait bound, duplicate predicate,
+malformed clause — need nothing but the declaration, so they run once at the
+declaration rather than once per call site. The satisfaction check needs the
+type arguments, so it runs per instantiation.
+
+**Supertraits stand in for their supertraits.** A `Weighed : Measured` bound is
+enough to forward a parameter into a function that asks for `Measured`:
+`fn scaled_weight[T](x: T) where T: Weighed { weight_of(x) + scale_of(x) }`
+compiles, because a `Weighed` type is `Measured` by the supertrait chain, and
+`dyn` objects satisfy the bounds of the trait they name and of its supertraits.
+
+**Compile-time predicates are not bounds.** `where N > 0` on a
+`comptime` parameter is the pre-existing comptime predicate path: it is evaluated
+when the function is instantiated with a value, and reports `E-TYPE-042` when it
+is false (`tests/integration/test_where_predicate`). A `where` clause may mix the
+two forms, and each half is checked by the pass that can decide it.
+
+**What is not enforced yet:**
+
+- A bound on a **primitive** type argument is always unsatisfied, because
+  `impl Trait for i32` does not register its owner: the resolver only sets
+  `Impl.Owner` for a named type, so `impl Ord for i32 {}` compiles but never
+  counts as evidence for `where T: Ord` at `T = i32`.
+- A `where` clause on a **struct, enum or trait** declaration is validated for
+  shape, but the satisfaction check is not run when the type is instantiated, so
+  `struct Holder[T] where T: Measured` still accepts `Holder { item: 5 }`.
+
+`tests/integration/test_where_clause` (one clause, a comma-separated list, and
+impl-level clauses, executed), `tests/acceptance/ergonomics_where_clauses.kova`
+(the same surface end to end), and the negatives
+`test_where_bound_unsatisfied`, `test_where_inline_bound_unsatisfied`,
+`test_where_impl_bound_unsatisfied`, `test_where_unknown_param`,
+`test_where_bound_not_trait`, `test_where_duplicate` and `test_where_malformed`
+pin the surface; `pkg/parser/parser_where_clause_test.go` and
+`pkg/sema/checker_bounds_test.go` pin the parse and normalization rules.
 
 ---
 ## Structured Metaprogramming: DeriveInput and TokenStream

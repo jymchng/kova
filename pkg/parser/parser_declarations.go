@@ -230,8 +230,8 @@ func (p *Parser) parseFn(attrs []ast.Attribute, vis ast.Visibility) *ast.FnDecl 
 	}
 
 	// Where clauses
-	for p.check(lexer.KwWhere) {
-		fn.WhereClauses = append(fn.WhereClauses, p.parseWhereClause())
+	if p.check(lexer.KwWhere) {
+		fn.WhereClauses = append(fn.WhereClauses, p.parseWhereClauses()...)
 	}
 
 	// Body or semicolon
@@ -367,9 +367,63 @@ func (p *Parser) parseGenericParams() []ast.GenericParam {
 	return out
 }
 
-func (p *Parser) parseWhereClause() ast.WhereClause {
-	tok := p.advance() // 'where'
-	wc := ast.WhereClause{Span: tok.Span}
+// parseWhereClauses parses `where` and the comma-separated predicate list that
+// follows it.
+//
+// One `where` may introduce several predicates - PRD p3-01 section 4 asks for
+// `where T: Read + Debug, U: Write + Clone` - and a declaration that stopped
+// after the first one would silently drop the rest, which for a bound means
+// never checking it. Parsing the list in one place also gives every declaration
+// kind the same syntax: functions, methods, structs, enums, traits and impls all
+// call this, so `where` cannot mean different things depending on where it is
+// written.
+//
+// A second `where` keyword after the list (`where T: A where U: B`) is accepted
+// as well; the pre-p3-01 parser already tolerated that spelling, so treating it
+// as an error would have broken a shape nothing complains about today.
+//
+// A `where` that names no bound and no predicate is reported here: there is
+// nothing for the checker to resolve, and the alternative - emitting an empty
+// clause - reads as "no constraint" for a construct whose whole job is to state
+// one.
+func (p *Parser) parseWhereClauses() []ast.WhereClause {
+	var out []ast.WhereClause
+	for p.check(lexer.KwWhere) {
+		whereTok := p.advance() // 'where'
+		if p.check(lexer.OpLBrace) || p.check(lexer.OpSemi) || p.atEnd() {
+			p.bag.Error(diagnostics.EWhereParse, whereTok.Span,
+				"a where clause needs a bound (`T: Trait`) or a compile-time predicate (`N > 0`)")
+			break
+		}
+		for {
+			wc := p.parseWherePredicate()
+			if len(wc.Bounds) == 0 && wc.Predicate == nil {
+				p.bag.Error(diagnostics.EWhereParse, wc.Span,
+					"a where clause needs a bound (`T: Trait`) or a compile-time predicate (`N > 0`)")
+			}
+			out = append(out, wc)
+			if !p.accept(lexer.OpComma) {
+				break
+			}
+			if p.check(lexer.OpLBrace) || p.check(lexer.OpSemi) || p.atEnd() {
+				break // trailing comma
+			}
+		}
+	}
+	return out
+}
+
+// parseWherePredicate parses ONE predicate of a `where` clause, without the
+// `where` keyword and without consuming a following comma: either a trait
+// constraint (`T: Clone + Debug`) or a compile-time predicate (`N > 0`). Callers
+// go through parseWhereClauses, which owns the keyword and the comma list, so
+// the two spellings a caller sees are always a list.
+//
+// The span is the predicate's first token rather than the `where` keyword: a
+// diagnostic about `U: Write` has to point at `U`, not at the word six columns
+// to its left. Each predicate of a list therefore carries its own location.
+func (p *Parser) parseWherePredicate() ast.WhereClause {
+	wc := ast.WhereClause{Span: p.peek().Span}
 	// Check if this is a predicate (e.g. `where N > 0`) vs a
 	// trait constraint (e.g. `where T: Clone`). Predicates have
 	// comparison operators (<, >, <=, >=, ==, !=) after the first
@@ -459,8 +513,8 @@ func (p *Parser) parseStruct(attrs []ast.Attribute, vis ast.Visibility) *ast.Str
 	if p.check(lexer.OpLBracket) {
 		sd.Generics = p.parseGenericParams()
 	}
-	for p.check(lexer.KwWhere) {
-		sd.WhereClauses = append(sd.WhereClauses, p.parseWhereClause())
+	if p.check(lexer.KwWhere) {
+		sd.WhereClauses = append(sd.WhereClauses, p.parseWhereClauses()...)
 	}
 	// Body
 	if p.accept(lexer.OpSemi) {
@@ -502,8 +556,8 @@ func (p *Parser) parseEnum(attrs []ast.Attribute, vis ast.Visibility) *ast.EnumD
 	if p.check(lexer.OpLBracket) {
 		ed.Generics = p.parseGenericParams()
 	}
-	for p.check(lexer.KwWhere) {
-		ed.WhereClauses = append(ed.WhereClauses, p.parseWhereClause())
+	if p.check(lexer.KwWhere) {
+		ed.WhereClauses = append(ed.WhereClauses, p.parseWhereClauses()...)
 	}
 	p.expect(lexer.OpLBrace, "'{'")
 	for !p.check(lexer.OpRBrace) && !p.atEnd() {
@@ -596,8 +650,8 @@ func (p *Parser) parseTrait(attrs []ast.Attribute, vis ast.Visibility) *ast.Trai
 			}
 		}
 	}
-	for p.check(lexer.KwWhere) {
-		td.WhereClauses = append(td.WhereClauses, p.parseWhereClause())
+	if p.check(lexer.KwWhere) {
+		td.WhereClauses = append(td.WhereClauses, p.parseWhereClauses()...)
 	}
 	p.expect(lexer.OpLBrace, "'{'")
 	for !p.check(lexer.OpRBrace) && !p.atEnd() {
@@ -644,8 +698,8 @@ func (p *Parser) parseImpl(attrs []ast.Attribute, vis ast.Visibility) *ast.ImplD
 	} else {
 		id.Type = t1
 	}
-	for p.check(lexer.KwWhere) {
-		id.WhereClauses = append(id.WhereClauses, p.parseWhereClause())
+	if p.check(lexer.KwWhere) {
+		id.WhereClauses = append(id.WhereClauses, p.parseWhereClauses()...)
 	}
 	p.expect(lexer.OpLBrace, "'{'")
 	for !p.check(lexer.OpRBrace) && !p.atEnd() {
