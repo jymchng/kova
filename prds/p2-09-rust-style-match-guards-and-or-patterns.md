@@ -16,7 +16,16 @@ Add guard expressions and `|` or-patterns to match arms, enabling compact altern
 
 ## 2. Status and Relationship to Existing Kova
 
-Proposed for Kova v1.x. Extends existing match parser and exhaustiveness checker.
+**Status: implemented** (`feat(p2-09)`), with the deviations recorded in
+[section 21](#21-deviations-recorded-at-implementation). Extends the existing
+match parser and exhaustiveness checker: guards arrived with the matcher
+(P1-05, `E-MATCH-004` for a non-`bool` guard) and or-patterns with the
+structural pattern work (P2-07, including the binding-unification rule and its
+`E-PAT-OR`). What this PRD owns is their *language surface* as one documented
+feature — the precedence of `|` against the guard's `if`, the wildcard rule that
+decides whether an alternative binds anything at all, guards as refutable
+coverage in the exhaustiveness pass, and the audit that every acceptance
+criterion in section 13 is pinned by a test rather than assumed.
 
 ## 3. Problem Statement
 

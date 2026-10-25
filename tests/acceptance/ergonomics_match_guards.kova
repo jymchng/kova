@@ -1,0 +1,110 @@
+// Match guards and or-patterns, executed end to end (PRD p2-09).
+//
+// A small pricing report over fixed inputs. Every arm below either carries a
+// guard or binds through alternatives, and every printed number distinguishes
+// the behaviour that was implemented from the one that would be wrong:
+//
+//   * a guard that fails must fall through to a later arm *for the same
+//     variant*, so `classify(Shape::Circle(50))` prints 2 (the guarded arm did
+//     not take it) and not 1 (guard ignored);
+//   * a guard reads the binding of the arm, so `corners((11, 0))` prints 22 -
+//     the value the *second* alternative bound - and not 0, which is what a
+//     binding taken from the first alternative would give;
+//   * an arm mixing two variants (`Reply::Taken(v) | Reply::Skipped(v)`) reads the
+//     payload's value, not its variant, so 7 and 70 print different numbers
+//     for the same guard;
+//   * the statement form lowers its guards identically to the expression form,
+//     so the sum in `drain` adds a guarded value once and skips the `_` arm.
+
+enum Shape {
+    Circle(i32),
+    Rect(i32, i32),
+    Point,
+}
+
+enum Reply {
+    Taken(i32),
+    Skipped(i32),
+}
+
+// Three guarded arms and a catch-all: the guards are a decision list.
+fn grade(n: i32) -> i32 {
+    return match n {
+        x if x > 100 => 3,
+        x if x > 10 => 2,
+        x if x > 0 => 1,
+        _ => 0,
+    }
+}
+
+fn classify(s: Shape) -> i32 {
+    return match s {
+        // A guard over a bound payload, with an unguarded fallback for the same
+        // variant: a failed guard must reach the fallback.
+        Shape::Circle(r) if r > 100 => 1,
+        Shape::Circle(r) => 2,
+        Shape::Rect(w, h) if w * h > 100 => 3,
+        Shape::Rect(w, h) if w > h => 4,
+        Shape::Rect(w, h) => 5,
+        Shape::Point => 6,
+    }
+}
+
+// Or-pattern plus guard: the guard reads whichever alternative matched.
+fn corners(p: (i32, i32)) -> i32 {
+    return match p {
+        (0, y) | (y, 0) if y > 10 => y * 2,
+        (0, y) | (y, 0) => y,
+        (x, y) => x * 100 + y,
+    }
+}
+
+// One arm covering two variants; the guard tests the payload, not the variant.
+fn total(r: Reply) -> i32 {
+    return match r {
+        Reply::Taken(v) | Reply::Skipped(v) if v > 50 => 1000,
+        Reply::Taken(v) | Reply::Skipped(v) => v,
+    }
+}
+
+// Statement form: each arm's guard is part of the arm, and the `_` arm skips
+// the value instead of adding it.
+fn drain(xs: &[i32]) -> i32 {
+    let mut sum = 0
+    for i in 0..len(xs) as i32 {
+        match xs[i as usize] {
+            v if v > 50 => { sum = sum + 100 },
+            v if v > 0 => { sum = sum + v },
+            _ => { sum = sum },
+        }
+    }
+    return sum
+}
+
+fn main() -> i32 {
+    println(grade(500))
+    println(grade(50))
+    println(grade(5))
+    println(grade(0))
+
+    println(classify(Shape::Circle(150)))
+    println(classify(Shape::Circle(50)))
+    println(classify(Shape::Rect(20, 20)))
+    println(classify(Shape::Rect(9, 2)))
+    println(classify(Shape::Rect(2, 9)))
+    println(classify(Shape::Point))
+
+    println(corners((0, 11)))
+    println(corners((11, 0)))
+    println(corners((0, 3)))
+    println(corners((4, 5)))
+
+    println(total(Reply::Taken(7)))
+    println(total(Reply::Skipped(7)))
+    println(total(Reply::Taken(70)))
+    println(total(Reply::Skipped(70)))
+
+    let xs = [10, 60, 0, 5]
+    println(drain(xs[..]))
+    return 0
+}
