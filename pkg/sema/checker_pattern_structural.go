@@ -25,6 +25,7 @@ package sema
 
 import (
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/kova/kova-compiler/pkg/ast"
@@ -62,15 +63,26 @@ func (c *checker) checkSeqPattern(v *ast.ArrayPattern, ty *Type) Pattern {
 		staticLen = base.Len
 	}
 	// An array's length is known now, so an arity that cannot hold is a mistake
-	// in the program rather than a test that always fails.
+	// in the program rather than a test that always fails. Without a rest the
+	// arity must be *equal*: the emitted length test compares the pattern's
+	// count against the array's static length, so `[a, b]` over a 3-array would
+	// compile into a comparison that can never hold - an arm that is dead, that
+	// exhaustiveness counts as live, and that silently never runs.
 	if staticLen >= 0 {
 		binds := len(v.Subs)
 		if v.HasRest {
 			binds--
 		}
-		if binds > staticLen {
+		switch {
+		case !v.HasRest && binds != staticLen:
 			c.bag.Error(diagnostics.EUnpackArity, v.S,
-				"sequence pattern binds %d element(s), but the array has %d", binds, staticLen)
+				"sequence pattern binds %d element(s), but the array has %d: this arm can never match (write `..` to ignore the element(s) it does not name)",
+				binds, staticLen)
+			c.defineUnpackPlaceholders(v.Subs, map[string]diagnostics.Span{})
+			return &WildPat{Rejected: true}
+		case v.HasRest && binds > staticLen:
+			c.bag.Error(diagnostics.EUnpackArity, v.S,
+				"sequence pattern binds %d element(s) plus a rest, but the array has %d", binds, staticLen)
 			c.defineUnpackPlaceholders(v.Subs, map[string]diagnostics.Span{})
 			return &WildPat{Rejected: true}
 		}
@@ -210,10 +222,15 @@ func (c *checker) unifyOrAlternatives(alts []ast.Pattern, ty *Type, first Patter
 		alt := c.checkPattern(a, ty)
 		c.scope = old
 		got := patternBindings(alt)
-		if problem := compareBindings(want, got); problem != "" {
+		if problem := compareBindings(want, got, i+2); problem != "" {
 			c.bag.Error(diagnostics.EPatOr, a.Span(),
-				"or-pattern alternative %d binds %s, but alternative 1 binds %s%s, so the arm body has no single value to read",
+				"or-pattern alternative %d binds %s, but alternative 1 binds %s: %s, so the arm body has no single value to read",
 				i+2, describeBindings(got), wantDesc, problem)
+			// The arm body is compiled once, against alternative 1's names. A name
+			// only this alternative binds would then be reported a *second* time as
+			// `undefined name`, so introduce it here at the type it was given there:
+			// one mistake, one diagnostic, and the body still type-checks as written.
+			c.defineOrOnlyBindings(want, got)
 		}
 		rebindPatternVars(alt, want)
 		out = append(out, alt)
@@ -221,12 +238,13 @@ func (c *checker) unifyOrAlternatives(alts []ast.Pattern, ty *Type, first Patter
 	return out
 }
 
-// compareBindings describes how got differs from want, or returns "" when the two
-// binding lists agree on every name and type.
-func compareBindings(want, got []patternBinding) string {
+// compareBindings describes how alternative altNo differs from alternative 1, or
+// returns "" when the two binding lists agree on every name and type.
+func compareBindings(want, got []patternBinding, altNo int) string {
 	if len(want) == 0 && len(got) == 0 {
 		return ""
 	}
+	here := "alternative " + strconv.Itoa(altNo)
 	byName := map[string]*Type{}
 	for _, b := range want {
 		byName[b.name] = b.typ
@@ -247,17 +265,17 @@ func compareBindings(want, got []patternBinding) string {
 			continue
 		}
 		if typeText(b.typ) != typeText(gt) {
-			mismatched = append(mismatched, "`"+b.name+"` is "+typeText(b.typ)+" there and "+typeText(gt)+" here")
+			mismatched = append(mismatched, "`"+b.name+"` is "+typeText(b.typ)+" in alternative 1 and "+typeText(gt)+" in "+here)
 		}
 	}
 	var parts []string
-	if len(extra) > 0 {
-		sort.Strings(extra)
-		parts = append(parts, "nothing called "+strings.Join(extra, ", "))
-	}
 	if len(missing) > 0 {
 		sort.Strings(missing)
-		parts = append(parts, "no "+strings.Join(missing, ", "))
+		parts = append(parts, here+" does not bind "+strings.Join(missing, ", "))
+	}
+	if len(extra) > 0 {
+		sort.Strings(extra)
+		parts = append(parts, "it binds "+strings.Join(extra, ", ")+", which alternative 1 does not")
 	}
 	if len(mismatched) > 0 {
 		sort.Strings(mismatched)
@@ -266,7 +284,65 @@ func compareBindings(want, got []patternBinding) string {
 	if len(parts) == 0 {
 		return ""
 	}
-	return "; " + strings.Join(parts, " and ")
+	return strings.Join(parts, "; ")
+}
+
+// defineOrOnlyBindings introduces, in the arm's scope, the names an or-pattern
+// alternative binds that the first alternative does not.
+//
+// Each name keeps the type the alternative gave it, so a body written against the
+// alternative's own names still type-checks and E-PAT-OR stays the arm's only
+// complaint. Without this, `(a, b) | (c, d) => a + b + c + d` reported E-PAT-OR
+// and then `undefined name c` for the body, turning one mistake into two.
+func (c *checker) defineOrOnlyBindings(want, got []patternBinding) {
+	known := map[string]bool{}
+	for _, b := range want {
+		known[b.name] = true
+	}
+	for _, b := range got {
+		if b.name == "" || b.name == "_" || known[b.name] {
+			continue
+		}
+		known[b.name] = true
+		typ := b.typ
+		if typ == nil {
+			typ = c.prog.Types.Unit
+		}
+		span := diagnostics.Span{}
+		if b.v != nil {
+			span = b.v.Span
+		}
+		lv := &LocalVar{Name: b.name, Type: typ, Index: c.scope.NewSlot(), Span: span}
+		c.scope.Define(b.name, &Symbol{Kind: SymLocal, Name: b.name, Typ: typ, Var: lv, Span: span})
+	}
+}
+
+// defineStructPatternPlaceholders introduces the names a *rejected* struct pattern
+// binds, so the arm body is not reported a second time as `undefined name` for a
+// field that was already diagnosed.
+//
+// A shorthand takes the field's own type when the type really has that field - a
+// pattern may name one real field and one invented field in the same breath - and
+// the unit type when it does not. A nested sub-pattern is lowered with no type,
+// which binds its names at unit.
+func (c *checker) defineStructPatternPlaceholders(fields []ast.StructPatternField, nt *NamedType) {
+	for _, f := range fields {
+		if !f.IsShorthand {
+			c.checkPattern(f.Sub, nil)
+			continue
+		}
+		ty := c.prog.Types.Unit
+		if nt != nil {
+			for _, ff := range nt.Fields {
+				if ff.Name == f.Name {
+					ty = ff.Type
+					break
+				}
+			}
+		}
+		lv := &LocalVar{Name: f.Name, Type: ty, Index: c.scope.NewSlot(), Span: f.Span}
+		c.scope.Define(f.Name, &Symbol{Kind: SymLocal, Name: f.Name, Typ: ty, Var: lv, Span: f.Span})
+	}
 }
 
 func describeBindings(bs []patternBinding) string {

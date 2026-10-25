@@ -2400,6 +2400,10 @@ func (c *checker) checkPattern(p ast.Pattern, ty *Type) Pattern {
 				c.bag.Error(diagnostics.EUnpackField, bad.Span,
 					"struct pattern %s names no field called `%s`; its fields are %s",
 					name, bad.Name, strings.Join(names, ", "))
+				// The pattern is rejected, but the arm body still names the fields
+				// the author wrote; introduce them so the one mistake is reported
+				// once rather than followed by `undefined name` for each of them.
+				c.defineStructPatternPlaceholders(v.Fields, nt)
 				return &WildPat{Rejected: true}
 			}
 			// A struct pattern must name every field, or say `..` to stand for
