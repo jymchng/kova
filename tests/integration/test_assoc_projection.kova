@@ -1,6 +1,14 @@
 // test_assoc_projection.kova (negative) - `Other::Item` names an associated
 // type `Other` has no impl of any trait declaring, so the projection cannot be
 // reduced to a type. Reported where the projection is written.
+//
+// The compiler prints this diagnostic twice for the one site, because a declared
+// type is resolved twice by the existing checker (the same doubling the parent
+// commit shows for a pre-existing code, `E-TYPE-039: unknown type`). The
+// `.expected` file holds the single line the harness matches - it reads only the
+// first line of a fixture - so this pins the code and the message, not the number
+// of occurrences. The duplication is recorded as deviation 9 in
+// prds/p3-02-rust-style-associated-types.md section 21 and is tracked separately.
 trait Iterator {
     type Item
     fn next(&mut self) -> Option[Self::Item];

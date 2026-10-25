@@ -17,13 +17,22 @@ Add associated types to traits and impls, with projection syntax, so generic API
 ## 2. Status and Relationship to Existing Kova
 
 **Status: implemented** (`feat(p3-02)`), with the deviations recorded in
-[section 21](#21-deviations-recorded-at-implementation). pkg/parser already
-accepted every spelling in section 7 and recorded it on the AST
-(`TraitDecl.Members`, `ImplDecl`); no pass in pkg/sema read any of it, so
-`Self::Item` resolved to `()` and a trait promised a different return type than
-its impl provided. See section 21.
+[section 21](#21-deviations-recorded-at-implementation). Most of section 7's
+surface did not parse before this PRD. Measured on the parent commit with a
+compiler built from it, a trait-side bare `type Item` was
+`E-PARSE-006: expected '=', found ;`, an impl-side `type Item = i32` was
+`E-PARSE-012: expected 'fn' in impl body`, and `Self::Item` in a signature was
+`E-PARSE-018: expected function body or ';'`; the one spelling that did parse - a
+trait-side `type Item = i32` - was routed to `parseTypeAlias`, recorded as an
+ordinary type-alias member, and read by no pass, so the program type-checked with
+the declaration ignored. There was no associated-type node in `pkg/ast` at all.
+The parser was completed and the semantic layer written from scratch; see
+section 21.
 
-Proposed for Kova v1.x. Extends trait resolution and type checking.
+This is parser + sema only; no runtime or codegen ABI change. A projection is
+resolved to a type some impl already declares and `Self::Item` reduces to the
+type the trait's own signature would otherwise have had to spell out, so no
+value-passing or layout rule moves.
 
 ## 3. Problem Statement
 
@@ -153,14 +162,20 @@ Start with single associated type and static dispatch, then bounds, then trait-o
 
 ## 21. Deviations Recorded at Implementation
 
-Section 7's surface was already parsed when this PRD started: `parseTrait` and
-`parseImpl` wrote `type Item` members onto the AST and `parseType` built neither
-a projection nor an error for `Self::Item`, which is why the trait's declared
-return type silently became `Option[()]`. The parser was completed (an
-associated-type member keeps its name, bounds and default; `Self::Item` and
-`<T as Trait>::Item` build a `ProjectionType`) and sema was written from
-scratch. Each acceptance criterion of section 13 was verified against the
-compiler:
+Section 7's surface was mostly unparsed when this PRD started. Measured on the
+parent commit `10482a9` with a compiler built from that commit: a trait-side bare
+`type Item` failed with `E-PARSE-006: expected '=', found ;`, an impl-side
+`type Item = i32` failed with `E-PARSE-012: expected 'fn' in impl body`, and
+`Self::Item` in a signature failed with `E-PARSE-018: expected function body or
+';'`. The only spelling that parsed was a trait-side declaration carrying a
+default (`type Item = i32`), because `parseTrait` routed a `type` member to
+`parseTypeAlias`: it became an ordinary `ast.TypeAliasDecl` member, and no sema
+pass read trait members, so the program type-checked with the declaration
+ignored. There was no associated-type node in `pkg/ast` at all. The parser was
+completed rather than extended (an associated-type member keeps its name, bounds
+and default; `Self::Item` and `<T as Trait>::Item` build a `ProjectionType`) and
+sema was written from scratch. Each acceptance criterion of section 13 was
+verified against the compiler:
 
 | Section 13 criterion | Where it is pinned |
 | --- | --- |
@@ -171,7 +186,7 @@ compiler:
 | Trait objects with bindings work where documented | documented as rejected: `tests/integration/test_assoc_object` (`E-ASSOC-OBJECT`); the spelling that keeps the type is a generic bound |
 
 Section 14's coverage: `pkg/parser/parser_assoc_type_test.go` (5 tests),
-`pkg/sema/checker_assoc_types_test.go` (12 tests), seven integration fixtures
+`pkg/sema/checker_assoc_types_test.go` (13 tests), seven integration fixtures
 (`test_assoc_types` positive plus the six negatives) and the acceptance program
 `ergonomics_associated_types.kova` with its row in `tests/acceptance/README.md`.
 
@@ -210,6 +225,17 @@ The deviations:
 8. **`dyn Iterator[Item = i32]` is not parsed**, so the "trait objects with
    bindings" half of section 13 stays unimplemented and is documented as such in
    README's "Associated types" section.
+9. **A signature-level projection diagnostic is emitted twice at one site.** The
+   existing checker resolves a function's declared types twice, so any diagnostic
+   raised while resolving one is reported twice: `tests/integration/test_assoc_projection.kova`
+   produces two identical `E-ASSOC-PROJECT` lines for one `Other::Item`, exactly
+   as the parent commit produces two identical
+   `error[E-TYPE-039]: unknown type NoSuchType` lines for the same shape (measured
+   on `10482a9`). Body-level diagnostics are reported once. The doubling
+   therefore predates this PRD and is left to its own fix rather than repaired
+   inside the associated-type work; `tests/run_integration.sh` matches only the
+   first line of a `.expected`, so the fixture pins the code and the message, not
+   the number of occurrences.
 
 Two gaps this PRD surfaced in the existing checker, queued separately rather
 than papered over: a `&mut` borrow of a local is never released at the end of the
