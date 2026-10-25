@@ -2854,6 +2854,16 @@ fn classify(xs: &[i32]) -> i32 {
 matched is the one that writes it. Alternatives that bind different names are
 `error[E-PAT-OR]`, which names both sets.
 
+The wildcard `_` binds nothing, at any depth, so it agrees with any other
+alternative that also binds nothing: `None | Some(_)` is one arm covering the
+whole of `Option<T>`, and so is `(0, _) | (_, 0)`. What does not agree is a
+wildcard on one side and a name on the other - `None | Some(x)` binds `x` for
+the second alternative only, so the body has no single value to read and the arm
+is `E-PAT-OR`. Writing `_` where a name is wanted is therefore not a way to
+silence the check, and the check is not a way to forbid the wildcard: `_` used
+to reach it as an ordinary binding *named* `_`, which made the natural spelling
+above a compile error.
+
 ```kova
 struct Reply {
     status: i32,
@@ -2889,7 +2899,10 @@ and a `Vec`; rest at the front, in the middle and at the end; a refutable
 element; a sequence of tuples) and `test_match_or_patterns.kova` (a binding taken
 from either alternative, a shorthand field inside an alternative, three
 alternatives, an or-pattern nested in a sequence element, and an or-pattern that
-matches nothing and falls through); negatives `test_match_sequence_arity.kova`
+matches nothing and falls through), and `test_match_or_wildcards.kova` (a
+wildcard alternative at every depth: an `Option`, a tuple, a variant payload,
+and a `let _`, none of which bind a name); negatives
+`test_match_sequence_arity.kova`
 (`E-UNPACK-ARITY`) and `test_match_or_divergent_bindings.kova` (`E-PAT-OR`, one
 error with no cascade). The acceptance program
 `tests/acceptance/ergonomics_structural_pattern_matching.kova` runs the whole

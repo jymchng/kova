@@ -1,0 +1,66 @@
+// `_` is the wildcard, so it binds nothing - inside an or-pattern alternative
+// too (PRD p2-09 section 7).
+//
+// An or-pattern requires every alternative to bind the same names, and the
+// wildcard binds none. The pattern `_` used to reach that check as an ordinary
+// binding named `_`, so the alternatives "bound" different name sets and
+// `None | Some(_)` - the PRD's own example - was rejected with E-PAT-OR. Every
+// case below was a compile error before the fix, so this fixture fails if the
+// wildcard is read as a binding again.
+
+enum Shape {
+    Dot,
+    Circle(i32),
+}
+
+fn from_option(o: Option<i32>) -> i32 {
+    return match o {
+        None | Some(_) => 1,
+    }
+}
+
+fn zero_first(o: Option<i32>) -> i32 {
+    // The first alternative is a test, not a binding: `Some(3)` falls through
+    // to the wildcard alternative rather than being rejected as a duplicate.
+    return match o {
+        Some(0) | Some(_) => 10,
+        None => 20,
+    }
+}
+
+fn corners(p: (i32, i32)) -> i32 {
+    return match p {
+        (0, _) | (_, 0) => 30,
+        (x, y) => x + y,
+    }
+}
+
+fn shapes(s: Shape) -> i32 {
+    // A wildcard payload on one alternative and a payload-less variant on the
+    // other: neither binds, so the two agree.
+    return match s {
+        Shape::Circle(_) | Shape::Dot => 40,
+    }
+}
+
+fn main() -> i32 {
+    println(from_option(Some(3)))
+    println(from_option(None[i32]))
+
+    println(zero_first(Some(3)))
+    println(zero_first(Some(0)))
+    println(zero_first(None[i32]))
+
+    println(corners((0, 9)))
+    println(corners((9, 0)))
+    println(corners((4, 5)))
+
+    println(shapes(Shape::Circle(7)))
+    println(shapes(Shape::Dot))
+
+    // A wildcard still discards a value without binding it.
+    let kept = 6
+    let _ = kept
+    println(kept)
+    return 0
+}

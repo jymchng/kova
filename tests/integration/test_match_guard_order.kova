@@ -1,0 +1,57 @@
+// A guard is evaluated once, only after its pattern matched, in arm order
+// (PRD p2-09 sections 8, 13 and 16).
+//
+// Every guard below records that it ran by printing its tag, so the output is
+// the evaluation order itself rather than a value that could coincide. Three
+// properties are pinned at once:
+//
+//   * a guard whose *pattern* failed never runs - `first(None)` prints no tag
+//     at all, so an eager guard would add a 10 and a 11 to the output;
+//   * guards run in arm order and stop at the first one that holds - the tags
+//     of later arms do not appear once an arm is taken;
+//   * a guard may read the binding of an or-pattern arm, whichever alternative
+//     matched, because the alternative's test writes the shared variable
+//     before the guard runs.
+
+fn note(tag: i32, verdict: bool) -> bool {
+    println(tag)
+    return verdict
+}
+
+enum Pair {
+    Left(i32),
+    Right(i32),
+}
+
+fn first(o: Option<i32>) -> i32 {
+    return match o {
+        Some(x) if note(10, x > 5) => 1,
+        Some(x) if note(11, x > 0) => 2,
+        _ => 3,
+    }
+}
+
+fn second(p: Pair) -> i32 {
+    return match p {
+        Pair::Left(x) | Pair::Right(x) if note(20, x > 100) => 1,
+        Pair::Left(x) | Pair::Right(x) if note(21, x > 0) => 2,
+        Pair::Left(_) | Pair::Right(_) => 3,
+    }
+}
+
+fn main() -> i32 {
+    // The first guard holds: tag 10 runs once, tag 11 never does.
+    println(first(Some(9)))
+
+    // The first guard fails, the second holds.
+    println(first(Some(2)))
+
+    // The pattern does not match, so neither guard runs.
+    println(first(None[i32]))
+
+    // The same two probes through an or-pattern arm: the guard reads the
+    // payload the matching alternative bound.
+    println(second(Pair::Right(9)))
+    println(second(Pair::Left(0)))
+    return 0
+}

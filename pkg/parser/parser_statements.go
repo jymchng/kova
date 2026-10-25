@@ -684,7 +684,23 @@ func (p *Parser) parsePatternAtom() ast.Pattern {
 			if len(rawTurbofishArgs) > 0 {
 				p.errorf(diagnostics.EParse024, startTok.Span, "type arguments in a pattern must follow an enum variant, e.g. `Enum::Variant[T]`")
 			}
-			return &ast.IdentPattern{Base: ast.Base{S: p.spanFrom(startTok)}, Name: path[0]}
+			// `_` is the wildcard, not a variable whose name happens to be an
+			// underscore. The lexer folds it into the identifier token
+			// (isIdentStart('_') is true, so the OpUnderscore case below never
+			// sees it), which left the pattern as a plain IdentPattern named
+			// `_`. Sema then defined a local of that name and recorded it as a
+			// *binding*, so an or-pattern whose alternatives wrote `_` was
+			// rejected for binding different names:
+			//
+			//     None | Some(_) => fallback()   // error[E-PAT-OR]
+			//
+			// which is PRD p2-09 section 7's own example. Marking the pattern
+			// wild here rather than in sema keeps the AST truthful: every pass
+			// that asks whether a pattern binds something (sema's checkPattern,
+			// the hygiene walker in pkg/meta, the or-pattern binding comparison)
+			// agrees, at any nesting depth, wherever `_` appears - in an arm, in
+			// a `let`, inside a payload.
+			return &ast.IdentPattern{Base: ast.Base{S: p.spanFrom(startTok)}, Name: path[0], IsWild: path[0] == "_"}
 		}
 		// Path::Variant without args - treat as enum pattern
 		return &ast.EnumPattern{Base: ast.Base{S: p.spanFrom(startTok)}, Path: path, IsUnit: true, HasParen: false,
