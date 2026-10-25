@@ -1,0 +1,37 @@
+// Simultaneous assignment writes every target from one evaluation of the
+// right-hand side, so a swap works without a temporary of the programmer's own.
+
+fn pair() -> (i32, i32) { return (100, 200) }
+
+fn main() -> i32 {
+    let mut a = 1
+    let mut b = 2
+    (a, b) = (b, a)
+    println(a)
+    println(b)
+
+    // Three-way rotation through a tuple, and an array target list.
+    let mut p = 1
+    let mut q = 2
+    let mut r = 3
+    [p, q, r] = [r, p, q]
+    println(p)
+    println(q)
+    println(r)
+
+    // The right-hand side is lowered once: `b` is read before `a` is written,
+    // so the second element still sees the old `a`.
+    let mut m = 10
+    let mut n = 20
+    (m, n) = (n, m + n)
+    println(m)
+    println(n)
+
+    // A function result may be destructured straight into existing places.
+    let mut t1 = 0
+    let mut t2 = 0
+    (t1, t2) = pair()
+    println(t1)
+    println(t2)
+    return 0
+}

@@ -1,0 +1,8 @@
+// A `let` pattern must be irrefutable. A literal can fail to match, so it
+// belongs in a `match`.
+
+fn main() -> i32 {
+    let x = 5
+    let 1 = x
+    return 0
+}

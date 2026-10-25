@@ -26,6 +26,19 @@ type checker struct {
 	// `dyn Shape` instead of being reported as a mismatch (see checkMatchArms).
 	expectedType *Type
 
+	// pendingStmts holds the statements a lowering produced *in addition* to the
+	// one it returns. Destructuring is desugared into a temporary binding
+	// followed by one statement per name or target (see checker_unpack.go), and
+	// the extra statements must be spliced into the enclosing block rather than
+	// nested in a block of their own: a nested block would push a scope, and the
+	// names a `let (a, b) = pair` introduces have to be visible to the following
+	// statements. checkBlock drains it after each statement.
+	pendingStmts []Stmt
+
+	// unpackTemps counts the hidden temporaries the unpacking lowering has
+	// introduced, so each gets a distinct name (`__unpack1`, `__unpack2`, ...).
+	unpackTemps int
+
 	// modularNegLit is true while lowering an operand of a folded constant
 	// integer expression that is computed modulo an *unsigned* type's width and
 	// whose folded value the annotation can represent. It is what lets

@@ -1,0 +1,1 @@
+error[E-UNPACK-FIELD]: struct pattern binds 1 of Point's 2 field(s); write `..` to ignore the rest

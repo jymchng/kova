@@ -505,3 +505,87 @@ fn derive_Bad(input: DeriveInput) -> TokenStream {
                 t.Errorf("error message should mention 'TokenStream', got: %s", errMsg)
         }
 }
+
+// TestMacroHygieneRenamesArrayPatternBindings: `let [head, ..rest] = $a` inside
+// a macro body binds names in two places - the sub-patterns and RestName, which
+// the parser keeps as a plain string because the rest marker is not a pattern but
+// one name. Both must be introduced, or the macro leaks `head`/`rest` to the call
+// site while its other bindings are renamed.
+func TestMacroHygieneRenamesArrayPatternBindings(t *testing.T) {
+	src := `macro split($a:expr) {
+    {
+        let [head, ..rest] = $a
+        head
+    }
+}
+`
+	f := parseHelper(t, src)
+	if f == nil || len(f.Items) == 0 {
+		t.Fatal("expected at least one item")
+	}
+	md, ok := f.Items[0].(*ast.MacroDef)
+	if !ok {
+		t.Fatalf("expected *ast.MacroDef, got %T", f.Items[0])
+	}
+	expanded, errMsg := ExpandMacro(&MacroDef{Name: md.Name, Params: md.Params, Body: md.Body}, []ast.Expr{&ast.IntLit{Value: 10}})
+	if errMsg != "" {
+		t.Fatalf("expansion error: %s", errMsg)
+	}
+	blk, ok := expanded.(*ast.BlockExpr)
+	if !ok {
+		t.Fatalf("expected *ast.BlockExpr, got %T", expanded)
+	}
+	letStmt, ok := blk.Block.Stmts[0].(*ast.LetStmt)
+	if !ok {
+		t.Fatalf("expected first stmt to be LetStmt, got %T", blk.Block.Stmts[0])
+	}
+	ap, ok := letStmt.Pattern.(*ast.ArrayPattern)
+	if !ok {
+		t.Fatalf("expected ArrayPattern, got %T", letStmt.Pattern)
+	}
+	if !ap.HasRest || ap.RestIndex != 1 || len(ap.Subs) != 1 {
+		t.Fatalf("rest position lost in hygiene: HasRest=%v RestIndex=%d Subs=%d", ap.HasRest, ap.RestIndex, len(ap.Subs))
+	}
+	ip, ok := ap.Subs[0].(*ast.IdentPattern)
+	if !ok {
+		t.Fatalf("expected IdentPattern sub, got %T", ap.Subs[0])
+	}
+	if ip.Name == "head" {
+		t.Errorf("hygiene did not rename 'head': got %s", ip.Name)
+	}
+	if ap.RestName == "rest" || ap.RestName == "" {
+		t.Errorf("hygiene did not rename 'rest': got %q", ap.RestName)
+	}
+}
+
+// TestMacroHygieneKeepsSequenceRest: the rest marker and its position survive
+// hygiene. The walker rebuilds patterns node by node, so a field that is not
+// copied is silently reset - a `(a, ..)` whose RestIndex became 0 would bind `a`
+// to the *last* field instead of the first.
+func TestMacroHygieneKeepsSequenceRest(t *testing.T) {
+	src := `macro tail_of($a:expr) {
+    {
+        let (first, ..) = $a
+        first
+    }
+}
+`
+	f := parseHelper(t, src)
+	md, ok := f.Items[0].(*ast.MacroDef)
+	if !ok {
+		t.Fatalf("expected *ast.MacroDef, got %T", f.Items[0])
+	}
+	expanded, errMsg := ExpandMacro(&MacroDef{Name: md.Name, Params: md.Params, Body: md.Body}, []ast.Expr{&ast.IntLit{Value: 10}})
+	if errMsg != "" {
+		t.Fatalf("expansion error: %s", errMsg)
+	}
+	blk := expanded.(*ast.BlockExpr)
+	letStmt := blk.Block.Stmts[0].(*ast.LetStmt)
+	tp, ok := letStmt.Pattern.(*ast.TuplePattern)
+	if !ok {
+		t.Fatalf("expected TuplePattern, got %T", letStmt.Pattern)
+	}
+	if !tp.HasRest || tp.RestIndex != 1 {
+		t.Fatalf("rest marker lost in hygiene: HasRest=%v RestIndex=%d", tp.HasRest, tp.RestIndex)
+	}
+}

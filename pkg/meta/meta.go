@@ -716,14 +716,13 @@ func (h *hygieneWalker) walkStmt(s ast.Stmt) ast.Stmt {
         }
         switch v := s.(type) {
         case *ast.LetStmt:
-                // The pattern's identifier is a new binding in this scope.
-                renamed := v.Pattern
-                if ip, ok := v.Pattern.(*ast.IdentPattern); ok && !ip.IsWild {
-                        renamed = &ast.IdentPattern{Base: ip.Base, Name: h.introduceBinding(ip.Name),
-                                IsMut: ip.IsMut, IsRef: ip.IsRef, IsWild: ip.IsWild}
-                }
+                // Every name the pattern binds is a new binding in this scope.
+                // This used to special-case only an IdentPattern, so a
+                // destructuring `let (a, b) = ...` (or a struct or an array
+                // pattern) inside a macro body kept its names and leaked them to
+                // the call site while the surrounding bindings were renamed.
                 return &ast.LetStmt{Base: v.Base, IsMut: v.IsMut, IsComptime: v.IsComptime,
-                        Pattern: renamed, Type: v.Type, Init: h.walkExpr(v.Init, nil)}
+                        Pattern: h.walkPattern(v.Pattern), Type: v.Type, Init: h.walkExpr(v.Init, nil)}
         case *ast.ExprStmt:
                 return &ast.ExprStmt{Base: v.Base, X: h.walkExpr(v.X, nil), Semi: v.Semi}
         case *ast.ReturnStmt:
@@ -741,10 +740,9 @@ func (h *hygieneWalker) walkStmt(s ast.Stmt) ast.Stmt {
         case *ast.ForStmt:
                 // For introduces a binding for the loop variable.
                 h.pushScope()
-                if ip, ok := v.Pattern.(*ast.IdentPattern); ok && !ip.IsWild {
-                        v.Pattern = &ast.IdentPattern{Base: ip.Base, Name: h.introduceBinding(ip.Name),
-                                IsMut: ip.IsMut, IsRef: ip.IsRef, IsWild: ip.IsWild}
-                }
+                // A loop pattern may destructure too (p2-05), so every name it
+                // binds is introduced, not only a lone identifier.
+                v.Pattern = h.walkPattern(v.Pattern)
                 body := h.walkBlock(v.Body)
                 h.popScope()
                 return &ast.ForStmt{Base: v.Base, Pattern: v.Pattern, Iter: h.walkExpr(v.Iter, nil),
@@ -786,7 +784,26 @@ func (h *hygieneWalker) walkPattern(p ast.Pattern) ast.Pattern {
                 for i, s := range v.Subs {
                         subs[i] = h.walkPattern(s)
                 }
-                return &ast.TuplePattern{Base: v.Base, Subs: subs}
+                // HasRest/RestIndex must be carried across: they say where the
+                // `..` sits, and a rebuilt pattern that dropped them would place
+                // `(a, ..)`'s bindings at the wrong fields while looking fine.
+                return &ast.TuplePattern{Base: v.Base, Subs: subs, HasRest: v.HasRest, RestIndex: v.RestIndex}
+        case *ast.ArrayPattern:
+                // `[head, ..rest]` binds names twice over: in its sub-patterns and
+                // in RestName, which the parser stores as a plain string rather
+                // than as an IdentPattern (the rest marker is not a pattern, it is
+                // one name). Both have to be introduced, or a macro whose body
+                // destructures an array would leak `head`/`rest` to the call site
+                // while its other bindings were renamed.
+                subs := make([]ast.Pattern, len(v.Subs))
+                for i, s := range v.Subs {
+                        subs[i] = h.walkPattern(s)
+                }
+                rest := v.RestName
+                if rest != "" {
+                        rest = h.introduceBinding(rest)
+                }
+                return &ast.ArrayPattern{Base: v.Base, Subs: subs, HasRest: v.HasRest, RestIndex: v.RestIndex, RestName: rest}
         case *ast.StructPattern:
                 fields := make([]ast.StructPatternField, len(v.Fields))
                 for i, f := range v.Fields {

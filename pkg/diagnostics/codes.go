@@ -410,6 +410,19 @@ const (
 	WMatch002      Code = "W-MATCH-002"
 )
 
+// Destructuring (PRD p2-05) has its own area rather than taking numbers in the
+// E-TYPE- series: each code names one way a destructuring statement can be
+// wrong - its arity, a struct field, a repeated binding, a misplaced rest - so a
+// reader can tell those apart from an ordinary type error. The block is separate
+// from the one above so that adding a code whose name is longer than the ones
+// there does not realign every line of it.
+const (
+	EUnpackArity Code = "E-UNPACK-ARITY"
+	EUnpackDup   Code = "E-UNPACK-DUP"
+	EUnpackField Code = "E-UNPACK-FIELD"
+	EUnpackRest  Code = "E-UNPACK-REST"
+)
+
 // registryEntries is the single source of truth for code identity. It is a
 // slice rather than a map so that a duplicate code value is a *detected* error
 // (E-DIAG-DUP) instead of being silently collapsed by a map literal.
@@ -714,6 +727,10 @@ var registryEntries = []Entry{
 	{Code: EType040, Severity: SeverityError, Summary: "unsupported expression <type>"},
 	{Code: EType041, Severity: SeverityError, Summary: "where predicate in <text> could not be evaluated at compile time"},
 	{Code: EType042, Severity: SeverityError, Summary: "where predicate in <text> evaluated to false"},
+	{Code: EUnpackArity, Severity: SeverityError, Summary: "destructuring pattern or target list binds <number> element(s), but the value has <number>"},
+	{Code: EUnpackDup, Severity: SeverityError, Summary: "duplicate binding `<text>` in one destructuring pattern or assignment"},
+	{Code: EUnpackField, Severity: SeverityError, Summary: "struct pattern names an unknown field `<text>`, or omits fields without `..`"},
+	{Code: EUnpackRest, Severity: SeverityError, Summary: "`..` rest element in an unsupported position"},
 	{Code: WCall001, Severity: SeverityWarning, Summary: "spawn expects a Future<T>, got <text> (will still run)"},
 	{Code: WDiagUnused, Severity: SeverityWarning, Summary: "a registered code is never emitted by any call site"},
 	{Code: WMatch001, Severity: SeverityWarning, Summary: "unreachable match arm: an earlier arm already matches every value"},

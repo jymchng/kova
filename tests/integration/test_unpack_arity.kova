@@ -1,0 +1,7 @@
+// A tuple pattern must bind exactly the value's elements, or say `..`.
+
+fn main() -> i32 {
+    let (a, b) = (1, 2, 3)
+    println(a)
+    return 0
+}

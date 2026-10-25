@@ -1,0 +1,1 @@
+error[E-TYPE-001]: a `let` pattern must be irrefutable; a literal, enum or or-pattern can fail to match, so write it in a `match`

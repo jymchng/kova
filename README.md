@@ -357,6 +357,7 @@ byte-identical apart from the prefix.
 | ✅ | **Arrays** `[T; N]`, **tuples** `(T, U)` with field access (`.0`, `.1`, and nested chains such as `t.0.0` / `d.0.0.0`), **slices** `&[T]` (indexing follows a reference receiver: `r[i]` on a `&[T; N]`, a `&mut [T; N]`, a `&str`/`String` or a reference to any of those is the element of the pointed-to value, one dereference per reference level, on the read path and on the address path behind `r[i] = x`), and the **repeat literal** `[val; count]`, which fills every slot with `val` (the count is part of the array's type, so it must be an integer literal constant — a named `const` folds to one — and an element that owns heap storage, such as a `String`, `Vec`, `HashMap`, `Set` or a composite containing one, is refused for a count above 1, because every slot would share the one value's buffer) |
 | ✅ | **References** `&T` and `&mut T` |
 | ✅ | **Pattern matching** — literals, identifiers, wildcards, enums, structs, or-patterns; built-in `Ok`/`Err`/`Some`/`None` constructors accept an explicit type-argument list (`Ok[i32, String](42)`, `Some[i32](7)`, `None[i32]`); built-in variant patterns test their sub-patterns recursively, so `Ok(0)` and `Ok(_)` select different arms; string-literal patterns (`"a"`) compare string contents on both `str`/`&str` and `String` scrutinees; a tuple, enum-payload or struct pattern may name only the fields it needs and let a single `..` stand for the rest (`(first, ..)`, `(.., last)`, `(a, .., c)`, `Shape::Rect(w, ..)`, `P { a, .. }`), while a `..` outside such a pattern is rejected — see [Tuple and struct rest patterns](#tuple-and-struct-rest-patterns) |
+| ✅ | **Destructuring and simultaneous assignment** — `let (a, b) = pair`, `let Point { x, y } = p`, `let [head, ..tail] = xs` with `_` discards, nested patterns and a `..` rest (a `&[T]` view), plus `(a, b) = (b, a)` writing locals, fields and elements from one evaluation of the right-hand side; arity, field names, duplicate bindings and misplaced rests are compile-time errors, and a destructuring assignment cannot target a non-place — see [Destructuring and Simultaneous Assignment](#destructuring-and-simultaneous-assignment) |
 | ✅ | **Match exhaustiveness** — a match over a finite enum/`Option`/`Result` scrutinee must cover every variant unless a `_` or binding catch-all is present; the missing variants are named and obviously dead arms warn (`unreachable match arm`) |
 | ✅ | **Match arm result types** — the arms of a match are unified and coerced, so every arm the phi selects has the same LLVM type: integer widths widen, `&str`/`String` and `Result`/`Option` payload slots are rebuilt, and arms of *different* concrete types join at the declared result type when it is a trait object both of them implement (`fn pick(n: i32) -> dyn Shape { match n { 0 => Circle { r: 2 }, _ => Square { s: 3 } } }` boxes each arm into a `dyn Shape` fat pointer); arms with no such common type keep the `match arm result type X does not match the other arms' type Y` error |
 | ✅ | **User-defined error conversion** — `?` returns early with the enclosing function's error type, applying the built-in `&str`→`String` coercion or a declared `impl From<E> for E2` conversion; a missing, ambiguous, or malformed conversion is a compile-time error, and a second `impl` of the same trait for the same type is rejected at its declaration |
@@ -3585,6 +3586,182 @@ receiver kind), `test_slice_bound_*.kova` / `test_slice_order.kova` /
 `test_slice_runtime_*.kova` panics, and `test_for_range_step*.kova` for the
 stepped loop; `tests/acceptance/ergonomics_slicing/` runs the whole surface as
 one program.
+
+---
+
+## Destructuring and Simultaneous Assignment
+
+A `let` can name the parts of a value in one step, and one assignment can write
+several places from one evaluation of its right-hand side. Both are desugared
+into ordinary bindings and projections of a hidden temporary, so the rest of the
+language applies unchanged: destructuring a non-`Copy` value moves it, a rest
+element is a view, and every element read is bounds-checked.
+
+```kova
+struct Point { x: i32, y: i32 }
+struct Record { id: i32, name: &str, score: i32 }
+
+fn min_max(values: &[i32]) -> (i32, i32) {
+    let lo = values[0]
+    let hi = values[0]
+    let i = 1
+    while i < len(values) {
+        if values[i] < lo {
+            lo = values[i]
+        }
+        if values[i] > hi {
+            hi = values[i]
+        }
+        i = i + 1
+    }
+    return (lo, hi)
+}
+
+fn total(values: &[i32]) -> i32 {
+    let sum = 0
+    let i = 0
+    while i < len(values) {
+        sum = sum + values[i]
+        i = i + 1
+    }
+    return sum
+}
+
+fn main() -> i32 {
+    // A call that returns several values.
+    let samples = [40, 12, 99, 7]
+    let (lo, hi) = min_max(samples[..])
+    println(lo)                      // 7
+    println(hi)                      // 99
+
+    // A struct by field name, with `..` for the fields you do not need.
+    let Record { id, score, .. } = Record { id: 7, name: "nova", score: 90 }
+    println(id)                      // 7
+    println(score)                   // 90
+
+    // A sequence by position: first, the middle as a view, and last.
+    let codes = [11, 22, 33, 44, 55]
+    let [first, ..middle, last] = codes
+    println(first)                   // 11
+    println(len(middle))             // 3
+    println(total(middle))           // 99
+    println(last)                    // 55
+
+    // A Vec whose length only exists at run time: same spelling, and the rest
+    // is last because nothing else can be positioned.
+    let mut grown: Vec<i32> = Vec::new[i32]()
+    grown.push(8)
+    grown.push(16)
+    grown.push(32)
+    let [head, ..tail] = grown
+    println(head)                    // 8
+    println(total(tail))             // 48
+
+    // `_` discards a position without naming it.
+    let Point { y: oy, .. } = Point { x: 3, y: 4 }
+    println(oy)                      // 4
+
+    // A swap needs no temporary of your own...
+    let a = 1
+    let b = 2
+    (a, b) = (b, a)
+    println(a * 10 + b)              // 21
+
+    // ...and a right-hand side is one evaluation, so it may use both old values.
+    let m = 10
+    let n = 20
+    (m, n) = (n, m + n)
+    println(m)                       // 20
+    println(n)                       // 30
+
+    // Targets may be places, not only locals.
+    let corner = Point { x: 0, y: 0 }
+    let slots = [0, 0]
+    (corner.x, slots[1]) = (100, 200)
+    println(corner.x)                // 100
+    println(slots[1])                // 200
+    return 0
+}
+```
+
+### The pattern forms
+
+| Form | Written as | Binds |
+| ---- | ---------- | ----- |
+| tuple | `let (x, y) = pair`, `let (ox, oy) = coords(p)` | the tuple's fields, in order |
+| struct | `let Point { x, y } = p`, `let Point { y: only, .. } = p` | the named fields, shorthand or `field: name` |
+| array, slice, `Vec` | `let [a, b] = xs`, `let [head, ..tail] = xs`, `let [..head, last] = xs`, `let [a, ..mid, d] = xs`, `let [..] = xs` | elements by position; a `..` name binds the elements it stands for |
+| discard | `let (a, _) = pair`, `(_, only) = (1, 2)` | nothing: the value is dropped, not bound |
+| nested | `let (Point { x, .. }, [_, last]) = bundle` | whatever the inner patterns name |
+| simultaneous assignment | `(a, b) = (b, a)`, `[p, q, r] = [r, p, q]`, `(p.x, xs[1]) = (100, 200)` | existing places: a local, a field, an element |
+
+A pattern may nest as deeply as the value does, and the mixed pattern above
+destructures a tuple of a struct and an array in one statement.
+
+### What the semantics guarantee
+
+- **The right-hand side is evaluated once, before any target is written.** That
+  is what makes `(a, b) = (b, a)` a swap and `(m, n) = (n, m + n)` take the old
+  `m` for its second element. A function call on the right runs once, however
+  many names are bound from it.
+- **Arity is checked at compile time**, for a tuple against its field count and
+  for an array against its length. A slice or a `Vec` has no compile-time length,
+  so it may only be destructured with a rest, and a rest that is not last needs
+  element positions that do not exist until run time - it is rejected rather than
+  placed wrongly.
+- **A struct pattern names every field it uses**, so a field you meant to keep is
+  never silently dropped: write `..` for the rest.
+- **One name, one binding.** A pattern (or an assignment's target list) may not
+  bind the same name twice; the second binding would overwrite the first without
+  a word.
+- **Moves are ordinary moves.** A tuple of `Copy` values is `Copy`, so the
+  original is still readable after `let (a, b) = pair`; a struct, `Vec` or
+  `String` is not, so destructuring it binds by value and the container is moved
+  - reading it afterwards is `error[E-BORROW-MOVE]: use of moved value`.
+- **The rest is a view, not a copy.** `[head, ..tail]` binds `tail` to a `&[T]`
+  over the elements the pattern does not name - the same checked slice lowering
+  [Slicing and Ranges](#slicing-and-ranges) describes, so it allocates nothing and
+  reading an element of it is bounds-checked. `[a, ..mid, d]` over a
+  four-element array binds the two middle elements only.
+- **A `let` pattern must be irrefutable.** A literal, a range or an `enum` variant
+  can fail to match, so it belongs in a `match`; `let 1 = x` is rejected.
+- **`comptime let` binds one name** and does not destructure.
+
+A statement may begin with `(` or `[`: a call or an index is not continued across
+a line break, so a line that starts with a bracket after a `let` is a new
+statement rather than a call of the previous line's value. A bracket on the same
+line as its callee still continues the expression, including a multi-line
+argument list.
+
+### Diagnose before you run
+
+Every rejection names the element or the field it is about.
+
+| Diagnostic | When |
+| ---------- | ---- |
+| ``error[E-UNPACK-ARITY]: tuple pattern binds 2 element(s), but the value is a 3-tuple (use `..` to ignore the tail)`` | the pattern and the value disagree on arity |
+| ``error[E-UNPACK-ARITY]: array pattern binds 2 element(s), but the value has 4 (use `..` to ignore the tail)`` | the same for an array whose length is known |
+| `error[E-UNPACK-ARITY]: tuple pattern requires a tuple value, but this is .::Point` | a tuple pattern on a non-tuple |
+| `error[E-UNPACK-ARITY]: a destructuring assignment needs a tuple or an array on the right, but this is i32` | `(a, b) = 3` |
+| `error[E-UNPACK-FIELD]: unknown field `z` in pattern for Point` | a struct pattern names a field the struct does not have |
+| ``error[E-UNPACK-FIELD]: struct pattern binds 1 of Point's 2 field(s); write `..` to ignore the rest`` | a struct pattern omits a field without `..` |
+| ``error[E-UNPACK-REST]: in a slice or `Vec` pattern the `..` rest must come last, because the length is only known at run time; write `[head, ..tail]`, not `[..tail, last]` `` | a non-final rest on a slice or `Vec` |
+| ``error[E-UNPACK-DUP]: duplicate binding `a` in one pattern: each name may be bound once (the first binding is at 5:10)`` | one pattern binds a name twice |
+| ``error[E-UNPACK-DUP]: duplicate target `a` in one destructuring assignment: each place may be written once`` | one target list writes a place twice |
+| `error[E-TYPE-001]: cannot assign to this expression: a destructuring target must be a local, a field or an element` | `(1, b) = (2, 3)` |
+| ``error[E-TYPE-001]: a `let` pattern must be irrefutable; a literal, enum or or-pattern can fail to match, so write it in a `match` `` | `let 1 = x` |
+| ``error[E-TYPE-001]: a `comptime let` binds a single name; destructuring is not supported at compile time`` | `comptime let (a, b) = ...` |
+| ``error[E-BORROW-MOVE]: use of moved value: `xs` `` | reading a container after a pattern moved it |
+| ``error[E-CALL-119]: unsupported pattern form `[a, b]` array pattern; it binds elements in a `let` or a destructuring assignment, and matching a sequence by position in a `match` arm is not supported`` | an array pattern in a `match` arm |
+
+Working coverage lives in `tests/integration/test_unpack_tuple.kova`,
+`test_unpack_struct.kova`, `test_unpack_array_rest.kova`, `test_unpack_vec.kova`,
+`test_unpack_wildcard.kova` and `test_unpack_swap.kova` (the positive forms),
+`test_unpack_arity.kova`, `test_unpack_field.kova`,
+`test_unpack_fields_omitted.kova`, `test_unpack_dup.kova`,
+`test_unpack_rest_position.kova`, `test_unpack_target.kova`,
+`test_unpack_refutable.kova` and `test_unpack_move.kova` (the diagnostics), and
+`tests/acceptance/ergonomics_unpacking/` runs the whole surface as one program.
 
 ---
 

@@ -1,0 +1,24 @@
+// A Vec destructures like a slice: the pattern reads through a checked view, so
+// a Vec whose length is too short panics instead of reading past its elements.
+//
+// Destructuring a `Vec` binds it by value, so the pattern moves the container;
+// the rest element is a view of the storage the pattern now owns.
+
+fn main() -> i32 {
+    let mut xs: Vec<i32> = Vec::new[i32]()
+    xs.push(4)
+    xs.push(5)
+    xs.push(6)
+
+    let [first, ..rest] = xs
+    println(first)
+    println(len(rest))
+    println(rest[1])
+
+    // A slice parameter destructures the same way.
+    let words = [7, 8, 9]
+    let [w, ..] = words[1..]
+    println(w)
+    println(len(rest))
+    return 0
+}

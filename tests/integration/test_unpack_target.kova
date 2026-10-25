@@ -1,0 +1,8 @@
+// Every target of a simultaneous assignment must be a place a plain
+// assignment could write.
+
+fn main() -> i32 {
+    let mut b = 0
+    (1, b) = (2, 3)
+    return 0
+}

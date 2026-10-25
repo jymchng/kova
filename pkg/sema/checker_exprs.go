@@ -69,6 +69,14 @@ func (c *checker) checkBlockExpecting(b *ast.Block, expected *Type) *Block {
 		if hs != nil {
 			hb.Stmts = append(hb.Stmts, hs)
 		}
+		// A lowering may have produced more than one statement (destructuring
+		// desugars into a temporary plus one binding per name). They belong
+		// after the statement that produced them, in this same block, so the
+		// names it introduces stay visible to the statements that follow.
+		if len(c.pendingStmts) > 0 {
+			hb.Stmts = append(hb.Stmts, c.pendingStmts...)
+			c.pendingStmts = nil
+		}
 	}
 	// If the last statement was an expression without semicolon, it's the block's value.
 	if len(b.Stmts) > 0 {
@@ -238,6 +246,15 @@ func (c *checker) checkStmt(s ast.Stmt) Stmt {
 	case *ast.ContinueStmt:
 		return &ContinueStmt{SpanV: v.S}
 	case *ast.AssignStmt:
+		// A tuple or array of places on the left is a simultaneous assignment:
+		// every target is written from one evaluation of the right-hand side
+		// (see checkUnpackAssign).
+		if tl, ok := v.Target.(*ast.TupleLit); ok {
+			return c.checkUnpackAssign(v, tl.Elems)
+		}
+		if al, ok := v.Target.(*ast.ArrayLit); ok {
+			return c.checkUnpackAssign(v, al.Elems)
+		}
 		target := c.checkExpr(v.Target)
 		var targetTy *Type
 		if target != nil {
@@ -429,13 +446,17 @@ func (c *checker) checkLet(v *ast.LetStmt) *LetStmt {
 		ty = initTy
 	}
 	init = c.checkDeclaredValue(init, ty, v.S)
-	// Bind pattern (just identifier for v1)
+	// Bind pattern: a plain identifier binds directly; every other irrefutable
+	// pattern (a tuple, a struct, an array, `_`) is lowered by desugaring into
+	// projections of a temporary (see checker_unpack.go). Before p2-05 the
+	// non-identifier forms were accepted here and bound nothing, so
+	// `let (a, b) = pair` type-checked and then reported `undefined name a`.
 	if ip, ok := v.Pattern.(*ast.IdentPattern); ok {
 		lv := &LocalVar{Name: ip.Name, Type: ty, IsMut: v.IsMut || ip.IsMut, IsComptime: v.IsComptime, Index: c.scope.NewSlot(), Span: ip.S}
 		c.scope.Define(ip.Name, &Symbol{Kind: SymLocal, Name: ip.Name, Typ: ty, Var: lv, IsMut: v.IsMut, Span: ip.S})
 		return &LetStmt{SpanV: v.S, Name: ip.Name, Ty: ty, Init: init, IsMut: v.IsMut, IsComptime: v.IsComptime, Var: lv}
 	}
-	return &LetStmt{SpanV: v.S, Ty: ty, Init: init, IsMut: v.IsMut, IsComptime: v.IsComptime}
+	return c.checkUnpackLet(v, ty, init)
 }
 
 // checkDeclaredValue checks a value written at a position whose type is already

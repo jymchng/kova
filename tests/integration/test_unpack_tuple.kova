@@ -1,0 +1,22 @@
+// Tuple destructuring binds every element, including from a call result.
+// The right-hand side is evaluated once, so a tuple returning function runs
+// once even though three names are bound from it.
+
+fn triple() -> (i32, i32, i32) {
+    return (7, 8, 9)
+}
+
+fn main() -> i32 {
+    let pair = (11, 22)
+    let (a, b) = pair
+    println(a)
+    println(b)
+
+    let (x, y, z) = triple()
+    println(x + y + z)
+
+    // A tuple of Copy values is not consumed by the pattern: the original is
+    // still readable afterwards.
+    println(pair.0)
+    return 0
+}

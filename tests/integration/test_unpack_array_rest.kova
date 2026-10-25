@@ -1,0 +1,31 @@
+// Array patterns destructure by position. The `..` rest collects the elements
+// the pattern does not name, as a `&[T]` view, and it may sit at the front, in
+// the middle or at the end when the length is known.
+
+fn main() -> i32 {
+    let items = [10, 20, 30, 40]
+
+    let [first, second, ..] = items
+    println(first + second)
+
+    let [head, ..tail] = items
+    println(head)
+    println(len(tail))
+    println(tail[0])
+    println(tail[2])
+
+    let [..head2, last] = items
+    println(len(head2))
+    println(last)
+
+    let [a, ..mid, d] = items
+    println(a)
+    println(len(mid))
+    println(mid[0])
+    println(d)
+
+    // A bare `..` names nothing but still fixes the positions around it.
+    let [.., end] = items
+    println(end)
+    return 0
+}

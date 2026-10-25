@@ -1,0 +1,11 @@
+// A slice or `Vec` has no compile-time length, so a rest element that is not
+// last cannot be positioned and is rejected instead of binding wrongly.
+
+fn main() -> i32 {
+    let mut xs: Vec<i32> = Vec::new[i32]()
+    xs.push(1)
+    xs.push(2)
+    let [..r, last] = xs
+    println(last)
+    return 0
+}

@@ -1,0 +1,141 @@
+// ergonomics_unpacking - p2-05 executed end to end.
+//
+// A small report is built the way a program that returns several values is
+// written: a function hands back a tuple, a struct is taken apart by field
+// name, a sequence is split into its first element, its middle and its last,
+// and two counters are swapped without a temporary of the programmer's own.
+//
+// Every printed number is chosen so a wrong lowering cannot match it. The
+// simultaneous assignments would print the pre-swap values if the right-hand
+// side were evaluated twice, a destructuring `let` that bound nothing would
+// print zeros, a rest view with the wrong base or length changes both the count
+// printed after it and the total read through it, and a nested pattern that
+// projected the wrong field changes the last sum.
+//
+// The pattern forms are exercised in the order of the PRD's rollout (tuple,
+// struct, array with rest, simultaneous assignment), so a failure names its own
+// stage by the last line printed.
+
+struct Point { x: i32, y: i32 }
+struct Record { id: i32, name: &str, score: i32 }
+
+// A function that returns two values: the smallest and the largest sample.
+fn min_max(values: &[i32]) -> (i32, i32) {
+    let lo = values[0]
+    let hi = values[0]
+    let i = 1
+    while i < len(values) {
+        if values[i] < lo {
+            lo = values[i]
+        }
+        if values[i] > hi {
+            hi = values[i]
+        }
+        i = i + 1
+    }
+    return (lo, hi)
+}
+
+// The total of a sequence view, so a rest element is really read.
+fn total(values: &[i32]) -> i32 {
+    let sum = 0
+    let i = 0
+    while i < len(values) {
+        sum = sum + values[i]
+        i = i + 1
+    }
+    return sum
+}
+
+// A point's coordinates as a tuple, to destructure a call result.
+fn coords(p: Point) -> (i32, i32) {
+    return (p.x, p.y)
+}
+
+fn main() -> i32 {
+    // 1. Tuple destructuring from a call, and from a bound value.
+    let samples = [40, 12, 99, 7]
+    let (lo, hi) = min_max(samples[..])
+    println(lo)
+    println(hi)
+
+    let origin = Point { x: 3, y: 4 }
+    let (ox, oy) = coords(origin)
+    println(ox * ox + oy * oy)
+
+    // 2. Struct destructuring: named fields, and `..` for the rest.
+    let record = Record { id: 7, name: "nova", score: 90 }
+    let Record { id, score, .. } = record
+    println(id)
+    println(score)
+    println(id * 1000 + score)
+
+    // 3. Array destructuring: first, rest and last, with the rest read as a
+    // view. `[..firstHalf, last]` and a bare `..` fix the positions around a
+    // rest that is not bound.
+    let codes = [11, 22, 33, 44, 55]
+    let [first, ..middle, last] = codes
+    println(first)
+    println(len(middle))
+    println(middle[0])
+    println(middle[1])
+    println(last)
+    println(total(middle))
+
+    let [.., tail] = codes
+    println(tail)
+
+    // 4. Simultaneous assignment: a swap, a three-way rotation, and a
+    // right-hand side that reads both old values before writing either.
+    let left = 1
+    let right = 2
+    (left, right) = (right, left)
+    println(left * 10 + right)
+
+    let p = 1
+    let q = 2
+    let r = 3
+    [p, q, r] = [r, p, q]
+    println(p * 100 + q * 10 + r)
+
+    let m = 10
+    let n = 20
+    (m, n) = (n, m + n)
+    println(m)
+    println(n)
+
+    // 5. A destructuring assignment into places that are not locals: a field
+    // and an element, so the lowering stores through a projection.
+    let corner = Point { x: 0, y: 0 }
+    let slots = [0, 0]
+    (corner.x, slots[1]) = (100, 200)
+    println(corner.x)
+    println(slots[1])
+
+    // 6. A nested pattern: a tuple of a struct and an array in one statement,
+    // with `_` discarding the element in between.
+    let bundle = (Point { x: 3, y: 4 }, [5, 6])
+    let (Point { x: bx, .. }, [_, blast]) = bundle
+    println(bx + blast)
+
+    // 7. A `Vec` grown at run time, so its length is only known then: the rest
+    // element is a view of the storage the pattern now owns.
+    let mut grown: Vec<i32> = Vec::new[i32]()
+    grown.push(8)
+    grown.push(16)
+    grown.push(24)
+    grown.push(32)
+    let [head, ..rest] = grown
+    println(head)
+    println(len(rest))
+    println(rest[0])
+    println(rest[2])
+    println(total(rest))
+
+    // 8. A slice parameter destructured the same way: `xs[1..]` is a view, and
+    // the pattern's own rest narrows it again.
+    let [w, ..] = samples[1..]
+    println(w)
+    println(len(samples[1..]))
+    return 0
+}

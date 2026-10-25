@@ -1,1 +1,1 @@
-error[E-PARSE-002]: `..` rest pattern is only allowed inside a tuple or enum-variant pattern, e.g. `(first, ..)`
+error[E-PARSE-002]: `..` rest pattern is only allowed inside a tuple, array or enum-variant pattern, e.g. `(first, ..)`

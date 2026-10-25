@@ -1,0 +1,27 @@
+// Struct destructuring binds named fields. `..` stands for the fields the
+// pattern does not name, and a nested pattern destructures a field in place.
+//
+// A struct is not Copy, so a pattern that binds its fields binds the struct by
+// value: the original is moved, exactly as `let q = p` would move it. Each
+// pattern below therefore gets its own struct.
+
+struct Point { x: i32, y: i32 }
+struct Line { from: Point, to: Point }
+
+fn main() -> i32 {
+    let Point { x, y } = Point { x: 3, y: 4 }
+    println(x)
+    println(y)
+
+    // Only one field, with `..` for the rest.
+    let Point { y: only, .. } = Point { x: 3, y: 9 }
+    println(only)
+
+    // A nested struct pattern inside a struct pattern.
+    let l = Line { from: Point { x: 1, y: 2 }, to: Point { x: 5, y: 6 } }
+    let Line { from: Point { x: fx, y: fy }, to: Point { x: tx, .. } } = l
+    println(fx)
+    println(fy)
+    println(tx)
+    return 0
+}

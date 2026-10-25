@@ -1,0 +1,10 @@
+// Omitting a field without `..` is rejected rather than binding nothing and
+// looking like it worked: the pattern must say which fields it drops.
+
+struct Point { x: i32, y: i32 }
+
+fn main() -> i32 {
+    let Point { x } = Point { x: 1, y: 2 }
+    println(x)
+    return 0
+}

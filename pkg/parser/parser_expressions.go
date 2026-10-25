@@ -336,8 +336,36 @@ func (p *Parser) parseCallArgs() ([]ast.CallArg, []ast.Expr) {
 // indexing, casts, etc.) to an already-parsed primary expression. This is
 // used by the macro repetition parser to continue parsing the body template
 // after the captured variable name has been consumed.
+func (p *Parser) bracketOnNewLine() bool {
+        // The comparison is with the *last consumed token*, not with x.Span():
+        // a span's end is the start of the token after the expression, so for
+        // `let s = [0, 0]` followed by `(s[0], b) = (1, 2)` the array's span ends
+        // on the line of the `(` and the bracket looked like it continued the
+        // array literal - it was parsed as a call, `[0, 0](s[0], b)`, and the
+        // `=` was then a syntax error. The previous token ends where the
+        // expression really ends, so a bracket on the next line is a new
+        // statement.
+        end := 0
+        if p.pos > 0 && p.pos-1 < len(p.tokens) {
+                end = p.tokens[p.pos-1].Span.End.Line
+        }
+        return p.peek().Span.Start.Line > end
+}
+
 func (p *Parser) applyPostfix(x ast.Expr) ast.Expr {
         for {
+                // A call or an index does not continue an expression across a
+                // line break. Without this, `let a = 1` followed by the
+                // statement `(a, b) = (b, a)` parsed as the single expression
+                // `1(a, b)` and the `=` was then a parse error, so no statement
+                // could ever begin with `(` or `[` — exactly how simultaneous
+                // assignment and array destructuring are written (PRD p2-05).
+                // A continuation on the same line is unaffected: `f(`, `xs[`,
+                // and a multi-line argument list all keep the bracket on the
+                // line of the callee.
+                if k := p.peek().Kind; (k == lexer.OpLParen || k == lexer.OpLBracket) && p.bracketOnNewLine() {
+                        return x
+                }
                 switch p.peek().Kind {
                 case lexer.OpLParen:
                         // Call

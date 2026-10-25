@@ -2569,6 +2569,14 @@ func patternFormName(p ast.Pattern) string {
 	switch p.(type) {
 	case *ast.RangePattern:
 		return "`lo..=hi` range pattern; match a range with an arm guard such as `n if n >= lo && n <= hi`"
+	case *ast.ArrayPattern:
+		// A bracketed sequence pattern is a *binding* form: it was added in
+		// p2-05 so `let [head, ..tail] = xs` can name the elements of a
+		// sequence. Matching a sequence by position in a `match` arm needs the
+		// element patterns to be refutable and the arity to be checked against
+		// each arm, which is structural pattern matching (p2-07). Say which
+		// construct it belongs to instead of naming a Go type at the user.
+		return "`[a, b]` array pattern; it binds elements in a `let` or a destructuring assignment, and matching a sequence by position in a `match` arm is not supported"
 	}
 	return fmt.Sprintf("%T", p)
 }

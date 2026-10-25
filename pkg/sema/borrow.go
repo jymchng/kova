@@ -174,6 +174,19 @@ func (bc *borrowChecker) isCopyType(t *Type) bool {
                 return true // references are Copy
         case TypeArray:
                 return bc.isCopyType(t.Elem) // arrays of Copy are Copy
+        case TypeTuple:
+                // A tuple is Copy exactly when every field is: it is a value with
+                // inline layout, like an array. Without this a tuple of integers
+                // counted as movable, so `let t2 = pair` and - once destructuring
+                // landed (PRD p2-05) - `let (a, b) = pair` reported a move of a
+                // value that is copied, and the original could never be read
+                // again.
+                for _, f := range t.Fields {
+                        if !bc.isCopyType(f.Type) {
+                                return false
+                        }
+                }
+                return true
         }
         return false // structs, String, etc. are not Copy
 }

@@ -363,11 +363,41 @@ func (p *Parser) parsePatternAtom() ast.Pattern {
 		}
 		p.expect(lexer.OpRParen, "')'")
 		return tp
+	case lexer.OpLBracket:
+		// Array pattern: `[a, b]`, `[head, ..tail]`, `[..]`. This is the
+		// sequence spelling of a tuple pattern, so it records the rest
+		// position the same way; `let [a, b] = xs` destructures an array, a
+		// slice or a `Vec` by position (PRD p2-05).
+		p.advance()
+		ap := &ast.ArrayPattern{Base: ast.Base{S: p.spanFrom(startTok)}, RestIndex: -1}
+		for !p.check(lexer.OpRBracket) && !p.atEnd() {
+			if p.check(lexer.OpDotDot) {
+				restTok := p.advance()
+				if ap.HasRest {
+					p.errorf(diagnostics.EParse004, restTok.Span, "an array pattern may contain at most one `..` rest element")
+				} else {
+					ap.HasRest = true
+					ap.RestIndex = len(ap.Subs)
+					// An optional name binds the rest: `[head, ..tail]` binds
+					// `tail` to the remaining elements as a `&[T]` view.
+					if p.check(lexer.TokenIdent) {
+						ap.RestName = p.advance().Value
+					}
+				}
+			} else {
+				ap.Subs = append(ap.Subs, p.parsePattern())
+			}
+			if !p.accept(lexer.OpComma) {
+				break
+			}
+		}
+		p.expect(lexer.OpRBracket, "']'")
+		return ap
 	case lexer.OpDotDot:
-		// A `..` outside a tuple/enum payload pattern has no elements to
+		// A `..` outside a tuple/array/enum payload pattern has no elements to
 		// stand for. Name the supported spellings instead of falling into
 		// the generic "expected pattern, found ..".
-		p.errorf(diagnostics.EParse002, startTok.Span, "`..` rest pattern is only allowed inside a tuple or enum-variant pattern, e.g. `(first, ..)`")
+		p.errorf(diagnostics.EParse002, startTok.Span, "`..` rest pattern is only allowed inside a tuple, array or enum-variant pattern, e.g. `(first, ..)`")
 		p.advance()
 		return &ast.WildPattern{Base: ast.Base{S: p.spanFrom(startTok)}}
 	case lexer.TokenIdent, lexer.KwNova:

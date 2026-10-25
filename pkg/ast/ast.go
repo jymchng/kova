@@ -614,6 +614,28 @@ type TuplePattern struct {
 
 func (*TuplePattern) isPattern() {}
 
+// ArrayPattern is a bracketed sequence pattern in a `let`, e.g. `[a, b]`,
+// `[head, ..tail]` or `[..]`. It destructures an array, a slice or a `Vec` by
+// position; the `..` rest element (at most one) stands for the elements the
+// pattern does not name and binds a view of them.
+type ArrayPattern struct {
+        Base
+        Subs []Pattern
+        // HasRest / RestIndex have the same meaning as in TuplePattern: RestIndex
+        // is the number of written subs before the `..`, so a sub at index i
+        // binds element i when i < RestIndex and the element (len(Subs)-1-i)
+        // from the end otherwise.
+        HasRest   bool
+        RestIndex int
+        // RestName is the name written after the rest marker, as in
+        // `[head, ..tail]`, or "" for a bare `..` that only stands for the
+        // unnamed elements. The rest collects the remaining elements as a
+        // `&[T]` view.
+        RestName string
+}
+
+func (*ArrayPattern) isPattern() {}
+
 type StructPattern struct {
         Base
         Path  []string

@@ -1,0 +1,12 @@
+// A struct pattern must name fields the struct has. `..` stands for the fields
+// the pattern does not name, so `z` is reported and nothing else: the sibling
+// fixture test_unpack_fields_omitted covers the pattern that names a real field
+// but forgets `..`.
+
+struct Point { x: i32, y: i32 }
+
+fn main() -> i32 {
+    let Point { x, z, .. } = Point { x: 1, y: 2 }
+    println(x)
+    return 0
+}

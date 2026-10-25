@@ -1,0 +1,8 @@
+// One pattern may not bind the same name twice: the second binding would
+// silently overwrite the first.
+
+fn main() -> i32 {
+    let (a, a) = (1, 2)
+    println(a)
+    return 0
+}

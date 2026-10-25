@@ -1,0 +1,27 @@
+// `_` discards an element without binding it, and patterns nest freely.
+
+struct Point { x: i32, y: i32 }
+
+fn main() -> i32 {
+    let (a, _) = (5, 6)
+    println(a)
+
+    let [_, second] = [1, 2]
+    println(second)
+
+    let Point { x, .. } = Point { x: 40, y: 50 }
+    println(x)
+
+    // A discard on the left of a simultaneous assignment: the value is still
+    // evaluated, and the named target is still written.
+    let mut only = 0
+    (_, only) = (1, 2)
+    println(only)
+
+    // Nested patterns mix all of the above.
+    let mixed = (Point { x: 7, y: 8 }, [90, 91])
+    let (Point { x: mx, .. }, [_, mlast]) = mixed
+    println(mx)
+    println(mlast)
+    return 0
+}
