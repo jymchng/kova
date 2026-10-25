@@ -1,0 +1,11 @@
+// The callee lives in its own module, so the defaults are filled across a
+// module boundary rather than inside the file that calls them.
+
+pub fn describe(id: i32, port: i32 = 8080, tls: i32 = 1) -> i32 {
+    return id * 1000000 + port * 10 + tls;
+}
+
+// The default names the parameter declared before it.
+pub fn scaled(base: i32, factor: i32 = base + 1) -> i32 {
+    return base * factor;
+}

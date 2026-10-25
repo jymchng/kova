@@ -1,0 +1,6 @@
+// Negative: a default expression that is not usable at the parameter type.
+fn f(x: i32 = "not an int") -> i32 { return x }
+
+fn main() {
+    println(f());
+}

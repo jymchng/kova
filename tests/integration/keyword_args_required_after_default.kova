@@ -1,0 +1,6 @@
+// Negative: a required parameter after a defaulted one.
+fn f(a: i32 = 1, b: i32) -> i32 { return a + b }
+
+fn main() {
+    println(f(1, 2));
+}

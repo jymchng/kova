@@ -1,0 +1,6 @@
+// Negative: the same parameter supplied twice.
+fn f(a: i32, b: i32) -> i32 { return a + b }
+
+fn main() {
+    println(f(a: 1, a: 2));
+}

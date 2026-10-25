@@ -360,6 +360,106 @@ func (c *checker) validateParamDefaults(fn *Function, decl *ast.FnDecl) {
                         c.bag.Error(diagnostics.ECall098, p.Span, "parameter `%s` has no default, but follows a parameter with a default; required parameters must precede defaulted parameters", p.Name)
                 }
         }
+        c.checkParamDefaultTypes(decl)
+}
+
+// checkParamDefaultTypes reports E-CALL-120 when a default expression is not
+// usable at its parameter's declared type (PRD p2-02 section 12: "default
+// expression has an incompatible type"). Without it the mismatch surfaced only
+// once somebody *called* the function and the default was substituted into the
+// call site -- `fn f(x: i32 = "not an int")` type-checked on its own.
+//
+// The default is checked in a throwaway child scope that declares the
+// parameters *before* it, because section 8 allows a default to name an earlier
+// parameter (`fn configure(base: i32, doubled: i32 = base * 2)`); without those
+// declarations every such default would look like an undefined name.
+//
+// The probe is speculative: every diagnostic it produces is discarded and only
+// the one mismatch this function owns is kept. A default that merely reaches a
+// name this scope cannot resolve is still left to the call site, which
+// substitutes the real argument expression and checks it there.
+func (c *checker) checkParamDefaultTypes(decl *ast.FnDecl) {
+        savedScope, savedExpected := c.scope, c.expectedType
+        c.expectedType = nil
+        defer func() { c.scope, c.expectedType = savedScope, savedExpected }()
+
+        c.scope = NewScope(savedScope)
+        for _, p := range decl.Params {
+                if p.IsSelf || p.IsRefSelf {
+                        continue
+                }
+                pt := c.probeParamType(p)
+                if p.Default != nil && pt != nil {
+                        snap := len(c.bag.All())
+                        checked := c.checkExpr(p.Default)
+                        c.bag.DiscardAfter(snap)
+                        if at := exprTypeOf(checked); at != nil && !c.defaultUsableAt(at, pt) {
+                                c.bag.Error(diagnostics.ECall120, p.Default.Span(),
+                                        "the default value for parameter `%s` has type %s, but the parameter has type %s",
+                                        p.Name, at, pt)
+                        }
+                }
+                // Declared *after* its own default is checked, so a default can
+                // see the parameters before it and not itself.
+                //
+                // The symbol carries a real *LocalVar: a default that names an
+                // earlier parameter lowers to a VarExpr, and VarExpr.Type()
+                // reads through Var. Without one the probe dereferences nil
+                // (`fn configure(base: i32, doubled: i32 = base * 2)` segfaulted
+                // the compiler). Index -1 keeps this synthetic local
+                // distinguishable from a real slot, since the HIR it produces is
+                // discarded and must never reach code generation.
+                if p.Name != "" && pt != nil {
+                        lv := &LocalVar{Name: p.Name, Type: pt, Index: -1, Span: p.Span}
+                        c.scope.Define(p.Name, &Symbol{Kind: SymLocal, Name: p.Name, Typ: pt, Var: lv, Span: p.Span})
+                }
+        }
+}
+
+// probeParamType resolves a parameter's declared type for the default-value
+// probe, discarding any diagnostic: an unbound generic parameter is not an error
+// here, it only means this parameter has no type to compare a default against.
+func (c *checker) probeParamType(p ast.Param) *Type {
+        if p.Type == nil {
+                return nil
+        }
+        snap := len(c.bag.All())
+        pt := c.resolveType(p.Type)
+        if len(c.bag.All()) != snap {
+                c.bag.DiscardAfter(snap)
+                return nil
+        }
+        return pt
+}
+
+// defaultUsableAt reports whether a default value of type `at` may initialise a
+// parameter of type `pt`. It applies the same predicate set checkArgValue
+// applies to a call argument, because a default is exactly an argument the
+// compiler supplies on the caller's behalf -- and the backend stores it in the
+// same parameter slot.
+func (c *checker) defaultUsableAt(at, pt *Type) bool {
+        if at == nil || pt == nil {
+                return true
+        }
+        if at.Kind == TypeTypeParam || pt.Kind == TypeTypeParam || pt.Kind == TypeFuture {
+                return true
+        }
+        if pt.Kind == TypeUnit || at.Kind == TypeUnit {
+                return true
+        }
+        if !scalarArgType(pt) {
+                return c.compositeArgCompatible(at, pt)
+        }
+        return c.assignable(at, pt) || c.payloadConvertible(at, pt) || bothIntegerLike(at, pt)
+}
+
+// exprTypeOf is a nil-safe Type() accessor: a default expression the probe could
+// not lower has no type, and "no type" must never be reported as a mismatch.
+func exprTypeOf(e Expr) *Type {
+        if e == nil {
+                return nil
+        }
+        return e.Type()
 }
 
 // fmtBindingError formats a binding-error message for diagnostics.

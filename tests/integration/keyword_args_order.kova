@@ -1,0 +1,6 @@
+// Negative: a positional argument follows a keyword argument.
+fn f(a: i32, b: i32) -> i32 { return a + b }
+
+fn main() {
+    println(f(b: 1, 2));
+}

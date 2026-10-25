@@ -3234,6 +3234,19 @@ let d = connect(host: "example.com", timeout: 10000)   // port=8080 (default)
 Rules:
 - Parameters with defaults must appear after parameters without
   defaults in the declaration (compile-time error otherwise).
+- A default must be usable at its parameter's declared type. The
+  mismatch is reported where the wrong default is written, not at
+  every call site that happens to omit the argument:
+
+  ```kova
+  fn f(x: i32 = "not an int") -> i32 { x }
+  // error[E-CALL-120]: the default value for parameter `x` has type &str,
+  //                     but the parameter has type i32
+  ```
+
+  A default that names a parameter declared before it, or a module
+  constant of the enclosing module, is checked in that scope and is
+  accepted.
 - Default values are evaluated at the call site when the corresponding
   argument is omitted — NOT once at declaration time. Each call gets a
   fresh evaluation.
@@ -3255,6 +3268,13 @@ Rules:
   argument would have supplied.
 - Defaults may NOT reference later parameters (forward references
   are not allowed).
+- A default cannot yet name a constant declared in a *non-root*
+  module: `const K: i32 = 5;` and `fn f(x: i32 = K)` in the same
+  module file are reported as `E-TYPE-035 undefined name K`,
+  because a default expression is resolved in the root module's scope
+  rather than in the module that declares the function. A default in
+  the root module, and a constant of the root module used by any
+  module, both work.
 - Defaults are NOT evaluated when an explicit argument is supplied.
 - Default values do not change the function's external ABI. The
   caller fills in defaults at the call site; the callee receives a

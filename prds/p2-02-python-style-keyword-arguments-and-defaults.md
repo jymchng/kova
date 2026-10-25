@@ -16,7 +16,9 @@ Add named parameters with defaults and keyword call syntax so APIs with many opt
 
 ## 2. Status and Relationship to Existing Kova
 
-Proposed for Kova v1.x. Requires parser, sema, codegen, and metadata changes but no mandatory runtime ABI change.
+**Status: implemented** (`feat(p2-02)`), with the deviations recorded in
+section 21. Requires parser, sema, codegen and metadata changes but no
+mandatory runtime ABI change.
 
 ## 3. Problem Statement
 
@@ -135,3 +137,86 @@ Implement required-after-optional validation and simple defaults first, then key
 - Should defaults be evaluated at declaration time or call time?
 - Should positional-only parameters be supported?
 - How do keyword arguments interact with trait method dispatch?
+
+## 21. Recorded deviations (implementation notes)
+
+This feature was already implemented when the PRD came to be verified against
+the tree. The sections below record where the shipped implementation differs
+from this document, and why, so that the document and the compiler cannot drift
+apart silently.
+
+### 21.1 Call and parameter spelling
+
+Section 7 proposes `?port: i32 = 8080` at the declaration and `?port := 443` at
+the call site. The implementation spells the same two things `port: i32 = 8080`
+and `port: 443`, and the call form is documented in the README ("Named
+arguments", "Default argument values").
+
+The section 7 spelling is **not** implemented, deliberately:
+
+- optionality is already implied by the presence of `= default`, so the `?`
+  marker would spell the same fact twice;
+- `?` is already Kova's try operator, and section 18 of this PRD names exactly
+  that confusion as a risk;
+- `:=` is not a token in the lexer at all, so the call form would require a new
+  operator to be introduced for one syntactic position.
+
+Re-spelling the shipped surface would have broken every existing fixture, the
+README examples and any program already written against it, in exchange for no
+change in meaning.
+
+### 21.2 Diagnostic names
+
+Section 12 proposes `E-KW-UNKNOWN`, `E-KW-DUP`, `E-KW-MISSING`, `E-KW-ORDER` and
+`E-KW-DEFAULT`. The registry introduced by P1-00 makes a code immutable once it
+is issued, and the four call-site conditions were already carrying `E-CALL-*`
+codes. The mapping is:
+
+| Section 12 | Implemented |
+| ---------- | ----------- |
+| `E-KW-UNKNOWN` | `E-CALL-117` unknown named argument |
+| `E-KW-DUP` | `E-CALL-069` argument provided more than once |
+| `E-KW-MISSING` | `E-CALL-094` missing required argument |
+| `E-KW-ORDER` | `E-CALL-099` positional argument follows named argument |
+| `E-KW-DEFAULT` | **`E-CALL-120`** (new in this PRD) |
+| — | `E-CALL-098` required parameter after a defaulted one |
+
+`E-KW-DEFAULT` was the one condition with no implementation at all:
+`fn f(x: i32 = "not an int")` type-checked cleanly as long as nobody called it,
+and only failed once a call site omitted the argument and the default was
+substituted there. `validateParamDefaults` documented that it performed this
+check but only enforced the ordering rule. It now performs the check, reporting
+`E-CALL-120` at the declaration that is wrong.
+
+### 21.3 Defaults naming a constant of a non-root module
+
+Section 4 asks for defaults that "reference earlier parameters and module
+constants". Both work, with one hole: a default resolves names in the **root**
+module's scope, not in the scope of the module that declares the function. So
+
+```kova
+// k.kova (a non-root module)
+const K: i32 = 5;
+pub fn f(x: i32 = K) -> i32 { x }   // error[E-TYPE-035]: undefined name K
+```
+
+is rejected, while the same two lines in the root module are accepted, and a
+function in any module may use a **root** constant as a default. Recorded as a
+follow-up.
+
+### 21.4 Function-type subtyping (section 8, last bullet; section 13, bullet 5)
+
+Section 8 says "a function with defaults is a subtype of the same function type
+without those parameters". The program
+
+```kova
+fn greet(name: i32, greeting: i32 = 100) -> i32 { return greeting + name }
+let f: fn(i32) -> i32 = greet;
+println(f(1));            // prints garbage, not 101
+```
+
+**type-checks and then miscompiles**: the coercion is accepted, but calling
+through the `fn` value passes one argument to a two-parameter function and the
+missing default is never filled. A correct implementation needs a thunk that
+captures the default expression at the coercion site; that is a distinct piece
+of codegen and is recorded as a follow-up rather than claimed here.

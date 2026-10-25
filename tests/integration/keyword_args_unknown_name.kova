@@ -1,0 +1,6 @@
+// Negative: an unknown keyword argument names a parameter that does not exist.
+fn f(a: i32, b: i32) -> i32 { return a + b }
+
+fn main() {
+    println(f(1, zzz: 2));
+}

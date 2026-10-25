@@ -55,6 +55,7 @@ Expected files for directory cases sit next to the directory
 | | `program6_stdin_blank_only` | three blank lines then EOF — a reader that confused empty with end-of-input would report zero lines |
 | | `program6_stdin_err` | stdin closed: a failed read is `Err`, never `Ok(None)`, and stays an error |
 | 7 end-to-end | `program7_end_to_end` | all six features in one run: stdin lines counted with a blank line and no trailing newline; shapes selected from line lengths; a payload-carrying enum and its exhaustive operations imported from `shapes.kova`; `?` driving the user-defined `From` conversion (printing the *converted* code 1007); explicit generic constructors `Ok[Option<i32>, String]` with `Some[i32]`/`None[i32]` |
+| p2-02 ergonomics | `ergonomics_keyword_args` | named arguments and default values executed end to end: all three defaults filled in one call, a middle parameter chosen by name (`port: 443`), two keywords written in the reverse of declaration order (`tls: 0, port: 8443`), and a default computed from an earlier parameter (`factor: i32 = base + 1`, printing 42 where overriding it prints 18). Each parameter occupies its own digit range, so a default filled when it should not be, or an argument bound to the wrong parameter, changes the number instead of matching it |
 
 ## Notes for maintainers
 

@@ -1,0 +1,39 @@
+// test_keyword_args - Positive test: named arguments and default values.
+//
+// Every number below is different, so a default that is filled when it should
+// not be (or an argument bound to the wrong parameter) shows up as a wrong
+// number rather than quietly agreeing with the recorded output.
+//
+//   1  all three parameters defaulted
+//   2  only the last overridden, by name
+//   3  keywords in an order that differs from the declaration
+//   4  a positional argument followed by a keyword argument
+//   5  a default that names an earlier parameter
+//   6  a default that names a module constant
+//   7  a keyword call into another module
+mod config;
+
+// A default may name a module constant (PRD p2-02 section 4).
+const PORT_DEFAULT: i32 = 8080;
+
+// host occupies the high digits, port the middle, tls the low digit, so a
+// swapped binding cannot produce the same number by accident.
+fn connect(host: i32, port: i32 = PORT_DEFAULT, tls: i32 = 1) -> i32 {
+    return host * 1000000 + port * 10 + tls;
+}
+
+// The default refers to the parameter declared before it.
+fn configure(base: i32, doubled: i32 = base * 2) -> i32 {
+    return doubled;
+}
+
+fn main() {
+    println(connect(1));
+    println(connect(1, tls: 0));
+    println(connect(tls: 0, host: 2, port: 443));
+    println(connect(3, port: 1));
+    println(configure(21));
+    println(configure(21, 5));
+    println(config::listen(7));
+    println(config::listen(7, back: 1));
+}

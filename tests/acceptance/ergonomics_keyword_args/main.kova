@@ -1,0 +1,25 @@
+// tests/acceptance/ergonomics_keyword_args/main.kova
+//
+// Acceptance coverage for PRD p2-02 (named arguments and default values),
+// executed end to end: compiled by the real compiler, linked against the real
+// runtime, and run.
+//
+// Each line picks a different subset of the defaults, and `describe` packs the
+// three parameters into separate digit ranges (id * 1000000, port * 10, tls) so
+// a default filled when it should not be -- or an argument bound to the wrong
+// parameter -- changes the printed number instead of hiding inside it.
+//
+//   describe(1)                      all three defaulted
+//   describe(2, port: 443)           a middle parameter by name, tls defaulted
+//   describe(3, tls: 0, port: 8443)  two keywords in the reverse of declaration order
+//   scaled(6)                        a default computed from an earlier parameter
+//   scaled(6, 3)                     the same call with the default overridden
+mod server;
+
+fn main() {
+    println(server::describe(1));
+    println(server::describe(2, port: 443));
+    println(server::describe(3, tls: 0, port: 8443));
+    println(server::scaled(6));
+    println(server::scaled(6, 3));
+}

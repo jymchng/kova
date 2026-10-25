@@ -1,0 +1,6 @@
+// A keyword call that crosses a module boundary: the callee's default is a
+// plain literal, because a default may not name a constant declared in a
+// non-root module (recorded as a separate gap).
+pub fn listen(port: i32, back: i32 = 5) -> i32 {
+    return port * 100 + back;
+}
