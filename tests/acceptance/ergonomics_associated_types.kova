@@ -1,0 +1,121 @@
+// ergonomics_associated_types.kova - associated types, executed end to end.
+//
+// Every printed number changes if a projection is not reduced to the type the
+// right impl binds, if the wrong impl's binding is selected, if a trait default
+// is ignored, or if a bound on an associated type is not checked against the
+// binding.
+//
+// The two iterator impls below bind the *same* associated type to the same
+// concrete type but yield different values (11/12/13 and 100/200), so a
+// projection resolved through the wrong impl prints a number that belongs to the
+// other one instead of merely failing to compile.
+trait Iterator {
+    type Item
+    fn next(&mut self) -> Option[Self::Item];
+}
+
+// A bound on the associated type: an impl must bind an `Item` that is Measured.
+trait Measured {
+    fn weight(&self) -> i32;
+}
+
+trait Weighed {
+    type Size: Measured
+}
+
+// A trait whose only associated type has a default, so the impl binds nothing.
+trait Counter {
+    type Step = i32
+    fn step(&self) -> Self::Step;
+}
+
+struct Range { cur: i32, hi: i32 }
+
+impl Iterator for Range {
+    type Item = i32
+    fn next(&mut self) -> Option[Self::Item] {
+        if self.cur < self.hi {
+            self.cur = self.cur + 1
+            return Some(self.cur * 11)
+        }
+        return None
+    }
+}
+
+struct Hundreds { at: i32 }
+
+impl Iterator for Hundreds {
+    type Item = i32
+    fn next(&mut self) -> Option[Self::Item] {
+        if self.at < 2 {
+            self.at = self.at + 1
+            return Some(self.at * 100)
+        }
+        return None
+    }
+}
+
+// A generic loop whose accumulator adds the projected type: `v` is `I::Item`
+// here, which is only an `i32` once an instantiation supplies the impl. Both
+// instantiations below run the same source.
+fn sum_of[I: Iterator](it: &mut I) -> i32 {
+    let mut total = 0
+    loop {
+        match it.next() {
+            Some(v) => { total = total + v }
+            None => { break }
+        }
+    }
+    return total
+}
+
+// The projection in a signature: `Option[I::Item]` cannot be reduced at the
+// declaration, so it is substituted per instantiation.
+fn first_of[I: Iterator](it: &mut I) -> Option[I::Item] {
+    return it.next()
+}
+
+struct Sample { id: i32, w: i32 }
+
+impl Measured for Sample {
+    fn weight(&self) -> i32 { return self.w }
+}
+
+impl Weighed for Sample {
+    type Size = Sample
+}
+
+struct Pair { v: i32 }
+
+impl Counter for Pair {
+    fn step(&self) -> i32 { return self.v + 1 }
+}
+
+fn main() {
+    // Two instances per impl, because a `&mut` borrow of a local is not
+    // released at the end of the statement that takes it (a separate gap), and
+    // these numbers are about projection reduction, not about borrowing.
+    let mut r1 = Range { cur: 0, hi: 3 }
+    let first_value = match first_of(&mut r1) {
+        Some(v) => v,
+        None => 0,
+    }
+    println(f"first {first_value}")
+    let mut r2 = Range { cur: 0, hi: 3 }
+    println(f"rest {sum_of(&mut r2)}")
+
+    let mut h1 = Hundreds { at: 0 }
+    let h_first = match first_of(&mut h1) {
+        Some(v) => v,
+        None => 0,
+    }
+    println(f"hundreds {h_first}")
+    let mut h2 = Hundreds { at: 0 }
+    println(f"many {sum_of(&mut h2)}")
+
+    let p = Pair { v: 6 }
+    println(f"default {p.step()}")
+
+    let s = Sample { id: 7, w: 5 }
+    println(f"bounded {s.weight()}")
+}

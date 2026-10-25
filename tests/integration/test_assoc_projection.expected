@@ -1,0 +1,1 @@
+error[E-ASSOC-PROJECT]: cannot resolve the projection `Other::Item`: no impl of any trait declaring `Item` exists for `Other`

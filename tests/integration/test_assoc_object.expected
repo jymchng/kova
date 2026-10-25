@@ -1,0 +1,1 @@
+error[E-ASSOC-OBJECT]: trait `Iterator` declares associated type(s) (`Item`), so `dyn Iterator` cannot name a concrete layout: use a generic parameter with the trait as a bound

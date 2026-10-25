@@ -104,5 +104,40 @@
 //           return Ok(v);
 //       }
 
+// Associated types:
+//   A trait may also name a related type that each impl supplies. The
+//   `From` trait above declares none, but every trait declared in a
+//   program or in a std module can:
+//
+//     trait Source {
+//         type Item
+//         fn next(&mut self) -> Option[Self::Item];
+//     }
+//
+//     struct Counter { cur: i32 }
+//
+//     impl Source for Counter {
+//         type Item = i32
+//         fn next(&mut self) -> Option[Self::Item] { ... }
+//     }
+//
+//   Inside a trait signature `Self::Item` denotes the binding supplied
+//   by the impl being checked, which is what makes the trait's
+//   `Option[Self::Item]` and the impl's `Option[i32]` one signature.
+//   Through a type parameter `I::Item` stays symbolic until
+//   monomorphization substitutes the argument, so
+//   `fn first[I: Source](it: &mut I) -> Option[I::Item]` returns an i32
+//   for one argument and a String for another; `<I as Source>::Item` is
+//   the same type with the trait named explicitly.
+//   The contract is checked per impl: a missing binding, a repeated one,
+//   one the trait does not declare, and one that does not satisfy a
+//   declared bound (`type Item: Measured`) are all compile-time errors,
+//   and a trait default (`type Step = i32`) supplies the type for an
+//   impl that leaves it out. A trait that declares associated types
+//   cannot be used as `dyn Trait`, because there is no single layout to
+//   point at; reach it through a generic parameter with the trait as a
+//   bound instead.
+//   See the "Associated types" section of README.md.
+
 // Re-export Ok and Err constructors. They are built-in identifiers
 // recognized by the checker; this re-export is purely for documentation.

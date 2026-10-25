@@ -151,6 +151,17 @@ type Impl struct {
 	// matters because the checker pre-resolves every module's impls before
 	// checking bodies and checkModule then revisits its own module.
 	MethodsResolved bool
+	// AssocTypes holds the concrete type of each associated type this impl
+	// binds (`type Item = i32`), keyed by the associated type's name (PRD
+	// p3-02). resolveAssocBindings fills it, seeding the trait's defaults
+	// first, so a projection taken through this impl reduces to exactly what
+	// the impl supplies. It is nil for an inherent impl, which binds no
+	// associated type.
+	AssocTypes map[string]*Type
+	// AssocResolved is set once resolveAssocBindings has run, so the
+	// pre-resolution pass and checkModule's revisit cannot resolve (and
+	// diagnose) the same impl twice.
+	AssocResolved bool
 }
 
 // TypeAlias is a HIR type alias.

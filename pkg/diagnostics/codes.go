@@ -462,6 +462,28 @@ const (
 	EWhereDup Code = "E-WHERE-DUP"
 )
 
+// Associated types (PRD p3-02) get their own area for the same reason: each code
+// names one way a trait's associated-type contract can be broken - an impl that
+// omits a declared type, one that supplies it twice, a binding that is not what
+// the trait declared, a concrete type that does not satisfy the declared bound, a
+// projection that cannot be reduced, and a trait object built from a trait whose
+// associated types the object cannot bind.
+const (
+	// EAssocMissing is an impl that omits an associated type its trait declares.
+	EAssocMissing Code = "E-ASSOC-MISSING"
+	// EAssocDup is the same associated type declared or bound twice.
+	EAssocDup Code = "E-ASSOC-DUP"
+	// EAssocUnknown is an impl binding a type its trait does not declare.
+	EAssocUnknown Code = "E-ASSOC-UNKNOWN"
+	// EAssocBound is a bound type that does not satisfy the associated type's
+	// declared bound.
+	EAssocBound Code = "E-ASSOC-BOUND"
+	// EAssocProject is a projection that cannot be reduced to a concrete type.
+	EAssocProject Code = "E-ASSOC-PROJECT"
+	// EAssocObject is a `dyn Trait` whose trait declares associated types.
+	EAssocObject Code = "E-ASSOC-OBJECT"
+)
+
 // registryEntries is the single source of truth for code identity. It is a
 // slice rather than a map so that a duplicate code value is a *detected* error
 // (E-DIAG-DUP) instead of being silently collapsed by a map literal.
@@ -777,6 +799,12 @@ var registryEntries = []Entry{
 	{Code: EWhereUnknown, Severity: SeverityError, Summary: "`where` names a type parameter or trait the declaration does not have: <text>"},
 	{Code: EWhereBound, Severity: SeverityError, Summary: "type `<text>` does not satisfy the `<text>` bound on type parameter `<text>` of `<text>`"},
 	{Code: EWhereDup, Severity: SeverityError, Summary: "duplicate `where` predicate `<text>`"},
+	{Code: EAssocMissing, Severity: SeverityError, Summary: "`impl <text>` does not provide the associated type `<text>` that trait `<text>` declares"},
+	{Code: EAssocDup, Severity: SeverityError, Summary: "duplicate associated type `<text>`"},
+	{Code: EAssocUnknown, Severity: SeverityError, Summary: "trait `<text>` declares no associated type `<text>`"},
+	{Code: EAssocBound, Severity: SeverityError, Summary: "associated type `<text>` is bound to `<text>`, which does not satisfy its declared bound `<text>`"},
+	{Code: EAssocProject, Severity: SeverityError, Summary: "cannot resolve the projection `<text>`"},
+	{Code: EAssocObject, Severity: SeverityError, Summary: "trait `<text>` declares associated type(s) (`<text>`), so `dyn <text>` cannot name a concrete layout"},
 	{Code: WCall001, Severity: SeverityWarning, Summary: "spawn expects a Future<T>, got <text> (will still run)"},
 	{Code: WDiagUnused, Severity: SeverityWarning, Summary: "a registered code is never emitted by any call site"},
 	{Code: WMatch001, Severity: SeverityWarning, Summary: "unreachable match arm: an earlier arm already matches every value"},

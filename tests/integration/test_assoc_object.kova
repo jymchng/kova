@@ -1,0 +1,19 @@
+// test_assoc_object.kova (negative) - `dyn Iterator` names no concrete `Item`,
+// so it has no layout a fat pointer could describe. A generic parameter with the
+// trait as a bound is the spelling that keeps the type.
+trait Iterator {
+    type Item
+    fn next(&mut self) -> Option[Self::Item];
+}
+
+struct Range { cur: i32 }
+
+impl Iterator for Range {
+    type Item = i32
+    fn next(&mut self) -> Option[i32] { return None }
+}
+
+fn main() {
+    let d: dyn Iterator = Range { cur: 0 }
+    println(1)
+}

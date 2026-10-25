@@ -668,7 +668,14 @@ func (p *Parser) parseTrait(attrs []ast.Attribute, vis ast.Visibility) *ast.Trai
 		case lexer.KwConst:
 			member = p.parseConst(mAttrs, mVis)
 		case lexer.KwType:
-			member = p.parseTypeAlias(mAttrs, mVis)
+			// `type Item` / `type Item: Copy` is an associated type the impls
+			// must supply (PRD p3-02); `type Item = i32` additionally carries a
+			// default. Either way it is not a member method, so it is recorded
+			// on the declaration rather than in Members.
+			if at := p.parseAssocType(mAttrs, mVis); at != nil {
+				td.AssocTypes = append(td.AssocTypes, at)
+			}
+			continue
 		default:
 			p.errorf(diagnostics.EParse017, p.peek().Span, "expected fn/const/type in trait body")
 			p.skipItem()
@@ -722,8 +729,17 @@ func (p *Parser) parseImpl(attrs []ast.Attribute, vis ast.Visibility) *ast.ImplD
 				break
 			}
 		}
+		// `type Item = i32` binds an associated type the implemented trait
+		// declares (PRD p3-02). It sits in the impl body beside the methods
+		// because it belongs to this impl, not to the owner type.
+		if p.check(lexer.KwType) {
+			if at := p.parseAssocType(mAttrs, mVis); at != nil {
+				id.AssocTypes = append(id.AssocTypes, at)
+			}
+			continue
+		}
 		if !p.check(lexer.KwFn) {
-			p.errorf(diagnostics.EParse012, p.peek().Span, "expected 'fn' in impl body")
+			p.errorf(diagnostics.EParse012, p.peek().Span, "expected 'fn' or 'type' in impl body")
 			p.skipItem()
 			continue
 		}
@@ -828,6 +844,39 @@ func (p *Parser) parseTypeAlias(attrs []ast.Attribute, vis ast.Visibility) *ast.
 	}
 	p.expect(lexer.OpAssign, "'='")
 	td.Type = p.parseType()
+	p.accept(lexer.OpSemi)
+	td.S = p.spanFrom(startTok)
+	return td
+}
+
+// parseAssocType parses an associated-type member of a trait or impl body (PRD
+// p3-02): `type Item`, `type Item: Copy`, `type Item = i32`, and in a trait also
+// the defaulted `type Item: Copy = i32`. The node is the TypeAliasDecl that
+// already carries a name, an optional type and bounds; what makes it an
+// associated type rather than a file-level alias is the position, and the one
+// grammar difference that follows from it - the `=` is optional, because a trait
+// declares the type and its impls supply it.
+func (p *Parser) parseAssocType(attrs []ast.Attribute, vis ast.Visibility) *ast.TypeAliasDecl {
+	startTok := p.expect(lexer.KwType, "'type'")
+	td := &ast.TypeAliasDecl{Visibility: vis, Attrs: attrs}
+	nameTok, ok := p.expectName("associated type name")
+	if !ok {
+		p.skipItem()
+		return nil
+	}
+	td.Name = nameTok.Value
+	// `type Item: Copy + Clone`
+	if p.accept(lexer.OpColon) {
+		for {
+			td.Bounds = append(td.Bounds, p.parseType())
+			if !p.accept(lexer.OpPlus) {
+				break
+			}
+		}
+	}
+	if p.accept(lexer.OpAssign) {
+		td.Type = p.parseType()
+	}
 	p.accept(lexer.OpSemi)
 	td.S = p.spanFrom(startTok)
 	return td

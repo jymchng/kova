@@ -135,6 +135,13 @@ func (c *checker) validateTraitImpls() {
 		return
 	}
 	for _, im := range c.cur.Impls {
+		// The associated types are part of the same contract the methods are: an
+		// impl that omits one, binds an undeclared one, or binds it to a type
+		// that does not satisfy the declared bound is incomplete for the same
+		// reason a missing method is (PRD p3-02). This runs before the method
+		// comparison so that `Self::Item` in the trait's signatures has an
+		// answer to reduce to.
+		c.validateImplAssocTypes(im)
 		c.validateTraitImpl(im)
 	}
 }
@@ -146,6 +153,12 @@ func (c *checker) validateTraitImpl(im *Impl) {
 	if im == nil || im.Trait == nil || im.Decl == nil {
 		return
 	}
+	// The associated types are part of the same contract the methods are: an
+	// impl that omits one, binds an undeclared one, or binds it to a type that
+	// does not satisfy the declared bound is incomplete for the same reason a
+	// missing method is (PRD p3-02). It is checked by validateImplAssocTypes,
+	// which validateTraitImpls runs first so that `Self::Item` in the trait's
+	// signatures has an answer to reduce to.
 	decls := c.traitMethodDecls(im.Trait)
 	if len(decls) == 0 {
 		// The trait body is not available (declared in a module that has not
@@ -254,7 +267,7 @@ func (c *checker) implSignatureStub(im *Impl, decl *ast.FnDecl) *Function {
 	if decl == nil {
 		return nil
 	}
-	stub := &Function{Name: decl.Name, Owner: im.Owner, IsMethod: true, Decl: decl}
+	stub := &Function{Name: decl.Name, Owner: im.Owner, IsMethod: true, Decl: decl, Impl: im}
 	oldFn, oldSelf := c.curFn, c.curSelfTy
 	c.curFn, c.curSelfTy = stub, nil
 	c.resolveFunctionSignature(stub)

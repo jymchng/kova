@@ -49,6 +49,7 @@ const (
         TypeSet     // Set<T>: { i8* buckets, i64 len, i64 cap } — hash set (HashMap<T,unit>)
         TypeOption  // Option<T>: { i1 is_some, T value } — optional value
         TypeResult  // Result<T,E>: { i1 is_ok, T value, E error } — fallible result
+        TypeProjection // T::Item / <T as Trait>::Item that no impl has reduced yet
 )
 
 // Type is Kova's compile-time type representation. It is interned via
@@ -310,6 +311,17 @@ func (t *Type) String() string {
                         return "Result<" + t.Elem.String() + ", " + t.Output.String() + ">"
                 }
                 return "Result<_, _>"
+        case TypeProjection:
+                // An associated-type projection (`T::Item`) that no impl has
+                // reduced yet, which happens only while its qualifier is still a
+                // type parameter. It has no layout of its own: monomorphization
+                // replaces it with the concrete type the selected impl supplies
+                // (see reduceProjection and substType).
+                q := "_"
+                if t.Elem != nil {
+                        q = t.Elem.String()
+                }
+                return q + "::" + t.Name
         case TypeTraitObj:
             // A trait object is a fat pointer whose declared spelling is
             // `dyn Trait`. Without this case the type rendered as the

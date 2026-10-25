@@ -320,6 +320,10 @@ func (c *checker) prepareModuleTypes(m *Module) {
 		c.resolveEnumFields(e)
 	}
 	for _, im := range m.Impls {
+		// The impl's associated-type bindings are resolved first: a method
+		// signature spelled `-> Option[Self::Item]` needs the binding to be
+		// known when the signature itself is resolved (PRD p3-02).
+		c.resolveAssocBindings(im)
 		c.resolveImplMethods(im)
 	}
 	for _, f := range m.Functions {
@@ -346,14 +350,21 @@ func (c *checker) checkModule(m *Module) {
 	for _, e := range m.Enums {
 		c.resolveEnumFields(e)
 	}
-	// Then attach impl methods to their owners.
+	// Then attach impl methods to their owners. The associated-type bindings come
+	// first, for the same reason as in prepareModuleTypes: a `Self::Item` in a
+	// method signature is resolved when that signature is.
 	for _, im := range m.Impls {
+		c.resolveAssocBindings(im)
 		c.resolveImplMethods(im)
 	}
 	// Build trait method lists from the trait DECLARATIONS.
 	for _, tr := range m.Traits {
 		c.buildTraitMethodList(tr)
 	}
+	// Check the traits' own associated-type declarations: a name declared twice,
+	// or a bound that names no declared trait, is decidable from the declaration
+	// alone (PRD p3-02).
+	c.validateTraitAssocDecls(m)
 	// Pre-resolve function signatures (params + return types) so that
 	// cross-module calls can resolve types before bodies are checked.
 	// Skip generic functions (they don't have resolved types yet).

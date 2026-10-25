@@ -618,6 +618,11 @@ func sanitizeTypeName(t *Type) string {
 		return "tparam"
 	case TypeFuture:
 		return "future_" + sanitizeTypeName(t.Output)
+	case TypeProjection:
+		// Only reachable for a projection no instantiation resolved; the name
+		// still has to be distinct per associated type, and its qualifier is
+		// part of it, exactly as a generic argument is part of a struct's.
+		return "proj_" + sanitizeTypeName(t.Elem) + "_" + sanitize(t.Name)
 	}
 	return "t" + itoa(int(t.Kind))
 }
@@ -671,6 +676,12 @@ func (c *checker) substType(t *Type, env map[string]*Type) *Type {
 		}
 		t2.Ret = c.substType(t.Ret, env)
 		return t2
+	case TypeProjection:
+		// `T::Item` whose qualifier has just become concrete: this is the point
+		// where the impl is finally selectable, so the projection reduces to the
+		// type that impl binds (PRD p3-02 section 9, "monomorphization
+		// substitutes concrete associated types").
+		return c.reduceAfterSubstitution(t, c.substType(t.Elem, env))
 	case TypeFuture:
 		return c.prog.Types.makeFuture(c.substType(t.Output, env))
 	}

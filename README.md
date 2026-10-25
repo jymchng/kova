@@ -288,6 +288,7 @@ current areas and their entry counts:
 | `E-LEX` | 11 | literal and token lexing |
 | `E-NAME` | 8 | name resolution, trait lookup, conflicting impls |
 | `E-BORROW` | 7 | borrow and move checking |
+| `E-ASSOC` | 6 | associated types: impl bindings, bounds, projections, trait objects |
 | `E-CLI` | 6 | command line, input/output files, toolchain, program exit |
 | `E-USE` | 6 | public-item access, `use` path resolution, re-export visibility and cycles, glob imports |
 | `E-CONST` | 5 | `const`, `comptime`, associated constants |
@@ -379,6 +380,7 @@ byte-identical apart from the prefix.
 | ✅ | **Generics** — monomorphization of generic functions, structs, AND struct methods with type inference and turbofish syntax `Stack::new[i32]()`; a method of a generic owner whose signature says `Self` (return or parameter type) is specialised for the concrete owner, so `impl[T] Wrap[T] { fn dup(self) -> Self }` returns `Wrap<i32>` and emits `{i32}` rather than a `define {void}`/`alloca {void}` that llc rejects (`tests/integration/test_generic_method_self_return`); the same specialisation works when the generic owner is declared in another module — the declaring struct's field type expressions are looked up program-wide (`checker.structDeclFor`), so an imported `Wrap[i32]` is instantiated as `Wrap$i32` and not as a unit-valued `Wrap$unit`, whether the method returns `Self`/`Wrap[T]`, returns the type argument itself, or is a literal written in the importing module (`tests/integration/test_generic_method_xmod`); an impl method may also *build* its owner with the `Self { field: value }` literal spelling (`tests/integration/test_self_struct_literal`) |
 | ✅ | **Traits** — trait definitions, `impl Trait for Type`, `dyn Trait` fat pointers with vtable-based dynamic dispatch, trait upcasting (`dyn SubTrait` → `dyn SuperTrait`), and wrapper functions for type-safe dispatch |
 | ✅ | **Generic bounds and `where` clauses** — `fn f[T](x: T) -> i32 where T: Measured, T: Labelled` states the same constraint as the inline `[T: Measured]` spelling, and both are flattened into one bound list checked by one pass: a comma-separated list applies every predicate, `+` combines bounds inside one, and `where` is accepted on functions, methods, `impl` blocks, traits, structs and enums. Shape errors (unknown parameter, bound that names no declared trait, duplicate predicate, malformed clause) are reported once at the declaration as `E-WHERE-UNKNOWN` / `E-WHERE-DUP` / `E-WHERE-PARSE`; satisfaction is checked per instantiation at monomorphization (`E-WHERE-BOUND`, "type i32 does not satisfy the `Named` bound on type parameter `T` of `describe`"), where a supertrait bound stands in for its supertraits, an impl's clause constrains its methods, and `dyn` objects satisfy the bounds they name. `where N > 0` on a `comptime` parameter stays the compile-time predicate path (`E-TYPE-042`). Not yet enforced: bounds on a primitive argument (`impl Trait for i32` registers no owner) and satisfaction at struct/enum instantiation. See "Generic bounds and where clauses" |
+| ✅ | **Associated types** — a trait names a related type (`type Item`), each impl supplies it (`type Item = i32`), and `Self::Item` / `I::Item` / `<I as Iterator>::Item` name it as a type. `Self::Item` in a trait signature reduces to the binding of the impl being checked (which is what makes the trait's `Option[Self::Item]` and the impl's `Option[i32]` the same signature), `I::Item` through a type parameter stays symbolic until monomorphization substitutes the argument, and a projection that can be decided and does not reduce is reported where it is written. The contract is checked per impl: a missing binding (`E-ASSOC-MISSING`), a repeated one (`E-ASSOC-DUP`), one the trait does not declare (`E-ASSOC-UNKNOWN`), one that breaks the declared bound (`E-ASSOC-BOUND`), an unresolvable projection (`E-ASSOC-PROJECT`), and `dyn Trait` for a trait with associated types (`E-ASSOC-OBJECT`). Trait defaults are supported. Not yet: bindings that mention the impl's own type parameters, and associated-type bindings on `dyn` (`dyn Iterator[Item = i32]`). See "Associated types" |
 | ✅ | **`async fn`** — full state-machine lowering: each async fn becomes a state struct + init function + poll function; `await` polls the sub-future and suspends on Pending |
 | ✅ | **Async runtime** — `block_on(future)`, `spawn(future)`, `make_future(value)` builtins; runtime executor with poll loop |
 | ✅ | **`comptime let` / `comptime fn`** — compile-time evaluation skeleton |
@@ -3483,6 +3485,85 @@ impl-level clauses, executed), `tests/acceptance/ergonomics_where_clauses.kova`
 `test_where_bound_not_trait`, `test_where_duplicate` and `test_where_malformed`
 pin the surface; `pkg/parser/parser_where_clause_test.go` and
 `pkg/sema/checker_bounds_test.go` pin the parse and normalization rules.
+
+---
+### Associated types
+
+A trait can name a related type and leave the concrete type to each impl
+(PRD p3-02). The trait writes `type Item` (optionally with a bound, optionally
+with a default); the impl writes `type Item = i32`; and any of `Self::Item`,
+`I::Item` or the explicit `<I as Iterator>::Item` names it as a type:
+
+```kova
+trait Iterator {
+    type Item
+    fn next(&mut self) -> Option[Self::Item];
+}
+
+struct Range { cur: i32, hi: i32 }
+
+impl Iterator for Range {
+    type Item = i32
+    fn next(&mut self) -> Option[Self::Item] {
+        if self.cur < self.hi {
+            self.cur = self.cur + 1
+            return Some(self.cur)
+        }
+        return None
+    }
+}
+
+// `I::Item` in a generic signature: not reducible until I is known
+fn first_of[I: Iterator](it: &mut I) -> Option[I::Item] {
+    return it.next()
+}
+```
+
+**Reduction happens through the selected impl.** `Self::Item` in a trait's own
+signature denotes the type *the impl being checked* binds, which is what makes
+`fn next(&mut self) -> Option[Self::Item]` in the trait and
+`fn next(&mut self) -> Option[i32]` in the impl the same signature. `I::Item`
+where `I` is still a type parameter has no impl to select, so it stays a
+symbolic projection and is substituted during monomorphization - the same point
+at which a `where` bound is checked. A projection that *can* be decided (its
+qualifier is a concrete declared type) and does not reduce is reported where it
+is written.
+
+| Program | Diagnostic |
+| --- | --- |
+| an impl that omits a declared associated type | `` `impl Iterator for Range` does not provide the associated type `Item` that trait `Iterator` declares `` (`E-ASSOC-MISSING`) |
+| `type Item = i32` written twice in one impl or trait | ``duplicate associated type `Item` in `impl Iterator for Range` `` (`E-ASSOC-DUP`) |
+| a binding the trait does not declare (`type Extra = i64`) | ``trait `Iterator` declares no associated type `Extra`, so `impl Iterator for Range` cannot bind it`` (`E-ASSOC-UNKNOWN`) |
+| `type Item: Named` bound to a type with no `Named` impl | ``associated type `Item` of `impl Iterator for Holder` is bound to `Plain`, which does not satisfy its declared bound `Named` `` (`E-ASSOC-BOUND`) |
+| `Other::Item` where no impl of a trait declaring `Item` exists | ``cannot resolve the projection `Other::Item`: no impl of any trait declaring `Item` exists for `Other` `` (`E-ASSOC-PROJECT`) |
+| `let d: dyn Iterator = ..` | ``trait `Iterator` declares associated type(s) (`Item`), so `dyn Iterator` cannot name a concrete layout: use a generic parameter with the trait as a bound`` (`E-ASSOC-OBJECT`) |
+
+**Defaults.** A trait may write `type Step = i32`. An impl that binds nothing
+inherits the default; an impl that binds the name overrides it, so a default can
+never win over an explicit binding.
+
+**Trait objects.** `dyn Trait` for a trait that declares associated types is
+rejected (`E-ASSOC-OBJECT`) rather than given a zero-sized payload: the object
+names no concrete `Item`, so there is no layout for the fat pointer to describe.
+The spelling that keeps the type is a generic parameter with the trait as a
+bound, which is what both tests below use.
+
+`tests/integration/test_assoc_types` (both spellings of the projection, a
+default and a bound, executed) and
+`tests/acceptance/ergonomics_associated_types.kova` (two impls binding one name
+to different value streams, a generic accumulator over `I::Item`) pin the
+behaviour end to end, with the negatives `test_assoc_missing`,
+`test_assoc_duplicate`, `test_assoc_unknown`, `test_assoc_bound`,
+`test_assoc_projection` and `test_assoc_object`; the parse rules are pinned by
+`pkg/parser/parser_assoc_type_test.go` and the checks by
+`pkg/sema/checker_assoc_types_test.go`.
+
+**What is not implemented yet:** an associated type whose binding mentions the
+impl's own type parameters is resolved to a symbolic projection and is not
+re-reduced per instantiation of the *impl* (the concrete cases above are), and
+`dyn Trait` cannot yet be written with an associated-type binding
+(`dyn Iterator[Item = i32]`), which is the PRD's "trait objects with bindings"
+acceptance criterion. Both are recorded in `prds/p3-02` section 21.
 
 ---
 ## Structured Metaprogramming: DeriveInput and TokenStream

@@ -41,6 +41,16 @@ func (c *checker) resolveType(t ast.Type) *Type {
 						"trait `%s` is not object-safe: %s, so `dyn %s` cannot be built from it",
 						traitName, reason, traitName)
 				}
+				// A trait that declares associated types names no concrete type
+				// for them, so `dyn Trait` has no layout a fat pointer could
+				// describe (PRD p3-02 section 8). Reported here, at the `dyn`
+				// spelling the program has to change, rather than from codegen
+				// with a zero-sized payload.
+				if names, has := c.traitDeclaresAssocTypes(nt); has {
+					c.bag.Error(diagnostics.EAssocObject, v.Span(),
+						"trait `%s` declares associated type(s) (`%s`), so `dyn %s` cannot name a concrete layout: use a generic parameter with the trait as a bound",
+						traitName, strings.Join(names, ", "), traitName)
+				}
 				return &Type{
 					Kind:  TypeTraitObj,
 					Trait: nt,
@@ -56,6 +66,18 @@ func (c *checker) resolveType(t ast.Type) *Type {
 		if len(v.Path) == 1 {
 			return c.resolveNamed(v.Path[0], v.Args)
 		}
+		// `T::Item` - a projection through a type parameter, written as a path
+		// (PRD p3-02). The first segment is checked against the type-parameter
+		// scope first, because a name that is a type parameter in scope can only
+		// be a projection here: `Iterator::Item` with no `Iterator` type
+		// parameter is a module-qualified path and keeps the resolution below,
+		// which is what makes the two spellings distinguishable without a
+		// separate syntax.
+		if len(v.Args) == 0 {
+			if t := c.lookupTypeParam(v.Path[0]); t != nil {
+				return c.resolveProjection(t, nil, v.Path[len(v.Path)-1], v.Span(), astTypePretty(v))
+			}
+		}
 		// Multi-segment path: a qualified spelling names one specific
 		// declaration, so resolve it module-aware before falling back to a
 		// last-segment match.
@@ -68,6 +90,17 @@ func (c *checker) resolveType(t ast.Type) *Type {
 				return c.prog.Types.Unit
 			}
 			return c.namedWithArgs(nt, v.Args)
+		}
+		// `Range::Item` - a projection whose qualifier is a declared type (PRD
+		// p3-02). Reached only when the full path names no type, so a
+		// module-qualified `m::Thing` keeps the resolution above, and only when
+		// the prefix does name a type, so `m::MissingType` still reports the
+		// unknown type rather than an unresolvable projection.
+		if len(v.Args) == 0 && len(v.Path) >= 2 {
+			if nt := c.lookupNamedType(v.Path[:len(v.Path)-1]); nt != nil {
+				qualifier := c.namedType(nt)
+				return c.resolveProjection(qualifier, nil, v.Path[len(v.Path)-1], v.Span(), astTypePretty(v))
+			}
 		}
 		return c.resolveNamed(v.Path[len(v.Path)-1], v.Args)
 	case *ast.RefType:
@@ -161,6 +194,33 @@ func (c *checker) resolveType(t ast.Type) *Type {
 			Size:   16,
 			Align:  8,
 		}
+	case *ast.ProjectionType:
+		// An associated-type projection (PRD p3-02): `Self::Item` in a trait or
+		// impl, and the explicit `<T as Trait>::Item`. `T::Item` is written as a
+		// path in the source and is caught in the NamedType case above, which is
+		// the only way the two spellings can be told apart.
+		if v.QualifierName == "Self" || (v.Qualifier == nil && v.Trait == "") {
+			owner, _ := c.selfProjectionOwner()
+			return c.resolveProjection(owner, nil, v.Name, v.Span(), "Self::"+v.Name)
+		}
+		if v.Qualifier == nil {
+			// Not `Self` and not a resolved type expression: the qualifier is a
+			// bare name, which can only be a type parameter in scope.
+			owner := c.lookupTypeParam(v.QualifierName)
+			return c.resolveProjection(owner, nil, v.Name, v.Span(), v.QualifierName+"::"+v.Name)
+		}
+		qualifier := c.resolveType(v.Qualifier)
+		var trait *NamedType
+		if v.Trait != "" {
+			if t, ok := c.prog.Symbols.Types[v.Trait]; ok && t != nil && t.Kind == NamedTrait {
+				trait = t
+			} else {
+				c.bag.Error(diagnostics.EAssocProject, v.Span(),
+					"cannot resolve the projection `%s`: `%s` does not name a declared trait", v.Trait+"::"+v.Name, v.Trait)
+				return c.prog.Types.Unit
+			}
+		}
+		return c.resolveProjection(qualifier, trait, v.Name, v.Span(), astTypePretty(v.Qualifier)+"::"+v.Name)
 	case *ast.SelfType:
 		// Self is only valid inside impl blocks; resolve to current owner.
 		// Monomorphization of a method on a generic owner sets curSelfTy to

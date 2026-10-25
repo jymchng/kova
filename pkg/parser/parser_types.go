@@ -14,6 +14,32 @@ func (p *Parser) parseType() ast.Type {
 
 func (p *Parser) parseTypePrec(_ int) ast.Type {
         startTok := p.peek()
+        // `<T as Trait>::Item` - the explicit associated-type projection (PRD
+        // p3-02). The `<` cannot begin any other type in this position, so the
+        // form is unambiguous; `<T>::Item` is accepted too, with the trait left
+        // to be deduced from T's bounds.
+        if p.check(lexer.OpLT) {
+                p.advance()
+                qualifier := p.parseType()
+                traitName := ""
+                if p.accept(lexer.KwAs) {
+                        traitTok := p.expect(lexer.TokenIdent, "trait name")
+                        traitName = traitTok.Value
+                        for p.accept(lexer.OpDoubleColon) {
+                                seg := p.expect(lexer.TokenIdent, "trait name")
+                                traitName = seg.Value
+                        }
+                }
+                p.expect(lexer.OpGT, "'>'")
+                p.expect(lexer.OpDoubleColon, "'::'")
+                nameTok := p.expect(lexer.TokenIdent, "associated type name")
+                return &ast.ProjectionType{
+                        Base:      ast.Base{S: p.spanFrom(startTok)},
+                        Qualifier: qualifier,
+                        Trait:     traitName,
+                        Name:      nameTok.Value,
+                }
+        }
         // dyn Trait — trait object (fat pointer)
         if p.check(lexer.KwDyn) {
                 p.advance()
@@ -96,9 +122,18 @@ func (p *Parser) parseTypePrec(_ int) ast.Type {
                 }
                 return &ast.FnType{Base: ast.Base{S: p.spanFrom(startTok)}, Params: params, Ret: ret}
         }
-        // Self
+        // Self, or the associated-type projection `Self::Item` (PRD p3-02)
         if p.check(lexer.KwSelfType) {
                 tok := p.advance()
+                if p.check(lexer.OpDoubleColon) {
+                        p.advance()
+                        nameTok := p.expect(lexer.TokenIdent, "associated type name")
+                        return &ast.ProjectionType{
+                                Base:          ast.Base{S: p.spanFrom(startTok)},
+                                QualifierName: "Self",
+                                Name:          nameTok.Value,
+                        }
+                }
                 return &ast.SelfType{Base: ast.Base{S: tok.Span}}
         }
         // Named type with optional path

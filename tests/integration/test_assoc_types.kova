@@ -1,0 +1,120 @@
+// test_assoc_types.kova (positive) - PRD p3-02: a trait names a related type,
+// each impl supplies it, and generic code uses it as `I::Item`.
+//
+// Before p3-02 the parser accepted all of this and no pass read it: `Self::Item`
+// resolved to `()`, so the trait promised `Option[()]` while the impl returned
+// `Option[i32]`, and nothing compared the two. The tests below are the ones the
+// PRD's acceptance criteria ask for:
+//
+//   - a trait with `type Item` compiles and every impl supplies it;
+//   - `Self::Item` in the trait's signature denotes the type the *impl* binds,
+//     whichever impl is being checked (`Range` says i32, `Words` says String);
+//   - `I::Item` in a generic function is reduced per instantiation, so the same
+//     `first` returns an i32 for one argument and a String for another;
+//   - a trait default supplies the type when the impl leaves it out;
+//   - an associated-type bound (`type Item: Measured`) is satisfied by the
+//     binding on both sides.
+trait Measured {
+    fn measure(&self) -> i32;
+}
+
+trait Iterator {
+    type Item
+    fn next(&mut self) -> Option[Self::Item];
+}
+
+// A trait whose only associated type has a default: an impl that does not bind
+// it inherits `i32`.
+trait Counter {
+    type Step = i32
+    fn step(&self) -> Self::Step;
+}
+
+struct Range { cur: i32, hi: i32 }
+
+impl Iterator for Range {
+    type Item = i32
+    fn next(&mut self) -> Option[Self::Item] {
+        if self.cur < self.hi {
+            self.cur = self.cur + 1
+            return Some(self.cur)
+        }
+        return None
+    }
+}
+
+struct Words { at: i32, words: Vec[String] }
+
+impl Iterator for Words {
+    type Item = String
+    fn next(&mut self) -> Option[Self::Item] {
+        if self.at < 2 {
+            self.at = self.at + 1
+            return Some("w")
+        }
+        return None
+    }
+}
+
+// The default supplies `Step`; the impl binds nothing.
+struct TwoStep { v: i32 }
+
+impl Counter for TwoStep {
+    fn step(&self) -> i32 { return self.v }
+}
+
+// A bound on the associated type: every impl must bind an `Item` that is
+// `Measured`.
+struct Measure { v: i32 }
+
+impl Measured for Measure {
+    fn measure(&self) -> i32 { return self.v }
+}
+
+trait Sized2 {
+    type Size: Measured
+}
+
+impl Sized2 for Measure {
+    type Size = Measure
+}
+
+// `I::Item` appears in the return type of a generic function: it cannot be
+// reduced at the declaration (I is not known), so it stays symbolic there and is
+// substituted at each instantiation.
+fn first[I: Iterator](it: &mut I) -> Option[I::Item] {
+    return it.next()
+}
+
+fn main() {
+    let mut r = Range { cur: 0, hi: 3 }
+    let a = match r.next() {
+        Some(v) => v,
+        None => 0,
+    }
+    let b = match r.next() {
+        Some(v) => v,
+        None => 0,
+    }
+    println(f"range {a} {b}")
+
+    let mut w = Words { at: 0, words: Vec[String]::new() }
+    let s = match first(&mut w) {
+        Some(v) => v,
+        None => "none",
+    }
+    println(f"words {s}")
+
+    let mut r2 = Range { cur: 40, hi: 42 }
+    let c = match first(&mut r2) {
+        Some(v) => v,
+        None => 0,
+    }
+    println(f"generic {c}")
+
+    let t = TwoStep { v: 9 }
+    println(f"default {t.step()}")
+
+    let m = Measure { v: 5 }
+    println(f"measured {m.measure()}")
+}

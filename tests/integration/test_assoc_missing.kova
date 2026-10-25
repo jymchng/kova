@@ -1,0 +1,17 @@
+// test_assoc_missing.kova (negative) - an impl of a trait that declares an
+// associated type must supply it: `Self::Item` in the trait's signature has no
+// answer otherwise, so the contract is incomplete at the impl.
+trait Iterator {
+    type Item
+    fn next(&mut self) -> Option[Self::Item];
+}
+
+struct Range { cur: i32 }
+
+impl Iterator for Range {
+    fn next(&mut self) -> Option[i32] { return None }
+}
+
+fn main() {
+    println(1)
+}

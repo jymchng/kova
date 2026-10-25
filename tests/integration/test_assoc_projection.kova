@@ -1,0 +1,21 @@
+// test_assoc_projection.kova (negative) - `Other::Item` names an associated
+// type `Other` has no impl of any trait declaring, so the projection cannot be
+// reduced to a type. Reported where the projection is written.
+trait Iterator {
+    type Item
+    fn next(&mut self) -> Option[Self::Item];
+}
+
+struct Range { cur: i32 }
+struct Other { v: i32 }
+
+impl Iterator for Range {
+    type Item = i32
+    fn next(&mut self) -> Option[i32] { return None }
+}
+
+fn take(x: Other::Item) -> i32 { return 1 }
+
+fn main() {
+    println(1)
+}

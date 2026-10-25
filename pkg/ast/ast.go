@@ -223,6 +223,10 @@ type TraitDecl struct {
         Supertraits []Type
         Members    []TraitMember
         WhereClauses []WhereClause
+        // AssocTypes are the `type Item` (optionally `type Item: Bound`)
+        // declarations in the trait body (PRD p3-02). An impl of the trait must
+        // supply exactly one concrete type for each of them.
+        AssocTypes []*TypeAliasDecl
 }
 
 func (*TraitDecl) isItem() {}
@@ -243,6 +247,10 @@ type ImplDecl struct {
         Generics   []GenericParam
         Methods    []*FnDecl
         WhereClauses []WhereClause
+        // AssocTypes are the `type Item = i32` bindings of the impl body (PRD
+        // p3-02). Each one names an associated type the implemented trait
+        // declares and gives it the concrete type the impl uses.
+        AssocTypes []*TypeAliasDecl
 }
 
 func (*ImplDecl) isItem() {}
@@ -314,7 +322,14 @@ type TypeAliasDecl struct {
         Attrs      []Attribute
         Name       string
         Generics   []GenericParam
-        Type       Type
+        // Type is the aliased (or, for an associated type, the default or
+        // implementing) type. It is nil for an associated type declared without
+        // one, e.g. `type Item` in a trait body: the impl supplies it.
+        Type Type
+        // Bounds are the `type Item: Copy` constraints of an associated type
+        // declaration (PRD p3-02 section 8, "associated types may have bounds").
+        // Empty for an ordinary alias.
+        Bounds []Type
 }
 
 func (*TypeAliasDecl) isItem() {}
@@ -433,6 +448,32 @@ type ComptimeTypeArg struct {
 }
 
 func (*ComptimeTypeArg) isType() {}
+
+// ProjectionType is an associated-type projection: `Self::Item`, `T::Item`, or
+// the explicit `<T as Iterator>::Item` (PRD p3-02). It is a type *expression*
+// that names a type the trait declares and the selected impl supplies, so it has
+// no layout of its own: sema reduces it to the concrete type of the impl that
+// trait resolution selects (`resolveProjection`), and a projection that names no
+// declared associated type, or whose qualifier names no type, is
+// E-ASSOC-PROJECT.
+type ProjectionType struct {
+        Base
+        // Qualifier is the type the projection is taken through, when it was
+        // written as a type (`<Vec[i32] as Iterator>::Item`). It is nil for the
+        // path spellings, whose qualifier is a bare name in QualifierName.
+        Qualifier Type
+        // QualifierName is the written qualifier for the path spellings: "Self",
+        // or the type parameter / declared type name (`T::Item`).
+        QualifierName string
+        // Trait is the trait named in the explicit `<T as Trait>` spelling, and
+        // "" for the path spellings, whose trait is deduced from the qualifier's
+        // bounds (or from the impl being checked, for `Self`).
+        Trait string
+        // Name is the associated type, e.g. "Item".
+        Name string
+}
+
+func (*ProjectionType) isType() {}
 
 type Stmt interface {
         Node

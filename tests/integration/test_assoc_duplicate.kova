@@ -1,0 +1,19 @@
+// test_assoc_duplicate.kova (negative) - the same associated type bound twice
+// has no meaning: which of the two types is `Self::Item`? The second binding is
+// reported rather than silently overriding the first.
+trait Iterator {
+    type Item
+    fn next(&mut self) -> Option[Self::Item];
+}
+
+struct Range { cur: i32 }
+
+impl Iterator for Range {
+    type Item = i32
+    type Item = i64
+    fn next(&mut self) -> Option[i32] { return None }
+}
+
+fn main() {
+    println(1)
+}

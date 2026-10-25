@@ -1,0 +1,19 @@
+// test_assoc_unknown.kova (negative) - an impl binding an associated type the
+// trait does not declare has nowhere to go: the trait's projections name only
+// the types it declares, so this one would be visible to no code.
+trait Iterator {
+    type Item
+    fn next(&mut self) -> Option[Self::Item];
+}
+
+struct Range { cur: i32 }
+
+impl Iterator for Range {
+    type Item = i32
+    type Extra = i64
+    fn next(&mut self) -> Option[i32] { return None }
+}
+
+fn main() {
+    println(1)
+}
