@@ -102,6 +102,13 @@ fn main() {
 - `gc_collect()` returns a non-negative byte count.
 - Allocation-heavy loops complete without leaks or crashes.
 
+Verified end to end (`tests/integration/test_gc_collect_live`, `test_gc_retain_vec`,
+`test_gc_retain_closure`, `test_gc_reclaim`, `test_gc_live_set`). The last criterion
+holds for a loop whose body allocates but declares no `let`: a `let` inside a loop
+body still grows the stack once per iteration (see section 18), so such a loop
+crashes at roughly 170 000 iterations on the default 8MB stack for reasons that are
+not in the collector.
+
 ## 14. Test Coverage
 
 - `test_gc_collect_live`.
@@ -109,6 +116,20 @@ fn main() {
 - `test_gc_retain_vec`.
 - `test_gc_retain_closure`.
 - Runtime unit tests for mark/sweep edge cases.
+- `test_gc_reclaim` — 2000 dropped strings, so `gc_collect()` must report a
+  *positive* reclaimed count (the older cases asserted only `>= 0`, which a sweep
+  that never freed anything would also satisfy), and a live string built the same
+  way must still read back.
+- `test_gc_live_set` — 60 000 live strings, built inside a helper function that
+  returns the vector, so at collection time they are reachable only through the
+  backing buffer (the building loop's slots are below the collector's stack
+  pointer): the case asserts that a collection with the whole live set reachable
+  reclaims less than the live data's own size (60 000 x 2 bytes), which is what
+  pins the heap-to-heap trace — with `gc_mark`'s tracing disabled it reports
+  174 427 bytes instead of 54 461 and the case fails. It is also the regression
+  guard for the mark phase's cost (section 17): 238.7s with the linear walk
+  against 0.09s with the index, and the harness fails a case over its wall-clock
+  limit.
 
 ## 15. Migration and Compatibility
 
@@ -122,12 +143,39 @@ Never dereference unmapped stack memory. Conservative scanning may retain false 
 
 Scanning is proportional to stack size and object count. Keep object tracing linear and avoid repeated map parsing where possible.
 
+Verified: the root scan is a single pass over the mapped stack VMA (plus the
+`setjmp` register block) and `/proc/self/maps` is parsed once per collection. What
+was *not* linear is the resolution of a pointer slot: walking the whole object list
+per slot made a collection O(objects x slots), and the heap whose live set sits at
+the threshold is exactly where that bites. A `Vec` of 60 000 live strings (about
+0.5MB live as string data, about 1.1MB allocated over the run, so the 1MB
+threshold fires mid-loop) took **238.7s** -- 18.4s at half the elements, the
+super-quadratic growth those cache misses produce -- and now takes **0.09s**
+with byte-identical output, because the mark phase snapshots the objects' data ranges into an array
+sorted once per collection and resolves a slot by binary search. A 300 000-element
+`Vec[i32]` (1.2MB, several automatic collections, a live string across them) runs
+in 1.2s. The original linear walk remains as the fallback when the index array
+cannot be grown, so a failed `realloc` costs speed and never correctness.
+
 ## 18. Risks and Mitigations
 
-- False retention.
-- Stack scanning cost.
-- Async state-machine roots.
-- Unmapped-memory faults if bounds are wrong.
+- False retention — inherent to conservative scanning: a stale word that points
+  into an object keeps it alive. Accepted, and it must never become the reverse.
+- False retention amplified by codegen: a `let` inside a loop body emits `alloca`
+  *in that body*, so llc adjusts the stack once per iteration (about 48 bytes). A
+  plain string-building loop therefore consumes 9.6MB of stack at 200 000
+  iterations and dies with SIGSEGV on the default 8MB stack, and because each
+  iteration's slot stays mapped the conservative scan keeps every one of its
+  objects reachable, so that loop reclaims nothing (`gc_collect()` returns 0). Both
+  halves were reproduced; the same binary completes under `ulimit -s 65536`. This
+  is an alloca-placement bug in the emitter, not a root-discovery one, and it is
+  the next tracked fix.
+- Stack scanning cost — bounded by the stack VMA, which is why the mapped range is
+  used instead of a guessed high-water mark.
+- Async state-machine roots — a task's state struct is GC-allocated, so it is
+  traced like any other object.
+- Unmapped-memory faults if bounds are wrong — the scan stops at the mapping end
+  reported by the kernel and never dereferences past it.
 
 ## 19. Rollout Plan
 

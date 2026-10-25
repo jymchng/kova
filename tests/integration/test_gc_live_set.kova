@@ -1,0 +1,48 @@
+// A live set that crosses the collection threshold, and that is reachable only
+// through the heap: 60 000 strings are built inside `build`, which returns the
+// `Vec`, so by the time `main` collects, the slots the building loop used are
+// below the collector's stack pointer and are no longer scanned. The strings are
+// then reachable exactly one way -- through the `Vec`'s backing buffer -- which
+// is the heap-to-heap leg of the trace (buffer -> string object -> character
+// data). Nothing in the vector is garbage.
+//
+// The assertion is on the reclaimed byte count rather than on the text read
+// back, because a swept-but-unreused chunk still holds its old bytes: with the
+// trace disabled `v.get(59999)` kept printing "sx" even though the strings had
+// been freed. 60 000 two-character strings are 120 000 bytes of live data, so a
+// collection that reports freeing more than that has swept part of the live set.
+// Measured on this program: 54 461 bytes with the trace intact (the growth
+// buffers the earlier threshold collections left behind), 174 427 with
+// `gc_mark`'s tracing disabled. The elements are still read back, so a collector
+// that frees live memory and hands it out again is caught twice.
+//
+// The mark phase resolves a slot with a binary search over an address index
+// built once per collection. When it walked the whole object list per slot
+// instead, this program took 238.7s (18.4s at half the elements), so the case
+// also guards that regression: the harness kills a case that exceeds its
+// wall-clock limit (30s by default) and reports it as a failure. With the index
+// it runs in about 0.1s.
+fn join(a: String, b: String) -> String {
+    return a + b
+}
+
+fn build(n: i32) -> Vec[String] {
+    let mut v = Vec::new[String]()
+    let mut i = 0
+    while i < n {
+        v.push(join("s", "x"))
+        i = i + 1
+    }
+    return v
+}
+
+fn main() {
+    let v = build(60000)
+    // A collection with the whole live set reachable, so it may only reclaim the
+    // buffers left behind by the growth during `build`.
+    let freed = gc_collect()
+    println(freed < 120000)
+    println(v.len())
+    println(v.get(0))
+    println(v.get(59999))
+}

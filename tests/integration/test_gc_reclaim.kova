@@ -1,0 +1,24 @@
+// `gc_collect()` must actually reclaim: every string the loop builds is
+// unreachable once its iteration ends, so the collection reports a positive
+// byte count instead of merely a non-negative one. The live string built before
+// the loop is read back afterwards, so a collector that frees a reachable
+// object fails here as well.
+//
+// As in `test_gc_stress`, the concatenation crosses a function boundary: an
+// inline `"abc" + "def"` is constant-folded and would allocate nothing.
+fn join(a: String, b: String) -> String {
+    return a + b
+}
+
+fn main() {
+    let keep = join("keep", "-me")
+    let mut i = 0
+    while i < 2000 {
+        let junk = join("abc", "def")
+        let _ = len(junk)
+        i = i + 1
+    }
+    let freed = gc_collect()
+    println(freed > 0)
+    println(keep)
+}

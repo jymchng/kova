@@ -92,27 +92,109 @@ void *kova_gc_alloc(int64_t size) {
     return (void *)(obj + 1); // user data starts after header
 }
 
+// Address index over the live object list.
+//
+// Resolving one pointer slot by walking the whole object list is O(objects)
+// per slot, so a collection costs O(objects x slots).  A heap whose live set
+// sits near the collection threshold is exactly the case the collector is
+// built for, and there the walk dominates: a `Vec` of 30 000 strings (about
+// 0.5MB live, about 1.1MB allocated over the run, so the 1MB threshold fires
+// mid-loop) took 18.4s, because every slot of the backing buffer walked the
+// entire list, cache-missing each node.
+//
+// The list itself, and the collection algorithm, are unchanged; an array of
+// the objects' data ranges is sorted once per collection and a slot is
+// resolved by binary search, which turns the mark phase into O(slots x log n).
+// The index is rebuilt at the start of every collection because a collection
+// frees objects; nothing allocates managed memory while an index is live.
+typedef struct gc_index_entry {
+    char *start;
+    char *end;
+    gc_object_t *obj;
+} gc_index_entry_t;
+
+static gc_index_entry_t *gc_index = NULL;
+static size_t gc_index_cap = 0;
+static size_t gc_index_len = 0;
+
+static int gc_index_cmp(const void *a, const void *b) {
+    const gc_index_entry_t *x = (const gc_index_entry_t *)a;
+    const gc_index_entry_t *y = (const gc_index_entry_t *)b;
+    if (x->start < y->start) return -1;
+    if (x->start > y->start) return 1;
+    return 0;
+}
+
+// gc_index_build: snapshot the object list into the sorted address index.
+// Leaves gc_index_len == 0 (and the linear fallback in effect) if the array
+// cannot be grown, so a failed realloc degrades speed, never correctness.
+static void gc_index_build(void) {
+    size_t n = 0;
+    for (gc_object_t *o = gc_head; o; o = o->next) n++;
+    gc_index_len = 0;
+    if (n > gc_index_cap) {
+        gc_index_entry_t *grown =
+            (gc_index_entry_t *)realloc(gc_index, n * sizeof(gc_index_entry_t));
+        if (!grown) return;
+        gc_index = grown;
+        gc_index_cap = n;
+    }
+    size_t i = 0;
+    for (gc_object_t *o = gc_head; o; o = o->next) {
+        char *data_start = (char *)(o + 1);
+        gc_index[i].start = data_start;
+        gc_index[i].end = data_start + o->size;
+        gc_index[i].obj = o;
+        i++;
+    }
+    gc_index_len = i;
+    if (gc_index_len > 1)
+        qsort(gc_index, gc_index_len, sizeof(gc_index_entry_t), gc_index_cmp);
+}
+
+// gc_index_find: the object whose data range contains `candidate`, or NULL.
+// Interior pointers resolve to their containing object, as the linear scan
+// did; the ranges of live objects never overlap, so the last range starting
+// at or below the candidate is the only one that can contain it.
+static gc_object_t *gc_index_find(const char *candidate) {
+    if (gc_index_len == 0) {
+        for (gc_object_t *o = gc_head; o; o = o->next) {
+            char *s = (char *)(o + 1);
+            if (candidate >= s && candidate < s + o->size) return o;
+        }
+        return NULL;
+    }
+    size_t lo = 0, hi = gc_index_len;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        if (gc_index[mid].start <= candidate) lo = mid + 1;
+        else hi = mid;
+    }
+    if (lo == 0) return NULL;
+    gc_index_entry_t *e = &gc_index[lo - 1];
+    if (candidate < e->end) return e->obj;
+    return NULL;
+}
+
+static void gc_mark(void *ptr, size_t size);
+
+// gc_mark_slot: treat one word of a root area or of an object as a possible
+// pointer, and mark the object it points into.
+static void gc_mark_slot(void *candidate) {
+    gc_object_t *obj = gc_index_find((const char *)candidate);
+    if (obj && !obj->marked) {
+        obj->marked = 1;
+        gc_mark((void *)(obj + 1), obj->size);
+    }
+}
+
 // Mark an object (recursively trace its contents for interior pointers).
 static void gc_mark(void *ptr, size_t size) {
     // Scan the object's bytes for pointers that look like GC pointers
     void **start = (void **)ptr;
     void **end = (void **)((char *)ptr + size);
     for (void **p = start; p < end; p++) {
-        void *candidate = *p;
-        // Check if this looks like a GC pointer (points into a GC object)
-        gc_object_t *obj = gc_head;
-        while (obj) {
-            void *data_start = (void *)(obj + 1);
-            void *data_end = (char *)data_start + obj->size;
-            if (candidate >= data_start && candidate < data_end) {
-                if (!obj->marked) {
-                    obj->marked = 1;
-                    gc_mark(data_start, obj->size);
-                }
-                break;
-            }
-            obj = obj->next;
-        }
+        gc_mark_slot(*p);
     }
 }
 
@@ -133,6 +215,10 @@ int64_t kova_gc_collect(void) {
         obj->marked = 0;
         obj = obj->next;
     }
+
+    // Snapshot the object list so every root slot below resolves with a
+    // binary search instead of a walk of the whole list (see gc_index).
+    gc_index_build();
 
     // Conservative root scan: scan the current thread's committed stack
     // memory from the current stack pointer upward.  Using the kernel's
@@ -165,20 +251,7 @@ int64_t kova_gc_collect(void) {
         }
         if (stack_hi <= stack_lo) stack_hi = stack_lo + 1;
         for (void **p = stack_lo; p < stack_hi; p++) {
-            void *candidate = *p;
-            gc_object_t *o = gc_head;
-            while (o) {
-                void *data_start = (void *)(o + 1);
-                void *data_end = (char *)data_start + o->size;
-                if (candidate >= data_start && candidate < data_end) {
-                    if (!o->marked) {
-                        o->marked = 1;
-                        gc_mark(data_start, o->size);
-                    }
-                    break;
-                }
-                o = o->next;
-            }
+            gc_mark_slot(*p);
         }
     }
 
@@ -192,20 +265,7 @@ int64_t kova_gc_collect(void) {
             void **reg_limit = (void **)((char *)&gc_regs + sizeof(gc_regs));
             if (reg_limit < reg_start) reg_limit = reg_start;
             for (void **p = reg_start; p < reg_limit; p++) {
-                void *candidate = *p;
-                gc_object_t *o = gc_head;
-                while (o) {
-                    void *data_start = (void *)(o + 1);
-                    void *data_end = (char *)data_start + o->size;
-                    if (candidate >= data_start && candidate < data_end) {
-                        if (!o->marked) {
-                            o->marked = 1;
-                            gc_mark(data_start, o->size);
-                        }
-                        break;
-                    }
-                    o = o->next;
-                }
+                gc_mark_slot(*p);
             }
         }
     }
