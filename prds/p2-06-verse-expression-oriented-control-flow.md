@@ -187,8 +187,12 @@ Start with if and block expressions, then match, then loops and `first`. Stabili
    match arm whose value is used). That is what makes a nested collection —
    `for i in 0..3 { for j in 0..=i { i * 10 + j } }` — readable without
    parentheses. The gate is deliberately narrow: `fn f() -> i32 { for ... }` keeps
-   the return-type diagnostic it had before rather than becoming "this body yields
-   nothing to collect".
+   the `for` as a *statement* - its body values are discarded - rather than
+   becoming "this body yields nothing to collect". The declared `i32` return is
+   then simply unsatisfied, and Kova does not currently diagnose a function that
+   declares a return type and never returns: a pre-existing gap this PRD neither
+   creates nor closes (on the base commit `feat(p2-05)` the same program is
+   accepted and prints `0 1 2 0`, identically to the tree that landed this PRD).
 
 8. **A block in expression position marks itself value-consuming**, so a trailing
    `if`, `match` or `for` inside `{ ... }` delivers its value even when nothing

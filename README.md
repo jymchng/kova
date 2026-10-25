@@ -3894,9 +3894,12 @@ for row in rows { println(len(row)) }   // 1, 2, 3
 
 The promotion is deliberately narrow: it applies when the block's declared value is
 a `Vec<T>` or when nothing declares one but the block is already value-consuming.
-`fn f() -> i32 { for i in 0..3 { println(i) } }` therefore keeps reporting what it
-reported before (a return-type mismatch), instead of being re-read as a collection
-that yields nothing.
+`fn f() -> i32 { for i in 0..3 { println(i) } }` is therefore not re-read as a
+collection that yields nothing: the `for` stays a statement, the body values it
+produces are discarded, and the function simply reaches its end without a value.
+Kova does not currently diagnose a function that declares a return type and never
+returns - a pre-existing gap this feature neither creates nor closes (the same
+program is accepted, and prints `0 1 2 0`, on the commit before it landed).
 
 ### Blocks yield their last expression
 
