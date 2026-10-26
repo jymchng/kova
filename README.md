@@ -6129,6 +6129,87 @@ integration suite compiles its mixed-file fixtures.
 | `E-MOD-001` | a module file was found but could not be loaded (I/O or parse failure) |
 | `E-MOD-002` | a standard-library module was found but could not be loaded |
 
+## Value Types and Archetype Construction
+
+A struct is a value type: it has no identity, no inheritance and no methods of its
+own (methods live in an `impl`). Construction accepts the archetype spelling from
+PRD p4-09 and the pre-existing one, and the two mean the same thing:
+
+```kova
+struct Vector2 {
+    x: f64 = 0.0,
+    y: f64 = 0.0,
+}
+
+struct Label {
+    name: String,       // no default: the literal must supply it
+    count: i32 = 3,
+    factor: f64 = 0.5,
+}
+
+fn main() {
+    let origin = Vector2{}                     // x = 0.0, y = 0.0
+    let unit_x = Vector2{ x := 1.0 }           // y keeps its default
+    let same   = Vector2{ x: 1.0, y: 0.0 }     // `:` is the same separator
+    let label  = Label{ name := "hi" }         // count = 3, factor = 0.5
+    println(f"{origin.x} {unit_x.y} {same.x} {label.count}");
+}
+```
+
+`:=` is not a new token. The lexer has no `:=` production, so the parser consumes
+the `:` and folds in an immediately adjacent `=`. `x: = 1` therefore stays the
+ordinary separator followed by a value that fails to parse, and the diagnostic for
+it still points at the `=`.
+
+### Field defaults
+
+A default is a value expression written on the field (`count: i32 = 3`) and it is
+applied by every construction that omits the field. Before this, `struct V { x: i32 = 5 }`
+with `V {}` type-checked and then printed `0`: the default was parsed, stored on
+the declaration and never read by anything, so the omitted field kept whatever its
+storage happened to hold. A default may itself be an archetype (`origin: Vector2 =
+Vector2 { x: 1.0, y: 2.0 }`), which is how nested values get defaults.
+
+Defaults are checked where they are applied, against the field's declared type.
+The consequence is deliberate and worth knowing: a construction that supplies the
+field never evaluates its default, so a default with the wrong type is reported by
+the constructions that omit it and by nothing else. A declaration on its own stays
+quiet rather than rejecting a program that never relies on the default.
+
+### Every field is bound
+
+Partial construction is rejected, because a value type has no "unset" state:
+
+| Code | Raised when |
+| :--- | :--- |
+| `E-ARCH-MISSING` | the literal omits a field that declares no default |
+| `E-ARCH-FIELD` | the literal gives the same field twice |
+| `E-ARCH-DEFAULT` | the field's default does not have the field's type |
+| `E-TYPE-027` | a struct stores itself by value, so its size is infinite |
+
+`E-ARCH-FIELD` replaces a silent precedence rule: the emitter stores each named
+field in order, so `V { x := 1, x := 2 }` used to print `2`. `E-TYPE-027` is the
+recursion diagnostic that already existed for enums, reused for structs rather
+than duplicated under the PRD's `E-ARCH-CYCLE` name - one condition, one code.
+
+A literal that names an unknown field reports that field once (`E-CALL-095`) and
+does not additionally report the fields it failed to bind: one mistake, one error.
+
+### Value semantics: what is and is not implemented
+
+Structs are already value types in the parts that matter for copying and layout:
+they are copied on assignment and argument passing, they are stored inline, and a
+type that stores itself inline is rejected instead of producing an infinite
+layout. Two things from PRD p4-09 are **not** implemented:
+
+- **Structural equality.** `==` on two structs of the same type is still
+  `E-TYPE-012` (`cannot compare .::V with .::V`). p4-09 section 12 asks for it, and
+  the code it would need (`E-ARCH-EQ`) is deliberately not registered: a
+  registered code with no emit site is a promise the compiler does not keep.
+- **Classes and identity equality.** Kova has no `class` and no inheritance, so
+  "class equality remains identity-based" has no substrate to test. Section 21 of
+  the PRD records this as a deviation rather than pretending the criterion is met.
+
 ## Standard Library
 
 Kova's standard library is split between **compiler built-ins** (lowered

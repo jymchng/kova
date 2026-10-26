@@ -1,0 +1,54 @@
+// p4-09: archetype construction (`Type { field := value }`) and field defaults.
+//
+// PRD section 12: `Vector2{x := 1.0}` constructs with `y` defaulted, nested
+// archetypes construct correctly, and every omitted field takes the default
+// declared on the field. Both separators are exercised: `:=` (the PRD's
+// archetype spelling) and `:` (the spelling that already existed), so the two
+// forms are shown to mean the same thing rather than one being a new dialect.
+
+struct Vector2 {
+    x: f64 = 0.0,
+    y: f64 = 0.0,
+}
+
+struct Label {
+    name: String,
+    count: i32 = 3,
+    factor: f64 = 0.5,
+    // A default whose type needs a conversion: the literal is a `&str`, the
+    // field is an owned `String`. Checked-but-not-converted defaults used to
+    // reach the backend as `{ ptr, i64 }` in a `{ ptr, i64, i64 }` slot and fail
+    // in llc, so this field is here to keep the coercion on the default path.
+    note: String = "default",
+}
+
+struct Nested {
+    origin: Vector2 = Vector2 { x: 1.0, y: 2.0 },
+    label: Label = Label { name: "d" },
+}
+
+fn main() {
+    // Every field omitted: both defaults are applied.
+    let origin = Vector2{}
+    println(f"origin {origin.x} {origin.y}")
+
+    // The PRD's own example: `x` given, `y` defaulted.
+    let unit_x = Vector2{x := 1.0}
+    println(f"unit_x {unit_x.x} {unit_x.y}")
+
+    // The pre-existing spelling keeps working and means the same.
+    let colon = Vector2{x: 2.0, y: 3.0}
+    println(f"colon {colon.x} {colon.y}")
+
+    // A defaulted field beside a required one.
+    let label = Label{name := "hi"}
+    println(f"label {label.name} {label.count} {label.factor} {label.note}")
+
+    // Nested archetypes: the defaults are themselves constructions.
+    let nested = Nested{}
+    println(f"nested {nested.origin.x} {nested.origin.y} {nested.label.name} {nested.label.count}")
+
+    // Nested archetypes: a default inside a construction that is itself defaulted.
+    let overridden = Nested{origin := Vector2{y := 9.0}}
+    println(f"overridden {overridden.origin.x} {overridden.origin.y} {overridden.label.count}")
+}

@@ -1,0 +1,6 @@
+default window 800x600 'untitled'
+editor 1024x600 'editor'
+blank layout at 0,0 sized 800x600
+corner layout at 3,4 sized 800x600
+scaled to 6,8
+still 3,4

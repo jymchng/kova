@@ -404,6 +404,26 @@ const (
 	EDecSig     Code = "E-DEC-SIG"
 	EDecCycle   Code = "E-DEC-CYCLE"
 
+	// Archetype construction (PRD p4-09 section 11). The PRD names five
+	// conditions. Three of them are conditions this implementation can observe,
+	// and they are registered here with a call site each:
+	//
+	//   - E-ARCH-FIELD: the same field is written twice in one literal.
+	//   - E-ARCH-MISSING: a field with no default is not written at all.
+	//   - E-ARCH-DEFAULT: a field's declared default expression does not have
+	//     the field's type, so omitting the field could not produce a value.
+	//
+	// E-ARCH-CYCLE is deliberately absent: "recursive value type has infinite
+	// size" is already a condition with its own identity (`E-TYPE-027`, emitted
+	// by checkInlineRecursiveTypes), and registering a second code for one
+	// condition would let the same mistake be reported under two names.
+	// E-ARCH-EQ is absent for the same reason at a different stage: structural
+	// equality (section 7) is not implemented yet, so the code could never be
+	// emitted. Section 21 of the PRD records both decisions.
+	EArchField   Code = "E-ARCH-FIELD"
+	EArchMissing Code = "E-ARCH-MISSING"
+	EArchDefault Code = "E-ARCH-DEFAULT"
+
 	// Async (PRD p4-01 section 12). The PRD names four conditions; two of them
 	// are source conditions a checker can actually observe, and only those are
 	// registered:
@@ -905,6 +925,9 @@ var registryEntries = []Entry{
 	{Code: EDecCycle, Severity: SeverityError, Summary: "cyclic decoration: `<text>` is decorated with `<text>`, which is itself decorated (directly or transitively) by `<text>`"},
 	{Code: EAsyncCtx, Severity: SeverityError, Summary: "`await` outside an async function or async closure: there is no suspendable body for it to suspend"},
 	{Code: EAsyncType, Severity: SeverityError, Summary: "`await` expects a `Future<T>`, but this expression has type `<text>`, so there is nothing to poll"},
+	{Code: EArchField, Severity: SeverityError, Summary: "field `<text>` is given more than once in this `<text>` construction: a literal sets each field exactly once"},
+	{Code: EArchMissing, Severity: SeverityError, Summary: "`<text>` construction is missing required field `<text>`: give it a value, or declare a default on the field (`<text>: <text> = <text>`) so omitting it means something"},
+	{Code: EArchDefault, Severity: SeverityError, Summary: "the default for field `<text>` of `<text>` has type `<text>`, but the field has type `<text>`"},
 
 }
 

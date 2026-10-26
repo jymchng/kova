@@ -1,0 +1,19 @@
+// p4-09: a recursive *value* type has infinite size and is rejected.
+//
+// PRD section 12 criterion 4, and section 11's `E-ARCH-CYCLE`. The compiler
+// already reports this condition under its own name (`E-TYPE-027`, emitted by
+// checkInlineRecursiveTypes), so the archetype PRD does not mint a second code
+// for it; section 21 of the PRD records that mapping. This fixture pins the
+// behaviour for structs, which the recursion tests covered only for enums.
+//
+// No construction appears here on purpose: the size of `Node` is impossible
+// before anything is built, so the declaration alone must be rejected.
+
+struct Node {
+    value: i32,
+    next: Node,
+}
+
+fn main() {
+    println("unreachable")
+}

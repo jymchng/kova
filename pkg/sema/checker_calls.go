@@ -3008,7 +3008,27 @@ func (c *checker) checkStructLit(v *ast.StructLit) Expr {
 		ty = c.namedType(nt)
 	}
 	var fields []StructLitField
+	seen := make(map[string]bool, len(v.Fields))
+	// malformed records that this literal already reported a field it cannot
+	// bind (an unknown name, or the same name twice). When that happens the set
+	// of bound fields is not trustworthy, so the default filling below stays
+	// quiet: it would otherwise add "missing field x" to a literal whose real
+	// mistake is the field it got wrong, and one mistake would be reported
+	// twice under two codes.
+	malformed := false
 	for _, f := range v.Fields {
+		// A literal sets each field exactly once. Two values for one field
+		// used to be accepted with the second silently winning, because the
+		// emitter stores every named field and the later store overwrote the
+		// earlier one (PRD p4-09 section 11, E-ARCH-FIELD).
+		if seen[f.Name] {
+			c.bag.Error(diagnostics.EArchField, f.Span,
+				"field `%s` is given more than once in this `%s` construction: a literal sets each field exactly once",
+				f.Name, name)
+			malformed = true
+			continue
+		}
+		seen[f.Name] = true
 		// Find the field before the value is lowered, so the value can be
 		// checked against the declared field type (see the retyping note below).
 		var fld *Field
@@ -3020,6 +3040,7 @@ func (c *checker) checkStructLit(v *ast.StructLit) Expr {
 		}
 		if fld == nil {
 			c.bag.Error(diagnostics.ECall095, f.Span, "no field %s on %s", f.Name, name)
+			malformed = true
 			continue
 		}
 		// If the struct was monomorphized, find the corresponding field
@@ -3049,6 +3070,53 @@ func (c *checker) checkStructLit(v *ast.StructLit) Expr {
 		val := c.expectExpr(f.Value, fld.Type)
 		val = c.checkStructFieldValue(name, f.Span, fld, val)
 		fields = append(fields, StructLitField{Field: fld, Value: val})
+	}
+	// Apply the declared field defaults for every field this literal left out,
+	// and reject a construction that omits a field with no default (PRD p4-09
+	// sections 4, 8 and 12). Before this, an omitted field was simply never
+	// stored: the emitter allocates the struct and stores only the fields the
+	// literal names, so `struct V { x: i32 = 5 }` with `V {}` read whatever the
+	// stack slot happened to hold - measured as 0 on this tree, which is why the
+	// ignored default stayed invisible.
+	declared := nt.Fields
+	if ty != nil && ty.Kind == TypeStruct && len(ty.Fields) == len(nt.Fields) {
+		declared = ty.Fields
+	}
+	for i := range declared {
+		if malformed {
+			break
+		}
+		df := declared[i]
+		if seen[df.Name] {
+			continue
+		}
+		if df.Default == nil {
+			c.bag.Error(diagnostics.EArchMissing, v.S,
+				"`%s` construction is missing required field `%s`: give it a value, or declare a default on the field (`%s: %s = <value>`) so omitting it means something",
+				name, df.Name, df.Name, df.Type)
+			continue
+		}
+		// The default is lowered by exactly the path an explicit field value
+		// takes, so a default of a convertible type (an unsuffixed literal in a
+		// sized field, `"text"` in a `String` field) is coerced instead of being
+		// stored at its own type. `title: String = "untitled"` reached the
+		// backend as a `{ ptr, i64 }` value in a `{ ptr, i64, i64 }` slot before
+		// this (`e-CLI-004`: "'%sval2.21' defined with type '{ ptr, i64 }' but
+		// expected '{ ptr, i64, i64 }'"), because checking the default with
+		// expectExpr alone only retypes the literal, it does not convert it.
+		val := c.expectExpr(df.Default, df.Type)
+		if val == nil {
+			continue
+		}
+		if at := val.Type(); at != nil && df.Type != nil &&
+			!c.assignable(at, df.Type) && !c.payloadConvertible(at, df.Type) {
+			c.bag.Error(diagnostics.EArchDefault, v.S,
+				"the default for field `%s` of `%s` has type %s, but the field has type %s",
+				df.Name, name, at, df.Type)
+			continue
+		}
+		val = c.checkStructFieldValue(name, v.S, &declared[i], val)
+		fields = append(fields, StructLitField{Field: &declared[i], Value: val})
 	}
 	return &StructLit{SpanV: v.S, Named: nt, Fields: fields, Ty: ty}
 }

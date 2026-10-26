@@ -84,6 +84,13 @@ type Field struct {
         Type  *Type
         Index int
         IsPub bool
+        // Default is the field's declared default value expression
+        // (`x: f64 = 0.0`), or nil when the field has none. It stays an AST
+        // expression rather than a checked value because it is checked where it
+        // is applied: in the construction that omitted the field (PRD p4-09
+        // section 9, "defaults are evaluated in the defining scope" - v1 checks
+        // them at the construction site, see the PRD's section 21).
+        Default ast.Expr
 }
 
 // Variant is an enum variant.

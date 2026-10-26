@@ -591,7 +591,16 @@ func (p *Parser) parseStructLitBody(startTok lexer.Token, path []string, turbofi
                 TurbofishTypeArgs: turbofishArgs, TurbofishArgs: rawTurbofishArgs}
         for !p.check(lexer.OpRBrace) && !p.atEnd() {
                 fnameTok := p.expect(lexer.TokenIdent, "field name")
-                p.expect(lexer.OpColon, "':'")
+                // A field is written `name: value`, or `name := value` in PRD
+                // p4-09's archetype spelling. The lexer has no `:=` token, so
+                // the colon is consumed and a *directly adjacent* `=` is taken
+                // with it: `x := 1` is one separator, while `x: = 1` keeps
+                // being the ordinary field separator followed by a bad value,
+                // and the diagnostic for that still points at the `=`.
+                colon := p.expect(lexer.OpColon, "':'")
+                if p.check(lexer.OpAssign) && p.peek().Span.Start.Offset == colon.Span.End.Offset {
+                        p.advance()
+                }
                 fval := p.parseExpr()
                 lit.Fields = append(lit.Fields, ast.StructLitField{Span: fnameTok.Span, Name: fnameTok.Value, Value: fval})
                 if !p.accept(lexer.OpComma) {

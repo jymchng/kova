@@ -1,0 +1,14 @@
+// p4-09: a declared default must fit the field it fills.
+//
+// The default was never checked against the field type before it was applied,
+// so a wrong default stayed invisible until a construction omitted the field.
+// It is diagnosed where it is used, against the field's declared type.
+
+struct Settings {
+    retries: i32 = 1.5,
+}
+
+fn main() {
+    let s = Settings {}
+    println(f"{s.retries}")
+}

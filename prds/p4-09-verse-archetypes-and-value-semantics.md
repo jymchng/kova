@@ -16,7 +16,16 @@ Adopt Verse-style archetype construction and clarify value-type semantics for st
 
 ## 2. Status and Relationship to Existing Kova
 
-Proposed for Kova v1.x. Clarifies and extends existing struct/enum construction.
+Partially implemented in Kova v1. Section 4's archetype construction
+(`Type{ field := value }`), section 4's "apply field defaults deterministically",
+section 4's "reject partial construction" and section 11's construction
+diagnostics (`E-ARCH-FIELD`, `E-ARCH-MISSING`, `E-ARCH-DEFAULT`) are implemented
+and covered by unit, integration and acceptance tests. Structural equality
+(section 7, section 12 criterion 2), identity equality for classes (criterion 3),
+`E-ARCH-EQ`, const-context construction (section 9) and the `E-ARCH-CYCLE`
+spelling are not implemented. Section 21 records each of those, whether it is a
+deviation or a gap, and what a later pass would need; section 20 lists what
+landed and where.
 
 ## 3. Problem Statement
 
@@ -134,3 +143,72 @@ Unify struct and enum construction first, then add class archetypes. Specify equ
 - Should class construction use archetype syntax universally?
 - How are private fields handled in archetype construction?
 - Can defaults reference other fields?
+
+## 20. Implementation Status
+
+What landed in this pass, and the test that holds it in place:
+
+| Requirement | Where | Pinned by |
+| :--- | :--- | :--- |
+| `Type{ field := value }` construction | `pkg/parser/parser_expressions.go` (`parseStructLitBody`) | `TestArchetypeShorthandSeparator`, `tests/integration/archetype_defaults.kova` |
+| Field defaults applied to omitted fields | `pkg/sema/checker_calls.go` (`checkStructLit`), `pkg/sema/types.go` (`Field.Default`), `pkg/sema/resolver.go` (`resolveStruct`), `pkg/sema/checker_generics.go` (both monomorphisers) | `TestArchetypeDefaultFillsOmittedField`, `archetype_defaults.kova` |
+| Nested archetype construction (a default that is itself a construction) | same | `archetype_defaults.kova` (`Nested{}`) |
+| Partial construction rejected (`E-ARCH-MISSING`) | `checkStructLit` | `TestArchetypeMissingFieldIsRejected`, `archetype_missing_field.kova` |
+| Duplicate field rejected (`E-ARCH-FIELD`) | `checkStructLit` | `TestArchetypeDuplicateFieldIsRejected`, `archetype_duplicate_field.kova` |
+| Invalid default expression (`E-ARCH-DEFAULT`) | `checkStructLit` | `TestArchetypeBadDefaultIsRejected`, `archetype_bad_default.kova` |
+| Recursive inline value type rejected | pre-existing `checkInlineRecursiveTypes` (`E-TYPE-027`) | `archetype_recursive.kova` (struct; the existing recursion tests cover enums) |
+| One mistake, one error | `checkStructLit`'s `malformed` flag | `TestArchetypeUnknownFieldDoesNotCascade` |
+
+The parser change is deliberately not a lexer change: the lexer has no `:=`
+token, so `parseStructLitBody` folds a `=` that is *directly adjacent* to the
+`:` separator into it. `x: = 1` therefore remains the ordinary separator followed
+by a value that does not parse, and keeps pointing at the `=`.
+
+## 21. Deviations and Decisions
+
+1. **Structural equality is not implemented (section 7, section 12 criterion 2).**
+   `==` on two structs of the same type is still `E-TYPE-012`. This is the
+   largest unmet requirement in this PRD. `E-ARCH-EQ` is therefore *not*
+   registered: registering a code that nothing can emit would break the
+   project-wide rule that every registered code has a real call site (P1-00's
+   unused-code invariant), and a registered code with no emit site reads as a
+   implemented feature to anyone grepping for it.
+
+2. **"Class equality remains identity-based" (criterion 3) has no substrate.**
+   Kova has no `class` keyword and no inheritance, so there is no type whose
+   equality could be identity-based. Recorded as a deviation rather than faked
+   with a test that asserts nothing.
+
+3. **`E-ARCH-CYCLE` is not registered; the condition is `E-TYPE-027`.** Section 11
+   asks for a second code for "recursive value type has infinite size". That
+   condition already has an identity, a message that names the cycle
+   (`recursive struct S has infinite size (cycle: S -> S.next -> S)`), and a
+   fixture suite. One condition reported under two names would let the same
+   mistake appear as two different diagnostics depending on which pass reached it
+   first.
+
+4. **`E-ARCH-FIELD` covers duplicates only, not unknown fields.** Section 11 says
+   "unknown or duplicate field". An unknown field is already `E-CALL-095`
+   (`no field nope on P`), documented and asserted; adding `E-ARCH-FIELD` for it
+   would be a second name for a condition that already has one. Splitting the two
+   is the same rule as (3): one condition, one code.
+
+5. **Defaults are evaluated at the construction site, not "in the defining scope"
+   (section 7).** A default stays an AST expression on the field
+   (`Field.Default`) and is checked and lowered where a construction omits the
+   field, so it sees the names in scope there. The visible consequence is
+   recorded as a test: a default whose type is wrong is diagnosed by the
+   constructions that omit the field and by nothing else
+   (`TestArchetypeBadDefaultOnlyWhereApplied`). A declaration that is never
+   constructed with the field omitted stays quiet.
+
+6. **Const-context construction (section 9) is not supported.** `const ORIGIN: V =
+   V {}` is `E-CONST-004` ("must be initialised with a constant expression"); the
+   constraint's "where possible" is not satisfied here, so it is recorded rather
+   than claimed.
+
+7. **Layout (section 9).** A struct is an LLVM literal struct in declaration
+   order, one slot per field, with no reordering and no packing: `struct Mixed {
+   a: i8, b: i32, c: i8 }` is `{i8, i32, i8}` and the padding is LLVM's ordinary
+   ABI padding. This is unchanged by this pass and is stated here because section
+   9 asks for the ordering and padding to be specified rather than discovered.

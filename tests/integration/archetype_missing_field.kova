@@ -1,0 +1,15 @@
+// p4-09: partial construction of a struct with a required field is rejected.
+//
+// PRD section 4: "Reject partial construction unless explicitly optional". A
+// field with no declared default makes omitting it meaningless, so the literal
+// names the field and says how to make it optional.
+
+struct Point {
+    x: i32,
+    y: i32,
+}
+
+fn main() {
+    let p = Point { x: 1 }
+    println(f"{p.x} {p.y}")
+}

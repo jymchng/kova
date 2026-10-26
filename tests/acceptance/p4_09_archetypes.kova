@@ -1,0 +1,51 @@
+// p4-09 acceptance program: verse-style archetype construction and value
+// semantics.
+//
+// A realistic shape rather than a syntax tour: a UI layout described by value
+// types, where every struct field carries the default a user would expect
+// (`800x600`, a unit vector, an untitled window). Constructions supply only
+// what they change, nested values default to nested constructions, and a
+// struct passed to a function is a copy, so the caller's value is unchanged.
+
+struct Vector2 {
+    x: f64 = 0.0,
+    y: f64 = 0.0,
+}
+
+struct Window {
+    width: i32 = 800,
+    height: i32 = 600,
+    title: String = "untitled",
+}
+
+struct Layout {
+    origin: Vector2 = Vector2{},
+    size: Window = Window{},
+}
+
+fn scale(v: Vector2, k: f64) -> Vector2 {
+    return Vector2{ x := v.x * k, y := v.y * k };
+}
+
+fn main() {
+    // Nothing supplied: every field is its declared default.
+    let untouched = Window{};
+    println(f"default window {untouched.width}x{untouched.height} '{untouched.title}'");
+
+    // Archetype spelling: only the fields that differ are written.
+    let editor = Window{ width := 1024, title := "editor" };
+    println(f"editor {editor.width}x{editor.height} '{editor.title}'");
+
+    // A nested layout defaults to nested archetypes.
+    let blank = Layout{};
+    println(f"blank layout at {blank.origin.x},{blank.origin.y} sized {blank.size.width}x{blank.size.height}");
+
+    // Overriding one nested value leaves the sibling defaults in place.
+    let corner = Layout{ origin := Vector2{ x := 3.0, y := 4.0 } };
+    println(f"corner layout at {corner.origin.x},{corner.origin.y} sized {corner.size.width}x{corner.size.height}");
+
+    // Value semantics: `scale` receives a copy, so `corner` is untouched.
+    let doubled = scale(corner.origin, 2.0);
+    println(f"scaled to {doubled.x},{doubled.y}");
+    println(f"still {corner.origin.x},{corner.origin.y}");
+}

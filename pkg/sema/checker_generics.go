@@ -751,10 +751,11 @@ func (c *checker) monomorphizeStructWithComptime(nt *NamedType, env map[string]*
 			ft = c.prog.Types.Unit
 		}
 		fields = append(fields, Field{
-			Name:  af.Name,
-			Type:  ft,
-			Index: i,
-			IsPub: af.IsPub,
+			Name:    af.Name,
+			Type:    ft,
+			Index:   i,
+			IsPub:   af.IsPub,
+			Default: af.Default,
 		})
 	}
 	if comptimeVals != nil {
@@ -821,10 +822,11 @@ func (c *checker) monomorphizeStructWithEnv(nt *NamedType, env map[string]*Type,
 			ft = c.prog.Types.Unit
 		}
 		fields = append(fields, Field{
-			Name:  af.Name,
-			Type:  ft,
-			Index: i,
-			IsPub: af.IsPub,
+			Name:    af.Name,
+			Type:    ft,
+			Index:   i,
+			IsPub:   af.IsPub,
+			Default: af.Default,
 		})
 	}
 	c.popTypeEnv()

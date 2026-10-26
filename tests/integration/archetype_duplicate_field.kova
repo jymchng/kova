@@ -1,0 +1,15 @@
+// p4-09: a literal sets each field exactly once.
+//
+// Before this, the second value silently won: the emitter stores every named
+// field in order, so the later store overwrote the earlier one and the program
+// printed 2. Two values for one field is a mistake, not a precedence rule.
+
+struct Vector2 {
+    x: f64 = 0.0,
+    y: f64 = 0.0,
+}
+
+fn main() {
+    let v = Vector2 { x := 1.0, x := 2.0 }
+    println(f"{v.x} {v.y}")
+}

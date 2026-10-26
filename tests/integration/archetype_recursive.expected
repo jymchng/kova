@@ -1,0 +1,1 @@
+error[E-TYPE-027]: recursive struct `Node` has infinite size

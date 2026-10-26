@@ -188,9 +188,10 @@ func (r *resolver) resolveStruct(m *Module, sd *ast.StructDecl) {
         // Build fields - types resolved lazily (checker does full resolution)
         for i, f := range sd.Fields {
                 nt.Fields = append(nt.Fields, Field{
-                        Name:  f.Name,
-                        Index: i,
-                        IsPub: f.IsPub,
+                        Name:    f.Name,
+                        Index:   i,
+                        IsPub:   f.IsPub,
+                        Default: f.Default,
                 })
         }
         nt.Symbol = &Symbol{Kind: SymType, Name: sd.Name, Named: nt, Span: sd.S}
