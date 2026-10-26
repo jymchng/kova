@@ -112,7 +112,7 @@ func (e *Emitter) emitAsyncFunction(f *sema.Function) {
                 initName = "kova_async_" + f.Name + "_create"
         }
         // Reset BBs for the init function
-        e.cur.bbs = nil
+        e.resetBlocks()
         e.newBB("entry")
         var initParams []string
         for i, p := range allParams {
@@ -158,16 +158,13 @@ func (e *Emitter) emitAsyncFunction(f *sema.Function) {
         e.cur.curBB.terminated = true
         futTy := e.llvmType(f.RetType)
         e.out.WriteString(fmt.Sprintf("define %s @%s(%s) {\n", futTy, initName, strings.Join(initParams, ", ")))
-        for _, bb := range e.cur.bbs {
-                e.out.WriteString(bb.label + ":\n")
-                e.out.WriteString(bb.code.String())
-        }
+        e.emitBlocks()
         e.out.WriteString("}\n\n")
         _ = pollFnCast
 
         // ---- Emit poll function ----
         // Signature: i8* @kova_async_<name>_poll(i8* %state, i32* %status_out)
-        e.cur.bbs = nil
+        e.resetBlocks()
         e.cur.stateParam = "%st.0"
         e.newBB("entry")
         // Load the state discriminator and switch on it.
@@ -307,10 +304,7 @@ func (e *Emitter) emitAsyncFunction(f *sema.Function) {
 
         // Emit poll function
         e.out.WriteString(fmt.Sprintf("define i8* @%s(i8* %%st.0, i32* %%status_out) {\n", pollFnName))
-        for _, bb := range e.cur.bbs {
-                e.out.WriteString(bb.label + ":\n")
-                e.out.WriteString(bb.code.String())
-        }
+        e.emitBlocks()
         e.out.WriteString("}\n\n")
 
         // Restore context
@@ -401,10 +395,7 @@ func (e *Emitter) emitSyncFunction(f *sema.Function) {
                 retTy = "i32"
         }
         e.out.WriteString(fmt.Sprintf("define %s @%s(%s) {\n", retTy, name, strings.Join(params, ", ")))
-        for _, bb := range e.cur.bbs {
-                e.out.WriteString(bb.label + ":\n")
-                e.out.WriteString(bb.code.String())
-        }
+        e.emitBlocks()
         e.out.WriteString("}\n\n")
         e.cur = old
 }
@@ -447,7 +438,60 @@ func (e *Emitter) emitf(format string, args ...any) {
         if e.cur == nil || e.cur.curBB == nil {
                 return
         }
-        fmt.Fprintf(&e.cur.curBB.code, "  "+format+"\n", args...)
+        line := fmt.Sprintf(format, args...)
+        // An `alloca` is hoisted to the entry block instead of being written
+        // where the lowering asked for it. An alloca in a loop body runs again
+        // on every iteration and llc does not restore the stack pointer inside
+        // the loop, so a `let` in a loop grows the frame by ~48 bytes per
+        // iteration: 200k iterations of a plain string-building loop consumed
+        // 9.6MB and died with SIGSEGV on the default 8MB stack. It also kept
+        // every iteration's slot mapped, so every object those slots pointed at
+        // stayed reachable and the collector reclaimed nothing. One slot per
+        // lexical variable is what the source means: a `let` is re-initialised,
+        // not re-addressed.
+        if isAllocaInstr(line) {
+                e.cur.allocas = append(e.cur.allocas, line)
+                return
+        }
+        e.cur.curBB.code.WriteString("  " + line + "\n")
+}
+
+// isAllocaInstr reports whether line is an `alloca` instruction of the form
+// `%reg = alloca <type>`. The left-hand side is matched structurally (a `%`
+// register name with no whitespace in it) so an instruction that merely
+// mentions an alloca in a comment or an operand cannot be mistaken for one.
+func isAllocaInstr(line string) bool {
+        eq := strings.Index(line, " = alloca ")
+        if eq <= 1 || line[0] != '%' || strings.ContainsAny(line[:eq], " \t\n") {
+                return false
+        }
+        return true
+}
+
+// emitBlocks writes e.cur's basic blocks to the module, with the hoisted
+// allocas placed at the top of the entry block (see emitf). A hoisted alloca
+// dominates every use the body makes of it, which is what makes the move
+// legal; the frame is therefore sized once per function instead of once per
+// loop iteration.
+func (e *Emitter) emitBlocks() {
+        for i, bb := range e.cur.bbs {
+                e.out.WriteString(bb.label + ":\n")
+                if i == 0 {
+                        for _, a := range e.cur.allocas {
+                                e.out.WriteString("  " + a + "\n")
+                        }
+                }
+                e.out.WriteString(bb.code.String())
+        }
+}
+
+// resetBlocks starts a fresh function body in the current context, clearing the
+// block list and the hoisted allocas (they belong to exactly one function).
+func (e *Emitter) resetBlocks() {
+        e.cur.bbs = nil
+        e.cur.allocas = nil
+        e.cur.curBB = nil
+        e.cur.prevBBLabel = ""
 }
 
 func (e *Emitter) fresh(prefix string) string {

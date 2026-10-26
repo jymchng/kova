@@ -61,6 +61,12 @@ type funcCtx struct {
 	bbs      []*basicBlock
 	varSlots map[*sema.LocalVar]string // var -> alloca register (or GEP into state struct for async)
 	curBB    *basicBlock
+	// allocas holds every `alloca` instruction this function body emitted,
+	// in emission order. They are written at the top of the entry block
+	// instead of at the point where the lowering asked for them, so a `let`
+	// inside a loop body does not make llc move the stack pointer on every
+	// iteration. See emitf and emitBlocks.
+	allocas []string
 	// prevBBLabel tracks the label of the most recently closed basic
 	// block. Used by match-expression lowering to record which block
 	// produced each arm's value (for the phi instruction).

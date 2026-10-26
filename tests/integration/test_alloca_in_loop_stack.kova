@@ -1,0 +1,28 @@
+// Regression: a `let` inside a loop body must not re-allocate its stack slot
+// on every iteration. The emitter used to place the `alloca` where the
+// lowering asked for it, i.e. inside the loop body, and llc does not restore
+// the stack pointer inside a loop -- so every iteration moved the frame by
+// ~48 bytes: this loop consumed 9.6MB at 200,000 iterations and died with
+// SIGSEGV (exit 139) on the default 8MB stack. The still-mapped slot of each
+// iteration also kept the string it pointed at reachable, so the collector
+// reclaimed nothing. Allocas now lead their function's entry block
+// (pkg/e2e/e2e_alloca_entry_block_test.go pins the placement), so the frame is
+// sized once.
+//
+// Expected: the sum of len("item N") for N in 0..200000 is 2,088,890, plus
+// the array loop's 0 + 1 + 2.
+fn main() {
+    let n = 200000;
+    let mut i = 0;
+    let mut total = 0;
+    while i < n {
+        let s = f"item {i}";
+        total = total + len(s);
+        i = i + 1;
+    }
+    for j in 0..3 {
+        let t = [j, j + 1, j + 2];
+        total = total + t[0];
+    }
+    println(total);
+}

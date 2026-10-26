@@ -994,10 +994,7 @@ func (e *Emitter) emitClosureFunction(v *sema.ClosureExpr) {
         }
         // Emit all basic blocks to e.out.
         e.out.WriteString(fmt.Sprintf("define %s @%s(%s) {\n", retTy, v.FnName, strings.Join(paramTypes, ", ")))
-        for _, bb := range e.cur.bbs {
-                e.out.WriteString(bb.label + ":\n")
-                e.out.WriteString(bb.code.String())
-        }
+        e.emitBlocks()
         e.out.WriteString("}\n\n")
         // Restore context.
         e.cur = savedCur
@@ -1097,7 +1094,7 @@ func (e *Emitter) emitAsyncClosureFunction(v *sema.ClosureExpr, f *sema.Function
         // ---- Emit _create function ----
         // Signature: %future @<fn>_create(i8* env, params...)
         initName := f.LLVMName + "_create"
-        e.cur.bbs = nil
+        e.resetBlocks()
         e.newBB("entry")
         // Build init params: i8* env first, then user params.
         var initParams []string
@@ -1143,15 +1140,12 @@ func (e *Emitter) emitAsyncClosureFunction(v *sema.ClosureExpr, f *sema.Function
         e.cur.curBB.terminated = true
         futTy := e.llvmType(f.RetType)
         e.out.WriteString(fmt.Sprintf("define %s @%s(%s) {\n", futTy, initName, strings.Join(initParams, ", ")))
-        for _, bb := range e.cur.bbs {
-                e.out.WriteString(bb.label + ":\n")
-                e.out.WriteString(bb.code.String())
-        }
+        e.emitBlocks()
         e.out.WriteString("}\n\n")
 
         // ---- Emit _poll function ----
         // Signature: i8* @<fn>_poll(i8* %state, i32* %status_out)
-        e.cur.bbs = nil
+        e.resetBlocks()
         e.cur.stateParam = "%st.0"
         e.newBB("entry")
         // Load state discriminator and switch on it.
@@ -1249,10 +1243,7 @@ func (e *Emitter) emitAsyncClosureFunction(v *sema.ClosureExpr, f *sema.Function
         }
         // Emit the poll function.
         e.out.WriteString(fmt.Sprintf("define i8* @%s(i8* %%st.0, i32* %%status_out) {\n", pollFnName))
-        for _, bb := range e.cur.bbs {
-                e.out.WriteString(bb.label + ":\n")
-                e.out.WriteString(bb.code.String())
-        }
+        e.emitBlocks()
         e.out.WriteString("}\n\n")
         e.cur = old
 }
