@@ -1,0 +1,12 @@
+// tests/acceptance/program5_use_path_prefixes/utils.kova
+// The module both root-level prefixes name: `self::utils` and `nova::utils`
+// must be the same module reached by two different spellings. The entry module
+// imports one item of it through each prefix (with different arguments) and a
+// second item through the `self::` group.
+pub fn add(a: i32, b: i32) -> i32 {
+    return a + b;
+}
+
+pub fn scale(v: i32, k: i32) -> i32 {
+    return v * k;
+}

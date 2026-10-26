@@ -1,0 +1,54 @@
+// tests/acceptance/program5_use_path_prefixes/main.kova
+//
+// Acceptance Program 5 (path-prefix half). tests/acceptance/program5_use_tree
+// executes the *use tree* — groups, aliases, the `self` member, re-exports and
+// a grouped `std::` import. This program executes the four path prefixes the
+// language resolves through, each reached from a different module depth:
+//
+//   * `self::` at the nova root, with a group: use self::utils::{add as from_self, scale as scale_self};
+//   * `nova::` for the same module:        use nova::utils::add as from_root;
+//   * `super::` from a file module:        mid.kova's `use super::top as root_top;`
+//   * `super::super::` from a module inside a module:
+//                                         mid.kova's `pub mod leaf` climbs two levels;
+//   * `super::` from an inline module:     main.kova's `pub mod inline_child`;
+//
+// The numbers are chosen so a wrong climb fails silently instead of loudly.
+// The root module's `top()` returns 1000; `mid` declares its own `top()` that
+// returns 555. `leaf` imports `super::super::top`, which must be the root's
+// 1000 — the recorded `mid::leaf::deep()` is 3000. A resolver that treated
+// `super::super` as one level would bind `mid::top` and print 1665 with no
+// diagnostic, so `555 * 3` appears nowhere in the output. `mid::m()` is
+// `root_top() + scaled(3, 7)` = 1000 + 21, pinning both the alias on a
+// `super::` import and a `super::`-prefixed path through a sibling module.
+//
+// The two `self::`/`nova::` members of the same `utils` module take different
+// arguments (1, 2) and (3, 4), so binding the wrong one, or dropping the second
+// member of the `self::` group (`scale as scale_self`, which prints 30), changes
+// the recorded output rather than leaving it untouched.
+
+mod utils;
+mod mid;
+
+use self::utils::{add as from_self, scale as scale_self};
+use nova::utils::add as from_root;
+
+pub fn top() -> i32 {
+    return 1000;
+}
+
+pub mod inline_child {
+    use super::top;
+
+    pub fn call() -> i32 {
+        return top() * 2;
+    }
+}
+
+fn main() {
+    println(from_self(1, 2));
+    println(from_root(3, 4));
+    println(scale_self(5, 6));
+    println(mid::m());
+    println(mid::leaf::deep());
+    println(inline_child::call());
+}

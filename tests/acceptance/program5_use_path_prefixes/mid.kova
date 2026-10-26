@@ -1,0 +1,26 @@
+// tests/acceptance/program5_use_path_prefixes/mid.kova
+// A file module that reaches its parent two ways and contains a module that
+// reaches its grandparent.
+//
+// `use super::top as root_top;` climbs one level to the nova root. The rival
+// `pub fn top` declared below is what `leaf` would get if `super::super` were
+// treated as a single climb: it returns 555, so the recorded `deep()` of 3000
+// (three times the root's 1000) would become 1665 without any diagnostic.
+use super::top as root_top;
+use super::utils::scale as scaled;
+
+pub fn top() -> i32 {
+    return 555;
+}
+
+pub mod leaf {
+    use super::super::top;
+
+    pub fn deep() -> i32 {
+        return top() * 3;
+    }
+}
+
+pub fn m() -> i32 {
+    return root_top() + scaled(3, 7);
+}
