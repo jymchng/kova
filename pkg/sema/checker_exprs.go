@@ -229,6 +229,10 @@ func (c *checker) checkStmt(s ast.Stmt) Stmt {
 		// The same node is the statement form (value discarded) and the
 		// expression form (value used); see checkTryCatch.
 		return c.checkTryCatch(v)
+	case *ast.WithStmt:
+		// `with` is checked and lowered in one pass, onto the try/finally nodes
+		// the emitter already runs (see checker_with.go).
+		return c.checkWith(v)
 	case *ast.ReturnStmt:
 		var val Expr
 		if v.Value != nil {

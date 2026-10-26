@@ -1,0 +1,25 @@
+// Nested `with` blocks release in reverse acquisition order: the inner resource
+// is released first, because the outer resource's cleanup must run after
+// everything that could still use it.
+use std::context;
+
+struct Res {
+    tag: i32,
+}
+
+impl ContextManager for Res {
+    fn close(self) {
+        println(f"close {self.tag}")
+    }
+}
+
+fn main() {
+    with outer = Res { tag: 1 } {
+        println(f"outer {outer.tag}")
+        with inner = Res { tag: 2 } {
+            println(f"inner {inner.tag}")
+        }
+        println("between")
+    }
+    println("done")
+}

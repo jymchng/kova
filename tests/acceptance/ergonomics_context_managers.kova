@@ -1,0 +1,122 @@
+// ergonomics_context_managers.kova - `with` end to end (PRD p3-09)
+//
+// Demonstrates:
+//   - a resource released when the body ends normally
+//   - multiple resources in one `with`, released in reverse acquisition order
+//   - nested `with` blocks, the inner resource released first
+//   - an early `return` out of the body, with the release still run
+//   - a `?` that escapes the function, with the release still run
+//   - `with mut`, which is the only way the binding may be reassigned
+//
+// Every printed line identifies the branch that produced it, so a release that
+// is skipped, duplicated, or run in the wrong order shows up as a different
+// line rather than as a silent difference. The release lines are the count: one
+// per resource per run.
+
+use std::context;
+
+struct Session {
+    id: i32,
+}
+
+impl ContextManager for Session {
+    fn close(self) {
+        println(f"release {self.id}")
+    }
+}
+
+struct Failure {
+    code: i32,
+}
+
+// A fallible step. `b` true is the failure.
+fn risky(b: bool) -> Result<i32, Failure> {
+    if b {
+        return Err(Failure { code: 77 })
+    }
+    return Ok(7)
+}
+
+// Normal exit: the release runs after the body's own statement.
+fn normal() -> i32 {
+    with s = Session { id: 1 } {
+        println(f"use {s.id}")
+    }
+    return 10
+}
+
+// Two resources in one block. The second acquired is released first, so the
+// order here is 4 then 3.
+fn pair() -> i32 {
+    with a = Session { id: 3 }, b = Session { id: 4 } {
+        println(f"use {a.id},{b.id}")
+    }
+    return 30
+}
+
+// Nested blocks: the inner resource is released first (6, then 5), and the
+// outer one only after everything between the blocks has run.
+fn nested() -> i32 {
+    with outer = Session { id: 5 } {
+        with inner = Session { id: 6 } {
+            println(f"use {inner.id}")
+        }
+        println(f"between {outer.id}")
+    }
+    return 40
+}
+
+// An early `return` out of the body still releases before returning.
+fn early(n: i32) -> i32 {
+    with s = Session { id: 2 } {
+        println(f"use {s.id}")
+        if n > 0 {
+            return 20
+        }
+        return 21
+    }
+}
+
+// A `?` escapes the function. The error is the function's result, and the
+// release still runs on the way out.
+fn guarded(b: bool) -> Result<i32, Failure> {
+    with s = Session { id: 7 } {
+        println(f"use {s.id}")
+        let v: i32 = risky(b)?
+        return Ok(v)
+    }
+    return Ok(0)
+}
+
+// `mut` is what allows the binding to be reassigned inside the block. The
+// release still names the binding, so it releases whatever the binding holds
+// when the block ends - 9 here.
+fn mutable() -> i32 {
+    with mut s = Session { id: 8 } {
+        println(f"use {s.id}")
+        s = Session { id: 9 }
+        println(f"reuse {s.id}")
+    }
+    return 50
+}
+
+fn main() {
+    println(normal())
+    println(pair())
+    println(nested())
+    println(early(1))
+    println(early(0))
+
+    // Failure edge: the release runs, then the error leaves the function.
+    match guarded(true) {
+        Ok(v) => println(f"ok {v}"),
+        Err(e) => println(f"err {e.code}"),
+    }
+    // Success edge: the release runs, then the value is returned.
+    match guarded(false) {
+        Ok(v) => println(f"ok {v}"),
+        Err(e) => println(f"err {e.code}"),
+    }
+
+    println(mutable())
+}

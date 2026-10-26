@@ -1,0 +1,20 @@
+// A `with` block releases its resource when the body ends normally, and the
+// release happens after the body and before the code that follows the block.
+use std::context;
+
+struct FileRes {
+    tag: i32,
+}
+
+impl ContextManager for FileRes {
+    fn close(self) {
+        println(f"close {self.tag}")
+    }
+}
+
+fn main() {
+    with f = FileRes { tag: 1 } {
+        println(f.tag)
+    }
+    println("after")
+}

@@ -1,0 +1,28 @@
+use 1
+release 1
+10
+use 3,4
+release 4
+release 3
+30
+use 6
+release 6
+between 5
+release 5
+40
+use 2
+release 2
+20
+use 2
+release 2
+21
+use 7
+release 7
+err 77
+use 7
+release 7
+ok 7
+use 8
+reuse 9
+release 9
+50

@@ -1,0 +1,64 @@
+// The cleanup runs on every exit edge, and exactly once on each of them: the
+// body ending normally, an early `return`, and a `?` that escapes the function.
+// The `close` lines are the count - one per resource per run, never two.
+use std::context;
+
+struct Res {
+    tag: i32,
+}
+
+struct E {
+    code: i32,
+}
+
+impl ContextManager for Res {
+    fn close(self) {
+        println(f"close {self.tag}")
+    }
+}
+
+fn risky(b: bool) -> Result<i32, E> {
+    if b {
+        return Err(E { code: 7 })
+    }
+    return Ok(1)
+}
+
+fn normal() -> i32 {
+    with r = Res { tag: 1 } {
+        println(r.tag)
+    }
+    return 0
+}
+
+fn early() -> i32 {
+    with r = Res { tag: 2 } {
+        println(r.tag)
+        return 100
+    }
+}
+
+fn fails(b: bool) -> Result<i32, E> {
+    with r = Res { tag: 3 } {
+        println(r.tag)
+        let v: i32 = risky(b)?
+        return Ok(v)
+    }
+}
+
+fn main() {
+    println(normal())
+    println(early())
+
+    let a = fails(true)
+    match a {
+        Ok(v) => println(v),
+        Err(e) => println(f"err {e.code}"),
+    }
+
+    let b = fails(false)
+    match b {
+        Ok(v) => println(v),
+        Err(e) => println(f"err {e.code}"),
+    }
+}

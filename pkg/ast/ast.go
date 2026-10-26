@@ -1139,6 +1139,41 @@ type TryCatch struct {
 func (*TryCatch) isStmt() {}
 func (*TryCatch) isExpr() {}
 
+// WithBinding is one `name = expr` clause of a `with` statement.
+type WithBinding struct {
+        Base
+        // Name is the bound resource. It is never `_`: a resource nothing names
+        // cannot be acquired into anything the cleanup can release.
+        Name string
+        // IsMut records the `mut` spelling. The binding is immutable otherwise,
+        // as PRD p3-09 section 8 asks.
+        IsMut bool
+        // Value is the acquire expression. It is evaluated exactly once,
+        // before the body.
+        Value Expr
+}
+
+// WithStmt is `with a = e1, b = e2 { body }` (PRD p3-09).
+//
+// It is a *statement*, which is what Python's `with` is: the construct exists
+// to scope a side effect, and PRD p3-09 never asks for a value. That is a
+// deliberate departure from `try`, whose node is both a statement and an
+// expression because PRD p3-08 does ask for its value; the two constructs
+// therefore have different shapes rather than one shared shape that would have
+// to lie about one of them.
+//
+// Bindings acquire in source order and release in reverse order, so the first
+// resource named is the last one closed. Cleanup runs on every exit edge:
+// normal completion, an escaping `?`, an early `return`, and `break`/`continue`
+// out of the body.
+type WithStmt struct {
+        Base
+        Bindings []WithBinding
+        Body     *Block
+}
+
+func (*WithStmt) isStmt() {}
+
 type MoveExpr struct {
         Base
         Inner Expr

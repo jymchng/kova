@@ -1,0 +1,9 @@
+// A `with` with no bindings would be a bare block wearing a keyword: there is
+// nothing to acquire and nothing to release. One mistake yields one diagnostic.
+use std::context;
+
+fn main() {
+    with {
+        println("nothing")
+    }
+}

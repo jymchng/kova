@@ -1,0 +1,1 @@
+error[E-WITH-PARSE]: a `with` statement needs at least one resource binding: `with f = open(..) { .. }`

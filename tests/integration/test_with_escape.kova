@@ -1,0 +1,26 @@
+// PRD p3-09 section 13's "a resource reference cannot escape the block":
+// `close` runs when the block ends, so a returned resource would be released
+// before its new owner could use it.
+use std::context;
+
+struct Res {
+    tag: i32,
+}
+
+impl ContextManager for Res {
+    fn close(self) {
+        println(f"close {self.tag}")
+    }
+}
+
+fn take() -> Res {
+    with r = Res { tag: 1 } {
+        println(r.tag)
+        return r
+    }
+}
+
+fn main() {
+    let r = take()
+    println(r.tag)
+}

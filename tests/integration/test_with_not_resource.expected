@@ -1,0 +1,1 @@
+error[E-WITH-TRAIT]: `with` resource type `NotRes` does not implement `ContextManager`, so there is no cleanup to run: add `impl ContextManager for NotRes { fn close(self) { .. } }`

@@ -1,0 +1,13 @@
+// PRD p3-09 section 12's E-WITH-TRAIT: a type with no `close` has no cleanup
+// to run, so the block is rejected rather than silently doing nothing.
+use std::context;
+
+struct NotRes {
+    v: i32,
+}
+
+fn main() {
+    with x = NotRes { v: 1 } {
+        println(x.v)
+    }
+}

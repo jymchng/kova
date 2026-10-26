@@ -375,6 +375,21 @@ const (
 	WTryNoErr      Code = "W-TRY-NOERR"
 	ETryType       Code = "E-TRY-TYPE"
 	ETryUnreach    Code = "E-TRY-UNREACH"
+	// Context managers (PRD p3-09). `with` needs its own area because every
+	// one of these names a *protocol* mistake rather than a wrong value: the
+	// resource does not implement the trait, or it is used in a way the
+	// protocol forbids. A reader who sees E-WITH-TRAIT knows to add an `impl`,
+	// not to look at the expression's type.
+	//
+	// The PRD spells the unused binding `E-WITH-UNUSED`, but it also calls it
+	// "(warning)"; Kova's p1-00 convention is that the severity is in the
+	// prefix, so a warning is `W-`, exactly as W-TRY-NOERR resolved the same
+	// tension in p3-08.
+	EWithTrait  Code = "E-WITH-TRAIT"
+	EWithEscape Code = "E-WITH-ESCAPE"
+	EWithAsync  Code = "E-WITH-ASYNC"
+	EWithParse  Code = "E-WITH-PARSE"
+	WWithUnused Code = "W-WITH-UNUSED"
 	EType003       Code = "E-TYPE-003"
 	EType004       Code = "E-TYPE-004"
 	EType005       Code = "E-TYPE-005"
@@ -849,6 +864,11 @@ var registryEntries = []Entry{
 	{Code: WTryNoErr, Severity: SeverityWarning, Summary: "the `try` block cannot fail: it contains no operation that reports an error, so no `catch` clause can ever run"},
 	{Code: ETryType, Severity: SeverityError, Summary: "`catch` clause binds <text>, which the `try` block cannot fail with; its errors are <text>"},
 	{Code: ETryUnreach, Severity: SeverityError, Summary: "unreachable `catch` clause: an earlier clause already catches <text>"},
+	{Code: EWithTrait, Severity: SeverityError, Summary: "`with` resource type `<text>` does not implement `<text>`, so there is no cleanup to run: add `impl <text> for <text> { fn close(self) { .. } }`"},
+	{Code: EWithEscape, Severity: SeverityError, Summary: "`with` resource `<text>` escapes its own block: <text>, but the cleanup runs at the end of that block, so the escaped reference would outlive the resource it names"},
+	{Code: EWithAsync, Severity: SeverityError, Summary: "`async with` is not supported: Kova has no suspending cleanup, so an asynchronous resource would not be released by `with`"},
+	{Code: EWithParse, Severity: SeverityError, Summary: "malformed `with` statement: <text>"},
+	{Code: WWithUnused, Severity: SeverityWarning, Summary: "`with` binds `<text>`, but the body never uses it, so the block only acquires and releases the resource"},
 
 }
 

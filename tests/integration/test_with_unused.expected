@@ -1,0 +1,1 @@
+warning[W-WITH-UNUSED]: `with` binds `guard`, but the body never uses it, so the block only acquires and releases the resource

@@ -1,0 +1,51 @@
+// std/context.kova - Kova standard library: the context-manager protocol.
+//
+// PRD p3-09 adds `with` blocks that acquire a resource and release it
+// deterministically. What makes a type a resource is this trait: `with` requires
+// its resource type to implement `ContextManager`, and lowers the block onto a
+// `try { .. } finally { close() }`, so `close` runs exactly once on every exit
+// edge - normal completion, an escaping `?`, an early `return`, and a
+// `break`/`continue` out of the body - with the most recently acquired resource
+// released first.
+//
+//     use std::context;
+//
+//     struct Guard { name: String }
+//
+//     impl ContextManager for Guard {
+//         fn close(self) {
+//             println(f"releasing {self.name}")
+//         }
+//     }
+//
+//     fn main() {
+//         with g = Guard { name: "db" } {
+//             println("working")
+//         }
+//     }
+//
+// The method takes `self` by value, not `&self` or `&mut self`: releasing is the
+// last thing that happens to the resource inside the block, so taking it by
+// value means the cleanup consumes the binding. That is what makes a second
+// release impossible to write - there is nothing left to call `close` on - and
+// it is checked by the borrow checker rather than left to the implementation.
+//
+// A resource that must close cleanly on a path the compiler cannot see (an
+// error it reports rather than propagates, say) should record the failure in its
+// own fields; `close` cannot return a value, because the block's cleanup runs
+// while the block's own result is being delivered and PRD p3-08 section 16
+// requires that result not to be replaced.
+
+// ContextManager is the resource protocol `with` requires.
+//
+// A type opts in by implementing it; there is no implicit `Drop`, so whether a
+// value is a resource is stated in one place and cannot be inferred by accident
+// from a method that happens to be called `close`. PRD p3-09 section 20 asks
+// "should `with` use a trait or a built-in Drop?" and this is that answer,
+// recorded in Deviations 1.
+pub trait ContextManager {
+    // close releases the resource. It takes `self` by value and returns
+    // nothing: the release happens once, at the end of the `with` block, and
+    // cannot change the block's value.
+    fn close(self);
+}

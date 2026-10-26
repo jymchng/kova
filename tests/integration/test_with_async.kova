@@ -1,0 +1,21 @@
+// PRD p3-09 section 12's E-WITH-ASYNC: Kova has no suspending cleanup, so
+// `async with` is named as unsupported instead of implying a guarantee it
+// cannot keep. PRD section 4 lists `async with` as a later goal, and section 19
+// puts it after synchronous `with` and static dispatch.
+use std::context;
+
+struct Res {
+    tag: i32,
+}
+
+impl ContextManager for Res {
+    fn close(self) {
+        println(f"close {self.tag}")
+    }
+}
+
+fn main() {
+    async with r = Res { tag: 1 } {
+        println(r.tag)
+    }
+}

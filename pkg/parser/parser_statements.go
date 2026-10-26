@@ -78,6 +78,15 @@ func (p *Parser) parseStmt() ast.Stmt {
 	case lexer.KwTry:
 		// `try` is the same node in both positions (see ast.TryCatch).
 		return p.parseTryCatch()
+	case lexer.KwWith:
+		return p.parseWith()
+	case lexer.KwAsync:
+		// `async with` is diagnosed rather than left to the expression parser,
+		// which would report a syntax error at `with` (PRD p3-09 E-WITH-ASYNC).
+		if p.peekN(1).Kind == lexer.KwWith {
+			return p.parseAsyncWith()
+		}
+		return p.parseExprStmt()
 	case lexer.OpLBrace:
 		// Bare block as a statement
 		blk := p.parseBlock()

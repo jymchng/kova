@@ -3568,6 +3568,142 @@ is why the enclosing function may still be declared `Result<_, E2>`.
 `W-TRY-NOERR` always accompanies `E-TRY-TYPE`, because an empty error union means
 no clause type can be in it — the warning explains why the errors are there.
 
+### `with`: deterministic resource release
+
+`finally` releases whatever the try block acquired, but it releases it *by hand*:
+every acquire needs a matching `close` in the `finally`, and the pairing is
+checked by nothing. `with` makes the pairing the compiler's job:
+
+```kova
+use std::context;
+
+struct Session {
+    id: i32,
+}
+
+impl ContextManager for Session {
+    fn close(self) {
+        println(f"release {self.id}")
+    }
+}
+
+fn main() {
+    with s = Session { id: 1 } {
+        println(f"use {s.id}")
+    }
+    println("after")
+}
+```
+
+That prints `use 1`, `release 1`, `after`: the release runs after the body and
+before whatever follows the block.
+
+What makes a type a resource is the `ContextManager` trait from
+`std/context.kova`, which declares one method, `fn close(self)`. There is no
+implicit `Drop`, so whether a value is a resource is stated in exactly one place
+and cannot be inferred from a method that happens to be called `close`. `close`
+takes `self` **by value**: releasing is the last thing that happens to the
+resource inside the block, so the cleanup consumes the binding, and a second
+release has nothing left to call. That is also why the binding cannot be
+discarded - `with _ = ..` is rejected, because there would be nothing to release.
+
+#### Every exit edge, exactly once
+
+A `with` block lowers to `try { body } finally { close() }` over the `try`
+machinery above, so it inherits its exit edges. The release runs when the body
+ends normally, when the body returns early, when a `?` leaves the function, and
+when a `break`/`continue` leaves the block - once per run, never twice:
+
+```kova
+use std::context;
+
+struct Session {
+    id: i32,
+}
+
+impl ContextManager for Session {
+    fn close(self) {
+        println(f"release {self.id}")
+    }
+}
+
+struct Failure {
+    code: i32,
+}
+
+fn risky(b: bool) -> Result<i32, Failure> {
+    if b {
+        return Err(Failure { code: 77 })
+    }
+    return Ok(7)
+}
+
+fn guarded(b: bool) -> Result<i32, Failure> {
+    with s = Session { id: 7 } {
+        println(f"use {s.id}")
+        let v: i32 = risky(b)?   // this `?` leaves the function...
+        return Ok(v)             // ...and this `return` does too
+    }
+    return Ok(0)                 // both edges release first
+}
+
+fn main() {
+    match guarded(true) {
+        Ok(v) => println(f"ok {v}"),
+        Err(e) => println(f"err {e.code}"),
+    }
+    match guarded(false) {
+        Ok(v) => println(f"ok {v}"),
+        Err(e) => println(f"err {e.code}"),
+    }
+}
+```
+
+Because the cleanup is the same branch-based `finally`, a `with` block uses **no
+stack unwinding and no heap allocation**: there is no guard object, and the
+resource lives in a stack slot. `close` is resolved statically for a known
+resource type, so the call is direct - the vtable is not read.
+
+#### Order, nesting, and forms
+
+| Form | Meaning |
+| --- | --- |
+| `with s = e { .. }` | one resource; `e` is evaluated once |
+| `with a = e1, b = e2 { .. }` | several resources, released right to left (`b` then `a`) |
+| `with mut s = e { .. }` | the binding may be reassigned inside the block |
+| nested `with` blocks | the inner resource is released first |
+
+Release order is the reverse of acquisition order, because a resource's cleanup
+must run after everything that could still use it: a `with` holding a lock and a
+file releases the file before the lock, and an inner block releases before the
+block that encloses it. The body is a new scope, so no binding outlives it, and a
+resource may not escape it - returning one, or storing it into a binding declared
+outside the block, is `E-WITH-ESCAPE`. The block's `close` runs when the block
+ends, so an escaped reference would name a resource that had already been
+released.
+
+#### Diagnose before you run
+
+| Code | Reported when |
+| --- | --- |
+| `E-WITH-TRAIT` | the resource's type does not implement `ContextManager`; the message names the `impl` to add |
+| `E-WITH-ESCAPE` | the resource is returned, or stored into a binding declared outside the block |
+| `E-WITH-PARSE` | a `with` with no binding at all, a dangling comma, or `_` as the binding name |
+| `E-WITH-ASYNC` | `async with`, which Kova cannot honour: there is no suspending cleanup |
+| `W-WITH-UNUSED` | the body never reads the binding (a warning) - holding a resource for a region without touching it is legitimate |
+
+An unused binding is a warning rather than an error because `with lock =
+mutex.lock() { .. }` is a reasonable way to hold something for a region, and the
+body doing nothing with it is not a mistake. `async with` is *named* instead of
+being left to the expression parser, so the diagnostic explains that the form
+would promise a suspension-aware release the compiler cannot perform; use an
+ordinary `with`.
+
+One gap is worth stating plainly: `with mut` records the intent to reassign, but
+the store itself is not yet rejected for a non-`mut` binding, because that check
+is not enforced compiler-wide yet (it has its own follow-up). Write `with mut`
+when you intend to reassign.
+
 ---
 
 ## Traits: Impl Conformance, Object Safety, and Dispatch

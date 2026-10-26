@@ -1,0 +1,21 @@
+// PRD p3-09 section 12's W-WITH-UNUSED: holding a resource for a region without
+// touching it is legitimate (`with lock = mutex.lock() { .. }`), so an unused
+// binding is a warning, not an error. The program still type-checks and runs.
+use std::context;
+
+struct Lock {
+    tag: i32,
+}
+
+impl ContextManager for Lock {
+    fn close(self) {
+        println(f"release {self.tag}")
+    }
+}
+
+fn main() {
+    with guard = Lock { tag: 4 } {
+        println("body")
+    }
+    println("after")
+}

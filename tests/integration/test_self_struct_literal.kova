@@ -24,7 +24,8 @@ impl P {
         return Self { x: self.x + other.x };
     }
     // `Self` in a type position and in a literal position in the same body.
-    fn with(self, n: i32) -> Self {
+    // The method is `rebuild`, not `with`: p3-09 reserves `with` as a keyword.
+    fn rebuild(self, n: i32) -> Self {
         let t: Self = Self { x: n };
         return t;
     }
@@ -76,7 +77,7 @@ fn main() {
     println(p.bump().x);
     println(P::zero().x);
     println(p.pick(P { x: 41 }).x);
-    println(p.with(7).x);
+    println(p.rebuild(7).x);
 
     // Empty struct literal, and a method that returns one.
     let e = Empty { };

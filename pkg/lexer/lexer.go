@@ -79,6 +79,9 @@ const (
         KwTry
         KwCatch
         KwFinally
+        // `with` (PRD p3-09). Appended after the last keyword for the same
+        // reason: the positional kindNames table stays aligned by construction.
+        KwWith
 
         // Type-related identifiers (treated as ordinary idents in lexer)
         // i32, i64, u32, u64, f32, f64, bool, str, String, etc. are identifiers.
@@ -193,6 +196,10 @@ var keywordMap = map[string]TokenKind{
         "try":          KwTry,
         "catch":        KwCatch,
         "finally":      KwFinally,
+        // `with` opens a context-manager block (PRD p3-09). It is a keyword
+        // rather than an identifier so `with x = ..` cannot be misread as a
+        // call to a function named `with`, and so no user name can shadow it.
+        "with":         KwWith,
         "extern":       KwExtern,
         "static":       KwStatic,
         "dyn":          KwDyn,
@@ -268,7 +275,7 @@ var kindNames = []string{
         "if", "else", "match", "while", "for", "in", "loop", "break", "continue", "return",
         "async", "await", "comptime", "attribute", "macro", "pub", "use", "mod", "as", "where",
         "move", "ref", "type", "true", "false", "null", "self", "Self", "super", "unreachable",
-        "try", "catch", "finally",
+        "try", "catch", "finally", "with",
         "->", "=>", "==", "!=", "<=", ">=", "<", ">", "+", "-", "*", "/", "%", "=",
         "&&", "||", "&", "|", "^", "~", "!", "<<", ">>",
         "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=",

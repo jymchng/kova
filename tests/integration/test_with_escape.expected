@@ -1,0 +1,1 @@
+error[E-WITH-ESCAPE]: `with` resource `r` escapes its own block: it is returned, but `close` runs when the block ends, so the escaped reference would outlive the resource it names
