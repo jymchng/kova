@@ -3999,6 +3999,17 @@ registry, and each unsatisfied predicate is reported separately, at the bound:
 | `where T: Thing` where `Thing` is a struct or enum, or not declared | ``the bound `Thing` on `T` in `fn f` does not name a declared trait`` (`E-WHERE-UNKNOWN`) |
 | `where T: Named, T: Named` | ``duplicate where predicate `T: Named` in `fn f` `` (`E-WHERE-DUP`) |
 | `fn f[T](x: T) -> i32 where T` | ``a where clause needs a bound (`T: Trait`) or a compile-time predicate (`N > 0`)`` (`E-WHERE-PARSE`) |
+| `pair[i32](1, 2)` where `fn pair[A, B]` | ``generic function `pair` expects 2 type argument(s), got 1`` (`E-GENERIC-ARITY`) |
+| `id[i32, i64](1)` where `fn id[A]` | ``generic function `id` expects 1 type argument(s), got 2`` (`E-GENERIC-ARITY`) |
+
+A turbofish has to describe the declaration it names: one type argument per
+type parameter and one value argument per `comptime` parameter, in declaration
+order. A count that does not match is reported at the turbofish
+(`E-GENERIC-ARITY`) before monomorphization runs, because too few arguments
+would leave the remaining parameters unbound and surface as the internal
+`E-TYPE-039: unknown type B`, while too many would be discarded without a
+word. Omitting the turbofish is unaffected: inference still fills every
+parameter.
 
 The shape checks — unknown parameter, non-trait bound, duplicate predicate,
 malformed clause — need nothing but the declaration, so they run once at the

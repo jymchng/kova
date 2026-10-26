@@ -1,0 +1,16 @@
+// test_generic_arity_too_many.kova - NEGATIVE: a turbofish names more type
+// arguments than the declaration has type parameters.
+//
+// This shape was worse than the too-few one: it type-checked. `monomorphize`
+// binds the parameters it is given and ignores the rest, so the extra `i64` was
+// silently discarded and `id[i32, i64](1)` compiled and ran as if it read
+// `id[i32](1)`. A turbofish that does not describe the declaration is a
+// mistake whichever way it is off, so it is reported here at the turbofish
+// itself with the same code as the missing-argument case.
+fn id[A](a: A) -> A {
+    return a
+}
+
+fn main() {
+    println(id[i32, i64](1))
+}

@@ -1,0 +1,17 @@
+// test_generic_arity_too_few.kova - NEGATIVE: a turbofish names fewer type
+// arguments than the declaration has type parameters.
+//
+// Before E-GENERIC-ARITY the function path had no arity check at all (unlike
+// the struct and enum paths, which report E-CALL-101 / E-ENUM-010). Only the
+// supplied arguments were bound, so `B` stayed unbound and the instantiated
+// signature was resolved with a `B` still in it. The mistake therefore surfaced
+// as `:0:0: error[E-TYPE-039]: unknown type B` - an internal type error, at no
+// source location, blaming a parameter this program writes correctly. The
+// diagnostic now points at the turbofish and names the real problem.
+fn pair[A, B](a: A, b: B) -> A {
+    return a
+}
+
+fn main() {
+    println(pair[i32](1, 2))
+}

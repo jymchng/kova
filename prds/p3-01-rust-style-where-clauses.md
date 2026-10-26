@@ -238,6 +238,15 @@ The deviations:
      Section 8's rule is implemented on the function/method path, where
      monomorphization is; a type instantiation has no equivalent hook yet.
 
+7. **The condition PRD p1-03 section 12 calls `E-GENERIC-BOUND` is reported as
+   `E-WHERE-BOUND`.** One condition has one code: `E-GENERIC-BOUND` would name
+   the identical check, and registering it as an alias would either duplicate the
+   emit or leave a code the compiler never prints, which the p1-00 unused-code
+   test forbids. p1-03 section 21 records the mapping from its side. What p1-03
+   reports as missing ("`gp.Bounds` is read nowhere in `pkg/sema`") is closed
+   here: the inline spelling is read by `collectTraitBounds` alongside the
+   `where` predicates, and both are enforced by the same pass.
+
 7. **One pre-existing test had to change, because its program was one of the
    silent ones.** `pkg/e2e/e2e_coverage_test.go`'s `TestWherePredicate` asserted
    that `fn max[T](a: T, b: T) -> T where T: Ord` with `max[i32](10, 20)`

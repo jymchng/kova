@@ -83,10 +83,23 @@ let widened = (x as i64) + 1
 
 ## 12. Diagnostics and Error Messages
 
-- `E-GENERIC-ARITY`: wrong number of explicit type arguments.
-- `E-GENERIC-BOUND`: explicit type does not satisfy bounds.
-- `E-ASCRIBE-TYPE`: expression type incompatible with ascription.
-- `E-ASCRIBE-INFER`: ascription cannot be resolved.
+This PRD is not implemented (it is postponed), but two of its four codes already
+exist, because the conditions are reachable through the turbofish syntax the
+compiler does parse. The status of each is stated so a reader does not assume
+ascription works:
+
+- `E-GENERIC-ARITY`: wrong number of explicit type arguments. **Implemented and
+  emitted**, for a free function's turbofish, in both directions:
+  ``generic function `pair` expects 2 type argument(s), got 1``. Struct and enum
+  turbofish report the equivalent check as `E-CALL-101` / `E-ENUM-010`. Method
+  turbofish (`obj.method[T](..)`) does not parse yet, so it cannot report this.
+- `E-GENERIC-BOUND`: explicit type does not satisfy bounds. **Implemented as
+  `E-WHERE-BOUND`** (PRD p3-01); see p1-03 section 21 for why the name differs.
+  It fires for an explicitly named type argument exactly as it does for an
+  inferred one, because satisfaction is checked at monomorphization.
+- `E-ASCRIBE-TYPE`: expression type incompatible with ascription. Not
+  implemented; `expr as T` parses as a *cast*, which has its own codes.
+- `E-ASCRIBE-INFER`: ascription cannot be resolved. Not implemented.
 
 ## 13. Acceptance Criteria
 

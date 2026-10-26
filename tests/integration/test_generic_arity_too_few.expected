@@ -1,0 +1,1 @@
+error[E-GENERIC-ARITY]: generic function `pair` expects 2 type argument(s), got 1

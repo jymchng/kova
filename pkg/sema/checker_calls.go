@@ -583,6 +583,15 @@ func (c *checker) checkCall(v *ast.CallExpr) Expr {
 					// Instantiate *first*: the arguments have to be checked
 					// against the instantiated parameter types, not against the
 					// declaration's own `T` (see bindCallArgsAt).
+					gotValues := 0
+					for _, ta := range id.TurbofishArgs {
+						if !ta.IsType {
+							gotValues++
+						}
+					}
+					if !c.checkTurbofishArity(fn, name, len(typeArgs), gotValues, v.S) {
+						return &UnitLit{SpanV: v.S}
+					}
 					spec := c.monomorphizeWithComptime(fn, typeArgs, comptimeVals)
 					params := nonSelfParams(fn.Decl)
 					args := c.callArgList(v.RawArgs, v.Args, params, paramTypesOf(spec), fn.Decl, v.S, name)

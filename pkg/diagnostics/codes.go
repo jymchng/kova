@@ -20,7 +20,7 @@
 //	^[EW]-[A-Z0-9]+-[A-Z0-9]+(-[A-Z0-9]+)*$
 //
 // The area is a subsystem noun (TYPE, CALL, MATCH, MOD, BORROW, LEX, PARSE,
-// META, CONV, ENUM, CONST, CTOR, NAME, DIAG, CLI, TRAIT, WHERE). The name is either a
+// META, CONV, ENUM, CONST, CTOR, NAME, DIAG, CLI, TRAIT, WHERE, GENERIC). The name is either a
 // mnemonic (E-DIAG-UNREG) or a zero-padded number (E-TYPE-014), never both in
 // one code: a mnemonic reads better for the handful of codes a user is expected
 // to handle by hand, a number keeps the long tail collision-free.
@@ -290,6 +290,18 @@ const (
 	EFmtBrace      Code = "E-FMT-BRACE"
 	EFmtDisplay    Code = "E-FMT-DISPLAY"
 	EFmtSpec       Code = "E-FMT-SPEC"
+	// EGenericArity: a turbofish supplies the wrong number of explicit
+	// arguments for the generic declaration it names. Struct and enum
+	// turbofish already rejected this (E-CALL-101, E-ENUM-010); the function
+	// path did not. Too few type arguments left the remaining type parameters
+	// unbound, so the instantiated signature was resolved with a `B` still in
+	// it and the call surfaced as `:0:0: error[E-TYPE-039]: unknown type B` -
+	// an internal type error at no source location, naming a parameter the
+	// caller wrote correctly. Too many were silently discarded, so
+	// `id[i32, i64](1)` type-checked and the extra argument vanished. PRD
+	// p1-03 section 12 and p3-05 section 12 both name this condition
+	// E-GENERIC-ARITY.
+	EGenericArity  Code = "E-GENERIC-ARITY"
 	ELex001        Code = "E-LEX-001"
 	ELex002        Code = "E-LEX-002"
 	ELex003        Code = "E-LEX-003"
@@ -766,6 +778,7 @@ var registryEntries = []Entry{
 	{Code: EFmtBrace, Severity: SeverityError, Summary: "a `}` in an f-string does not close an interpolation; write `}}` for a literal brace"},
 	{Code: EFmtDisplay, Severity: SeverityError, Summary: "`<text>` has no text form, so it cannot be interpolated in an f-string"},
 	{Code: EFmtSpec, Severity: SeverityError, Summary: "unsupported format spec in an f-string: <text>"},
+	{Code: EGenericArity, Severity: SeverityError, Summary: "generic function `<text>` expects <number> explicit argument(s), got <number>"},
 	{Code: ELex001, Severity: SeverityError, Summary: "\\\\u escape requires { ... }"},
 	{Code: ELex002, Severity: SeverityError, Summary: "invalid \\\\u escape: <text>"},
 	{Code: ELex003, Severity: SeverityError, Summary: "invalid \\\\x escape"},

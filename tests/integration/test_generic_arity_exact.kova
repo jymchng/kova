@@ -1,0 +1,29 @@
+// test_generic_arity_exact.kova - POSITIVE: the guard that rejects a turbofish
+// of the wrong length must not reject the right one.
+//
+// The arity check reports before monomorphization, so the risk it introduces is
+// over-firing: a call that names every type parameter explicitly has to keep
+// instantiating and running. The three spellings below cover the shapes the
+// check has to let through -- a complete type turbofish, inference with no
+// turbofish at all, and a complete type-plus-value turbofish -- so a future
+// tightening cannot quietly start rejecting one of them.
+fn pair[A, B](a: A, b: B) -> A {
+    return a
+}
+
+fn third[A, B](a: A, b: B) -> B {
+    return b
+}
+
+fn scaled[const N: i32](x: i32) -> i32 {
+    return x * N
+}
+
+fn main() {
+    // Complete: both type parameters named explicitly.
+    println(pair[i32, i64](41, 99))
+    // Inferred: no turbofish, so no arity to be wrong about.
+    println(third(41, 99))
+    // Complete over a value parameter.
+    println(scaled[3](14))
+}

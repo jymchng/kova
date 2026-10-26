@@ -4,7 +4,100 @@ import (
 	"strings"
 
 	"github.com/kova/kova-compiler/pkg/ast"
+	"github.com/kova/kova-compiler/pkg/diagnostics"
 )
+
+// genericArityOf returns how many explicit type arguments and how many explicit
+// compile-time value arguments a generic declaration takes, in the order a
+// turbofish supplies them: type arguments fill the type parameters, value
+// arguments fill the comptime parameters, each in declaration order.
+//
+// Parameters are counted by *distinct name*. A method of a generic impl carries
+// the impl's parameters merged into its own GenericParams, and the resolver can
+// leave a name there twice (`impl[T] Wrapper[T] { fn peek() }` yields
+// `[T, T]`). Monomorphization is indifferent to that - it builds the type
+// environment by name, so the second binding simply overwrites the first - but
+// a raw len() would claim the method takes two type arguments and reject the
+// one-argument turbofish that `Wrapper::peek[i32]()` legitimately writes. What a
+// turbofish supplies is one argument per parameter *name*, so that is what is
+// counted here.
+func genericArityOf(fn *Function) (wantTypes, wantValues int, variadic bool) {
+	genericParams := fn.GenericParams
+	if len(genericParams) == 0 && fn.Decl != nil {
+		genericParams = fn.Decl.Generics
+	}
+	seen := make(map[string]bool, len(genericParams))
+	for _, gp := range genericParams {
+		if seen[gp.Name] {
+			continue
+		}
+		seen[gp.Name] = true
+		// An infer-only parameter cannot be written at a call site at all, so it
+		// never occupies a turbofish slot: `fn process[T, infer U](..)` is
+		// correctly called as `process[i32](..)`.
+		if gp.InferOnly {
+			continue
+		}
+		// A variadic parameter absorbs zero or more type arguments, so it has no
+		// fixed slot either; it turns the count into a lower bound.
+		if gp.IsVariadic {
+			variadic = true
+			continue
+		}
+		if gp.IsComptimeValue {
+			wantValues++
+			continue
+		}
+		wantTypes++
+	}
+	return wantTypes, wantValues, variadic
+}
+
+// checkTurbofishArity reports E-GENERIC-ARITY when a generic call supplies the
+// wrong number of explicit arguments, and reports whether the call may be
+// instantiated.
+//
+// Before this check the function path had no arity test at all, unlike the
+// struct and enum paths (E-CALL-101, E-ENUM-010). Too few type arguments left
+// the remaining type parameters unbound, and the instantiated signature was
+// then resolved with a `B` still in it, which surfaced as
+// `:0:0: error[E-TYPE-039]: unknown type B` - an internal type error at no
+// source location, blaming a parameter the caller had written correctly. Too
+// many arguments were silently discarded, so `id[i32, i64](1)` type-checked and
+// the extra argument disappeared. Both are the same authoring mistake - the
+// turbofish does not describe this declaration - so both are answered here,
+// once, before monomorphization can turn one mistake into a cascade of
+// diagnostics about types the caller never wrote.
+func (c *checker) checkTurbofishArity(fn *Function, name string, gotTypes, gotValues int, span diagnostics.Span) bool {
+	wantTypes, wantValues, variadic := genericArityOf(fn)
+	// A declaration whose parameters cannot be enumerated cannot be judged;
+	// monomorphization reports whatever it then finds, as before.
+	if wantTypes == 0 && wantValues == 0 && !variadic {
+		return true
+	}
+	// Every ordinary parameter occupies exactly one slot, but `[...T]` absorbs
+	// zero or more, which makes the count a lower bound rather than an equality.
+	wrongTypes := gotTypes != wantTypes
+	if variadic {
+		wrongTypes = gotTypes < wantTypes
+	}
+	if wrongTypes {
+		if variadic {
+			c.bag.Error(diagnostics.EGenericArity, span,
+				"generic function `%s` expects at least %d type argument(s), got %d", name, wantTypes, gotTypes)
+		} else {
+			c.bag.Error(diagnostics.EGenericArity, span,
+				"generic function `%s` expects %d type argument(s), got %d", name, wantTypes, gotTypes)
+		}
+		return false
+	}
+	if gotValues != wantValues {
+		c.bag.Error(diagnostics.EGenericArity, span,
+			"generic function `%s` expects %d compile-time value argument(s), got %d", name, wantValues, gotValues)
+		return false
+	}
+	return true
+}
 
 // inferTypeArgs infers the concrete type arguments for a generic function
 // by matching the declared param types (which contain TypeTypeParam) against
