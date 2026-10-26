@@ -419,7 +419,7 @@ PRIORITY: dict[str, tuple[int, int, str, tuple[str, ...], tuple[str, ...]]] = {
         "Effect inference must observe the final set of effects, including failure "
         "and async. Specifying it earlier would mean specifying it twice.",
         ("verse-failure-as-control-flow-and-decides", "async-await-architecture"),
-        ("verse-live-variables",),
+        ("verse-live-variables", "verse-persistent-weak-maps"),
     ),
     "verse-live-variables": (
         4, 5,
@@ -479,7 +479,14 @@ PRIORITY: dict[str, tuple[int, int, str, tuple[str, ...], tuple[str, ...]]] = {
         4, 10,
         "Module-scoped weak tables layered on the GC and the persistence format, so "
         "it is the final item: both substrates must be frozen first.",
-        ("mark-and-sweep-garbage-collection", "verse-persistable-types"),
+        (
+            "mark-and-sweep-garbage-collection",
+            "verse-persistable-types",
+            # Section 9 ("Sema must check effects for reads/writes"), section 11
+            # (E-PMAP-EFFECT) and section 12's "reads and writes require correct
+            # effects" cannot be met without an effect annotation to check.
+            "verse-effect-specifiers-and-inference",
+        ),
         (),
     ),
 }

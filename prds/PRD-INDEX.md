@@ -76,7 +76,7 @@ That invariant is enforced, not just documented: `scripts/apply_prd_priority.py`
 | P4-07 | [verse-persistable-types](p4-07-verse-persistable-types.md) | P1-00, P1-06, P1-08, P1-09, P3-03 |
 | P4-08 | [verse-code-evolution-and-compatibility](p4-08-verse-code-evolution-and-compatibility.md) | P1-00, P1-01, P1-05, P4-06, P4-07 |
 | P4-09 | [verse-archetypes-and-value-semantics](p4-09-verse-archetypes-and-value-semantics.md) | P1-00, P1-02, P1-03, P1-08 |
-| P4-10 | [verse-persistent-weak-maps](p4-10-verse-persistent-weak-maps.md) | P1-00, P1-09, P4-07 |
+| P4-10 | [verse-persistent-weak-maps](p4-10-verse-persistent-weak-maps.md) | P1-00, P1-09, P4-04, P4-07 |
 
 ## Reading the plan as milestones
 
