@@ -1,0 +1,1 @@
+error[E-DEC-SIG]: `@logged` cannot decorate a struct `S`

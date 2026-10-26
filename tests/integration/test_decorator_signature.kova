@@ -1,0 +1,14 @@
+// test_decorator_signature.kova - the name resolves to a function, but that
+// function cannot receive a function, so it is not a decorator (E-DEC-SIG).
+fn twice(x: i32) -> i32 {
+    return x * 2
+}
+
+@twice
+fn val(x: i32) -> i32 {
+    return x
+}
+
+fn main() {
+    println(val(1))
+}

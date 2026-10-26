@@ -1,0 +1,19 @@
+// test_decorator_logging.kova - a decorator wraps a function and the call site
+// is unchanged: `double(21)` still passes one i32 and still returns one.
+fn logged(f: fn(i32) -> i32) -> fn(i32) -> i32 {
+    return move |x: i32| {
+        println("enter")
+        let r = f(x)
+        println("leave")
+        return r
+    }
+}
+
+@logged
+fn double(x: i32) -> i32 {
+    return x * 2
+}
+
+fn main() {
+    println(double(21))
+}

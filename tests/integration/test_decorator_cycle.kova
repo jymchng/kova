@@ -1,0 +1,10 @@
+// test_decorator_cycle.kova - a function decorated with itself would expand
+// forever (E-DEC-CYCLE).
+@selfdec
+fn selfdec(f: fn(i32) -> i32) -> fn(i32) -> i32 {
+    return f
+}
+
+fn main() {
+    println(selfdec(1))
+}

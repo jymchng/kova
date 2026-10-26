@@ -1,0 +1,56 @@
+// Acceptance program: decorators (PRD p3-10).
+//
+// Every line below is produced by an expansion, not by hand: `double`, `bump`
+// and `add` are written once, in the shape their callers need, and the wrappers
+// around them are synthesized by the compiler. The call sites (`double(21)`,
+// `add(20, 22)`) are the ones the program would use with no decorators at all.
+fn logged(f: fn(i32) -> i32) -> fn(i32) -> i32 {
+    return move |x: i32| {
+        println("enter")
+        let r = f(x)
+        println(f"leave {r}")
+        return r
+    }
+}
+
+// A decorator with its own argument: `by` is bound from the attribute and the
+// wrapped function is appended after it.
+fn scaled(by: i32, f: fn(i32) -> i32) -> fn(i32) -> i32 {
+    return move |x: i32| {
+        return f(x) * by
+    }
+}
+
+// A decorator over a two-parameter signature: the wrapper takes the same
+// parameter list, so the call site does not change.
+fn traced(f: fn(i32, i32) -> i32) -> fn(i32, i32) -> i32 {
+    return move |a: i32, b: i32| {
+        let r = f(a, b)
+        println(f"add {a} {b} = {r}")
+        return r
+    }
+}
+
+@logged
+fn double(x: i32) -> i32 {
+    return x * 2
+}
+
+// Applied bottom-up: `scaled` (nearest the function) runs inside `logged`.
+// Swapping the two would print `leave 15` before `enter`.
+@logged
+@scaled(3)
+fn bump(x: i32) -> i32 {
+    return x + 1
+}
+
+@traced
+fn add(a: i32, b: i32) -> i32 {
+    return a + b
+}
+
+fn main() {
+    println(double(21))
+    println(bump(4))
+    println(add(20, 22))
+}

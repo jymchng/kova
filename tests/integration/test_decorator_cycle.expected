@@ -1,0 +1,1 @@
+error[E-DEC-CYCLE]: cyclic decoration: `selfdec` is decorated with `selfdec`

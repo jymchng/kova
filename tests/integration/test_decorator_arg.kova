@@ -1,0 +1,14 @@
+// test_decorator_arg.kova - the decorator exists and has the right shape, but
+// its own argument cannot be placed at its parameter (E-DEC-ARG).
+fn tag(n: i32, f: fn(i32) -> i32) -> fn(i32) -> i32 {
+    return f
+}
+
+@tag("debug")
+fn val(x: i32) -> i32 {
+    return x
+}
+
+fn main() {
+    println(val(1))
+}

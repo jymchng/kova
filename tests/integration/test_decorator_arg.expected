@@ -1,0 +1,1 @@
+error[E-DEC-ARG]: decorator `tag` argument `n` has type a string, but the parameter has type i32

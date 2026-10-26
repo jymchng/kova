@@ -1,0 +1,14 @@
+// test_decorator_type.kova - a decorator wraps a function, so putting one on a
+// struct is rejected rather than silently ignored (E-DEC-SIG).
+fn logged(f: fn(i32) -> i32) -> fn(i32) -> i32 {
+    return f
+}
+
+@logged
+struct S {
+    v: i32
+}
+
+fn main() {
+    println(S { v: 1 }.v)
+}

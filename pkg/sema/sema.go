@@ -207,6 +207,15 @@ func AnalyzeModules(files []*ast.File, modulePaths []string, bag *diagnostics.Ba
 	meta.CollectAnnotations(files, prog.Annotations)
 	meta.CollectProcMacros(files, prog.ProcMacros)
 
+	// 1.6. Expand `@decorator` applications (PRD p3-10). Decoration is a
+	// rewrite of the declaration into an explicit wrapper function, so it runs
+	// after the macro passes (a generated function may be decorated) and before
+	// the resolver (the wrapper is resolved and checked like hand-written
+	// code). It reads the annotation and macro tables collected above, which is
+	// what lets an `@annotation` or a user macro on the same declaration keep
+	// its meaning instead of being mistaken for a decorator.
+	applyDecorators(files, prog, bag)
+
 	// 2. Register top-level declarations into the global symbol table.
 	r := newResolver(prog)
 	for _, m := range prog.Modules {

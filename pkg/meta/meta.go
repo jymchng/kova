@@ -81,6 +81,15 @@ type AnnotationTable struct{ schemas map[string]*AnnotationSchema }
 
 func NewAnnotationTable() *AnnotationTable { return &AnnotationTable{schemas: make(map[string]*AnnotationSchema)} }
 
+// Has reports whether an `@annotation` type of that name was declared. It is
+// how the decorator pass (PRD p3-10) tells a decorator reference apart from a
+// user-authored annotation, which belongs to the metaprogramming surface and
+// is applied before decoration.
+func (t *AnnotationTable) Has(name string) bool {
+        _, ok := t.schemas[name]
+        return ok
+}
+
 func CollectAnnotations(files []*ast.File, at *AnnotationTable) {
         for _, f := range files {
                 for _, item := range f.Items {

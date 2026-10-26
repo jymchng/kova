@@ -1,0 +1,11 @@
+// test_decorator_unknown.kova - an attribute on a function that names no
+// function, no builtin attribute, no @annotation type and no macro is a
+// decorator that resolves to nothing (E-DEC-UNKNOWN).
+@nope
+fn f(x: i32) -> i32 {
+    return x
+}
+
+fn main() {
+    println(f(1))
+}

@@ -390,6 +390,20 @@ const (
 	EWithAsync  Code = "E-WITH-ASYNC"
 	EWithParse  Code = "E-WITH-PARSE"
 	WWithUnused Code = "W-WITH-UNUSED"
+
+	// Decorators (PRD p3-10). A decorator reference on a function is resolved
+	// like a name, has an argument list and expands into a wrapper, so each of
+	// these names a different step of that expansion: the reference did not
+	// resolve, its arguments do not fit its parameters, the function it returns
+	// is not the signature it was given, or the decorations feed back into each
+	// other. E-DEC-EFFECT from the PRD is deliberately absent: Kova has no
+	// effect system until p4-04, so an entry here would be a code the compiler
+	// could never emit, which p1-00's unused-code invariant rejects.
+	EDecUnknown Code = "E-DEC-UNKNOWN"
+	EDecArg     Code = "E-DEC-ARG"
+	EDecSig     Code = "E-DEC-SIG"
+	EDecCycle   Code = "E-DEC-CYCLE"
+
 	EType003       Code = "E-TYPE-003"
 	EType004       Code = "E-TYPE-004"
 	EType005       Code = "E-TYPE-005"
@@ -869,6 +883,10 @@ var registryEntries = []Entry{
 	{Code: EWithAsync, Severity: SeverityError, Summary: "`async with` is not supported: Kova has no suspending cleanup, so an asynchronous resource would not be released by `with`"},
 	{Code: EWithParse, Severity: SeverityError, Summary: "malformed `with` statement: <text>"},
 	{Code: WWithUnused, Severity: SeverityWarning, Summary: "`with` binds `<text>`, but the body never uses it, so the block only acquires and releases the resource"},
+	{Code: EDecUnknown, Severity: SeverityError, Summary: "unknown decorator `<text>`: no function of that name is declared, and it is not a builtin attribute, an `@annotation` type or a macro"},
+	{Code: EDecArg, Severity: SeverityError, Summary: "decorator `<text>` cannot be given those arguments: <text>"},
+	{Code: EDecSig, Severity: SeverityError, Summary: "`<text>` cannot be used as a decorator here: <text>"},
+	{Code: EDecCycle, Severity: SeverityError, Summary: "cyclic decoration: `<text>` is decorated with `<text>`, which is itself decorated (directly or transitively) by `<text>`"},
 
 }
 

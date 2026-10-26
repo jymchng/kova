@@ -1,0 +1,26 @@
+// test_decorator_stacked.kova - two decorators on one function apply bottom-up,
+// so `bump` (written nearest the function) runs inside `tag` (written above it).
+// If the stack were applied in source order the two lines below would swap.
+fn tag(n: i32, f: fn(i32) -> i32) -> fn(i32) -> i32 {
+    return move |x: i32| {
+        println(n)
+        return f(x)
+    }
+}
+
+fn bump(f: fn(i32) -> i32) -> fn(i32) -> i32 {
+    return move |x: i32| {
+        println(99)
+        return f(x) + 1
+    }
+}
+
+@tag(1)
+@bump
+fn val(x: i32) -> i32 {
+    return x * 10
+}
+
+fn main() {
+    println(val(2))
+}

@@ -375,6 +375,7 @@ byte-identical apart from the prefix.
 | ✅ | **Match arm result types** — the arms of a match are unified and coerced, so every arm the phi selects has the same LLVM type: integer widths widen, `&str`/`String` and `Result`/`Option` payload slots are rebuilt, and arms of *different* concrete types join at the declared result type when it is a trait object both of them implement (`fn pick(n: i32) -> dyn Shape { match n { 0 => Circle { r: 2 }, _ => Square { s: 3 } } }` boxes each arm into a `dyn Shape` fat pointer); arms with no such common type keep the `match arm result type X does not match the other arms' type Y` error |
 | ✅ | **User-defined error conversion** — `?` returns early with the enclosing function's error type, applying the built-in `&str`→`String` coercion or a declared `impl From<E> for E2` conversion; a missing, ambiguous, or malformed conversion is a compile-time error, and a second `impl` of the same trait for the same type is rejected at its declaration |
 | ✅ | **`try` / `catch` / `finally`** — Python-shaped ergonomics over the same `Result` model, for the case where several fallible steps share one recovery path: `try { … } catch e: E { … } finally { … }`, with several typed `catch` clauses, `_` to catch without naming the error, a catch block's value as the `try`'s value, and `finally` running on the success edge, the error edge, the escaping-error edge and an early `return` — lowered to Result tags and branches, with no setjmp/longjmp and no exception table — see [`try`, `catch`, and `finally`](#try-catch-and-finally) |
+| ✅ | **Decorators** — `@name` and `@name(args)` above a function hand it to a decorator function and publish the result under the same name, so the call site does not change: a decorator is an ordinary function whose last parameter and return type are the same `fn` type, the expansion is a rewrite into two ordinary functions (`double` calling `logged(__dec_0_double)`, where the latter is the body the author wrote) rather than a new calling convention, a stack applies bottom-up, a decorator's own parameters are bound from the attribute's arguments ahead of the wrapped function, and the decorated name keeps the decorator's signature — `E-DEC-UNKNOWN` (an attribute on a function that names nothing, which used to be ignored), `E-DEC-ARG` (an argument that cannot be placed at the decorator's parameter), `E-DEC-SIG` (not a decorator, a decorator whose `fn` type is not the wrapped signature, a trait method, or a type/`const`/`static`), and `E-DEC-CYCLE` (decorations that feed back into each other). A namespaced attribute that resolves to no decorator stays a foreign annotation (`@Web.Route(..)` still compiles). Not yet: a decorator on a method whose receiver is a struct or an enum, because the wrapper's closure cannot yet coerce to a `fn` value over user-defined types — see [Decorators](#decorator-wrapping-a-function-without-touching-its-call-sites) |
 | ✅ | **Import cycle detection** — direct, indirect, and 3-module `mod` cycles are rejected with the full chain (`a.kova -> b.kova -> a.kova`) and a source location; diamond and repeated imports stay valid |
 | ✅ | **Reliable EOF semantics** — `io::read_line_result()` distinguishes `Ok(Some(line))` / `Ok(None)` / `Err`; a blank line is never EOF, and CRLF/UTF-8/large input plus repeated reads after EOF follow the documented contract |
 | ✅ | **Control flow**: `if` / `else if` / `else`, `while`, `loop`, `for x in iter`, `for i in lo..hi` / `lo..=hi` / `lo..hi..step` (a runtime numeric range, lowered to an induction-variable loop; the start, the end and the optional step are ordinary runtime expressions evaluated once, the step must be positive, and the loop variable takes their common numeric type); `xs[lo..hi]` / `xs[..]` slicing with checked bounds (see [Slicing and Ranges](#slicing-and-ranges)), `break`, `continue`, `return`, and a bare block statement `{ ... }` (its body is emitted in order and it has its own scope; a trailing bare block delivers the enclosing block's value, a non-trailing one discards its own); every one of `if`/`else`, a bare block, `match` and `for` is also an *expression* where its value is consumed - the branches and arms are unified at the declared type, a bare block yields its last expression, and a `for` collects one element per iteration into a `Vec<T>` (see [Expression-Oriented Control Flow](#expression-oriented-control-flow-blocks-if-match-and-for-as-values)) |
@@ -3703,6 +3704,97 @@ One gap is worth stating plainly: `with mut` records the intent to reassign, but
 the store itself is not yet rejected for a non-`mut` binding, because that check
 is not enforced compiler-wide yet (it has its own follow-up). Write `with mut`
 when you intend to reassign.
+
+### `@decorator`: wrapping a function without touching its call sites
+
+A decorator is an ordinary function whose last parameter and return type are the
+same `fn` type. `@logged` above a function hands that function to `logged` and
+publishes what `logged` returns under the same name:
+
+```kova
+fn logged(f: fn(i32) -> i32) -> fn(i32) -> i32 {
+    return move |x: i32| {
+        println("enter")
+        let r = f(x)
+        println(f"leave {r}")
+        return r
+    }
+}
+
+@logged
+fn double(x: i32) -> i32 {
+    return x * 2
+}
+
+fn main() {
+    println(double(21))
+}
+```
+
+That prints `enter`, `leave 42`, `42`, and the call site is the one the program
+would use with no decorator at all: `double(21)` still takes one `i32` and still
+returns one.
+
+The expansion is a **rewrite, not a new calling convention**. The program above
+becomes two ordinary functions - `double`, whose body calls
+`logged(__dec_0_double)`, and `__dec_0_double`, which is the body the author
+wrote - so the resolver, the argument checker, ownership and codegen never learn
+what a decorator is, and a decorated function is as ordinary as a hand-written
+wrapper function. Two consequences are worth knowing:
+
+- The decorated name is still checked against the decorator's signature. A
+  decorator whose `fn` type differs from the function it wraps would change the
+  public type, which is refused (`E-DEC-SIG`) instead of being allowed to alter
+  what callers may pass.
+- The wrapper is a closure, so it allocates its environment on the GC heap. A
+  decorator that only rearranges a call pays nothing at run time; one that
+  captures state (a counter, a cache key) pays one allocation per decorated
+  function, not per call.
+
+#### Order, arguments, and stacking
+
+| Form | Meaning |
+| --- | --- |
+| `@logged fn f(..)` | `f` becomes `logged(<original f>)` |
+| `@logged(level: 1) fn f(..)` | the decorator's own parameters are bound from the attribute's arguments, and the wrapped function is passed after them: `fn logged(level: i32, f: fn(i32) -> i32) -> fn(i32) -> i32` |
+| `@a` over `@b` over `fn f` | applied **bottom-up**: `b` wraps `f` first, then `a` wraps that, so `a` is outermost |
+
+Stacking bottom-up is the rule Python uses, and it is the one that keeps the
+reading order of a stack meaningful: the decorator written nearest the function
+is the one closest to the function's own behaviour, and the one written above it
+sees that behaviour, not the raw function.
+
+#### Diagnose before you run
+
+| Code | Reported when |
+| --- | --- |
+| `E-DEC-UNKNOWN` | the attribute on a function names no function, builtin attribute, `@annotation` type or macro - an attribute that used to be ignored silently |
+| `E-DEC-ARG` | the decorator exists and has the right shape, but an attribute argument cannot be placed at its parameter (`@logged("debug")` for `level: i32`) |
+| `E-DEC-SIG` | the name resolves to something that is not a decorator (its last parameter is not a function), a decorator whose `fn` type is not the wrapped function's signature, a decorator on a **trait method** (no body to wrap), or a decorator on a struct, an enum, a `const` or a `static` |
+| `E-DEC-CYCLE` | the decorations feed back into each other, directly (`@f` on `f`) or transitively (`@p` on `q`, `@q` on `p`) |
+
+A namespaced attribute that resolves to no decorator, such as
+`@Web.Route(path: "/users")`, is **not** an error: Kova has always carried such
+foreign attributes through for other tooling to read, and only an unqualified
+name is treated as a decorator reference. That is deliberately asymmetric - a
+bare `@nope` on a function has no other reading.
+
+#### What is not supported yet
+
+Two limits are worth stating plainly rather than discovering:
+
+- **A decorator on a method** is refused when its receiver type is a struct or an
+  enum: the synthesized wrapper is a closure that captures the decorator, and a
+  closure of that shape does not yet coerce to a `fn` value when the signature
+  mentions a user-defined type, so the decoration is reported at the `@` instead
+  of failing inside a decorator that is written correctly. Functions over
+  scalars, `String` and `&str` work today; the underlying coercion is its own
+  follow-up.
+- **A decorator on a type** (`@logged struct S`) is refused for the same kind of
+  reason, and for a sharper one: the pass wraps a function, and a struct has no
+  body to wrap, so there is nothing to do - accepting the attribute would make
+  the source claim something the compiler ignores.
+
 
 ---
 
