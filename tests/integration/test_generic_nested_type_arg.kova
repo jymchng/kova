@@ -7,6 +7,13 @@
 //     (`Box[i32]`), not against the caller's `T`;
 //   - each instantiation mangles to its own symbol, so `id[Box[i32]]` and
 //     `id[Box[f64]]` are both emitted instead of collapsing into one.
+//
+// The `f64` instantiation is interpolated, not printed directly. It used to be
+// printed directly because an f-string part whose type was a float had no arm
+// in the emitter, so the part contributed no text at all and `f"b = {b.v}"`
+// rendered `b = `. That was a float-formatting gap (p2-03), fixed for every
+// kind; this fixture now holds the monomorphised field to the same rule, which
+// nothing else pins -- the other interpolation fixtures interpolate locals.
 struct Box[T] {
     v: T,
 }
@@ -23,8 +30,5 @@ fn main() {
     let a = wrap[i32](7)
     let b = wrap[f64](2.5)
     println(f"a = {a.v}")
-    // Printed directly, not through an f-string: interpolating an f64 is a
-    // separate, pre-existing formatting gap (p2-03) that has nothing to do with
-    // monomorphization. `println` of the field value works.
-    println(b.v)
+    println(f"b = {b.v}")
 }
