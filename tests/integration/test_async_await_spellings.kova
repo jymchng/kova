@@ -1,0 +1,40 @@
+// test_async_await_spellings.kova - both `await` spellings, executed.
+//
+// PRD p4-01 section 7 writes the postfix form (`fetch("a").await`); Kova also
+// accepts the prefix form (`await fetch("a")`). Both parse to the same node, so
+// both must drive the same state machine - which is why one program uses each
+// and the printed numbers depend on both.
+//
+// `make(x).await` used to be rejected outright: the postfix branch was checked
+// as a field access on the Future<i32>, giving
+// `E-CALL-109: type Future<i32> has no field await`.
+
+async fn make(x: i32) -> i32 {
+    let v = await make_future(x)
+    return v * 2
+}
+
+async fn chain(x: i32) -> i32 {
+    let a = make(x).await   // postfix spelling
+    let b = await make(a)   // prefix spelling
+    return a + b
+}
+
+async fn sum_until(limit: i32) -> i32 {
+    let mut total: i32 = 0
+    let mut i: i32 = 0
+    while i < limit {
+        let v = await make_future(i)
+        total = total + v
+        i = i + 1
+    }
+    return total
+}
+
+fn main() {
+    let r = block_on(chain(3))
+    println(f"chain(3) = {r}")
+
+    let s = block_on(sum_until(5))
+    println(f"sum_until(5) = {s}")
+}

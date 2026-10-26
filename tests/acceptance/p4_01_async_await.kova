@@ -1,0 +1,58 @@
+// p4_01_async_await.kova - the async/await surfaces of PRD p4-01, executed.
+//
+// Section 13's acceptance criteria, as one program a user could write:
+//
+//   * an async fn becomes an init + poll state machine (every function below is
+//     `async` with real awaits, so the compiler emits `_create`/`_poll` for it);
+//   * `block_on` completes a future;
+//   * chained futures poll correctly - `pipeline` awaits a future that is itself
+//     an async fn awaiting another future, in both spellings;
+//   * `spawn` hands a future to the runtime's scheduler (v1 runs it
+//     synchronously, which is why "spawned" is printed after it);
+//   * an await inside a loop runs once per iteration with the loop state intact.
+//
+// Every printed number changes if an await is dropped or polls the wrong
+// future, so the run is evidence rather than a smoke test.
+
+async fn make(x: i32) -> i32 {
+    let v = await make_future(x)
+    return v
+}
+
+// A chained async fn: it awaits a future produced by another async fn.
+async fn step(x: i32) -> i32 {
+    let v = await make(x + 1)
+    return v * 2
+}
+
+// Two awaits in one body, one in each spelling: postfix (`expr.await`, PRD
+// section 7) and prefix (`await expr`).
+async fn pipeline(seed: i32) -> i32 {
+    let a = step(seed).await
+    let b = await step(a)
+    return a + b
+}
+
+// An await inside a loop body: the state machine runs one iteration per poll.
+async fn sum_to(n: i32) -> i32 {
+    let mut total: i32 = 0
+    let mut i: i32 = 0
+    while i < n {
+        let v = await make(i)
+        total = total + v
+        i = i + 1
+    }
+    return total
+}
+
+fn main() {
+    let r = block_on(pipeline(1))
+    println(f"pipeline(1) = {r}")
+
+    let s = block_on(sum_to(4))
+    println(f"sum_to(4) = {s}")
+
+    // v1: spawn runs the future to completion synchronously.
+    spawn(pipeline(0))
+    println("spawned")
+}

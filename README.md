@@ -387,7 +387,7 @@ byte-identical apart from the prefix.
 | ✅ | **Traits** — trait definitions, `impl Trait for Type`, `dyn Trait` fat pointers with vtable-based dynamic dispatch, trait upcasting (`dyn SubTrait` → `dyn SuperTrait`), and wrapper functions for type-safe dispatch |
 | ✅ | **Generic bounds and `where` clauses** — `fn f[T](x: T) -> i32 where T: Measured, T: Labelled` states the same constraint as the inline `[T: Measured]` spelling, and both are flattened into one bound list checked by one pass: a comma-separated list applies every predicate, `+` combines bounds inside one, and `where` is accepted on functions, methods, `impl` blocks, traits, structs and enums. Shape errors (unknown parameter, bound that names no declared trait, duplicate predicate, malformed clause) are reported once at the declaration as `E-WHERE-UNKNOWN` / `E-WHERE-DUP` / `E-WHERE-PARSE`; satisfaction is checked per instantiation at monomorphization (`E-WHERE-BOUND`, "type i32 does not satisfy the `Named` bound on type parameter `T` of `describe`"), where a supertrait bound stands in for its supertraits, an impl's clause constrains its methods, and `dyn` objects satisfy the bounds they name. `where N > 0` on a `comptime` parameter stays the compile-time predicate path (`E-TYPE-042`). Not yet enforced: bounds on a primitive argument (`impl Trait for i32` registers no owner) and satisfaction at struct/enum instantiation. See "Generic bounds and where clauses" |
 | ✅ | **Associated types** — a trait names a related type (`type Item`), each impl supplies it (`type Item = i32`), and `Self::Item` / `I::Item` / `<I as Iterator>::Item` name it as a type. `Self::Item` in a trait signature reduces to the binding of the impl being checked (which is what makes the trait's `Option[Self::Item]` and the impl's `Option[i32]` the same signature), `I::Item` through a type parameter stays symbolic until monomorphization substitutes the argument, and a projection that can be decided and does not reduce is reported where it is written. The contract is checked per impl: a missing binding (`E-ASSOC-MISSING`), a repeated one (`E-ASSOC-DUP`), one the trait does not declare (`E-ASSOC-UNKNOWN`), one that breaks the declared bound (`E-ASSOC-BOUND`), an unresolvable projection (`E-ASSOC-PROJECT`), and `dyn Trait` for a trait with associated types (`E-ASSOC-OBJECT`). Trait defaults are supported. Not yet: bindings that mention the impl's own type parameters, and associated-type bindings on `dyn` (`dyn Iterator[Item = i32]`). See "Associated types" |
-| ✅ | **`async fn`** — full state-machine lowering: each async fn becomes a state struct + init function + poll function; `await` polls the sub-future and suspends on Pending |
+| ✅ | **`async fn`** — full state-machine lowering: each async fn becomes a state struct + init function + poll function; `await` polls the sub-future and suspends on Pending. Both spellings are accepted and lower to the same node — postfix `f().await` (the form PRD p4-01 section 7 writes) and prefix `await f()` — and the two conditions of PRD section 12 that a program can spell are reported instead of being silently accepted: `E-ASYNC-CTX` (`await` in a body that cannot suspend: a plain `fn`, a non-`async` closure, a `const` initializer, a `comptime` evaluation) and `E-ASYNC-TYPE` (`await` on something that is not a `Future<T>`, including the call of a sync-downgraded async fn). `E-ASYNC-POLL` and `E-ASYNC-FFI` are deliberately unregistered — no source program can produce them — see PRD p4-01 section 21. Not yet: real resume points (the poll switch's `resume_N` blocks re-enter the body from the start) and asynchronous `spawn` — see [Roadmap](#roadmap) |
 | ✅ | **Async runtime** — `block_on(future)`, `spawn(future)`, `make_future(value)` builtins; runtime executor with poll loop |
 | ✅ | **`comptime let` / `comptime fn`** — compile-time evaluation skeleton |
 | ✅ | **Built-ins**: `print`, `println`, `eprint`, `eprintln`, `len`, `panic`, `block_on`, `spawn`, `make_future` |
@@ -5266,6 +5266,22 @@ emits three artifacts:
    - If Ready: extracts the result and continues
    - If Pending: saves `state=N+1`, stores the sub-future, returns Pending
 
+### Await spellings
+
+Both spellings parse to the same `AwaitExpr` and drive the same state machine,
+so every rule below applies to both:
+
+```kova
+let a = fetch("a").await     // postfix, the spelling PRD p4-01 section 7 uses
+let b = await fetch("b")     // prefix
+```
+
+The postfix form is an operator, not a field access: it binds like `.field` and
+chains, so `f().await.len` is the length of the awaited value. (Before the
+p4-01 verification pass `.await` was captured by the keyword-as-field-name rule,
+so `fetch("a").await` was rejected with `error[E-CALL-109]: type Future<Data>
+has no field await` — the PRD's own example did not compile.)
+
 ### Sync-downgrade optimization
 
 An `async fn` whose body contains **no real awaits** (i.e. no `await` of
@@ -5273,6 +5289,41 @@ a `Future<T>` expression) is lowered as a regular sync function returning
 `T` directly. This preserves back-compat with simple async code that
 doesn't actually need suspension, and avoids the overhead of state-machine
 allocation for trivial async fns.
+
+A downgraded function returns `T`, not `Future<T>`, so its call must **not** be
+awaited: `await trivial(1)` is `E-ASYNC-TYPE` (there is nothing to poll) and
+`block_on(trivial(1))` is `E-CALL-075`. Call it directly, like any other
+function.
+
+### Async diagnostics
+
+The two conditions PRD p4-01 section 12 names that a source program can
+actually spell are errors with stable codes:
+
+| Code | Reported when |
+| ---- | ------------- |
+| `E-ASYNC-CTX` | `await` appears where nothing can suspend: a plain `fn`, a non-`async` closure (even inside an `async fn`), a `const` initializer, or a `comptime` evaluation. Message: `` `await` outside an async function or async closure: there is no suspendable body for it to suspend `` |
+| `E-ASYNC-TYPE` | `await` is applied to a value whose type is not `Future<T>` — a literal (`await 41`), a plain value, or the call of a sync-downgraded `async fn`. Message: `` `await` expects a `Future<T>`, but this expression has type i32, so there is nothing to poll `` |
+
+Both used to be silent: every `AwaitExpr` was lowered the same way, so
+`fn main() { let x = await make_future(1) }` type-checked and awaited nothing.
+One mistake yields one diagnostic — an `await` outside an async body reports
+`E-ASYNC-CTX` only, not the type of its operand as well.
+
+The other two codes in PRD section 12 are deliberately **not** registered,
+because neither has a source condition that could emit it: `E-ASYNC-POLL`
+("invalid poll state") describes an internal property of the emitted state
+machine, and Kova's only FFI surface (`extern fn`) declares synchronous C
+functions, so awaiting one is already `E-ASYNC-TYPE`. A registered code the
+compiler can never emit is itself a defect (`W-DIAG-UNUSED`), so the omission
+is recorded in PRD p4-01 section 21 instead of being papered over.
+
+Two properties of the lowering are unchanged and still incomplete; both are
+listed in [Roadmap](#roadmap): the resume blocks a poll jumps to when a
+suspended future becomes ready re-enter the body from its start instead of
+restoring the program counter, and no v1 future ever answers `Pending`
+(`make_future` wraps an already-computed value, `spawn` polls synchronously),
+so that path is unreachable rather than proven.
 
 ### Builtins
 

@@ -391,6 +391,18 @@ func (p *Parser) applyPostfix(x ast.Expr) ast.Expr {
                                 // to reject it outright.
                                 tok := p.advance()
                                 x = p.tupleFieldChain(x, tok, left, right)
+                        } else if p.check(lexer.KwAwait) {
+                                // The postfix spelling `expr.await` from the async
+                                // PRD (section 7: `let a = fetch("a").await`). `await`
+                                // is in isKeywordUsableAsField, so this branch has to
+                                // come first: without it `.await` was checked as a
+                                // field access on the future and rejected with
+                                // `E-CALL-109: type Future<i32> has no field await`,
+                                // which made the PRD's own example uncompilable. The
+                                // loop keeps going, so `f().await.field` and
+                                // `f().await.g()` still parse.
+                                tok := p.advance()
+                                x = &ast.AwaitExpr{Base: ast.Base{S: tok.Span}, Inner: x}
                         } else if isKeywordUsableAsField(p.peek().Kind) {
                                 // Allow keywords (type, fn, struct, impl, etc.) as
                                 // field-access names. This lets macros write

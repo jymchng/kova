@@ -1,0 +1,14 @@
+// test_async_await_non_future.kova - NEGATIVE test: `await` on a value that is
+// not a Future<T> (PRD p4-01 section 12, E-ASYNC-TYPE).
+//
+// `41` is an i32, so there is nothing to poll. This was a deliberate no-op
+// before (so that `await` of a sync-downgraded async fn kept working), which
+// meant the awaited value was simply folded in and the `await` never happened.
+async fn f() -> i32 {
+    let v = await 41
+    return v + 1
+}
+
+fn main() {
+    println(block_on(f()))
+}

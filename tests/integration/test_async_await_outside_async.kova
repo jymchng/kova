@@ -1,0 +1,11 @@
+// test_async_await_outside_async.kova - NEGATIVE test: `await` without a
+// suspendable body (PRD p4-01 section 12, E-ASYNC-CTX).
+//
+// `main` is not async, so there is nothing for the await to suspend. This used
+// to type-check, and the emitter lowered the await as a plain call to the
+// async fn's `_create` - so the program printed a future's never-polled result
+// while reading as if it had waited.
+fn main() {
+    let x = await make_future(1)
+    println(x)
+}

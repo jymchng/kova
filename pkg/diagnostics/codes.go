@@ -404,6 +404,22 @@ const (
 	EDecSig     Code = "E-DEC-SIG"
 	EDecCycle   Code = "E-DEC-CYCLE"
 
+	// Async (PRD p4-01 section 12). The PRD names four conditions; two of them
+	// are source conditions a checker can actually observe, and only those are
+	// registered:
+	//
+	//   E-ASYNC-CTX  - `await` written where there is nothing to suspend.
+	//   E-ASYNC-TYPE - `await` applied to a value that is not a `Future<T>`.
+	//
+	// E-ASYNC-POLL ("invalid poll state") and E-ASYNC-FFI ("async across
+	// unsupported FFI") are deliberately absent. A poll state is an internal
+	// property of the emitted state machine, not something a source program can
+	// spell, and Kova exposes no FFI surface at all, so neither code has a call
+	// site that could emit it - and p1-00's unused-code invariant rejects a code
+	// the compiler can never emit. Section 21 of the PRD records the omission.
+	EAsyncCtx  Code = "E-ASYNC-CTX"
+	EAsyncType Code = "E-ASYNC-TYPE"
+
 	EType003       Code = "E-TYPE-003"
 	EType004       Code = "E-TYPE-004"
 	EType005       Code = "E-TYPE-005"
@@ -887,6 +903,8 @@ var registryEntries = []Entry{
 	{Code: EDecArg, Severity: SeverityError, Summary: "decorator `<text>` cannot be given those arguments: <text>"},
 	{Code: EDecSig, Severity: SeverityError, Summary: "`<text>` cannot be used as a decorator here: <text>"},
 	{Code: EDecCycle, Severity: SeverityError, Summary: "cyclic decoration: `<text>` is decorated with `<text>`, which is itself decorated (directly or transitively) by `<text>`"},
+	{Code: EAsyncCtx, Severity: SeverityError, Summary: "`await` outside an async function or async closure: there is no suspendable body for it to suspend"},
+	{Code: EAsyncType, Severity: SeverityError, Summary: "`await` expects a `Future<T>`, but this expression has type `<text>`, so there is nothing to poll"},
 
 }
 

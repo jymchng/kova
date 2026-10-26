@@ -1482,6 +1482,22 @@ func (c *checker) checkExpr(e ast.Expr) Expr {
 	case *ast.AwaitExpr:
 		inner := c.checkExpr(v.Inner)
 		innerTy := inner.Type()
+		// `await` is only meaningful in a body that can suspend, and only on a
+		// value that is actually a future. Both conditions are source-level
+		// facts, so both are reported here rather than left to the emitter (PRD
+		// p4-01 section 12, "await outside async" / "await on non-future";
+		// section 14 asks for exactly these negative tests).
+		missingCtx := false
+		if !c.asyncCtx {
+			// Reported once and not again as a type error below: outside an
+			// async body there is nothing to suspend, so the future-ness of the
+			// operand is not the author's first problem. Lowering continues with
+			// the same shape the successful path produces, so one mistake yields
+			// one diagnostic instead of a cascade.
+			c.bag.Error(diagnostics.EAsyncCtx, v.S,
+				"`await` outside an async function or async closure: there is no suspendable body for it to suspend")
+			missingCtx = true
+		}
 		// await unwraps Future<T> -> T
 		if innerTy != nil && innerTy.IsFuture() {
 			out := innerTy.FutureOutput()
@@ -1490,12 +1506,20 @@ func (c *checker) checkExpr(e ast.Expr) Expr {
 			}
 			return &AwaitExpr{SpanV: v.S, Inner: inner, Ty: out}
 		}
-		// Back-compat: when the inner expression is not a Future (e.g. a
-		// sync-downgraded async fn that returns T directly), await is a
-		// no-op that just yields the inner value. This is also useful
-		// when writing generic code over Future<T> and T.
 		if innerTy == nil {
+			// The operand itself was already reported (unknown name, bad call,
+			// ...). Adding "await expects a Future" on top would blame this
+			// expression for a mistake somebody else made.
 			return &AwaitExpr{SpanV: v.S, Inner: inner, Ty: c.prog.Types.Unit}
+		}
+		if !missingCtx {
+			// Not a future and there is a suspendable body: the operand is the
+			// problem. This used to be a silent no-op ("back-compat" with
+			// sync-downgraded async fns), which meant `let v = await 41` and
+			// `await some_int` type-checked and the fold-in of the awaited value
+			// hid the fact that nothing was awaited at all.
+			c.bag.Error(diagnostics.EAsyncType, v.S,
+				"`await` expects a `Future<T>`, but this expression has type %s, so there is nothing to poll", innerTy)
 		}
 		return &AwaitExpr{SpanV: v.S, Inner: inner, Ty: innerTy}
 	case *ast.TryCatch:
@@ -2525,6 +2549,14 @@ func (c *checker) checkClosureWithExpected(v *ast.ClosureExpr, expectedParamType
 	ctx := &closureReturnCtx{ret: retType}
 	oldClosureRet := c.closureReturn
 	c.closureReturn = ctx
+	// A closure body is a callable of its own, so it also decides whether
+	// `await` may appear in it: an `async` closure can suspend, a plain one
+	// cannot, whatever the enclosing function is. Without this the two cases
+	// were indistinguishable - `async fn f() { let g = || await
+	// make_future(1) }` type-checked - because the flag simply stayed set for
+	// the whole body of the enclosing async fn.
+	oldAsyncCtx := c.asyncCtx
+	c.asyncCtx = v.IsAsync
 	// Check the body.
 	var bodyExpr Expr
 	if retType != nil {
@@ -2533,6 +2565,7 @@ func (c *checker) checkClosureWithExpected(v *ast.ClosureExpr, expectedParamType
 		bodyExpr = c.checkExpr(v.Body)
 	}
 	c.closureReturn = oldClosureRet
+	c.asyncCtx = oldAsyncCtx
 	if retType != nil {
 		c.checkIntLitFits(literalCheckTarget(bodyExpr), retType)
 		bodyExpr = c.tryCoerce(bodyExpr, retType)

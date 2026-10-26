@@ -115,8 +115,14 @@ func (c *checker) checkConst(con *Const) {
 	// have its initializer resolved in that body's scope.
 	c.curFn = nil
 	c.scope = NewScope(nil)
+	// A constant's initializer has no suspendable body either, so an `await`
+	// written in one is E-ASYNC-CTX (it would otherwise inherit the context of
+	// whichever function first happened to use the constant).
+	savedAsyncCtx := c.asyncCtx
+	c.asyncCtx = false
 	defer func() {
 		c.cur, c.curFn, c.scope = oldMod, oldFn, oldScope
+		c.asyncCtx = savedAsyncCtx
 	}()
 
 	var declared *Type

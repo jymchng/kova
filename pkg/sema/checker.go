@@ -106,6 +106,26 @@ type checker struct {
 	// lowering them.
 	blockValueConsumed bool
 
+	// asyncCtx is true while the body being lowered can actually suspend: the
+	// body of an `async fn` or of an `async` closure, and nothing else. It is
+	// what lets `await` be rejected outside such a body (E-ASYNC-CTX, PRD
+	// p4-01 section 12, "await outside async"): `fn main() { await
+	// make_future(1) }` used to type-check because the checker lowered every
+	// AwaitExpr the same way, and the emitter then treated it as a plain call
+	// to `_create` - a future that was never polled, so a program that read
+	// as "wait for this" silently awaited nothing.
+	//
+	// It is *syntactic* async-ness that grants the context, not the
+	// sync-downgrade decision: an async fn with no real awaits still has a
+	// suspendable body as far as the source is concerned (the downgrade is the
+	// compiler's optimisation, see checker.go's HasAwaits handling), so it must
+	// not turn its own `await`s into errors. Saved and restored around every
+	// body that can change it - checkFunctionBody, the closure body in
+	// checkClosureWithExpected, and a constant's initializer in checkConst
+	// (which is not inside any function at all) - so it always describes the
+	// innermost callable, exactly like closureReturn above.
+	asyncCtx bool
+
 	// closureReturn is non-nil while the body of a closure is being checked,
 	// and nil everywhere else (a function body, a comptime evaluation). A
 	// `return` inside a closure body returns from the *closure*, so its value
@@ -510,6 +530,14 @@ func (c *checker) checkFunctionBody(f *Function) {
 	savedClosureRet := c.closureReturn
 	c.closureReturn = nil
 	defer func() { c.closureReturn = savedClosureRet }()
+	// The body can suspend only if the declaration says `async`, so `await`
+	// inside a plain `fn` is reported by the AwaitExpr case in checkExpr
+	// (E-ASYNC-CTX). Restored on the way out for the same reason as
+	// closureReturn: a generic function monomorphized on demand from inside an
+	// async context must not inherit that context.
+	savedAsyncCtx := c.asyncCtx
+	c.asyncCtx = f.IsAsync
+	defer func() { c.asyncCtx = savedAsyncCtx }()
 	// Build the entry scope
 	c.scope = NewScope(nil)
 	c.scope.Func = f
