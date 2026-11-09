@@ -1,0 +1,52 @@
+// std/primitives.kova - Kova standard library: primitive type values.
+//
+// `Primitive` is a tagged union with one variant for every primitive type the
+// language exposes. It lets code carry a primitive value of unknown type (for
+// example a dynamic value stack, a serialization format, or a small
+// interpreter) without falling back to byte-level encodings.
+//
+// Every variant stores the value by value; matching on the enum recovers the
+// original type exactly.
+
+pub enum Primitive {
+    // The unit value, useful when a primitive slot is present but empty.
+    Unit,
+    Bool(bool),
+    I8(i8),
+    I16(i16),
+    I32(i32),
+    I64(i64),
+    ISize(isize),
+    U8(u8),
+    U16(u16),
+    U32(u32),
+    U64(u64),
+    USize(usize),
+    F32(f32),
+    F64(f64),
+    Char(char),
+    Str(String),
+}
+
+// Return the source-level name of a variant. The returned `&str` is a static
+// string literal, so callers can print it directly.
+pub fn primitive_name(p: Primitive) -> &str {
+    match p {
+        Primitive::Unit => "Unit",
+        Primitive::Bool(_) => "Bool",
+        Primitive::I8(_) => "I8",
+        Primitive::I16(_) => "I16",
+        Primitive::I32(_) => "I32",
+        Primitive::I64(_) => "I64",
+        Primitive::ISize(_) => "ISize",
+        Primitive::U8(_) => "U8",
+        Primitive::U16(_) => "U16",
+        Primitive::U32(_) => "U32",
+        Primitive::U64(_) => "U64",
+        Primitive::USize(_) => "USize",
+        Primitive::F32(_) => "F32",
+        Primitive::F64(_) => "F64",
+        Primitive::Char(_) => "Char",
+        Primitive::Str(_) => "Str",
+    }
+}

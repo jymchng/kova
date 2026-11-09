@@ -40,7 +40,10 @@ Deviations from the original spec, both recorded rather than silent:
   *longest prefix that names an existing standard-library module* — so
   `use std::{string, io};` loads both files, `use std::collections::sum;` loads
   `std/collections.kova` and leaves `sum` to the resolver, and
-  `use std::io::{self, Read}` loads `std/io.kova` once for both members. A
+  `use std::io::{self, Read}` loads `std/io.kova` once for both members —
+  loading happens before resolution and does not care whether a member names an
+  item, which is why that spelling loads and then reports `Read`
+  (`std/io.kova` declares no such item; §7 shows the shipped members). A
   member that names no module keeps its source-spanned
   `standard-library module 'std::nope' not found` diagnostic.
 - **Built-in types are not importable.** §7's example writes
@@ -70,7 +73,9 @@ Kova imports are verbose and repetitive, especially when many items come from th
 
 - Support grouped imports `use std::{io, fs};`.
 - Support aliases `use path::Item as Alias;`.
-- Support nested groups `use std::{io::{self, Read}};`.
+- Support nested groups `use std::{io::{self, print}};` — the *syntax* the spec
+  spelled with `Read`, which `std/io.kova` does not declare; §7 records why the
+  shipped example names members that exist.
 - Support re-exports `pub use`.
 - Support relative and absolute path prefixes consistently.
 - Improve unresolved-path diagnostics.
@@ -193,10 +198,16 @@ Library` → `### Use trees` in README.md.
   the nova-wide slot consulted first, the function and type tests fail.
 - The documented example is the program the suite runs. **Covered by**
   `pkg/harness/TestReadmeUseTreeExampleIsTheAcceptanceProgram`, which compares
-  the `## Standard Library` → `### Use trees` code block to
-  `tests/acceptance/program5_use_tree/main.kova` statement by statement. Before
-  it existed the page showed `use std::{io::{self, Read}, collections::HashMap
-  as Map};`, which the compiler rejects with two `E-USE-UNRESOLVED` errors.
+  the `## Standard Library` → `### Use trees` program block to
+  `tests/acceptance/program5_use_tree/main.kova` statement by statement, and by
+  `TestReadmeUseTreeFacadeSnippetIsTheAcceptanceModule`, which compares the
+  section's *second* block — the one-line `facade.kova` the page says "is what
+  makes the second line work" — to that file, and which fails if the section
+  grows a third block without a guard. Before the first of them existed the page
+  showed `use std::{io::{self, Read}, collections::HashMap as Map};`, which the
+  compiler rejects with two `E-USE-UNRESOLVED` errors; the second closed the
+  matching hole on the facade line, where a drifted `plus`→`add` rename would
+  have changed the printed number rather than producing a diagnostic.
 
 ## 14. Test Coverage
 

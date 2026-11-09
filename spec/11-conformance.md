@@ -1,0 +1,491 @@
+# 11 — Conformance, Deviations, and Evidence
+
+This chapter is the audit trail for the specification. It states what
+conformance means, maps each normative area to executable evidence, records
+every known deviation between the specification's ideal rules and the reference
+implementation, and lists the features that are deliberately unsupported in
+Kova v1.
+
+The key words MUST, MUST NOT, SHOULD, SHOULD NOT, and MAY are used as described
+in chapter 00.
+
+## 1. Conformance classes
+
+An implementation conforms to this specification when it satisfies all three
+classes:
+
+1. **Positive conformance.** It accepts every program in the positive
+   conformance set and produces the specified observable behavior.
+2. **Negative conformance.** It rejects every program in the negative
+   conformance set with the specified diagnostic code (chapter 09 §4).
+3. **Specification-example conformance.** Every complete program marked
+   `<!-- kova:program -->` in this specification is accepted and, where an
+   expected output is given, produces it.
+
+The reference positive sets are:
+
+- `tests/integration/` — one `.kova` program per condition, with an
+  `.expected` file for output and optional `.stdin` input;
+- `tests/acceptance/` — multi-file programs and end-to-end scenarios, with
+  `.expected` files;
+- the complete programs in this specification.
+
+The reference negative set is the subset of the integration and acceptance
+programs whose `.expected` file names an error code, plus the negative tests
+under `pkg/**/*_test.go`.
+
+A feature is **conforming** only when this specification states its rule, at
+least one executable test exercises it, and the test passes on the reference
+compiler. A feature that is implemented but unspecified is a documentation
+defect; a feature that is specified but unimplemented is a conformance defect.
+Both are recorded in §5 and §6.
+
+## 2. Running the conformance suites
+
+From the repository root:
+
+```sh
+# Unit tests for the compiler packages (lexer, parser, sema, codegen,
+# diagnostics, modules, harness).
+make test
+
+# Integration programs: compile and run every tests/integration/*.kova,
+# compare stdout with the .expected file, and check negative fixtures.
+make test-integration
+
+# Acceptance programs: multi-file and end-to-end scenarios.
+make test-acceptance
+
+# The specification's own marked examples, plus the three suites above.
+spec/check.sh
+```
+
+`spec/check.sh` accepts the flags `--spec`, `--unit`, `--integration`,
+`--acceptance`, and `--all` (the default). It builds the compiler if
+`KOVA`/`./kova` is not already available, extracts every marked program into a
+temporary directory, runs `kova check` on it, and then runs the selected
+suites. A marked program that declares `fn main` is also run with `kova run`
+when the marker includes an expected output:
+
+```markdown
+<!-- kova:program -->
+<!-- kova:output
+hello
+-->
+```kova
+fn main() {
+    println("hello")
+}
+```
+```
+
+The extractor writes each program to its own temporary directory, so a program
+that uses `mod` or `use std::*` is checked with the same module loader as a
+normal project. A marked program that does not compile is a specification
+defect and fails the script.
+
+## 3. Feature-to-evidence matrix
+
+The matrix names representative evidence, not every test. A wildcard means the
+whole family exists; the family is listed in §4.
+
+### 3.1 Lexical structure (chapter 01)
+
+| Feature | Status | Evidence |
+| --- | --- | --- |
+| Whitespace, line and block comments | Supported | `pkg/lexer/*_test.go`; every integration program |
+| Identifiers, keywords, operators | Supported | `pkg/lexer/*_test.go`; `pkg/parser/*_test.go` |
+| Integer literals, bases, separators, suffixes | Supported | `test_int_literal_*`, `test_int_suffix_*`, `test_annotated_int_*` |
+| Float literals and suffixes | Supported | `test_float_literal_whole_number`, `pkg/lexer` tests |
+| Char and string literals, escapes | Supported | `test_string_escapes`; `TestLexCharLiterals`, `TestLexUnclosedChar` in `pkg/lexer` |
+| Raw and byte strings | Supported | `test_raw_and_byte_strings`, `test_raw_string_*`, `test_byte_string_*` |
+| f-strings and format specs | Supported | `test_interp_*`, `test_panic_formatted` |
+| Lexical diagnostics | Supported | `E-LEX-*` tests in `pkg/lexer/*_test.go` |
+
+### 3.2 Grammar (chapter 02)
+
+| Feature | Status | Evidence |
+| --- | --- | --- |
+| Complete item/statement/expression grammar | Supported | `pkg/parser/*_test.go`; every integration program |
+| Bracket generics, turbofish | Supported | `test_turbofish`, `test_turbofish_pattern`, `test_parser_angle_generics` |
+| Angle generics in type position | Supported (compatibility spelling) | `test_parser_angle_generics` |
+| Operator precedence and associativity | Supported | `pkg/parser` precedence tests; arithmetic integration tests |
+| Newline/semicolon rules | Supported | `pkg/parser` tests; integration programs |
+| Parse recovery and error limit | Supported | `pkg/parser/parser_repeat_test.go`, `E-PARSE-023` |
+| Reserved-but-unparsed words (`ref`, `unreachable`) | Rejected | `E-PARSE-016` probes; chapter 02 §12 |
+
+### 3.3 Types (chapter 03)
+
+| Feature | Status | Evidence |
+| --- | --- | --- |
+| Primitive types and layouts | Supported | `test_int_literal_*`, `test_mixed_width_arith*`, `test_zero_sized_return` |
+| Tuples and tuple fields | Supported | `test_tuple_*`, `test_tuple_nested_field_*` |
+| Arrays and fixed lengths | Supported (length unchecked) | `test_array_*`, `test_array_repeat*` |
+| Structs, fields, defaults | Supported | `archetype_*`, `test_generic_struct_*`, `test_struct_pattern_*` |
+| Enums and variants | Supported | `test_enum_payload_*`, `test_enum_struct_variant*`, `test_exhaustive_*` |
+| Traits, impls, static and vtable dispatch | Supported (no default bodies) | `test_trait_*`, `test_dyn_*`, `test_fn_trait_*` |
+| Generic functions, structs, enums, methods | Supported | `test_generic_*`, `test_turbofish*` |
+| `where` clauses and bounds | Supported (function/method bounds) | `test_where_*`, `test_generic_with_trait` |
+| Associated types | Supported | `test_assoc_*`, `ergonomics_associated_types` |
+| Const generics | Supported | `test_const_generic*`, `ergonomics_const_generics` |
+| Type aliases | Supported | `test_type_alias_*` |
+| `dyn Trait` and upcasting | Supported | `test_trait_upcast*`, `test_assign_dyn_trait*` |
+| Assignability, coercions, return boundaries | Supported (with deviations) | `test_return_*`, `test_trailing_return_*`, `test_from_*` |
+
+### 3.4 Expressions (chapter 04)
+
+| Feature | Status | Evidence |
+| --- | --- | --- |
+| Literals, arrays, tuples, structs | Supported | `test_array_*`, `test_tuple_*`, `archetype_*` |
+| Arithmetic and comparison | Supported | `test_mixed_width_arith*`, `test_annotated_int_*` |
+| String `+` and comparison | Supported | `test_string_plus_*`, `test_string_compare`, `test_string_minus` |
+| Calls, named arguments, defaults | Supported | `test_named_args_*`, `keyword_args*`, `test_default_args_*` |
+| Field, index, slice | Supported (index unchecked) | `test_index_*`, `test_slice_*`, `test_array_index_*` |
+| `if`/`match` as expressions | Supported | `test_if_value_*`, `test_match_*` |
+| `for` expressions and comprehensions | Supported | `test_for_expr_*`, `test_comprehension_*` |
+| Closures and captures | Supported | `test_closure_*`, `test_closures_combined` |
+| Async/`await` | Supported (no real suspension) | `test_async_*`, `p4_01_async_await` |
+| `?` operator and error conversion | Supported (`Result` only) | `test_from_*`, `test_std_result*`, `program4_error_conversion*` |
+| `try`/`catch`/`finally` | Supported | `test_try_catch_*`, `ergonomics_try_catch` |
+| `with` statements | Supported | `test_with_*`, `ergonomics_context_managers` |
+| Slicing and UTF-8 boundaries | Supported | `test_slice_*`, `ergonomics_slicing` |
+
+### 3.5 Items and statements (chapter 05)
+
+| Feature | Status | Evidence |
+| --- | --- | --- |
+| Functions, parameters, defaults, named args | Supported | `test_generic_fn_basic`, `test_default_args_*`, `test_named_args_*` |
+| `async fn`, `extern fn`, `comptime fn` | Supported (with limits) | `test_async_*`, `test_comptime_*`, `TestExternFn`, `TestParseExternFunction` |
+| Structs, enums, traits, impls | Supported | `test_generic_struct_*`, `test_enum_*`, `test_trait_*` |
+| Constants and const evaluation | Supported | `test_const_items`, `test_const_item_*`, `test_const_generic*` |
+| Statics | Parsed, unimplemented | `static` uses are `E-TYPE-035`; chapter 05 §16 |
+| Macros and metaprogramming | Supported | `test_macro_*`, `test_func_macro`, `test_attr_macro*`, `test_proc_macro*` |
+| Decorators | Supported | `test_decorator_*`, `ergonomics_decorators` |
+| Derives | Supported | `test_derive_*` |
+| Statements, blocks, scopes | Supported | `test_bare_block*`, integration programs |
+| Patterns and destructuring | Supported (with limits) | `test_unpack_*`, `test_match_*`, `test_struct_pattern_*` |
+
+### 3.6 Modules (chapter 06)
+
+| Feature | Status | Evidence |
+| --- | --- | --- |
+| File modules and `mod name;` | Supported | `test_module_imports*`, `test_inline_mod`, `nova_basic` |
+| Inline modules and nesting | Supported | `test_inline_mod`, `test_dup_inline_module`, `nova_nested` |
+| `use` trees, groups, aliases, re-exports | Supported | `test_use*`, `program5_use_tree`, `program5_use_path_prefixes` |
+| Path prefixes (`nova::`, `super::`, `self::`) | Supported | `program5_use_path_prefixes`, `pkg/sema/use_tree_test.go` |
+| Cycles and missing modules | Supported | `program5_cycle_*`, `test_module_import_unknown_std` |
+| Visibility | Partial | `private_type_xmod`, `pub_type_xmod`; chapter 06 §12 |
+| Flat walk mode | Supported | `pkg/modloader` walk tests; chapter 06 §8 |
+| Standard-library loading | Supported | `test_module_import_fs`, `test_module_import_io`, `e2e_nested_std_module` |
+
+### 3.7 Memory and ownership (chapter 07)
+
+| Feature | Status | Evidence |
+| --- | --- | --- |
+| Moves and reinitialization | Supported | `test_borrow_*`, `test_unpack_move` |
+| Shared and mutable borrows | Supported | `test_borrow_*`, `test_closure_capture_after_move` |
+| Lexical borrow lifetimes | Supported | `test_borrow_scope_release_ok`, `test_borrow_mut_scope_release_ok` |
+| Branch and loop merging | Supported | `test_borrow_branch_*`, `test_borrow_*` |
+| Closure captures and escape | Supported (partial) | `test_closure_*` |
+| Garbage collection | Supported | `test_gc_*` |
+| `with` release order and edges | Supported | `test_with_*` |
+| Panics and traps | Supported | `test_panic_*`, `test_assert_*`, `test_slice_runtime_*` |
+
+### 3.8 Runtime and ABI (chapter 08)
+
+| Feature | Status | Evidence |
+| --- | --- | --- |
+| Driver commands and options | Supported | `pkg/harness/cli_*_test.go` |
+| `main` wrapper and exit status | Supported | `pkg/harness`, `test_kova_identity` |
+| Symbol naming and monomorphization | Supported | `pkg/sema` mangle tests; `test_generic_*` |
+| C ABI `extern` functions | Supported | `TestExternFn` in `pkg/e2e`, `TestParseExternFunction` in `pkg/parser` |
+| Runtime library interface | Supported | `runtime/kova.h`, `pkg/codegen/llvm` tests |
+| Builtins | Supported | `test_assert_*`, `test_panic_*`, `test_std_hello` |
+| Futures and async execution | Supported (synchronous) | `test_async_*`, `p4_01_async_await` |
+| Traps and process termination | Supported | `test_panic_runtime`, `test_slice_runtime_*` |
+| Toolchain lookup | Supported | `pkg/harness/cli_toolchain_test.go` |
+
+### 3.9 Diagnostics (chapter 09)
+
+| Feature | Status | Evidence |
+| --- | --- | --- |
+| Rendered form, notes, related spans | Supported | `pkg/diagnostics/diagnostics_test.go`; borrow integration fixtures |
+| Registry, grammar, stability | Supported | `pkg/diagnostics/codes_test.go` |
+| Severity and exit behavior | Supported | `pkg/harness/cli_*_test.go`; negative fixtures |
+| Parse limit and recovery | Supported | `pkg/parser/parser_repeat_test.go` |
+| Complete code registry | Supported | Appendix A of chapter 09; `TestEveryRegisteredCodeIsEmitted` |
+
+### 3.10 Standard library (chapter 10)
+
+| Feature | Status | Evidence |
+| --- | --- | --- |
+| `std::collections` | Supported (`Vec[i32]`) | `test_std_collections`, `test_cross_module_collections` |
+| `std::context` | Supported | `test_with_*`, `ergonomics_context_managers` |
+| `std::fs` | Supported | `test_std_fs`, `test_fs_result_api`, `e2e_fs_read_write` |
+| `std::io` | Supported | `test_module_import_io`, `e2e_io_*`, `program6_*`, `program7_end_to_end` |
+| `std::result` | Documentation only | chapter 10 §6 |
+| `std::string` | Supported | `test_std_string*`, `test_utf8_validation`, `e2e_utf8_validation` |
+| `std::net::tcp`, `std::crypto::hash::sha256` | Placeholders | `e2e_nested_std_module`, `test_nested_std_*` |
+| `String`, `Vec`, `HashMap`, `Set`, `Option`, `Result` methods | Supported (with deviations) | `test_string_*`, `test_vec_*`, `test_hashmap_*`, `test_set_basic`, `test_option_basic`, `test_result_basic` |
+
+## 4. Test families
+
+The following families are the bulk of the executable evidence. A family name
+stands for every file matching the pattern.
+
+| Family | Covers |
+| --- | --- |
+| `test_borrow_*` | moves, borrows, conflicts, branch merging, scope release |
+| `test_gc_*` | allocation, retention, collection, stress |
+| `test_closure_*` | capture, move, inference, returns, escape |
+| `test_generic_*`, `test_turbofish*` | generic declarations, inference, arity, monomorphization |
+| `test_where_*`, `test_assoc_*` | bounds, predicates, associated types |
+| `test_trait_*`, `test_dyn_*`, `test_fn_trait_*` | traits, impls, objects, dispatch, upcasting |
+| `test_enum_*`, `test_exhaustive_*`, `test_match_*` | enum layout, variants, patterns, exhaustiveness |
+| `test_unpack_*`, `test_struct_pattern_*`, `test_tuple_pattern_*` | destructuring and patterns |
+| `test_try_catch_*`, `test_try_*` | `try`/`catch`/`finally` |
+| `test_with_*` | context managers and release edges |
+| `test_async_*`, `p4_01_async_await` | async functions, closures, `await`, futures |
+| `test_slice_*` | slicing, bounds, UTF-8 cuts |
+| `test_string_*`, `test_interp_*` | strings, f-strings, formatting |
+| `test_vec_*`, `test_hashmap_*`, `test_set_*`, `test_option_*`, `test_result_*` | built-in containers and types |
+| `test_std_*`, `e2e_*` | standard library and end-to-end programs |
+| `test_module_*`, `test_inline_mod`, `program5_*` | modules, imports, paths, cycles |
+| `test_macro_*`, `test_derive_*`, `test_decorator_*`, `test_proc_macro*` | metaprogramming |
+| `test_int_*`, `test_float_*`, `test_mixed_width_arith*` | numeric literals, types, arithmetic |
+| `test_named_args_*`, `keyword_args*`, `test_default_args_*` | call arguments and defaults |
+
+The package tests add evidence the integration runner cannot express:
+
+- `pkg/lexer/*_test.go` — token spans, literal decoding, lexical diagnostics;
+- `pkg/parser/*_test.go` — grammar, precedence, recovery, turbofish;
+- `pkg/sema/*_test.go` — type rules, bounds, traits, borrow checker, modules;
+- `pkg/codegen/llvm/*_test.go` — IR shape, layout, lowering, traps;
+- `pkg/diagnostics/*_test.go` — registry integrity and rendering;
+- `pkg/modloader/*_test.go` — discovery, search order, cycles, walk mode;
+- `pkg/harness/*_test.go` — CLI behavior, runtime lookup, std search.
+
+## 5. Implementation status
+
+| Area | Status | Notes |
+| --- | --- | --- |
+| Lexing and parsing | Complete | The grammar of chapter 02 is accepted, including compatibility spellings. |
+| Type checking | Complete for the specified rules | Assignability and reference/function-pointer compatibility are looser than the ideal rules (§6.3). |
+| Traits and dynamic dispatch | Complete for static and vtable dispatch | Trait default bodies are rejected; object safety is checked. |
+| Generics and monomorphization | Complete | Bounds are enforced for function/method calls; struct/enum instantiation bounds are not. |
+| Const generics and compile-time evaluation | Complete for the specified forms | Limit of 1024 iterations for `comptime for`. |
+| Ownership and borrow checking | Complete for the specified rules | Calls and receivers do not move; projections do not move; borrows are lexical. |
+| Modules and imports | Complete for the specified rules | Visibility is partial; glob imports disabled; flat walk does not follow `mod`. |
+| Runtime and ABI | Complete for x86-64 Linux | Native only; C ABI only; synchronous futures. |
+| Standard library | Partial | `std::result` is empty; `tcp` and `sha256` are placeholders; no env/process/time/math. |
+| Diagnostics | Complete for the registered set | Registry is stable; messages are not. |
+
+## 6. Deviations
+
+This section consolidates the deviations recorded in chapters 03–10. Each is a
+property of the reference implementation that a conforming program MUST NOT
+depend on. An implementation that claims conformance to this specification MAY
+fix a deviation only by updating the affected chapter and this list.
+
+### 6.1 Types and conversions
+
+1. `i128`/`u128` are recognized names but resolve to `()`.
+2. `f16` has a type kind and representation but no literal suffix and no
+   assignment from an `f64` literal; `f128` resolves to `()`.
+3. Reference assignability is not structural: any `&T` is assignable to any
+   `&U`, including `&mut T` to `&T` and the reverse. Write the exact reference
+   type.
+4. Function-pointer assignability is not structural in `let`/assignment; any
+   `fn` type is assignable to any other. Closure-to-`fn` coercions do check the
+   signature.
+5. `as` is unchecked for non-numeric conversions.
+6. `null` parses but is unresolved; there is no null value.
+7. Pointers cannot be dereferenced; `*T` is an opaque address type.
+8. Struct and enum bounds are not enforced at instantiation; function and
+   method bounds are.
+9. Variadic type parameters (`...T`) have no variadic semantics.
+10. `String`/`&str` compatibility inside containers is weaker than identity.
+11. There is no `repr`, no lifetimes, no `?Sized`, no unsized types, and no
+    variance.
+12. Trait default method bodies are rejected (`E-TRAIT-DEFAULT`).
+
+### 6.2 Expressions and control flow
+
+13. `&&` and `||` do not short-circuit, and the checker does not enforce
+    `bool` operands.
+14. Unary `-` and `!` do not validate their operand types; `-true` is accepted
+    and `!5` is a bitwise complement.
+15. Array literal length is not checked against a declared array type; the
+    mismatch fails in `llc`.
+16. `Vec` cannot be indexed directly (`v[i]` is `E-CALL-077`); use
+    `v[..][i]` or `.get`.
+17. `?` accepts only `Result`, not `Option`.
+18. `break` never carries a value (`E-EXPR-BREAK`).
+19. `try` catch dispatch is static by error type, not a runtime exception
+    mechanism.
+20. `with` is a statement, not an expression.
+21. Capturing closure-to-`fn` coercion uses one global slot per coercion site.
+22. Closure escape is diagnosed only at `return`, not through every container
+    or global.
+23. Futures never answer `Pending`; a no-await `async fn` is sync-downgraded
+    to return `T`.
+24. There is no structural equality for structs or enums.
+25. Integer overflow is not trapped; division by zero is undefined at the LLVM
+    level.
+
+### 6.3 Items, statements, and names
+
+26. Mutability is not enforced: assigning to a binding declared without `mut`
+    is accepted.
+27. `break`/`continue` outside a loop are not diagnosed.
+28. A bare `return` in a non-unit function is accepted and returns a zero
+    value.
+29. A missing `main`, or a `main` with parameters, is not diagnosed by
+    `check`; the failure appears at link time.
+30. `static` is parsed but unimplemented; uses are undefined names.
+31. Associated constants are not readable (`T::N` is undefined); only
+    `MAX`/`MIN` on primitive integer types work.
+32. Duplicate function definitions are not rejected by `check`; the backend
+    fails when it emits two symbols.
+33. Duplicate struct field names are not rejected.
+34. A `for` pattern other than a single identifier binds nothing.
+35. A non-iterable `for` domain silently runs zero times in statement
+    position.
+36. Struct field visibility is not enforced; field-level `pub` has no effect.
+37. `mut` inside a pattern is not parsed (`let (mut a, b)` is a parse error);
+    only `let mut` before the whole pattern is accepted.
+38. Loop labels are not supported.
+39. Range patterns are not supported.
+40. Array patterns in `match` arms are not supported (`E-CALL-119`).
+41. `comptime fn` is compile-time-only and cannot be called at run time.
+42. `comptime let` binds a single name; it does not destructure.
+43. `@inline`, `@deprecated`, and `@cfg` are recorded but have no effect in the
+    reference backend.
+
+### 6.4 Modules and visibility
+
+44. Submodules are always treated as public by the export lookup.
+45. Type aliases are always treated as public by the export lookup.
+46. Struct fields are public by default.
+47. A bare name is shared across modules with the root declaration winning a
+    collision; use a qualified path or an import to cross a boundary.
+48. Glob imports are not enabled (`E-USE-GLOB`).
+49. `mod name` without a terminator is accepted as a file module.
+50. `use` is item-level only; there is no block-local import.
+51. `crate::` is rejected (`E-NAME-008`), not accepted as `nova::`.
+52. A `mod` cycle is diagnosed by file identity; the reported chain may show
+    the same file under different module-path spellings.
+53. Flat walk mode does not follow `mod` declarations; it compiles every
+    `.kova` file it finds and validates the `mod` graph separately.
+
+### 6.5 Memory and ownership
+
+54. `&str` is treated as non-Copy by the borrow checker.
+55. Structs and enums are never Copy, even when every field is Copy.
+56. Call arguments and method receivers are not moved; the callee receives a
+    copy of the handle.
+57. Field and index projections are not moved; partial moves are not tracked.
+58. Borrows are lexical, not last-use based.
+59. Loops are checked once; the analysis does not compute a fixpoint.
+60. Closure escape detection is partial.
+61. Array and slice indexing are unchecked at run time.
+62. There are no destructors or finalizers.
+63. A panic terminates the process and skips `finally`/`with` cleanup.
+64. The collector is conservative, so unreachable objects may survive.
+65. By-value heap handles may alias after a call.
+
+### 6.6 Runtime and standard library
+
+66. Native x86-64 Linux is the only target.
+67. The C ABI is the only foreign ABI; other ABI strings do not change the
+    convention.
+68. Variadic `extern` declarations are not supported.
+69. `spawn` is synchronous and futures never suspend observably.
+70. `exit` is not a builtin; return a value from `main`.
+71. Closure-to-`fn` coercions at one site share a global environment slot.
+72. Symbol names use the last module-path segment, so equal leaf names can
+    collide in a flat walk.
+73. Generated IR is not portable across targets.
+74. `HashMap.get` returns `V`, not `Option[V]`; a missing key is undefined and
+    typically crashes.
+75. `Vec.get` is not bounds-checked.
+76. `Vec.pop` on an empty vector returns the element type's zero value.
+77. Built-in method argument types are largely unchecked.
+78. String methods are accepted on `&str`, including mutating methods.
+79. `HashMap`/`Set` have no iteration API.
+80. `to_lower`/`to_upper` are ASCII-only; `trim` recognizes ASCII whitespace
+    only; `split` with an empty separator splits by byte.
+81. `std::collections` is limited to `Vec[i32]`.
+82. There is no `std::env`, `std::process`, `std::time`, or `std::math`.
+83. `fs_*`, `str_*`, `io_*`, and byte-level free functions are built-in
+    spellings that bypass the module system.
+
+### 6.7 Lexical
+
+84. A UTF-8 byte-order mark at the start of a source file is not skipped; its
+    bytes are reported as `E-LEX-005`. Write source files without a BOM.
+
+## 7. Unsupported features and non-goals
+
+The following are not implemented in Kova v1 and are not promised by this
+specification. A program that uses them is not conforming; a compiler MAY
+reject it with any appropriate diagnostic or fail at a later stage as noted.
+
+| Feature | Status |
+| --- | --- |
+| `static` / `static mut` items | parsed, uses are `E-TYPE-035` |
+| `exit(status)` builtin | not available (`E-CALL-114`) |
+| `null` value | parsed, unresolved |
+| Pointer dereference | rejected (`E-TYPE-013`) |
+| Glob imports | rejected (`E-USE-GLOB`) |
+| Range patterns (`1..=5`) | unsupported |
+| Array patterns in `match` | rejected (`E-CALL-119`) |
+| Loop labels | unsupported |
+| `mut` inside a pattern | parse error |
+| Trait default method bodies | rejected (`E-TRAIT-DEFAULT`) |
+| Structural equality for structs/enums | unsupported |
+| Destructors, `Drop`, finalizers | unsupported; use `with` |
+| `repr`, lifetimes, `?Sized`, unsized types, variance | unsupported |
+| Variadic `extern` functions | unsupported |
+| Non-C foreign ABIs | parsed but not honored |
+| WebAssembly, Windows, macOS targets | unsupported |
+| Real async I/O, concurrency, preemption | unsupported; `spawn` is synchronous |
+| `std::env`, `std::process`, `std::time`, `std::math` | absent |
+| Real networking or cryptography in `std` | placeholders only |
+| `i128`/`u128` arithmetic | names resolve to `()` |
+| `f16` literals, `f128` | unsupported (`f128` resolves to `()`) |
+| Block-local `use` | parse error; `use` is item-level |
+| `crate::` path prefix | rejected (`E-NAME-008`) |
+| `if let` chains / `while let` chains beyond the specified forms | unsupported |
+
+## 8. Evidence map by chapter
+
+| Chapter | Primary source | Primary tests |
+| --- | --- | --- |
+| 00 Conventions | `pkg/diagnostics`, `pkg/source` | `pkg/diagnostics/*_test.go` |
+| 01 Lexical | `pkg/lexer`, `pkg/source` | `pkg/lexer/*_test.go`, literal integration tests |
+| 02 Grammar | `pkg/parser`, `pkg/ast` | `pkg/parser/*_test.go`, `test_turbofish*` |
+| 03 Types | `pkg/sema/types.go`, `checker*.go` | `test_generic_*`, `test_trait_*`, `test_where_*`, `test_assoc_*` |
+| 04 Expressions | `pkg/sema/checker_exprs.go`, `pkg/codegen/llvm` | `test_if_value_*`, `test_match_*`, `test_closure_*`, `test_try_*`, `test_with_*` |
+| 05 Items/statements | `pkg/parser`, `pkg/sema/checker.go` | `test_const_*`, `test_macro_*`, `test_decorator_*`, `test_unpack_*` |
+| 06 Modules | `pkg/modloader`, `pkg/sema/use_tree.go` | `test_module_*`, `program5_*`, `nova_*` |
+| 07 Memory | `pkg/sema/borrow.go`, `runtime/kova.c` | `test_borrow_*`, `test_gc_*`, `test_with_*` |
+| 08 Runtime/ABI | `cmd/kova`, `pkg/codegen/llvm`, `runtime/` | `pkg/harness/*_test.go`, `test_async_*`, `test_panic_*` |
+| 09 Diagnostics | `pkg/diagnostics` | `pkg/diagnostics/*_test.go`, negative fixtures |
+| 10 Standard library | `std/*.kova`, `pkg/sema/checker_calls.go` | `test_std_*`, `test_string_*`, `test_vec_*`, `e2e_*` |
+
+## 9. Reporting a discrepancy
+
+A discrepancy between this specification and the compiler is a defect in one
+of them. A report SHOULD include:
+
+- the chapter and section that states the rule;
+- a minimal program that demonstrates the behavior;
+- the compiler's output, including the diagnostic code;
+- the expected behavior and, when applicable, the test that pins it.
+
+Do not silently follow the compiler when it contradicts a normative statement;
+record the difference here and update the affected chapter. Do not silently
+change a code's meaning or reuse a retired code; chapter 09 §4.3 is the
+compatibility contract.
+

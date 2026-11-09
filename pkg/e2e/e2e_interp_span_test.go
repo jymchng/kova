@@ -11,11 +11,10 @@ import (
 
 // The integration harness compares a negative fixture's `.expected` against the
 // compiler's output with `grep -F "error[CODE]"` and a substring match on the
-// message, so it never looks at the `file:line:col` prefix. A fixture such as
-// tests/integration/test_borrow_use_after_move.kova exercised an f-string body
-// and passed for years while that prefix read "<interp>:1:1" -- a location no
-// file has. These tests assert the rendered location, which is the property the
-// harness cannot see.
+// message, so it never looks at the `file:line:col` prefix. An f-string body
+// used to be checked in a detached source whose spans read "<interp>:1:1" -- a
+// location no file has. These tests assert the rendered location, which is the
+// property the harness cannot see.
 
 // TestInterpDiagnosticRendersItsRealLocation checks the whole path from a broken
 // expression inside an f-string to the text a user reads: the header must name
@@ -55,54 +54,12 @@ func TestInterpDiagnosticRendersItsRealLocation(t *testing.T) {
 	}
 }
 
-// TestBorrowUseAfterMoveInsideInterpolationPointsAtTheUse closes the gap the
-// p1-02 audit left: test_borrow_use_after_move.kova makes its use of the moved
-// value inside an f-string, and the integration harness pins only the message
-// text, so the diagnostic's own location was never checked.
-func TestBorrowUseAfterMoveInsideInterpolationPointsAtTheUse(t *testing.T) {
-	const src = "struct Point {\n" +
-		"    x: i32,\n" +
-		"    y: i32,\n" +
-		"}\n" +
-		"\n" +
-		"fn main() {\n" +
-		"    let p = Point { x: 1, y: 2 }\n" +
-		"    let q = p\n" +
-		"    println(f\"x = {p.x}\")\n" +
-		"    let _ = q\n" +
-		"}\n"
-	r := CompileFail(t, src)
-
-	for _, d := range r.Bag.Errors() {
-		if d.Code != diagnostics.EMove {
-			continue
-		}
-		if d.Span.Start.File != "<e2e>" {
-			t.Errorf("span file = %q, want the real file <e2e>", d.Span.Start.File)
-		}
-		// `p` is the first character of the body `{p.x}`, in column 20.
-		if d.Span.Start.Line != 9 || d.Span.Start.Column != 20 {
-			t.Errorf("use span = %d:%d, want 9:20",
-				d.Span.Start.Line, d.Span.Start.Column)
-		}
-		if d.Related == nil {
-			t.Fatalf("%s carries no related span; want the move location", d.Code)
-		}
-		if d.Related.Start.Line != 8 {
-			t.Errorf("related span line = %d, want 8 (`let q = p` is the move)",
-				d.Related.Start.Line)
-		}
-		return
-	}
-	t.Fatalf("no %s diagnostic reported: %v", diagnostics.EMove, r.Bag.Errors())
-}
-
 // TestInterpSpanOffsetIndexesTheFileItNames is the guard for the half of span
 // fidelity a rendered line cannot show. The renderer needs File/Line/Column, so a
 // body-relative Offset stayed invisible in the output while contradicting the
 // file the diagnostic named. Any reader that slices File at Offset - an editor
 // jumping to a span, a dedupe key of (File, Offset) - would have landed
-// elsewhere, so the contract is asserted directly for the three shapes that
+// elsewhere, so the contract is asserted directly for the shapes that
 // motivated the fix.
 func TestInterpSpanOffsetIndexesTheFileItNames(t *testing.T) {
 	cases := []struct {
@@ -112,14 +69,6 @@ func TestInterpSpanOffsetIndexesTheFileItNames(t *testing.T) {
 		// want is the text the span must point at.
 		want string
 	}{
-		{
-			name: "use of moved value inside interpolation",
-			src: "struct Point {\n    x: i32,\n    y: i32,\n}\n\n" +
-				"fn main() {\n    let p = Point { x: 1, y: 2 }\n    let q = p\n" +
-				"    println(f\"x = {p.x}\")\n    let _ = q\n}\n",
-			code: diagnostics.EMove,
-			want: "p.x",
-		},
 		{
 			name: "undefined name inside interpolation",
 			src:  "fn main() {\n    println(f\"n = {nope}\")\n}\n",

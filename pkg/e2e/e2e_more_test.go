@@ -491,20 +491,6 @@ fn main() {
         _ = r
 }
 
-func TestFail_DoubleMutBorrow(t *testing.T) {
-        r := CompileFail(t, `
-fn main() {
-    let mut x = 10
-    let a = &mut x
-    let b = &mut x
-    let _ = a
-    let _ = b
-}
-`)
-        // May or may not be detected depending on borrow checker coverage.
-        _ = r
-}
-
 func TestFail_InvalidMatchArmType(t *testing.T) {
         // Kova's match-arm type unification may be permissive — if one arm
         // returns i32 and another returns &str, the result type may be

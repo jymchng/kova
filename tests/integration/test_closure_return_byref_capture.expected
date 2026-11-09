@@ -1,1 +1,0 @@
-error[E-BORROW-013]: closure captures `x` by reference, but it is returned from the function that owns `x`: use `move` to capture it by value

@@ -1,14 +1,15 @@
 // Package sema implements Kova's static analysis: name resolution, type
-// checking, basic borrow checking, and lowering of the AST into a typed
-// high-level intermediate representation (HIR). The HIR is the bridge
-// between the parser's lossless surface syntax and the LLVM code generator.
+// checking, and lowering of the AST into a typed high-level intermediate
+// representation (HIR). The HIR is the bridge between the parser's lossless
+// surface syntax and the LLVM code generator. Memory management is handled
+// entirely at run time by the garbage collector; there is no borrow checker
+// and values are never moved.
 //
 // The package is organized as:
 //   - types.go      : Type representation and a small type-inference engine
 //   - scope.go      : Lexical scope & symbol table
 //   - resolver.go   : Top-level declaration pass (builds the global symbol table)
 //   - checker.go    : Per-item type checking + HIR lowering
-//   - borrow.go     : Basic ownership and borrow checking (v1: move semantics)
 //   - hir.go        : The HIR data types themselves
 package sema
 
@@ -150,8 +151,8 @@ func AnalyzeModules(files []*ast.File, modulePaths []string, bag *diagnostics.Ba
 	}
 
 	// 0.4. Inline modules (`mod foo { ... }`) become modules of their own, so
-	// `foo::helper()` resolves and the body is checked, borrow-checked and
-	// emitted like the items of any other module. Expanding them before the
+	// `foo::helper()` resolves and the body is checked and emitted like the
+	// items of any other module. Expanding them before the
 	// macro passes means a derive or an attribute inside an inline body is
 	// expanded exactly as it would be in a file. The `mod` item itself stays in
 	// the declaring file's item list, where the resolver ignores it: the body's
@@ -290,10 +291,8 @@ func AnalyzeModules(files []*ast.File, modulePaths []string, bag *diagnostics.Ba
 	for _, m := range prog.Modules {
 		c.checkModule(m)
 	}
-	// 4. Run the borrow checker (ownership + borrowing rules).
-	if !prog.Bag.HasErrors() {
-		runBorrowCheck(prog)
-	}
+	// 4. Semantic analysis is complete. Memory is managed by the garbage
+	// collector at run time, so there is no ownership or borrow pass.
 	return prog
 }
 

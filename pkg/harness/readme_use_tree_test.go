@@ -7,11 +7,14 @@ import (
 	"testing"
 )
 
-// The Standard Library -> "Use trees" section of README.md shows a program, and
-// that program is `tests/acceptance/program5_use_tree/main.kova`, which the
-// acceptance suite compiles, links and runs. Claiming the two are the same code
-// is only worth anything if something checks it: the example that shipped with
-// the first cut of p2-01 was
+// The Standard Library -> "Use trees" section of README.md shows two programs,
+// and both are files the acceptance suite compiles, links and runs:
+//
+//   - the entry module is `tests/acceptance/program5_use_tree/main.kova`;
+//   - the `pub use` line it depends on is `tests/acceptance/program5_use_tree/facade.kova`.
+//
+// Claiming the page is the shipped code is only worth anything if something
+// checks it: the example that shipped with the first cut of p2-01 was
 //
 //	use std::{io::{self, Read}, collections::HashMap as Map};
 //
@@ -20,55 +23,105 @@ import (
 // documentation got two E-USE-UNRESOLVED errors, and no test noticed because
 // nothing compared the page to anything executable.
 //
-// So: the fenced `kova` block under "### Use trees:" must be the acceptance
-// program's code. Comments and blank lines are ignored on both sides -- the
-// README annotates lines, the fixture has a header comment -- but every
-// statement has to match, in order.
+// So: every fenced `kova` block under "### Use trees:" must be one of those
+// files, in order. Comments and blank lines are ignored on both sides -- the
+// README annotates lines, the fixtures have header comments -- but every
+// statement has to match.
 func TestReadmeUseTreeExampleIsTheAcceptanceProgram(t *testing.T) {
+	blocks := useTreeBlocks(t)
+	requireBlockIs(t, "first", blocks[0], filepath.Join("tests", "acceptance",
+		"program5_use_tree", "main.kova"))
+}
+
+// TestReadmeUseTreeFacadeSnippetIsTheAcceptanceModule pins the *second* block:
+// the one-line `facade.kova` the page says "is what makes the second line
+// work". It was unguarded, so it could have drifted to a path that does not
+// re-export anything while the entry-module guard stayed green.
+func TestReadmeUseTreeFacadeSnippetIsTheAcceptanceModule(t *testing.T) {
+	blocks := useTreeBlocks(t)
+	requireBlockIs(t, "second", blocks[1], filepath.Join("tests", "acceptance",
+		"program5_use_tree", "facade.kova"))
+}
+
+// useTreeBlocks returns the code lines of every fenced `kova` block in README's
+// "### Use trees:" section. The count is checked rather than assumed: a new
+// snippet is a new claim about what compiles, so adding one has to add a guard
+// instead of quietly joining the page.
+func useTreeBlocks(t *testing.T) [][]string {
+	t.Helper()
 	root := repoRoot(t)
 	readme, err := os.ReadFile(filepath.Join(root, "README.md"))
 	if err != nil {
 		t.Fatalf("read README.md: %v", err)
 	}
-	block := fencedKovaBlockAfter(t, string(readme), "### Use trees:")
-	if len(block) == 0 {
-		t.Fatal("README's \"### Use trees:\" section has no ```kova block")
+	section := sectionAfter(t, string(readme), "### Use trees:")
+	blocks := fencedKovaBlocks(section)
+	const want = 2
+	if len(blocks) != want {
+		t.Fatalf("README's \"### Use trees:\" section has %d ```kova blocks, want %d.\n"+
+			"Each block is a claim that the documented code compiles: make the new one a "+
+			"fixture the suites run and add a guard for it beside the two that exist "+
+			"(tests/acceptance/program5_use_tree/main.kova, .../facade.kova).",
+			len(blocks), want)
 	}
+	return blocks
+}
 
-	src, err := os.ReadFile(filepath.Join(root, "tests", "acceptance",
-		"program5_use_tree", "main.kova"))
+// requireBlockIs fails unless the README block is the file at rel, statement by
+// statement.
+func requireBlockIs(t *testing.T, which string, block []string, rel string) {
+	t.Helper()
+	if len(block) == 0 {
+		t.Fatalf("README's %s Use-trees ```kova block is empty", which)
+	}
+	root := repoRoot(t)
+	src, err := os.ReadFile(filepath.Join(root, rel))
 	if err != nil {
-		t.Fatalf("read the acceptance fixture: %v", err)
+		t.Fatalf("read %s: %v", rel, err)
 	}
 	want := codeLines(string(src))
-
 	if strings.Join(block, "\n") != strings.Join(want, "\n") {
-		t.Fatalf("README's Use-trees example is not the acceptance program.\n"+
-			"README block:\n%s\n\nacceptance fixture (tests/acceptance/program5_use_tree/main.kova):\n%s\n\n"+
-			"Update both together: the example is only documentation if it is the program the suite runs.",
-			strings.Join(block, "\n"), strings.Join(want, "\n"))
+		t.Fatalf("README's %s Use-trees block is not %s.\n"+
+			"README block:\n%s\n\nfixture:\n%s\n\n"+
+			"Update both together: the example is only documentation if it is the code the suite runs.",
+			which, filepath.ToSlash(rel), strings.Join(block, "\n"), strings.Join(want, "\n"))
 	}
 }
 
-// fencedKovaBlockAfter returns the code lines of the first ```kova fenced block
-// that appears after marker in md.
-func fencedKovaBlockAfter(t *testing.T, md, marker string) []string {
+// sectionAfter returns md from marker up to the next heading of the same or a
+// higher level, so a block belonging to the *following* subsection is never
+// mistaken for one of this section's.
+func sectionAfter(t *testing.T, md, marker string) string {
 	t.Helper()
 	i := strings.Index(md, marker)
 	if i < 0 {
 		t.Fatalf("README.md has no %q heading", marker)
 	}
-	rest := md[i:]
-	open := strings.Index(rest, "```kova\n")
-	if open < 0 {
-		return nil
+	rest := md[i+len(marker):]
+	for _, next := range []string{"\n## ", "\n### "} {
+		if j := strings.Index(rest, next); j >= 0 {
+			rest = rest[:j]
+		}
 	}
-	rest = rest[open+len("```kova\n"):]
-	end := strings.Index(rest, "```")
-	if end < 0 {
-		t.Fatalf("README.md: unterminated ```kova block after %q", marker)
+	return rest
+}
+
+// fencedKovaBlocks returns the code lines of each ```kova block in s, in order.
+func fencedKovaBlocks(s string) [][]string {
+	var out [][]string
+	for {
+		open := strings.Index(s, "```kova\n")
+		if open < 0 {
+			return out
+		}
+		s = s[open+len("```kova\n"):]
+		end := strings.Index(s, "```")
+		if end < 0 {
+			return out
+		}
+		out = append(out, codeLines(s[:end]))
+		s = s[end+len("```"):]
 	}
-	return codeLines(rest[:end])
 }
 
 // codeLines drops blank lines and comments, and the trailing annotation a

@@ -67,24 +67,6 @@ type Entry struct {
 
 // The registry. Every code the compiler can emit appears here exactly once.
 const (
-	// The three conditions PRD p1-02 section 12 names. Several emit sites share
-	// a code because they are one condition with several call sites: every way of
-	// overlapping a mutable borrow with anything else is EConflict, whether the
-	// overlap is a shared borrow, a second mutable borrow, a move, or a use.
-	EConflict Code = "E-BORROW-CONFLICT"
-	EMove     Code = "E-BORROW-MOVE"
-	EMoved    Code = "E-BORROW-MOVED"
-	// Definite initialisation: reading or borrowing a variable that may not have
-	// been written yet. Section 12 names no code for it, so it keeps its own
-	// identities instead of being folded into a condition it is not.
-	EBorrow002     Code = "E-BORROW-002"
-	EBorrow005     Code = "E-BORROW-005"
-	EBorrow012     Code = "E-BORROW-012"
-	// A closure that captures by reference cannot outlive the frame that owns
-	// the captured variable (PRD p1-07 section 16), so returning one from that
-	// frame is rejected. The env struct is GC-allocated and survives, but a
-	// by-reference capture stores a pointer to the declaring frame's slot.
-	EBorrow013     Code = "E-BORROW-013"
 	// Four of the conditions PRD p1-08 section 12 names for traits and dynamic
 	// dispatch. They carry the PRD's own spellings (rather than taking numbers in
 	// the E-TYPE- series) because section 12 specifies the identifiers a user is
@@ -592,13 +574,6 @@ const (
 // slice rather than a map so that a duplicate code value is a *detected* error
 // (E-DIAG-DUP) instead of being silently collapsed by a map literal.
 var registryEntries = []Entry{
-	{Code: EConflict, Severity: SeverityError, Summary: "conflicting borrow of `<text>`: a mutable and a shared borrow, or a move, overlap"},
-	{Code: EMove, Severity: SeverityError, Summary: "use of moved value: `<text>`"},
-	{Code: EMoved, Severity: SeverityError, Summary: "borrow of `<text>` after it was moved"},
-	{Code: EBorrow002, Severity: SeverityError, Summary: "cannot borrow `<text>` as immutable because it is not initialized"},
-	{Code: EBorrow005, Severity: SeverityError, Summary: "cannot borrow `<text>` as mutable because it is not initialized"},
-	{Code: EBorrow012, Severity: SeverityError, Summary: "use of possibly-uninitialized value: `<text>`"},
-	{Code: EBorrow013, Severity: SeverityError, Summary: "closure captures `<text>` by reference, but it is returned from the function that owns `<text>`: use `move` to capture it by value"},
 	{Code: ETraitMethod, Severity: SeverityError, Summary: "`impl <text>` does not implement `<text>`: the trait declares `fn <text>` and every method a trait declares needs an implementation"},
 	{Code: ETraitImpl, Severity: SeverityError, Summary: "`<text>` does not match the signature trait `<text>` declares for it: <text>"},
 	{Code: ETraitDefault, Severity: SeverityError, Summary: "trait `<text>` declares a body for `<text>`: default method bodies are not dispatched yet, declare the signature and implement it in every impl"},

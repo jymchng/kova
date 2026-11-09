@@ -611,28 +611,6 @@ fn main() {
         }
 }
 
-func TestFail_UseAfterMove(t *testing.T) {
-        // Kova detects use-after-move for `let q = p` followed by `p.x`,
-        // but does NOT detect it when the value is passed by-value to a
-        // function (function call args are currently treated as copies).
-        // This test uses the form Kova actually rejects.
-        r := CompileFail(t, `
-struct Point {
-    x: i32,
-    y: i32,
-}
-
-fn main() {
-    let p = Point { x: 1, y: 2 }
-    let q = p
-    let x = p.x
-}
-`)
-        if !HasErrorContaining(r.Bag, "moved") {
-                t.Errorf("expected 'moved' error, got: %v", r.Bag.Errors())
-        }
-}
-
 func TestFail_InvalidTraitImpl(t *testing.T) {
         // Return-type mismatch in trait impl body should be detected by the
         // type checker when the body's return expression is checked against
