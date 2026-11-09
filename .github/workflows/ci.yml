@@ -1,0 +1,121 @@
+# CI for the Kova compiler.
+#
+# Every goal after the self-hosting pivot is validated here, on a machine that
+# is not the developer's: build the compiler, run the unit, integration and
+# acceptance suites, and check the specification's marked programs. A change
+# that only passes because of something installed by hand on one laptop fails
+# at this door instead of at release time.
+#
+# The toolchain is deliberately pinned to what the tree actually requires:
+#
+#   * Go 1.24 — the version `go.mod` declares. Taken from the file rather than
+#     repeated here, so bumping the language version is a one-line change.
+#   * llc-19 — the tests do not merely prefer LLVM 19, they name it. Both
+#     tests/run_integration.sh and the pkg/harness helpers invoke `llc-19`
+#     literally, and pkg/harness calls `requireTool`, which *skips* a test when
+#     a tool is missing. A runner without llc-19 would therefore report success
+#     while silently testing less. The "Verify the toolchain" step below turns
+#     that silent skip into a hard failure: it asserts every tool the suites
+#     look for is on PATH before any test runs.
+#   * gcc — the compiler driver links every Kova binary by first compiling
+#     runtime/kova.c with gcc and then linking with gcc, so a missing C compiler
+#     breaks every end-to-end test rather than one corner.
+#   * python3 — spec/check.sh extracts and compares the specification's marked
+#     programs with it.
+#
+# LLVM 19 is not in the default Ubuntu image, so it is installed from
+# apt.llvm.org. Debian's llvm-N packages normally ship the versioned
+# /usr/bin/llc-19 wrapper; where they do not, the step links it from the
+# package's own bindir, so the pinned name is always resolvable.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# The workflow only reads the repository; nothing here needs write access to it.
+permissions:
+  contents: read
+
+# A second push to the same branch makes the first run's result irrelevant.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # tests/run_integration.sh invokes llc-19 by name; the Makefile defaults LLC
+  # to the same name. Setting it once here keeps `make` and the scripts in step
+  # if either default is ever changed.
+  LLC: llc-19
+
+jobs:
+  build-and-test:
+    name: build, test, spec
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          # Read the version from go.mod so this file cannot drift from it.
+          go-version-file: go.mod
+          cache: true
+
+      - name: Install LLVM 19
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          # llvm.sh installs the toolchain under /usr/lib/llvm-19 and adds the
+          # versioned wrappers (/usr/bin/llc-19 and friends) when the packages
+          # provide them.
+          curl -fsSL https://apt.llvm.org/llvm.sh -o /tmp/llvm.sh
+          chmod +x /tmp/llvm.sh
+          sudo /tmp/llvm.sh 19
+          if ! command -v llc-19 >/dev/null; then
+            bindir="$(llvm-config-19 --bindir)"
+            echo "llc-19 wrapper missing; linking it from $bindir/llc"
+            sudo ln -sf "$bindir/llc" /usr/local/bin/llc-19
+          fi
+
+      - name: Verify the toolchain
+        run: |
+          set -euo pipefail
+          # Every name here is one the suites look for. pkg/harness skips a test
+          # whose tool is missing, so asserting presence is what makes a green
+          # run mean "everything ran" rather than "nothing failed".
+          missing=0
+          for tool in go gcc make bash python3 curl cp sha256sum unzip llc-19; do
+            if command -v "$tool" >/dev/null 2>&1; then
+              printf 'found  %-8s %s\n' "$tool" "$(command -v "$tool")"
+            else
+              printf 'MISSING %s\n' "$tool" >&2
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            echo "The suites would skip work without these tools; failing now." >&2
+            exit 1
+          fi
+          go version
+          llc-19 --version
+
+      - name: Build the compiler
+        run: make build
+
+      - name: Unit tests
+        run: make test
+
+      - name: Integration tests
+        run: make test-integration
+
+      - name: Acceptance tests
+        run: make test-acceptance
+
+      - name: Specification examples and suites
+        run: spec/check.sh
