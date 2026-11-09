@@ -6,15 +6,26 @@
 // is the heap-to-heap leg of the trace (buffer -> string object -> character
 // data). Nothing in the vector is garbage.
 //
-// The assertion is on the reclaimed byte count rather than on the text read
-// back, because a swept-but-unreused chunk still holds its old bytes: with the
-// trace disabled `v.get(59999)` kept printing "sx" even though the strings had
-// been freed. 60 000 two-character strings are 120 000 bytes of live data, so a
-// collection that reports freeing more than that has swept part of the live set.
-// Measured on this program: 54 461 bytes with the trace intact (the growth
-// buffers the earlier threshold collections left behind), 174 427 with
-// `gc_mark`'s tracing disabled. The elements are still read back, so a collector
-// that frees live memory and hands it out again is caught twice.
+// WHAT THIS PINS, AND WHY IT IS NOT THE RECLAIMED BYTE COUNT
+//
+// This case used to assert `gc_collect() < 120000` on the number of bytes the
+// collection reported freeing. That number is not a property of the live set: it
+// also counts the growth buffers the `Vec` abandoned while doubling, which are
+// garbage, and how much of that garbage is still around when the explicit
+// collection runs depends on when the threshold collections fired during
+// `build`. The same program, compiled against the same collector by different
+// C compilers, reported 54 457 bytes with gcc 15 and 1 234 110 with gcc 13 --
+// while every element survived in both, which is exactly what the assertion was
+// trying to detect and could not distinguish from the garbage.
+//
+// So the case asserts the property directly instead: every live element must
+// still read back as "sx" *after* 60 000 fresh two-character strings have been
+// allocated and discarded. The churn is what makes the check real. A swept chunk
+// keeps its old bytes until something reuses it, which is why reading the text
+// back alone once proved nothing; interposing the same number of same-sized
+// allocations forces any wrongly freed element to be handed out and overwritten.
+// With the trace from the backing buffer to the strings disabled, this case
+// fails (measured on the same tree that passes).
 //
 // The mark phase resolves a slot with a binary search over an address index
 // built once per collection. When it walked the whole object list per slot
@@ -38,11 +49,28 @@ fn build(n: i32) -> Vec[String] {
 
 fn main() {
     let v = build(60000)
-    // A collection with the whole live set reachable, so it may only reclaim the
-    // buffers left behind by the growth during `build`.
+    // A collection with the whole live set reachable. It may reclaim the growth
+    // buffers the doubling left behind; it may not reclaim an element. The byte
+    // count is deliberately not printed: it is a scheduling artefact (see above).
     let freed = gc_collect()
-    println(freed < 120000)
+    // Churn: 60 000 fresh strings, allocated and immediately dropped, so any
+    // element the collection wrongly freed is reused and overwritten here.
+    let mut j = 0
+    while j < 60000 {
+        let junk = join("q", "z")
+        if byte_len(junk) != 2 {
+            println("churn produced a wrong length")
+        }
+        j = j + 1
+    }
+    let mut bad = 0
+    let mut i = 0
+    while i < 60000 {
+        if v.get(i) != "sx" {
+            bad = bad + 1
+        }
+        i = i + 1
+    }
+    println(bad == 0)
     println(v.len())
-    println(v.get(0))
-    println(v.get(59999))
 }
