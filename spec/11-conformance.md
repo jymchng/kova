@@ -203,7 +203,7 @@ whole family exists; the family is listed in §4.
 | `main` wrapper and exit status | Supported | `pkg/harness`, `test_kova_identity` |
 | Symbol naming and monomorphization | Supported | `pkg/sema` mangle tests; `test_generic_*` |
 | C ABI `extern` functions | Supported | `TestExternFn` in `pkg/e2e`, `TestParseExternFunction` in `pkg/parser` |
-| Runtime library interface | Supported | `runtime/kova.h`, `pkg/codegen/llvm` tests |
+| Runtime library interface | Supported | `std/runtime/*.kova`, `pkg/rtsrc/rtsrc_test.go`, `pkg/codegen/llvm` tests |
 | Builtins | Supported | `test_assert_*`, `test_panic_*`, `test_std_hello` |
 | Futures and async execution | Supported (synchronous) | `test_async_*`, `p4_01_async_await` |
 | Traps and process termination | Supported | `test_panic_runtime`, `test_slice_runtime_*` |
@@ -284,6 +284,44 @@ The package tests add evidence the integration runner cannot express:
 | `std::convert::From` for user-defined error conversion | Supported | `program4_error_conversion_std`, `test_from_std_conversion` |
 | Standard library | Partial | `std::result` is empty; `tcp` and `sha256` are placeholders; no env/process/time/math. |
 | Diagnostics | Complete for the registered set | Registry is stable; messages are not. |
+
+### 5.1 The reference implementation is stage-0, and stage-0 is a bootstrap
+
+The compiler these tables describe is **stage-0**: a compiler for Kova written in
+Go (`cmd/kova`, `pkg/...`). Every MUST in this specification is currently judged
+against it, and it is the only compiler that exists — but it is explicitly a
+*bootstrap*, not a target the language is committed to being implemented in.
+
+The intended end state is a compiler written in Kova, built in three stages:
+
+| Stage | Produced by | What it is |
+| --- | --- | --- |
+| stage-0 | `make build` (Go) | the bootstrap compiler in this repository |
+| stage-1 | stage-0 compiling the Kova compiler source | the first Kova-hosted compiler |
+| stage-2 | stage-1 compiling the same source | the fixed point: stage-1 and stage-2 MUST agree |
+
+Conformance of a hosted compiler is judged by agreement with stage-0, not by
+re-reading this specification: for every fixture, stage-1 MUST produce the same
+token stream and AST dump (`compiler/PARITY.md`), the same diagnostics
+(`compiler/PARITY-SEMA.md`), and byte-identical emitted IR.
+
+What exists today, and is checked by the test suite:
+
+- `compiler/ast.kova` and `compiler/ast.shape`, the AST mirror generated from
+  `pkg/ast` and `pkg/diagnostics` by `cmd/astgen` and kept fresh by `make test`
+  (the generator's `-check` mode fails when the mirror has drifted);
+- `compiler/ast_selftest.kova`, a Kova program that builds, reads back and
+  matches a nested tree, so the mirror is proven usable rather than merely
+  parseable (`pkg/harness/ast_mirror_test.go`);
+- the parity contracts above, with the stage-0 side implemented by
+  `pkg/frontdump`/`cmd/frontdump` and `pkg/semadump`, so a Kova front end can be
+  compared against stage-0 byte for byte before it can compile anything.
+
+What does not exist yet: a Kova lexer, parser, semantic analyzer or emitter.
+There is therefore no stage-1 binary, no `scripts/bootstrap.sh`, and no way to
+build a self-hosted compiler today. `make build` produces stage-0 only. The
+three-stage table above is the requirement a hosted compiler must satisfy; it is
+not a description of a build you can run in this tree yet.
 
 ## 6. Deviations
 
@@ -481,8 +519,8 @@ reject it with any appropriate diagnostic or fail at a later stage as noted.
 | 04 Expressions | `pkg/sema/checker_exprs.go`, `pkg/codegen/llvm` | `test_if_value_*`, `test_match_*`, `test_closure_*`, `test_try_*`, `test_with_*` |
 | 05 Items/statements | `pkg/parser`, `pkg/sema/checker.go` | `test_const_*`, `test_macro_*`, `test_decorator_*`, `test_unpack_*` |
 | 06 Modules | `pkg/modloader`, `pkg/sema/use_tree.go` | `test_module_*`, `program5_*`, `nova_*` |
-| 07 Memory | `runtime/kova.c`, `pkg/codegen/llvm/emitter_capture_box.go` | `test_ref_*`, `test_gc_*`, `test_with_*` |
-| 08 Runtime/ABI | `cmd/kova`, `pkg/codegen/llvm`, `runtime/` | `pkg/harness/*_test.go`, `test_async_*`, `test_panic_*` |
+| 07 Memory | `std/runtime/gc.kova`, `pkg/codegen/llvm/emitter_capture_box.go` | `test_ref_*`, `test_gc_*`, `test_with_*` |
+| 08 Runtime/ABI | `cmd/kova`, `pkg/codegen/llvm`, `pkg/rtsrc`, `std/runtime/` | `pkg/harness/*_test.go`, `test_async_*`, `test_panic_*`, `test_extern_libc*` |
 | 09 Diagnostics | `pkg/diagnostics` | `pkg/diagnostics/*_test.go`, negative fixtures |
 | 10 Standard library | `std/*.kova`, `pkg/sema/checker_calls.go` | `test_std_*`, `test_string_*`, `test_vec_*`, `e2e_*` |
 

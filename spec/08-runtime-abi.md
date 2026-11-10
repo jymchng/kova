@@ -20,14 +20,17 @@ A Kova program is compiled in these stages:
    trait/impl checking and compile-time evaluation. There is no ownership or
    borrow pass — a program is never rejected for how it uses a value
    (chapters 03–07).
-5. **Emit LLVM IR** for every module and every monomorphized function.
+5. **Emit LLVM IR** for every module and every monomorphized function,
+   *including the runtime*: `std/runtime/*.kova` is Kova source appended to the
+   program before stage 4, so it is analyzed and emitted with the program and
+   needs no stage of its own (§5.1).
 6. **Compile the IR** to an object file with `llc` (or `clang` as a fallback).
-7. **Compile the C runtime** `runtime/kova.c` to an object file.
-8. **Link** the program object and the runtime object with the system C
-   linker driver into a native executable.
+7. **Link** that one object with the system C linker driver against libc into a
+   native executable. There is no second object and no runtime archive: the
+   runtime functions are defined inside the program's own module.
 
 The front end stops after stage 4 for `kova check`; stage 5 stops after writing
-the `.ll` file for `kova ir`. A front-end error prevents stages 5–8. A warning
+the `.ll` file for `kova ir`. A front-end error prevents stages 5–7. A warning
 does not.
 
 ### 1.1 Target
@@ -61,7 +64,6 @@ long as the observable language semantics of this specification are preserved.
 | `-v` | verbose driver output |
 | `--keep-ll` | keep the intermediate `.ll` file |
 | `--keep-o` | keep the intermediate `.o` file |
-| `--no-runtime` | link without `runtime/kova.c`; only correct for a program whose outside calls are all `extern` libc declarations (§4.2.1) |
 
 `kova run` forwards arguments after the input file to the program and exits with
 the program's exit status. A program that exits non-zero makes `kova run` exit
@@ -71,17 +73,14 @@ with the same status.
 
 | Variable | Effect |
 | --- | --- |
-| `KOVA_STD` | directory holding the standard library (chapter 06 §9) |
-| `KOVA_RUNTIME` | path to `runtime/kova.c` or its directory |
-| `KOVA_RUNTIME_DIR` | directory holding `runtime/kova.c` |
+| `KOVA_STD` | directory holding the standard library **and** the runtime (chapter 06 §9) |
 
-An explicit `KOVA_RUNTIME`/`KOVA_RUNTIME_DIR` that does not resolve is an error;
-the compiler does not silently fall back to another runtime.
-
-The runtime search order is: the explicit environment override, the directory
-of the running executable (in-tree and installed layouts), the build-time root,
-the current working directory, and `/usr/local/share/kova/runtime/kova.c`. The
-standard-library search is defined in chapter 06 §9.
+There is no runtime-specific variable, because there is no runtime file to
+locate: `std/runtime/*.kova` is found by the standard-library search defined in
+chapter 06 §9 — `$KOVA_STD` first, then the `std/` directories derived from the
+running executable, then the build-time root, then the working-directory walk
+and the system-wide install. A build that cannot find the runtime reports
+`no Kova runtime source found` and lists every directory it searched.
 
 ## 2. Program entry point
 
@@ -247,16 +246,18 @@ implementation MUST have:
    and the "no hint" address `mmap` takes is written `0 as *u8`.
 4. **A libc-only program references no runtime symbol.** If every outside call
    is an `extern` declaration of a libc function, the emitted module contains no
-   `kova_*` reference, and the object links with no `runtime/kova.c` on the link
-   line.
+   `kova_*` reference, and the object links against libc alone.
 
-An implementation MUST support linking such a program with the runtime source
-absent. The reference driver does this with `kova build <file> --no-runtime`,
-which compiles the object and links it alone; `tests/integration/test_extern_libc.kova`
-(the `.link_no_runtime` marker beside it selects that link mode) is the
-conformance check: it allocates with `malloc`, fills and writes through the
-returned pointer, reads a byte count back with Kova arithmetic, maps and unmaps
-a page with `mmap`/`munmap`, and prints only through `write` on fd 1.
+An implementation MUST accept such a program, and the reference driver needs no
+flag for it: `kova build <file>` always emits one object that it links with the
+system C linker driver, so a program whose outside calls are all libc
+declarations simply does not pull the runtime in. `tests/integration/test_extern_libc.kova`
+is the conformance check: it allocates with `malloc`, fills and writes through
+the returned pointer, reads a byte count back with Kova arithmetic, maps and
+unmaps a page with `mmap`/`munmap`, and prints only through `write` on fd 1. The
+`.link_no_runtime` marker beside it is historical — it selected the link mode
+back when skipping the runtime required opting out of it, and every test now
+links that way.
 
 Because a program in this mode has no formatting layer, output is built from
 Kova arithmetic and single-byte writes. It MUST NOT mix `write` on a descriptor
@@ -347,7 +348,7 @@ Two properties of that spelling make it a drop-in replacement:
 
 - `extern` suppresses name mangling (`fnLLVMName` in `pkg/sema/resolver.go`), so
   the emitted symbol is exactly `kova_bytes_find_byte` - the same name the
-  emitter already calls and the same name the C runtime defined;
+  emitter calls and the same name the retired C runtime used to define;
 - a body makes it a *definition*, so codegen emits
   `define i64 @kova_bytes_find_byte(i8*, i64, i32)` with the C ABI described in
   §4, not a `declare`.
@@ -572,9 +573,10 @@ A conforming build requires:
 
 - an LLVM IR compiler: `llc-19`, `llc`, `clang-19`, or `clang` (tried in that
   order);
-- a C compiler for the runtime: `gcc`, `cc`, `clang`, or `clang-19` (tried in
-  that order);
 - a linker driver: `gcc`, `cc`, `clang`, or `clang-19` (tried in that order).
+
+There is no C-compilation step, because there is no C runtime: the only C
+compiler in the picture is the linker driver that resolves libc.
 
 The compiler driver reports a missing tool with a diagnostic listing the tools
 it tried. It does not fall back to an interpreter or a bytecode VM.
@@ -600,14 +602,17 @@ it tried. It does not fall back to an interpreter or a bytecode VM.
 ## 12. Implementation evidence
 
 - Driver and pipeline: `cmd/kova/main.go` (`compileToIR`, `buildExe`,
-  `cmdCheck`, `cmdIR`, `cmdRun`, `findRuntime`, `llcToObj`, `linkExe`).
+  `cmdCheck`, `cmdIR`, `cmdRun`, `llcToObj`, `linkExe`).
 - IR emission and type mapping: `pkg/codegen/llvm/emitter.go` (`Emit`,
   `llvmType`, `emitMainWrapper`, `emitRuntimeDecls`).
 - Function and extern emission: `pkg/codegen/llvm/emitter_functions.go`
   (`emitFunction`, `emitSyncFunction`, `emitAsyncFunction`, `emitExternDecl`).
 - Builtins: `pkg/codegen/llvm/emitter_builtins.go` (`lowerBuiltin`).
 - Async lowering: `pkg/codegen/llvm/emitter_async.go`.
-- Runtime interface: `runtime/kova.h`, `runtime/kova.c`.
+- Runtime interface: `std/runtime/*.kova` — located by
+  `pkg/modloader` (`RuntimeSources`) and appended to the compilation by
+  `pkg/rtsrc` (`Files`), so the runtime is analyzed and emitted like program
+  source.
 - Symbol mangling: `pkg/sema/resolver.go` (`mangleLLVM`, `sanitize`),
   `pkg/sema/checker_generics.go`.
 - Builtin checking: `pkg/sema/checker_calls.go` (`print`, `println`, `panic`,

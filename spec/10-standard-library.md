@@ -43,6 +43,7 @@ The modules currently shipped are:
 | `std::fs` | file read/write/append, existence, size, removal, directory creation, rename |
 | `std::io` | standard-stream printing, line reading, whole-input reading, EOF probe |
 | `std::net::tcp` | placeholder `default_port`, `describe` |
+| `std::primitives` | `enum Primitive`, one payload variant per primitive type, plus `primitive_name`, `primitive_size`, `primitive_is_numeric` |
 | `std::result` | documentation only; no declarations |
 | `std::string` | ASCII/UTF-8 validation and conversion |
 
@@ -90,6 +91,89 @@ fn main() {
 
 The empty-vector results of `max` and `min` are `0`, not `Option`; a program
 that needs to distinguish an empty vector MUST check `v.is_empty()` first.
+
+## 2a. `std::primitives`
+
+`std::primitives` is a tagged union whose variants are the primitive types: it
+carries a value of unknown primitive type without falling back to byte-level
+encoding and without a trait object per primitive. That is what a dynamic value
+stack, a serialization reader, or a debug dump needs, and it is the reason the
+enum exists rather than a convention.
+
+<!-- kova:program -->
+<!-- kova:output
+i32
+f64
+str
+200
+-->
+```kova
+use std::primitives::{self, Primitive};
+
+fn describe(p: Primitive) -> &str {
+    return primitives::primitive_name(p);
+}
+
+fn main() {
+    let values = [Primitive::I32(-7), Primitive::F64(2.5), Primitive::Str("hi")];
+    for v in values {
+        println(describe(v));                    // i32, f64, str
+    }
+    let p = Primitive::U8(200);
+    match p {
+        Primitive::U8(n) => println(n),           // 200 - the payload, exact type
+        _ => println("other"),
+    }
+}
+```
+
+`pub enum Primitive` has one variant per row of the type table in chapter 03 §2:
+
+| Variant | Payload | Size | Notes |
+| --- | --- | ---: | --- |
+| `Primitive::Unit` | `()` | 0 | the single unit value |
+| `Primitive::Bool` | `bool` | 1 | |
+| `Primitive::I8` | `i8` | 1 | two's complement |
+| `Primitive::I16` | `i16` | 2 | |
+| `Primitive::I32` | `i32` | 4 | |
+| `Primitive::I64` | `i64` | 8 | |
+| `Primitive::ISize` | `isize` | 8 | pointer width |
+| `Primitive::U8` | `u8` | 1 | modulo 2^8 |
+| `Primitive::U16` | `u16` | 2 | |
+| `Primitive::U32` | `u32` | 4 | |
+| `Primitive::U64` | `u64` | 8 | |
+| `Primitive::USize` | `usize` | 8 | pointer width |
+| `Primitive::F16` | `f16` | 2 | IEEE-754 binary16 |
+| `Primitive::F32` | `f32` | 4 | IEEE-754 binary32 |
+| `Primitive::F64` | `f64` | 8 | IEEE-754 binary64 |
+| `Primitive::Char` | `char` | 4 | a Unicode scalar value |
+| `Primitive::Str` | `&str` | 16 | `{ i8*, usize }`, a UTF-8 view |
+
+Three properties are deliberate and normative:
+
+1. **Every payload is stored by value**, so constructing a variant copies the
+   value and matching recovers the exact type. There is no erased, `i64`-shaped
+   middle state for a caller to get wrong.
+2. **`String` has no variant.** `String` is the owned, growable library type and
+   not a primitive, and a `Primitive` never owns the text it names: it holds the
+   borrowed `&str` view. A program that needs ownership keeps the `String`
+   alongside the tag.
+3. **`i128`/`u128`/`f128` have no variant**, because the language has no type for
+   them (chapter 03 §2): the names parse but resolve to `()`/unsupported, so no
+   value of those widths exists to carry.
+
+Three helpers travel with the enum:
+
+| Function | Returns | Meaning |
+| --- | --- | --- |
+| `primitive_name(p: Primitive) -> &str` | `&str` | the source spelling of the payload's type (`"i32"`, `"f64"`, `"str"`, `"unit"`) |
+| `primitive_size(p: Primitive) -> usize` | `usize` | the payload's size in bytes, taken from the type table above |
+| `primitive_is_numeric(p: Primitive) -> bool` | `bool` | true for every integer and float width, false for `unit`, `bool`, `char` and `str` |
+
+`primitive_name` returns a string literal, so it never allocates. `bool` and
+`char` are excluded from `primitive_is_numeric` on purpose: both are
+representable as integers, and both are values whose arithmetic is a bug rather
+than a conversion.
 
 ## 3. Built-in types
 
@@ -592,9 +676,9 @@ of those names is `E-CALL-116`.
   `pkg/codegen/llvm/emitter_builtins.go`,
   `pkg/codegen/llvm/emitter_result_methods.go`,
   `pkg/codegen/llvm/emitter_slices.go`.
-- Runtime behavior: `runtime/kova.c` (`kova_vec_*`, `kova_hashmap_*`,
-  `kova_set_*`, `kova_str_*`, `kova_io_*`, `kova_fs_*`, `kova_fmt_*`),
-  `runtime/kova.h`.
+- Runtime behavior: `std/runtime/*.kova` (chapter 08 §5) — `kova_vec_*`,
+  `kova_hashmap_*`, `kova_set_*`, `kova_str_*`, `kova_io_*`, `kova_fs_*`,
+  `kova_fmt_*` — compiled into the program's own module by `pkg/rtsrc`.
 - Module loading and std search: `pkg/modloader/modloader.go`
   (`loadStdUses`, `findStdModule`).
 - Executable evidence: `tests/integration/test_std_*`, `test_string_*`,

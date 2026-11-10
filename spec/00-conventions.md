@@ -72,7 +72,9 @@ program before any machine code is produced. The emitter and runtime MUST
 preserve the semantics in `04`, `07`, and `08`.
 
 > Informative: the compiler's driver is `cmd/kova`; the checker is `pkg/sema`;
-> the emitter is `pkg/codegen/llvm`; the runtime is `runtime/kova.c`.
+> the emitter is `pkg/codegen/llvm`; the runtime is Kova source under
+> `std/runtime/`, pulled into the program's own module by `pkg/rtsrc` (chapter
+> 08 §5.1). There is no C runtime.
 
 ## 5. Diagnostics
 

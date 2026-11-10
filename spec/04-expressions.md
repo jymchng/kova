@@ -763,8 +763,9 @@ The principal expression diagnostics are:
   `pkg/parser/parser_with.go`.
 - Closures: `pkg/sema/checker_exprs.go` closure paths,
   `pkg/sema/checker_closure_*_test.go`, `pkg/codegen/llvm/emitter_closures.go`.
-- Async: `pkg/sema` async checking, `pkg/codegen/llvm/emitter_async.go`,
-  `runtime/kova.c`.
+- Async: `pkg/sema` async checking, `pkg/codegen/llvm/emitter_async.go`, and
+  the future support in `std/runtime/` (`kova_block_on`, `kova_spawn_future`,
+  `kova_make_ready_future`).
 - Lowering of operators and calls: `pkg/codegen/llvm/emitter_expressions.go`.
 - Executable evidence: `tests/integration/test_for_expr.kova`,
   `test_slice_python_style.kova`, `test_match_guards.kova`,
