@@ -1,0 +1,74 @@
+// test_runtime_format_in_kova.kova - the formatting and print surface is Kova.
+//
+// The `kova_fmt_*` helpers and the `kova_print_*`/`kova_eprint_*` writers used
+// to be C bodies in runtime/kova.c; they are `pub extern "C" fn` definitions in
+// std/runtime/format.kova now. This fixture drives the branches those bodies
+// decide, because each one is a place a hand port drifts:
+//
+//   - the base prefixes (0x/0o/0b) and their uppercase spelling;
+//   - the zero flag with a sign (`-0000007`) and with a base prefix
+//     (`-0x00007`), where the zeros go *after* both;
+//   - width, left/right/centre alignment and a custom fill byte;
+//   - `%g` (the default), `%f` and `%e` with and without a precision;
+//   - an unsigned value above i64::MAX, which the signed path cannot spell;
+//   - a char, including one that needs more than one UTF-8 byte;
+//   - `print` without a newline followed by `println`, and `eprintln`, which
+//     share the fd writers so their order is the call order.
+fn main() {
+    // ---- integer bases ----
+    println(f"{255} {255:x} {255:X} {255:o} {255:b}")
+    println(f"{0} {0:x}")
+    println(f"{-255} {-255:x}")
+
+    // ---- the zero flag ----
+    println(f"{42:06}")
+    println(f"{-7:08}")
+    println(f"{-7:08x}")
+    println(f"{255:06x}")
+    println(f"{42:6}")
+    println(f"{-42:6}")
+
+    // ---- width, alignment, fill ----
+    println(f"[{42:>6}]")
+    println(f"[{42:<6}]")
+    println(f"[{42:^6}]")
+    println(f"[{42:*>6}]")
+    let word = "ab"
+    println(f"[{word:>5}]")
+    println(f"[{word:<5}]")
+    println(f"[{word:^6}]")
+
+    // ---- floats ----
+    println(f"{3.5}")
+    println(f"{1.5:.2f}")
+    println(f"{1234.5678:.2e}")
+    println(f"{0.5:.0f}")
+    println(f"{-2.25:.3f}")
+    println(f"{1e20:g}")
+    println(f"[{3.5:8.2f}]")
+    println(f"[{3.5:<8.2f}]")
+
+    // ---- unsigned above i64::MAX ----
+    let big: u64 = 18446744073709551615
+    println(big)
+    println(f"{big:x}")
+
+    // ---- chars ----
+    let e = 'e'
+    let multi = '€'
+    println(e)
+    println(multi)
+    println(f"{e}{multi}")
+
+    // ---- bools ----
+    println(true)
+    println(false)
+    println(f"{true} {false}")
+
+    // ---- print without a newline, then the streams in call order ----
+    print("one ")
+    print("two ")
+    println("three")
+    eprintln("stderr after stdout")
+    println("stdout after stderr")
+}

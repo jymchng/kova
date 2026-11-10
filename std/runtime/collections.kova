@@ -313,3 +313,42 @@ pub extern "C" fn kova_set_contains(buckets: *u8, cap: i64, key_size: i64, key: 
 pub extern "C" fn kova_set_remove(buckets: *u8, cap: i64, key_size: i64, key: *u8, len: *i64) -> i32 {
     return kova_hashmap_remove(buckets, cap, key_size, 0, key, len)
 }
+
+// ---- Vec search ----
+//
+// `contains` and `index_of` compare whole elements byte for byte, so they work
+// for any element type the emitter can size - including a struct or a fat
+// pointer, where an element-wise compare would need type knowledge the runtime
+// does not have. A null buffer or a non-positive length is "not found" rather
+// than a crash.
+
+// kova_vec_contains returns 1 when `elem` equals one of the Vec's elements.
+pub extern "C" fn kova_vec_contains(data: *u8, len: i64, elem_size: i64, elem: *u8) -> i32 {
+    if (data as i64) == 0 || (elem as i64) == 0 || len <= 0 {
+        return 0
+    }
+    let i: i64 = 0
+    while i < len {
+        if kova_bytes_eq(data + i * elem_size, elem_size, elem, elem_size) == 1 {
+            return 1
+        }
+        i = i + 1
+    }
+    return 0
+}
+
+// kova_vec_index_of returns the index of the first element equal to `elem`, or
+// -1 when there is none.
+pub extern "C" fn kova_vec_index_of(data: *u8, len: i64, elem_size: i64, elem: *u8) -> i64 {
+    if (data as i64) == 0 || (elem as i64) == 0 || len <= 0 {
+        return 0 - 1
+    }
+    let i: i64 = 0
+    while i < len {
+        if kova_bytes_eq(data + i * elem_size, elem_size, elem, elem_size) == 1 {
+            return i
+        }
+        i = i + 1
+    }
+    return 0 - 1
+}

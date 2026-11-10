@@ -63,17 +63,6 @@ int64_t kova_gc_collect(void);
 // recursion.
 static int kova_panic_in_progress = 0;
 
-void kova_panic(const char *msg) {
-    if (kova_panic_in_progress) {
-        // Double-panic: abort immediately without further formatting.
-        fputs("kova: double panic detected; aborting\n", stderr);
-        abort();
-    }
-    kova_panic_in_progress = 1;
-    fprintf(stderr, "kova: panic: %s\n", msg ? msg : "(no message)");
-    kova_panic_in_progress = 0;
-    exit(1);
-}
 
 // ---- String helpers ----
 
@@ -109,194 +98,20 @@ void kova_panic(const char *msg) {
 // length, which has to be what `len()` reports for the same text written as a
 // literal.
 
-// kova_fmt_pad copies body into a buffer at least `width` bytes wide, applying
-// the alignment, fill byte and zero flag. `body` may be NULL when blen is 0.
-static char *kova_fmt_pad(const char *body, int64_t blen, int64_t width,
-                          int64_t align, int64_t fill, int64_t zero,
-                          int64_t *out_len) {
-    int64_t pad = width > blen ? width - blen : 0;
-    int64_t total = blen + pad;
-    // The `0` flag replaces the fill byte: `{n:06}` is `000042`, not `   042`.
-    // Python's `0` implies both a '0' fill and `=` alignment (zeros go after the
-    // sign), which is what the head handling below implements.
-    char pad_byte = zero ? '0' : (char)fill;
-    char *buf = (char *)kova_gc_alloc_owned(total > 0 ? total : 1);
-    int64_t pos = 0;
-    int64_t head = 0;
-    if (zero && pad > 0) {
-        // A sign or a base prefix stays in front of the zeros: `-0042`,
-        // `0x00ff`. Without this the digits moved and `-42` padded to 5 with
-        // zeros read `000-42`.
-        //
-        // The two are not alternatives: a negative value written in a base has
-        // both (`-0x2a`), and the zeros belong after both of them. Testing them
-        // with an if/else-if meant the sign matched first and suppressed the
-        // prefix test, so `{neg:08x}` came out `-0000x2a` -- zeros wedged
-        // between the sign and the `0x`, which no reader can parse.
-        if (blen > 0 && (body[0] == '-' || body[0] == '+')) {
-            head = 1;
-        }
-        if (blen > head + 2 && body[head] == '0' &&
-            (body[head + 1] == 'x' || body[head + 1] == 'X' ||
-             body[head + 1] == 'o' || body[head + 1] == 'b')) {
-            head += 2;
-        }
-    }
-    if (head > 0) {
-        memcpy(buf, body, (size_t)head);
-        pos = head;
-        for (int64_t i = 0; i < pad; i++) buf[pos++] = pad_byte;
-        if (blen > head) memcpy(buf + pos, body + head, (size_t)(blen - head));
-        pos += blen - head;
-    } else if (align == 2 && pad > 0) {
-        // Python puts the odd byte of a centred field on the right.
-        int64_t left = pad / 2;
-        for (int64_t i = 0; i < left; i++) buf[pos++] = pad_byte;
-        if (blen > 0) memcpy(buf + pos, body, (size_t)blen);
-        pos += blen;
-        for (int64_t i = 0; i < pad - left; i++) buf[pos++] = pad_byte;
-    } else if (align == 1 && pad > 0) {
-        for (int64_t i = 0; i < pad; i++) buf[pos++] = pad_byte;
-        if (blen > 0) memcpy(buf + pos, body, (size_t)blen);
-        pos += blen;
-    } else {
-        if (blen > 0) memcpy(buf + pos, body, (size_t)blen);
-        pos += blen;
-        for (int64_t i = 0; i < pad; i++) buf[pos++] = pad_byte;
-    }
-    *out_len = pos;
-    return buf;
-}
 
-// kova_fmt_magnitude renders mag in `base`, most significant digit first, and
-// returns the number of bytes written.
-static int64_t kova_fmt_magnitude(uint64_t mag, int64_t base, int64_t upper,
-                                  char *out) {
-    static const char lower_digits[] = "0123456789abcdef";
-    static const char upper_digits[] = "0123456789ABCDEF";
-    const char *digits = upper ? upper_digits : lower_digits;
-    char tmp[72];
-    int64_t n = 0;
-    if (base < 2 || base > 16) base = 10;
-    if (mag == 0) {
-        tmp[n++] = '0';
-    }
-    while (mag > 0) {
-        tmp[n++] = digits[(int)(mag % (uint64_t)base)];
-        mag /= (uint64_t)base;
-    }
-    for (int64_t i = 0; i < n; i++) out[i] = tmp[n - 1 - i];
-    return n;
-}
 
-char *kova_fmt_int(int64_t v, int64_t base, int64_t upper, int64_t width,
-                   int64_t align, int64_t fill, int64_t zero,
-                   int64_t *out_len) {
-    char body[96];
-    int64_t n = 0;
-    uint64_t mag;
-    if (base != 2 && base != 8 && base != 16) base = 10;
-    if (v < 0) {
-        body[n++] = '-';
-        // Negating i64::MIN is undefined; take the magnitude in two steps.
-        mag = (uint64_t)(-(v + 1)) + 1;
-    } else {
-        mag = (uint64_t)v;
-    }
-    if (base == 16) {
-        body[n++] = '0';
-        body[n++] = upper ? 'X' : 'x';
-    } else if (base == 8) {
-        body[n++] = '0';
-        body[n++] = 'o';
-    } else if (base == 2) {
-        body[n++] = '0';
-        body[n++] = 'b';
-    }
-    n += kova_fmt_magnitude(mag, base, upper, body + n);
-    return kova_fmt_pad(body, n, width, align, fill, zero, out_len);
-}
 
-char *kova_fmt_uint(uint64_t v, int64_t base, int64_t upper, int64_t width,
-                    int64_t align, int64_t fill, int64_t zero,
-                    int64_t *out_len) {
-    char body[96];
-    int64_t n = 0;
-    if (base != 2 && base != 8 && base != 16) base = 10;
-    if (base == 16) {
-        body[n++] = '0';
-        body[n++] = upper ? 'X' : 'x';
-    } else if (base == 8) {
-        body[n++] = '0';
-        body[n++] = 'o';
-    } else if (base == 2) {
-        body[n++] = '0';
-        body[n++] = 'b';
-    }
-    n += kova_fmt_magnitude(v, base, upper, body + n);
-    return kova_fmt_pad(body, n, width, align, fill, zero, out_len);
-}
 
-char *kova_fmt_f64(double v, int64_t prec, int64_t ftype, int64_t width,
-                   int64_t align, int64_t fill, int64_t zero,
-                   int64_t *out_len) {
-    char body[512];
-    int n;
-    if (ftype == 1) {
-        n = prec >= 0 ? snprintf(body, sizeof body, "%.*f", (int)prec, v)
-                      : snprintf(body, sizeof body, "%f", v);
-    } else if (ftype == 2) {
-        n = prec >= 0 ? snprintf(body, sizeof body, "%.*e", (int)prec, v)
-                      : snprintf(body, sizeof body, "%e", v);
-    } else {
-        n = prec >= 0 ? snprintf(body, sizeof body, "%.*g", (int)prec, v)
-                      : snprintf(body, sizeof body, "%g", v);
-    }
-    if (n < 0) n = 0;
-    if ((size_t)n >= sizeof body) n = (int64_t)sizeof body - 1;
-    return kova_fmt_pad(body, n, width, align, fill, zero, out_len);
-}
 
-char *kova_fmt_str(const char *s, int64_t slen, int64_t width, int64_t align,
-                   int64_t fill, int64_t *out_len) {
-    if (slen < 0) slen = 0;
-    return kova_fmt_pad(s, slen, width, align, fill, 0, out_len);
-}
 
 // ---- Print helpers ----
 
-void kova_print_str(const char *ptr, int64_t len) {
-    if (len > 0) fwrite(ptr, 1, (size_t)len, stdout);
-}
 
-void kova_println_str(const char *ptr, int64_t len) {
-    if (len > 0) fwrite(ptr, 1, (size_t)len, stdout);
-    putchar('\n');
-}
 
-void kova_print_int(int64_t v) {
-    printf("%lld", (long long)v);
-}
 
-// Unsigned counterpart of kova_print_int: an unsigned value above i64::MAX has
-// no signed 64-bit spelling, so printing it through kova_print_int (%-lld)
-// showed a negative number.
-void kova_print_u64(uint64_t v) {
-    printf("%llu", (unsigned long long)v);
-}
 
-void kova_print_float(double v) {
-    printf("%g", v);
-}
 
-void kova_print_bool(int v) {
-    fputs(v ? "true" : "false", stdout);
-}
 
-// (Clang's i1 type isn't directly available in C, so use int instead.)
-void kova_print_bool_int(int v) {
-    fputs(v ? "true" : "false", stdout);
-}
 
 // kova_char_to_utf8 encodes c as UTF-8 into buf and returns the number of bytes
 // written, or 0 for a value that is not a Unicode scalar (negative, or past
@@ -316,13 +131,6 @@ void kova_print_bool_int(int v) {
 int64_t kova_char_to_utf8(int32_t c, char *buf);
 int32_t kova_is_valid_utf8(const char *s, int64_t len);
 
-void kova_print_char(int32_t c) {
-    char buf[4];
-    int64_t n = kova_char_to_utf8(c, buf);
-    if (n > 0) {
-        fwrite(buf, 1, (size_t)n, stdout);
-    }
-}
 
 // ---- String format placeholder used by stderr printing ----
 char __kova_fmt_s[] = "%s";
@@ -409,10 +217,6 @@ kova_future kova_make_ready_future(void *result) {
 
 // ---- Panic variants ----
 
-void kova_abort_with_msg(const char *msg) {
-    fprintf(stderr, "kova: %s\n", msg);
-    abort();
-}
 
 // ---- Vec<T>, HashMap<K,V>, Set<T> ----
 //
@@ -777,14 +581,7 @@ void kova_io_read_line_result(char **out_data, int64_t *out_len,
     *status_out = 1;  // Ok(Some(line))
 }
 
-void kova_eprint_str(const char *ptr, int64_t len) {
-    if (ptr && len > 0) fwrite(ptr, 1, len, stderr);
-}
 
-void kova_eprintln_str(const char *ptr, int64_t len) {
-    if (ptr && len > 0) fwrite(ptr, 1, len, stderr);
-    fputc('\n', stderr);
-}
 
 // Read the entire stdin stream into a GC-allocated buffer.
 // Returns {ptr, len}. len == 0 on EOF or read error.
@@ -838,13 +635,6 @@ int64_t kova_io_read_bytes(char *buf, int64_t max) {
     return (int64_t)nread;
 }
 
-// Write `len` bytes from `data` to stdout. Returns the number of bytes
-// written (may be less than `len` on error).
-int64_t kova_io_write_bytes(const char *data, int64_t len) {
-    if (!data || len <= 0) return 0;
-    size_t nwritten = fwrite(data, 1, (size_t)len, stdout);
-    return (int64_t)nwritten;
-}
 
 // Check if stdin is at EOF. Returns 1 if EOF has been reached, 0 otherwise.
 int32_t kova_io_eof(void) {
@@ -870,23 +660,7 @@ int32_t kova_io_eof(void) {
 
 // ---- Vec search operations ----
 
-int32_t kova_vec_contains(void *data, int64_t len, int64_t elem_size, void *elem) {
-    if (!data || !elem || len <= 0) return 0;
-    char *p = (char *)data;
-    for (int64_t i = 0; i < len; i++) {
-        if (memcmp(p + i * elem_size, elem, elem_size) == 0) return 1;
-    }
-    return 0;
-}
 
-int64_t kova_vec_index_of(void *data, int64_t len, int64_t elem_size, void *elem) {
-    if (!data || !elem || len <= 0) return -1;
-    char *p = (char *)data;
-    for (int64_t i = 0; i < len; i++) {
-        if (memcmp(p + i * elem_size, elem, elem_size) == 0) return i;
-    }
-    return -1;
-}
 
 // ============================================================
 // UTF-8 operations

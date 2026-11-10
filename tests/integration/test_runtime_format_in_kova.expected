@@ -1,0 +1,35 @@
+255 0xff 0XFF 0o377 0b11111111
+0 0x0
+-255 -0xff
+000042
+-0000007
+-0x00007
+0x00ff
+    42
+   -42
+[    42]
+[42    ]
+[  42  ]
+[****42]
+[   ab]
+[ab   ]
+[  ab  ]
+3.5
+1.50
+1.23e+03
+0
+-2.250
+1e+20
+[    3.50]
+[3.50    ]
+18446744073709551615
+0xffffffffffffffff
+e
+€
+e€
+true
+false
+true false
+one two three
+stderr after stdout
+stdout after stderr

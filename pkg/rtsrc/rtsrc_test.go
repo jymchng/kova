@@ -156,6 +156,17 @@ func TestPortedSymbolsAreKova(t *testing.T) {
 		"kova_hashmap_is_empty",
 		"kova_set_new", "kova_set_insert", "kova_set_contains", "kova_set_remove",
 		"kova_hash",
+		// Seventh tranche: formatting, printing and the panic path, plus the
+		// Vec search helpers and std.io's raw stdout write. The print surface
+		// writes fd 1 and fd 2 directly, so the emitter's `println` newline and
+		// its `eprint` of a string now route through it too.
+		"kova_fmt_pad", "kova_fmt_magnitude", "kova_fmt_int", "kova_fmt_uint",
+		"kova_fmt_f64", "kova_fmt_str",
+		"kova_print_str", "kova_println_str", "kova_print_int", "kova_print_u64",
+		"kova_print_float", "kova_print_bool", "kova_print_bool_int",
+		"kova_print_char", "kova_eprint_str", "kova_eprintln_str",
+		"kova_panic", "kova_abort_with_msg",
+		"kova_vec_contains", "kova_vec_index_of", "kova_io_write_bytes",
 	} {
 		if !ported[s] {
 			t.Errorf("%s is not defined in std/runtime/*.kova", s)

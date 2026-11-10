@@ -31,12 +31,12 @@ func (e *Emitter) lowerBuiltin(v *sema.BuiltinExpr) string {
                 }
                 // Newline
                 if stream == "stdout" {
-                        e.emitf("call i32 @putchar(i32 10)")
+                        // The newline is a char written by the Kova runtime, so a
+                        // program's stdout has exactly one writer and the bytes
+                        // come out in call order (see std/runtime/format.kova).
+                        e.emitf("call void @kova_print_char(i32 10)")
                 } else {
-                        // Load stderr from global
-                        sd := e.fresh("sd")
-                        e.emitf("%s = load i8*, i8** @stderr", sd)
-                        e.emitf("call i32 @fputc(i32 10, i8* %s)", sd)
+                        e.emitf("call void @kova_eprint_str(i8* @.nl, i64 1)")
                 }
                 return ""
         case "panic":
@@ -1049,10 +1049,9 @@ func (e *Emitter) printArg(arg sema.Expr, stream string) {
                 if stream == "stdout" {
                         e.emitf("call void @kova_print_str(i8* %s, i64 %s)", ptrReg, lenReg)
                 } else {
-                        // Print to stderr using fprintf
-                        sd := e.fresh("sd")
-                        e.emitf("%s = load i8*, i8** @stderr", sd)
-                        e.emitf("call i32 (i8*, i8*, ...) @fprintf(i8* %s, i8* getelementptr inbounds ([3 x i8], [3 x i8]* @.fmt_s, i32 0, i32 0), i8* %s)", sd, ptrReg)
+                        // stderr goes through the same Kova writer as stdout,
+                        // so `eprint` and `print` cannot disagree about order.
+                        e.emitf("call void @kova_eprint_str(i8* %s, i64 %s)", ptrReg, lenReg)
                 }
         }
         _ = reg

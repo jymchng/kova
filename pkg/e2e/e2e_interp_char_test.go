@@ -56,11 +56,17 @@ func TestInterpIntStillFormatsThroughIntToString(t *testing.T) {
 }
 `
 	r := CompileOK(t, src, true)
-	if !strings.Contains(r.LLVMIR, "call void @kova_int_to_str(") {
-		t.Errorf("integer interpolation no longer uses kova_int_to_str:\n%s", r.LLVMIR)
+	// The runtime is Kova source compiled into the same module now, so the
+	// module as a whole always contains its own char-encoder call (from
+	// kova_print_char in std/runtime/format.kova). The interpolation this test
+	// is about is lowered into the program's main, so that is the body to look
+	// at - scoping it here keeps the assertion about the *program's* path.
+	main := functionBody(t, r.LLVMIR, "i32 @__kova_main")
+	if !strings.Contains(main, "call void @kova_int_to_str(") {
+		t.Errorf("integer interpolation no longer uses kova_int_to_str:\n%s", main)
 	}
-	if strings.Contains(r.LLVMIR, "call i64 @kova_char_to_utf8(") {
-		t.Errorf("integer interpolation calls the char encoder:\n%s", r.LLVMIR)
+	if strings.Contains(main, "call i64 @kova_char_to_utf8(") {
+		t.Errorf("integer interpolation calls the char encoder:\n%s", main)
 	}
 }
 

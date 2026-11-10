@@ -275,19 +275,6 @@ func (e *Emitter) emitRuntimeDecls() {
 	e.declare("declare i64 @strlen(i8*)\n")
 	e.declare("declare i64 @write(i32, i8*, i64)\n")
 	// Kova runtime helpers
-	e.declare("declare void @kova_panic(i8*)\n")
-	e.declare("declare void @kova_print_str(i8*, i64)\n")
-	e.declare("declare void @kova_print_int(i64)\n")
-	e.declare("declare void @kova_print_u64(i64)\n")
-	e.declare("declare void @kova_print_float(double)\n")
-	e.declare("declare void @kova_print_bool(i32)\n")
-	e.declare("declare void @kova_print_char(i32)\n")
-	e.declare("declare void @kova_println_str(i8*, i64)\n")
-	e.declare("declare i8* @kova_fmt_int(i64, i64, i64, i64, i64, i64, i64, i64*)\n")
-	e.declare("declare i8* @kova_fmt_uint(i64, i64, i64, i64, i64, i64, i64, i64*)\n")
-	e.declare("declare i8* @kova_fmt_f64(double, i64, i64, i64, i64, i64, i64, i64*)\n")
-	e.declare("declare i8* @kova_fmt_str(i8*, i64, i64, i64, i64, i64*)\n")
-	e.declare("declare void @kova_abort_with_msg(i8*)\n")
 	e.declare("declare i32 @putchar(i32)\n")
 	e.declare("declare i32 @fputc(i32, i8*)\n")
 	// Async runtime
@@ -325,17 +312,12 @@ func (e *Emitter) emitRuntimeDecls() {
 	e.declare("declare void @kova_io_read_line_result(i8**, i64*, i32*, i32*)\n")
 	e.declare("declare { i8*, i64 } @kova_io_read_all()\n")
 	e.declare("declare i32 @kova_io_eof()\n")
-	e.declare("declare i64 @kova_io_write_bytes(i8*, i64)\n")
-	e.declare("declare void @kova_eprint_str(i8*, i64)\n")
-	e.declare("declare void @kova_eprintln_str(i8*, i64)\n")
 	// Byte-level runtime functions are not declared here: they are *defined* in
 	// std/runtime/runtime.kova, which is compiled into every program (see
 	// pkg/rtsrc). A module that both declares and defines a symbol is rejected
 	// by llc ("invalid redefinition of function"), so a function moves out of
 	// this list in the same change that gives it a Kova definition.
 	// Vec search operations
-	e.declare("declare i32 @kova_vec_contains(i8*, i64, i64, i8*)\n")
-	e.declare("declare i64 @kova_vec_index_of(i8*, i64, i64, i8*)\n")
 	// UTF-8 operations are *defined* in std/runtime/runtime.kova (char_to_utf8,
 	// str_is_ascii, is_valid_utf8, utf8_decode_at, utf8_char_count), so they are
 	// not declared here - only string_from_utf8 is still C.
@@ -344,6 +326,11 @@ func (e *Emitter) emitRuntimeDecls() {
 	e.out.WriteString("@stderr = external global i8*\n")
 	// Format string constants for fprintf
 	e.out.WriteString("@.fmt_s = private unnamed_addr constant [3 x i8] c\"%s\\00\"\n")
+	// The one-byte newline a `println` writes to stderr, so stderr has a single
+	// writer (std/runtime/format.kova) like stdout does. It is a global of type
+	// i8 rather than a one-element array so nothing in the module reads as an
+	// `[1 x i8]` placeholder (see pkg/e2e's enum-payload IR guard).
+	e.out.WriteString("@.nl = private unnamed_addr constant i8 10\n")
 	e.out.WriteString("\n")
 }
 
