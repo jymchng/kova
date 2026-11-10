@@ -1,0 +1,43 @@
+// test_fs_path_ops.kova - the path operations of std.fs, now that they are Kova.
+//
+// The C runtime implemented these with stat/mkdir/remove/rename. The ported
+// version keeps the same answers but reaches them through mkdirat/renameat/
+// unlinkat, so this fixture pins the behaviour a stdio-based implementation
+// could otherwise hide: a directory can be created, renamed and removed, an
+// empty directory remove and a file remove both report success, and the size
+// reported for a file is the size read_file returns.
+fn main() {
+    let dir = "/tmp/kova_fs_ops_dir"
+    let dir2 = "/tmp/kova_fs_ops_dir2"
+    let file = "/tmp/kova_fs_ops_dir/note.txt"
+    let moved = "/tmp/kova_fs_ops_dir2/note.txt"
+
+    // A fresh start, in case a previous run was interrupted.
+    let _ = fs_remove(moved)
+    let _ = fs_remove(file)
+    let _ = fs_remove(dir2)
+    let _ = fs_remove(dir)
+
+    println(f"dir before: {fs_exists(dir)}")
+    println(f"mkdir: {fs_mkdir(dir)}")
+    println(f"dir after: {fs_exists(dir)}")
+
+    println(f"write: {fs_write_file(file, \"hello\\n\")}")
+    println(f"size: {fs_file_size(file)}")
+    println(f"read: {fs_read_file(file)}")
+
+    println(f"rename file: {fs_rename(file, file)}")
+    println(f"mkdir 2: {fs_mkdir(dir2)}")
+    println(f"rename dir: {fs_rename(dir, dir2)}")
+    println(f"old dir: {fs_exists(dir)}")
+    println(f"new dir: {fs_exists(dir2)}")
+    println(f"file moved with it: {fs_exists(moved)}")
+
+    println(f"remove file: {fs_remove(moved)}")
+    println(f"remove dir: {fs_remove(dir2)}")
+    println(f"dir gone: {fs_exists(dir2)}")
+
+    // A path that is not there reports failure rather than silently succeeding.
+    println(f"remove missing: {fs_remove(dir2)}")
+    println(f"size of missing: {fs_file_size(dir2)}")
+}

@@ -288,30 +288,19 @@ func (e *Emitter) emitRuntimeDecls() {
 	// Vec, HashMap and Set runtime: defined in std/runtime/collections.kova.
 	// They are in the compiled module now, so there is no `declare` here - a
 	// module that both declares and defines a symbol is rejected by llc.
-	// std.fs runtime: file I/O (using output parameters, not struct returns)
-	e.declare("declare i32 @kova_fs_read_file(i8*, i64, i8**, i64*)\n")
-	e.declare("declare i32 @kova_fs_write_file(i8*, i64, i8*, i64)\n")
-	e.declare("declare i32 @kova_fs_append_file(i8*, i64, i8*, i64)\n")
-	// result-aware variants: void funcs that fill *out_written / *out_err
-	e.declare("declare void @kova_fs_read_to_string(i8*, i64, i8**, i64*, i32*)\n")
-	e.declare("declare void @kova_fs_write_string(i8*, i64, i8*, i64, i64*, i32*)\n")
-	e.declare("declare void @kova_fs_append_string(i8*, i64, i8*, i64, i64*, i32*)\n")
-	e.declare("declare i32 @kova_fs_exists(i8*, i64)\n")
-	e.declare("declare i32 @kova_fs_mkdir(i8*, i64)\n")
-	e.declare("declare i32 @kova_fs_remove(i8*, i64)\n")
-	e.declare("declare i32 @kova_fs_rename(i8*, i64, i8*, i64)\n")
-	e.declare("declare i64 @kova_fs_file_size(i8*, i64)\n")
-	// std.string runtime: string operations
-	// kova_split_result: { i8* parts, i64 count }
-	// parts points to array of { i8* ptr, i64 len }
-	// std.io runtime: stdin / stderr
-	// kova_str_slice: { i8* ptr, i64 len }
-	e.declare("declare { i8*, i64 } @kova_io_read_line()\n")
-	// Result-aware line reader: void func that fills *out_data, *out_len,
-	// *status_out (0=EOF, 1=Ok(Some), 2=Err), *out_err.
-	e.declare("declare void @kova_io_read_line_result(i8**, i64*, i32*, i32*)\n")
-	e.declare("declare { i8*, i64 } @kova_io_read_all()\n")
-	e.declare("declare i32 @kova_io_eof()\n")
+	// std.fs and std.io runtime: defined in std/runtime/fs.kova and
+	// std/runtime/io.kova (one file per area). The signatures the call sites in
+	// emitter_builtins.go rely on are the ones those definitions have:
+	//   kova_fs_read_file(i8*, i64, i8**, i64*) -> i32
+	//   kova_fs_write_file/_append_file(i8*, i64, i8*, i64) -> i32
+	//   kova_fs_read_to_string(i8*, i64, i8**, i64*, i32*)
+	//   kova_fs_write_string/_append_string(i8*, i64, i8*, i64, i64*, i32*)
+	//   kova_fs_exists/_mkdir/_remove(i8*, i64) -> i32, _rename(i8*, i64, i8*, i64)
+	//   kova_fs_file_size(i8*, i64) -> i64
+	//   kova_io_read_line() -> { i8*, i64 }, kova_io_read_all() -> { i8*, i64 }
+	//   kova_io_read_line_result(i8**, i64*, i32*, i32*), kova_io_eof() -> i32
+	// They are not declared here: a symbol that is declared and defined in the
+	// same module is rejected by llc ("invalid redefinition of function").
 	// Byte-level runtime functions are not declared here: they are *defined* in
 	// std/runtime/runtime.kova, which is compiled into every program (see
 	// pkg/rtsrc). A module that both declares and defines a symbol is rejected

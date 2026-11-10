@@ -1,0 +1,278 @@
+// io.kova - stdin, and the last of the standard-stream runtime.
+//
+// This is the port of the `std.io` half of runtime/kova.c: `kova_io_read_line`,
+// `kova_io_read_line_result`, `kova_io_read_all` and `kova_io_eof`. (The write
+// side - `kova_io_write_bytes`, `ova_print_*`, `kova_eprint_*` - lives in
+// std/runtime/format.kova.)
+//
+// Why there is buffering here at all, and why it is ours rather than stdio's:
+// the C version called `getline(3)` on `stdin`, which means the C runtime owned
+// a FILE* for fd 0 while the print side wrote fd 1 and fd 2 with write(2). With
+// the C runtime gone there is no FILE* in the process, so the runtime reads fd 0
+// with read(2) and keeps its own buffer. The visible contract is unchanged and
+// is the one std/io.kova documents and the e2e_io_rlr_* tests pin:
+//
+//   - a blank line ("\n") is a line of length 0, never EOF;
+//   - a trailing "\n" is stripped, and "\r\n" is stripped in full;
+//   - a line longer than the read buffer is returned whole (the accumulation
+//     buffer doubles, so 4095/4096/4097-byte lines and 20000-byte lines are
+//     byte-identical to the C build);
+//   - embedded NUL bytes and multi-byte UTF-8 survive, because everything is
+//     counted in bytes and nothing is measured with strlen;
+//   - EOF is reported once and stays reported: `in_state` latches, so a second
+//     call after EOF also says EOF instead of blocking on a read(2) that would
+//     return 0 anyway;
+//   - a failed read is an Err (status 2) and never collapses into EOF, which is
+//     what `read_line_result` distinguishes.
+//
+// The buffer is `malloc`'d, not GC-allocated: it is process-lifetime state with
+// no owner, exactly like the scratch block in format.kova. The String a caller
+// receives is still GC-allocated (`kova_gc_alloc_owned`), because the emitter
+// takes ownership of the result and will release it.
+//
+// `__read` is glibc's alias for read(2), used instead of `read` because a user
+// program that declares its own `fn read(..)` currently shadows an unqualified
+// extern of that name inside the runtime module too (the resolver bug recorded
+// as its own task). The other libc aliases used here (`__errno_location`) exist
+// for the same reason; see fs.kova for the rest.
+
+pub extern "C" fn __read(fd: i32, buf: *u8, n: i64) -> i64;
+pub extern "C" fn __errno_location() -> *i32;
+pub extern "C" fn malloc(n: usize) -> *u8;
+pub extern "C" fn free(p: *u8);
+
+// in_cap is the size of one read(2) from stdin. It only affects how often the
+// process enters the kernel: a line of any length is assembled from as many
+// chunks as it needs.
+const in_cap: i64 = 8192
+
+// in_state is the latched end state: 0 = more input may come, 1 = EOF,
+// 2 = a read failed (in_err then holds errno).
+static in_state: i64 = 0
+static in_err: i64 = 0
+static in_buf: *u8 = 0 as *u8
+static in_len: i64 = 0
+static in_pos: i64 = 0
+
+// io_fill makes at least one unread byte available in in_buf.
+//
+// Returns 1 when a byte can be taken, 0 at end of input, 2 on a read error.
+// The three outcomes are distinct so that callers can keep "no more data" and
+// "the read failed" apart - the C version asked feof()/ferror() for the same
+// distinction.
+pub fn io_fill() -> i64 {
+    if in_pos < in_len {
+        return 1
+    }
+    if in_state == 1 {
+        return 0
+    }
+    if in_state == 2 {
+        return 2
+    }
+    if (in_buf as i64) == 0 {
+        in_buf = malloc(in_cap as usize)
+        if (in_buf as i64) == 0 {
+            in_state = 2
+            in_err = 12
+            return 2
+        }
+    }
+    let n = __read(0, in_buf, in_cap)
+    if n == 0 {
+        in_state = 1
+        return 0
+    }
+    if n < 0 {
+        in_state = 2
+        in_err = (*(__errno_location())) as i64
+        return 2
+    }
+    in_len = n
+    in_pos = 0
+    return 1
+}
+
+// io_read_line_raw reads one line, newline included, into a GC-allocated
+// buffer.
+//
+// *status is set to 1 for a line, 0 for end of input and 2 for a read error.
+// An empty slice with status 1 is a blank line; an empty slice with status 0 is
+// EOF. The newline is *not* stripped here: the two entry points below strip
+// different amounts ("\n" for read_line, "\n" and then "\r" for
+// read_line_result), and doing it once with the trailing bytes still present
+// keeps that difference in one place.
+pub fn io_read_line_raw(status: *i64) -> KovaStrSlice {
+    let empty = KovaStrSlice { ptr: 0 as *u8, len: 0 }
+    let first = io_fill()
+    if first != 1 {
+        (*status) = first
+        return empty
+    }
+    let cap: i64 = 256
+    let buf = malloc(cap as usize)
+    if (buf as i64) == 0 {
+        (*status) = 2
+        return empty
+    }
+    let n: i64 = 0
+    let stop = 0
+    let last: i64 = 1
+    while stop == 0 {
+        let f = io_fill()
+        if f != 1 {
+            last = f
+            stop = 1
+        } else {
+            let b = (*(in_buf + in_pos)) as i64
+            in_pos = in_pos + 1
+            if n + 1 >= cap {
+                let cap2 = cap * 2
+                let grown = realloc(buf, cap2 as usize)
+                if (grown as i64) == 0 {
+                    free(buf);
+                    (*status) = 2
+                    return empty
+                }
+                buf = grown
+                cap = cap2
+            }
+            (*(buf + n)) = b as u8
+            n = n + 1
+            if b == 10 {
+                stop = 1
+            }
+        }
+    }
+    if n == 0 {
+        // Nothing was read: the read itself decided the outcome.
+        free(buf);
+        (*status) = last
+        return empty
+    }
+    // A partial line at EOF is still a line - getline returned it that way, and
+    // a file whose last line has no newline depends on it.
+    let out = kova_gc_alloc_owned(n + 1)
+    kova_bytes_copy(out, buf, n);
+    (*(out + n)) = 0 as u8
+    free(buf);
+    (*status) = 1
+    return KovaStrSlice { ptr: out, len: n }
+}
+
+// in_strip_newline returns len minus a trailing "\n" and, when that newline
+// followed a "\r", minus the "\r" as well.
+pub fn io_strip_newline(buf: *u8, len: i64, strip_cr: i64) -> i64 {
+    let n = len
+    if n > 0 {
+        if (*(buf + n - 1)) == 10 {
+            n = n - 1
+            if strip_cr == 1 {
+                if n > 0 {
+                    if (*(buf + n - 1)) == 13 {
+                        n = n - 1
+                    }
+                }
+            }
+        }
+    }
+    return n
+}
+
+// kova_io_read_line is the legacy line reader: {ptr, len} with the newline
+// stripped, an empty slice at EOF or on a failed read. It cannot tell an empty
+// line from the end of input, which is why kova_io_read_line_result exists.
+pub extern "C" fn kova_io_read_line() -> KovaStrSlice {
+    let st: i64 = 0
+    let r = io_read_line_raw((&st) as *i64)
+    if st != 1 {
+        return KovaStrSlice { ptr: 0 as *u8, len: 0 }
+    }
+    let n = io_strip_newline(r.ptr, r.len, 0)
+    return KovaStrSlice { ptr: r.ptr, len: n }
+}
+
+// kova_io_read_line_result is the Result-aware reader. Output layout, which the
+// emitter's call site depends on exactly:
+//
+//   *status_out = 0 -> end of input;  *out_data = NULL, *out_len = 0
+//   *status_out = 1 -> a line;        *out_data and *out_len filled
+//   *status_out = 2 -> a read error;  *out_err = KOVA_IO_ERR_* code
+pub extern "C" fn kova_io_read_line_result(out_data: **u8, out_len: *i64, status_out: *i32, out_err: *i32) {
+    (*out_data) = 0 as *u8;
+    (*out_len) = 0;
+    (*status_out) = 0;
+    (*out_err) = 0
+    let st: i64 = 0
+    let r = io_read_line_raw((&st) as *i64)
+    if st == 1 {
+        let n = io_strip_newline(r.ptr, r.len, 1);
+        (*out_data) = r.ptr;
+        (*out_len) = n;
+        (*status_out) = 1
+        return
+    }
+    if st == 2 {
+        (*status_out) = 2;
+        (*out_err) = map_errno_to_io_err(in_err as i32)
+    }
+}
+
+// kova_io_read_all reads the whole of stdin into one GC-allocated String.
+//
+// A failed read keeps the bytes that were already read instead of discarding
+// them, which is what the C version did as well: partial output is more useful
+// than none, and the caller still sees a shorter length than the stream had.
+pub extern "C" fn kova_io_read_all() -> KovaStrSlice {
+    let cap: i64 = 8192
+    let len: i64 = 0
+    let buf = malloc(cap as usize)
+    if (buf as i64) == 0 {
+        return KovaStrSlice { ptr: 0 as *u8, len: 0 }
+    }
+    let stop = 0
+    while stop == 0 {
+        let f = io_fill()
+        if f != 1 {
+            stop = 1
+        } else {
+            let take = in_len - in_pos
+            if len + take > cap {
+                let cap2: i64 = cap
+                while len + take > cap2 {
+                    cap2 = cap2 * 2
+                }
+                let grown = realloc(buf, cap2 as usize)
+                if (grown as i64) == 0 {
+                    stop = 1
+                } else {
+                    buf = grown
+                    cap = cap2
+                }
+            }
+            if stop == 0 {
+                kova_bytes_copy(buf + len, in_buf + in_pos, take)
+                len = len + take
+                in_pos = in_len
+            }
+        }
+    }
+    let out = kova_gc_alloc_owned(len + 1)
+    kova_bytes_copy(out, buf, len);
+    (*(out + len)) = 0 as u8
+    free(buf)
+    return KovaStrSlice { ptr: out, len: len }
+}
+
+// kova_io_eof reports whether stdin has no more bytes, without consuming one.
+// It is a peek over this module's buffer, so unlike the C version it cannot be
+// fooled by stdio sitting on a full buffer: the answer is about the stream.
+pub extern "C" fn kova_io_eof() -> i32 {
+    let f = io_fill()
+    if f == 1 {
+        return 0
+    }
+    return 1
+}
+
+pub extern "C" fn realloc(p: *u8, n: usize) -> *u8;

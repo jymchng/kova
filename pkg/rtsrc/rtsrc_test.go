@@ -167,6 +167,15 @@ func TestPortedSymbolsAreKova(t *testing.T) {
 		"kova_print_char", "kova_eprint_str", "kova_eprintln_str",
 		"kova_panic", "kova_abort_with_msg",
 		"kova_vec_contains", "kova_vec_index_of", "kova_io_write_bytes",
+		// Eighth tranche: std.fs and the stdin half of std.io. The C versions
+		// went through stdio; these open descriptors and use read(2)/write(2),
+		// so what was a FILE* error flag is now an errno the module maps.
+		"kova_fs_read_file", "kova_fs_write_file", "kova_fs_append_file",
+		"kova_fs_exists", "kova_fs_mkdir", "kova_fs_remove", "kova_fs_rename",
+		"kova_fs_file_size",
+		"kova_fs_read_to_string", "kova_fs_write_string", "kova_fs_append_string",
+		"kova_io_read_line", "kova_io_read_line_result",
+		"kova_io_read_all", "kova_io_eof",
 	} {
 		if !ported[s] {
 			t.Errorf("%s is not defined in std/runtime/*.kova", s)

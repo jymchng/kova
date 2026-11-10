@@ -108,13 +108,17 @@ fn main() {
 	if !r.HasIR {
 		t.Fatal("expected IR")
 	}
-	if !strings.Contains(r.LLVMIR, "store i32 1, i32*") {
+	// Scope the three assertions to the program's own body: the runtime is Kova
+	// source compiled into the same module now, so a "store i32 5" anywhere in
+	// the module could belong to a runtime helper rather than to this literal.
+	main := functionBody(t, r.LLVMIR, "i32 @__kova_main")
+	if !strings.Contains(main, "store i32 1, i32*") {
 		t.Fatalf("expected the explicit value to be stored; IR:\n%s", firstLines(r.LLVMIR, 60))
 	}
-	if !strings.Contains(r.LLVMIR, "store i32 7, i32*") {
+	if !strings.Contains(main, "store i32 7, i32*") {
 		t.Fatalf("expected the omitted field to keep its default; IR:\n%s", firstLines(r.LLVMIR, 60))
 	}
-	if strings.Contains(r.LLVMIR, "store i32 5, i32*") {
+	if strings.Contains(main, "store i32 5, i32*") {
 		t.Fatalf("the default of a field the literal supplied must not be stored at all; IR:\n%s",
 			firstLines(r.LLVMIR, 60))
 	}

@@ -1,0 +1,394 @@
+// fs.kova - std.fs: the filesystem and file-content runtime.
+//
+// This is the port of the `std.fs` half of runtime/kova.c: the ten `kova_fs_*`
+// symbols the emitter calls for `fs_read_file`, `fs_write_file`,
+// `fs_append_file`, `fs_exists`, `fs_mkdir`, `fs_remove`, `fs_rename`,
+// `fs_file_size` and the two Result-aware pairs (`read_to_string`/`write_string`,
+// plus `append_string`).
+//
+// The C version went through stdio (fopen/fread/fwrite/ferror/feof) and mapped
+// errno itself. With no C runtime there is no FILE* in the process any more, so
+// this module opens a descriptor and reads and writes it directly with
+// read(2)/write(2), mapping errno through `__errno_location`. The observable
+// results are the ones tests/integration/test_std_fs and test_fs_result_api
+// pin: the same byte counts, the same empty-but-Ok distinction for a
+// zero-length file, and the same KOVA_IO_ERR_* codes for a missing file.
+//
+// Two deliberate differences from the C build, neither of which any fixture
+// reaches:
+//
+//   - reading a *directory* now maps EISDIR to KOVA_IO_ERR_PERMISSION (2)
+//     rather than the generic IO (4), because the failure is reported by
+//     read(2) instead of by a FILE* error flag. It is still an Err, and still
+//     not ENOENT, so the "missing file vs. unreadable file" distinction holds.
+//   - `fs_exists` and `fs_file_size` use access(2) and an lseek on an opened
+//     descriptor rather than stat(2), so an unreadable file's size is not
+//     reported. Nothing can observe an lseek size without opening the file in
+//     any case, and taking the size from the opened descriptor cannot disagree
+//     with the length read_file returns for the same path.
+//
+// `__open`, `__close`, `__lseek`, `__read`, `__write` and `__errno_location` are
+// the glibc aliases for the syscall wrappers, used because an unqualified extern
+// of a common name is currently shadowed inside the runtime module by a user
+// program's `fn read`/`fn write` (the resolver bug recorded as its own task).
+// access/mkdir/unlink/rmdir/rename have no such alias, so they are used under
+// their own names: no fixture declares a function with any of those names.
+
+pub extern "C" fn __open(path: *u8, flags: i32, mode: i32) -> i32;
+pub extern "C" fn __close(fd: i32) -> i32;
+pub extern "C" fn __lseek(fd: i32, off: i64, whence: i32) -> i64;
+pub extern "C" fn __read(fd: i32, buf: *u8, n: i64) -> i64;
+pub extern "C" fn __write(fd: i32, buf: *u8, n: i64) -> i64;
+pub extern "C" fn __errno_location() -> *i32;
+// The `*at` forms are used instead of access/mkdir/unlink/rename for a reason
+// that is not stylistic: std/fs.kova declares `pub fn mkdir(path: &str)`,
+// `fs::rename`, `fs::remove` and `fs::exists` for users, and an unqualified
+// call to an extern named `mkdir` inside the runtime module currently resolves
+// to that user-facing function instead of the extern (the resolver bug that is
+// recorded as its own task). The `*at` names collide with nothing, take the
+// same arguments plus a directory descriptor, and are not variadic.
+pub extern "C" fn faccessat(dirfd: i32, path: *u8, mode: i32, flags: i32) -> i32;
+pub extern "C" fn mkdirat(dirfd: i32, path: *u8, mode: i32) -> i32;
+pub extern "C" fn unlinkat(dirfd: i32, path: *u8, flags: i32) -> i32;
+pub extern "C" fn renameat(old_dirfd: i32, old_path: *u8, new_dirfd: i32, new_path: *u8) -> i32;
+
+// Open flags and seek origins, spelled out as numbers so the module does not
+// depend on a header: O_RDONLY, O_WRONLY|O_CREAT|O_TRUNC, O_WRONLY|O_CREAT|
+// O_APPEND, SEEK_SET, SEEK_END, and 0666/0755/0755 as the modes a C runtime
+// would pass (the process umask still applies, as it did for fopen).
+const o_read: i32 = 0
+const o_write_trunc: i32 = 577
+const o_write_append: i32 = 1089
+const seek_set: i32 = 0
+const seek_end: i32 = 2
+const mode_file: i32 = 438
+const mode_dir: i32 = 493
+const f_ok: i32 = 0
+// AT_FDCWD: the `*at` calls resolve a relative path against the cwd, which is
+// what the plain calls they replace did.
+const at_fdcwd: i32 = 0 - 100
+// AT_REMOVEDIR makes unlinkat remove an empty directory, so one call can serve
+// remove(3)'s two cases.
+const at_removedir: i32 = 512
+
+// The KOVA_IO_ERR_* codes the result-aware entry points report. They mirror the
+// numbers in runtime/kova.h, which std/fs.kova and the fixtures compare against.
+const io_err_none: i32 = 0
+const io_err_not_found: i32 = 1
+const io_err_permission: i32 = 2
+const io_err_bad_path: i32 = 3
+const io_err_io: i32 = 4
+const io_err_nomem: i32 = 5
+
+// map_errno_to_io_err turns an errno into the stable code the public API
+// reports, so a caller can distinguish "not there" from "not allowed" without
+// knowing which libc it was built against.
+pub fn map_errno_to_io_err(e: i32) -> i32 {
+    if e == 0 {
+        return io_err_none
+    }
+    if e == 2 {
+        return io_err_not_found
+    }
+    if e == 13 {
+        return io_err_permission
+    }
+    if e == 21 {
+        return io_err_permission
+    }
+    if e == 36 {
+        return io_err_bad_path
+    }
+    if e == 22 {
+        return io_err_bad_path
+    }
+    if e == 20 {
+        return io_err_bad_path
+    }
+    if e == 12 {
+        return io_err_nomem
+    }
+    return io_err_io
+}
+
+// fs_cstr copies a Kova `&str` (pointer + length, no terminator) into a
+// NUL-terminated buffer for the libc calls. The buffer is GC-allocated and
+// owned, exactly as the C `make_cstr` did: it is handed to no one and released
+// by nothing, which is what the C version did too.
+pub fn fs_cstr(path: *u8, len: i64) -> *u8 {
+    let buf = kova_gc_alloc_owned(len + 1)
+    kova_bytes_copy(buf, path, len);
+    (*(buf + len)) = 0 as u8
+    return buf
+}
+
+// fs_write_all writes len bytes, retrying on a short write. It returns the
+// number of bytes written, so a caller compares it against len instead of
+// having to interpret an errno: a short count is a failed write.
+pub fn fs_write_all(fd: i32, data: *u8, len: i64) -> i64 {
+    let done: i64 = 0
+    let ok = 1
+    while done < len {
+        if ok == 1 {
+            let n = __write(fd, data + done, len - done)
+            if n <= 0 {
+                ok = 0
+            } else {
+                done = done + n
+            }
+        } else {
+            done = len
+        }
+    }
+    return done
+}
+
+// fs_read_to_end reads from fd until EOF or until the buffer is full, which is
+// what the C fread(buf, 1, size, f) did for a file whose size was known.
+pub fn fs_read_to_end(fd: i32, buf: *u8, size: i64, err_out: *i32) -> i64 {
+    (*err_out) = 0
+    let done: i64 = 0
+    let stop = 0
+    while stop == 0 {
+        if done >= size {
+            stop = 1
+        } else {
+            let n = __read(fd, buf + done, size - done)
+            if n < 0 {
+                (*err_out) = 1
+                stop = 1
+            } else {
+                if n == 0 {
+                    stop = 1
+                } else {
+                    done = done + n
+                }
+            }
+        }
+    }
+    return done
+}
+
+// ---- The plain (error-code-only) entry points ----
+
+// kova_fs_read_file reads a whole file into a GC-allocated String through the
+// two out-parameters the emitter allocates: the bytes and their length. On any
+// failure the outputs stay (NULL, 0) so the caller gets a defined empty String
+// rather than a stale slot.
+pub extern "C" fn kova_fs_read_file(path: *u8, path_len: i64, out_data: **u8, out_len: *i64) -> i32 {
+    (*out_data) = 0 as *u8;
+    (*out_len) = 0
+    let cpath = fs_cstr(path, path_len)
+    let fd = __open(cpath, o_read, mode_file)
+    if fd < 0 {
+        return 1
+    }
+    let size = __lseek(fd, 0, seek_end)
+    if size < 0 {
+        __close(fd)
+        return 2
+    }
+    if __lseek(fd, 0, seek_set) < 0 {
+        __close(fd)
+        return 2
+    }
+    let buf = kova_gc_alloc_owned(size + 1)
+    if (buf as i64) == 0 {
+        __close(fd)
+        return 3
+    }
+    let bad = 0
+    let n = fs_read_to_end(fd, buf, size, (&bad) as *i32)
+    __close(fd);
+    (*(buf + n)) = 0 as u8;
+    (*out_data) = buf;
+    (*out_len) = n
+    return 0
+}
+
+pub extern "C" fn kova_fs_write_file(path: *u8, path_len: i64, data: *u8, data_len: i64) -> i32 {
+    let cpath = fs_cstr(path, path_len)
+    let fd = __open(cpath, o_write_trunc, mode_file)
+    if fd < 0 {
+        return 1
+    }
+    let done = fs_write_all(fd, data, data_len)
+    __close(fd)
+    if done != data_len {
+        return 2
+    }
+    return 0
+}
+
+pub extern "C" fn kova_fs_append_file(path: *u8, path_len: i64, data: *u8, data_len: i64) -> i32 {
+    let cpath = fs_cstr(path, path_len)
+    let fd = __open(cpath, o_write_append, mode_file)
+    if fd < 0 {
+        return 1
+    }
+    let done = fs_write_all(fd, data, data_len)
+    __close(fd)
+    if done != data_len {
+        return 2
+    }
+    return 0
+}
+
+pub extern "C" fn kova_fs_exists(path: *u8, path_len: i64) -> i32 {
+    let cpath = fs_cstr(path, path_len)
+    if faccessat(at_fdcwd, cpath, f_ok, 0) == 0 {
+        return 1
+    }
+    return 0
+}
+
+pub extern "C" fn kova_fs_mkdir(path: *u8, path_len: i64) -> i32 {
+    let cpath = fs_cstr(path, path_len)
+    if mkdirat(at_fdcwd, cpath, mode_dir) == 0 {
+        return 0
+    }
+    return 1
+}
+
+// kova_fs_remove removes a file or an empty directory, which is what remove(3)
+// did: unlinkat without flags first, then unlinkat with AT_REMOVEDIR when the
+// path turns out to be a directory.
+pub extern "C" fn kova_fs_remove(path: *u8, path_len: i64) -> i32 {
+    let cpath = fs_cstr(path, path_len)
+    if unlinkat(at_fdcwd, cpath, 0) == 0 {
+        return 0
+    }
+    if unlinkat(at_fdcwd, cpath, at_removedir) == 0 {
+        return 0
+    }
+    return 1
+}
+
+pub extern "C" fn kova_fs_rename(old_path: *u8, old_len: i64, new_path: *u8, new_len: i64) -> i32 {
+    let cold = fs_cstr(old_path, old_len)
+    let cnew = fs_cstr(new_path, new_len)
+    if renameat(at_fdcwd, cold, at_fdcwd, cnew) == 0 {
+        return 0
+    }
+    return 1
+}
+
+// kova_fs_file_size returns the file's length in bytes, or -1 when the path
+// cannot be opened. The length comes from the opened descriptor, so it is the
+// same number kova_fs_read_file would read.
+pub extern "C" fn kova_fs_file_size(path: *u8, path_len: i64) -> i64 {
+    let cpath = fs_cstr(path, path_len)
+    let fd = __open(cpath, o_read, mode_file)
+    if fd < 0 {
+        return 0 - 1
+    }
+    let size = __lseek(fd, 0, seek_end)
+    __close(fd)
+    if size < 0 {
+        return 0 - 1
+    }
+    return size
+}
+
+// ---- The Result-aware entry points ----
+//
+// Same work, different reporting: instead of an i32 error code these write the
+// byte count and the KOVA_IO_ERR_* code through out-parameters, so the
+// emitted `Result<String, i32>` can carry both. A zero-length file is a
+// success with len 0, which is the distinction test_fs_result_api checks.
+
+pub extern "C" fn kova_fs_read_to_string(path: *u8, path_len: i64, out_data: **u8, out_len: *i64, out_err: *i32) {
+    (*out_data) = 0 as *u8;
+    (*out_len) = 0;
+    (*out_err) = io_err_none
+    let cpath = fs_cstr(path, path_len)
+    let fd = __open(cpath, o_read, mode_file)
+    if fd < 0 {
+        (*out_err) = map_errno_to_io_err((*(__errno_location())) as i32)
+        return
+    }
+    let size = __lseek(fd, 0, seek_end)
+    if size < 0 {
+        (*out_err) = map_errno_to_io_err((*(__errno_location())) as i32)
+        __close(fd)
+        return
+    }
+    if __lseek(fd, 0, seek_set) < 0 {
+        (*out_err) = map_errno_to_io_err((*(__errno_location())) as i32)
+        __close(fd)
+        return
+    }
+    let buf = kova_gc_alloc_owned(size + 1)
+    if (buf as i64) == 0 {
+        (*out_err) = io_err_nomem
+        __close(fd)
+        return
+    }
+    let bad = 0
+    let n = fs_read_to_end(fd, buf, size, (&bad) as *i32)
+    if bad == 1 {
+        let e = (*(__errno_location())) as i32
+        __close(fd);
+        (*out_err) = map_errno_to_io_err(e)
+        return
+    }
+    __close(fd);
+    (*(buf + n)) = 0 as u8;
+    (*out_data) = buf;
+    (*out_len) = n;
+    (*out_err) = io_err_none
+}
+
+pub extern "C" fn kova_fs_write_string(path: *u8, path_len: i64, data: *u8, data_len: i64, out_written: *i64, out_err: *i32) {
+    (*out_written) = 0;
+    (*out_err) = io_err_none
+    let cpath = fs_cstr(path, path_len)
+    let fd = __open(cpath, o_write_trunc, mode_file)
+    if fd < 0 {
+        (*out_err) = map_errno_to_io_err((*(__errno_location())) as i32)
+        return
+    }
+    let done = fs_write_all(fd, data, data_len)
+    let write_err = 0
+    if done != data_len {
+        write_err = (*(__errno_location())) as i32
+    }
+    let close_err = __close(fd)
+    if done != data_len {
+        (*out_err) = map_errno_to_io_err(write_err)
+        return
+    }
+    if close_err != 0 {
+        (*out_err) = map_errno_to_io_err((*(__errno_location())) as i32)
+        return
+    }
+    (*out_written) = done;
+    (*out_err) = io_err_none
+}
+
+pub extern "C" fn kova_fs_append_string(path: *u8, path_len: i64, data: *u8, data_len: i64, out_written: *i64, out_err: *i32) {
+    (*out_written) = 0;
+    (*out_err) = io_err_none
+    let cpath = fs_cstr(path, path_len)
+    let fd = __open(cpath, o_write_append, mode_file)
+    if fd < 0 {
+        (*out_err) = map_errno_to_io_err((*(__errno_location())) as i32)
+        return
+    }
+    let done = fs_write_all(fd, data, data_len)
+    let write_err = 0
+    if done != data_len {
+        write_err = (*(__errno_location())) as i32
+    }
+    let close_err = __close(fd)
+    if done != data_len {
+        (*out_err) = map_errno_to_io_err(write_err)
+        return
+    }
+    if close_err != 0 {
+        (*out_err) = map_errno_to_io_err((*(__errno_location())) as i32)
+        return
+    }
+    (*out_written) = done;
+    (*out_err) = io_err_none
+}

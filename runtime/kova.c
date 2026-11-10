@@ -275,78 +275,13 @@ static char *make_cstr(const char *path, int64_t path_len) {
 // Use output parameters instead of struct-by-value returns to avoid
 // ABI mismatches between C and LLVM IR struct layouts.
 
-int32_t kova_fs_read_file(const char *path, int64_t path_len,
-                           char **out_data, int64_t *out_len) {
-    // Initialize output slots to empty (NULL, 0) so callers get a
-    // well-defined empty String on error rather than undefined data.
-    *out_data = NULL;
-    *out_len = 0;
-    char *cpath = make_cstr(path, path_len);
-    FILE *f = fopen(cpath, "rb");
-    if (!f) return 1;
-    fseek(f, 0, SEEK_END);
-    long size = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    if (size < 0) { fclose(f); return 2; }
-    char *buf = (char *)kova_gc_alloc_owned(size + 1);
-    if (!buf) { fclose(f); return 3; }
-    size_t nread = fread(buf, 1, size, f);
-    fclose(f);
-    buf[nread] = '\0';
-    *out_data = buf;
-    *out_len = (int64_t)nread;
-    return 0;
-}
 
-int32_t kova_fs_write_file(const char *path, int64_t path_len,
-                           const char *data, int64_t data_len) {
-    char *cpath = make_cstr(path, path_len);
-    FILE *f = fopen(cpath, "wb");
-    if (!f) return 1;
-    size_t nwritten = fwrite(data, 1, data_len, f);
-    fclose(f);
-    return (nwritten == (size_t)data_len) ? 0 : 2;
-}
 
-int32_t kova_fs_append_file(const char *path, int64_t path_len,
-                            const char *data, int64_t data_len) {
-    char *cpath = make_cstr(path, path_len);
-    FILE *f = fopen(cpath, "ab");
-    if (!f) return 1;
-    size_t nwritten = fwrite(data, 1, data_len, f);
-    fclose(f);
-    return (nwritten == (size_t)data_len) ? 0 : 2;
-}
 
-int32_t kova_fs_exists(const char *path, int64_t path_len) {
-    char *cpath = make_cstr(path, path_len);
-    struct stat st;
-    return stat(cpath, &st) == 0 ? 1 : 0;
-}
 
-int32_t kova_fs_mkdir(const char *path, int64_t path_len) {
-    char *cpath = make_cstr(path, path_len);
-    return mkdir(cpath, 0755) == 0 ? 0 : 1;
-}
 
-int32_t kova_fs_remove(const char *path, int64_t path_len) {
-    char *cpath = make_cstr(path, path_len);
-    return remove(cpath) == 0 ? 0 : 1;
-}
 
-int32_t kova_fs_rename(const char *old_path, int64_t old_len,
-                       const char *new_path, int64_t new_len) {
-    char *cold = make_cstr(old_path, old_len);
-    char *cnew = make_cstr(new_path, new_len);
-    return rename(cold, cnew) == 0 ? 0 : 1;
-}
 
-int64_t kova_fs_file_size(const char *path, int64_t path_len) {
-    char *cpath = make_cstr(path, path_len);
-    struct stat st;
-    if (stat(cpath, &st) != 0) return -1;
-    return (int64_t)st.st_size;
-}
 
 // ============================================================
 // std.fs runtime: result-aware file I/O
@@ -372,116 +307,8 @@ static int32_t map_errno_to_io_err(int e) {
     }
 }
 
-void kova_fs_read_to_string(const char *path, int64_t path_len,
-                             char **out_data, int64_t *out_len,
-                             int32_t *out_err) {
-    // Initialize output slots to empty so callers get a well-defined
-    // value on error rather than undefined data.
-    *out_data = NULL;
-    *out_len = 0;
-    *out_err = KOVA_IO_ERR_NONE;
 
-    char *cpath = make_cstr(path, path_len);
-    errno = 0;
-    FILE *f = fopen(cpath, "rb");
-    if (!f) {
-        *out_err = map_errno_to_io_err(errno);
-        return;
-    }
-    if (fseek(f, 0, SEEK_END) != 0) {
-        *out_err = map_errno_to_io_err(errno);
-        fclose(f);
-        return;
-    }
-    long size = ftell(f);
-    if (size < 0) {
-        *out_err = map_errno_to_io_err(errno);
-        fclose(f);
-        return;
-    }
-    if (fseek(f, 0, SEEK_SET) != 0) {
-        *out_err = map_errno_to_io_err(errno);
-        fclose(f);
-        return;
-    }
-    // Allocate size + 1 (a size of 0 still allocates 1 byte for the
-    // NUL terminator, so empty files return a valid empty String).
-    char *buf = (char *)kova_gc_alloc_owned((size_t)size + 1);
-    if (!buf) {
-        *out_err = KOVA_IO_ERR_NOMEM;
-        fclose(f);
-        return;
-    }
-    size_t nread = fread(buf, 1, (size_t)size, f);
-    int fread_err = ferror(f);
-    int feof_flag = feof(f);
-    fclose(f);
-    if (fread_err && !feof_flag) {
-        // Genuine I/O error (not EOF).
-        *out_err = KOVA_IO_ERR_IO;
-        return;
-    }
-    buf[nread] = '\0';
-    *out_data = buf;
-    *out_len = (int64_t)nread;
-    *out_err = KOVA_IO_ERR_NONE;
-}
 
-void kova_fs_write_string(const char *path, int64_t path_len,
-                           const char *data, int64_t data_len,
-                           int64_t *out_written, int32_t *out_err) {
-    *out_written = 0;
-    *out_err = KOVA_IO_ERR_NONE;
-
-    char *cpath = make_cstr(path, path_len);
-    errno = 0;
-    FILE *f = fopen(cpath, "wb");
-    if (!f) {
-        *out_err = map_errno_to_io_err(errno);
-        return;
-    }
-    size_t nwritten = fwrite(data, 1, (size_t)data_len, f);
-    int fwrite_err = ferror(f);
-    int close_err = fclose(f);
-    if (fwrite_err) {
-        *out_err = KOVA_IO_ERR_IO;
-        return;
-    }
-    if (close_err != 0) {
-        *out_err = map_errno_to_io_err(errno);
-        return;
-    }
-    *out_written = (int64_t)nwritten;
-    *out_err = KOVA_IO_ERR_NONE;
-}
-
-void kova_fs_append_string(const char *path, int64_t path_len,
-                            const char *data, int64_t data_len,
-                            int64_t *out_written, int32_t *out_err) {
-    *out_written = 0;
-    *out_err = KOVA_IO_ERR_NONE;
-
-    char *cpath = make_cstr(path, path_len);
-    errno = 0;
-    FILE *f = fopen(cpath, "ab");
-    if (!f) {
-        *out_err = map_errno_to_io_err(errno);
-        return;
-    }
-    size_t nwritten = fwrite(data, 1, (size_t)data_len, f);
-    int fwrite_err = ferror(f);
-    int close_err = fclose(f);
-    if (fwrite_err) {
-        *out_err = KOVA_IO_ERR_IO;
-        return;
-    }
-    if (close_err != 0) {
-        *out_err = map_errno_to_io_err(errno);
-        return;
-    }
-    *out_written = (int64_t)nwritten;
-    *out_err = KOVA_IO_ERR_NONE;
-}
 
 // ============================================================
 // std.string runtime: string operations
@@ -503,150 +330,23 @@ void kova_fs_append_string(const char *path, int64_t path_len,
 // std.io runtime: stdin / stderr
 // ============================================================
 
-kova_str_slice kova_io_read_line(void) {
-    kova_str_slice res = {NULL, 0};
-    char *buf = NULL;
-    size_t cap = 0;
-    ssize_t n = getline(&buf, &cap, stdin);
-    if (n <= 0) {
-        if (buf) free(buf);
-        return res;
-    }
-    // Copy to GC-allocated buffer
-    char *gcbuf = (char *)kova_gc_alloc_owned(n + 1);
-    memcpy(gcbuf, buf, n);
-    gcbuf[n] = '\0';
-    free(buf);
-    // Strip trailing newline
-    if (n > 0 && gcbuf[n - 1] == '\n') n--;
-    res.ptr = gcbuf;
-    res.len = n;
-    return res;
-}
 
 // Result-aware line reader. Output parameter layout:
 //   *status_out  = 0 -> EOF, *out_data = NULL, *out_len = 0
 //   *status_out  = 1 -> Ok(Some(line)), *out_data and *out_len filled
 //   *status_out  = 2 -> I/O error, *out_err = KOVA_IO_ERR_* code
-void kova_io_read_line_result(char **out_data, int64_t *out_len,
-                               int32_t *status_out, int32_t *out_err) {
-    *out_data = NULL;
-    *out_len = 0;
-    *status_out = 0;  // default: EOF
-    *out_err = KOVA_IO_ERR_NONE;
-
-    char *buf = NULL;
-    size_t cap = 0;
-    errno = 0;
-    ssize_t n = getline(&buf, &cap, stdin);
-    if (n < 0) {
-        // getline returns -1 on EOF or error. feof/ferror distinguish.
-        if (buf) free(buf);
-        if (ferror(stdin)) {
-            *status_out = 2;  // Err
-            *out_err = map_errno_to_io_err(errno);
-        } else {
-            *status_out = 0;  // EOF (Ok(None))
-        }
-        return;
-    }
-    if (n == 0) {
-        // Defensive: getline returned 0 bytes without EOF. Treat as EOF.
-        if (buf) free(buf);
-        *status_out = 0;
-        return;
-    }
-    // n > 0: a line was read. Copy to GC-allocated buffer.
-    char *gcbuf = (char *)kova_gc_alloc_owned((size_t)n + 1);
-    if (!gcbuf) {
-        if (buf) free(buf);
-        *status_out = 2;
-        *out_err = KOVA_IO_ERR_NOMEM;
-        return;
-    }
-    memcpy(gcbuf, buf, (size_t)n);
-    gcbuf[n] = '\0';
-    free(buf);
-    // Strip trailing newline (but not for empty input where n==0).
-    int64_t final_len = n;
-    if (final_len > 0 && gcbuf[final_len - 1] == '\n') {
-        final_len--;
-        // Also strip '\r' if present (CRLF line endings).
-        if (final_len > 0 && gcbuf[final_len - 1] == '\r') {
-            final_len--;
-        }
-    }
-    *out_data = gcbuf;
-    *out_len = final_len;
-    *status_out = 1;  // Ok(Some(line))
-}
 
 
 
 // Read the entire stdin stream into a GC-allocated buffer.
 // Returns {ptr, len}. len == 0 on EOF or read error.
-kova_str_slice kova_io_read_all(void) {
-    kova_str_slice res = {NULL, 0};
-    // Grow a heap buffer as we read chunks.
-    int64_t cap = 4096;
-    int64_t len = 0;
-    char *buf = (char *)kova_gc_alloc_owned(cap);
-    if (!buf) return res;
-    while (1) {
-        if (len + 4096 > cap) {
-            int64_t newcap = cap * 2;
-            char *newbuf = (char *)kova_gc_alloc_owned(newcap);
-            if (!newbuf) return res;
-            memcpy(newbuf, buf, len);
-            buf = newbuf;
-            cap = newcap;
-        }
-        size_t nread = fread(buf + len, 1, 4096, stdin);
-        len += (int64_t)nread;
-        if (nread < 4096) {
-            if (feof(stdin)) break;
-            if (ferror(stdin)) {
-                // Return what we have so far rather than dropping data.
-                break;
-            }
-        }
-    }
-    // NUL-terminate (does not affect len).
-    if (len >= cap) {
-        // Grow by one byte to safely NUL-terminate.
-        char *newbuf = (char *)kova_gc_alloc_owned(len + 1);
-        if (!newbuf) return res;
-        memcpy(newbuf, buf, len);
-        buf = newbuf;
-    }
-    buf[len] = '\0';
-    res.ptr = buf;
-    res.len = len;
-    return res;
-}
 
 // Read up to `max` bytes from stdin into `buf`.
 // Returns the number of bytes read (>= 0), or -1 on error.
 // A return value of 0 indicates EOF.
-int64_t kova_io_read_bytes(char *buf, int64_t max) {
-    if (!buf || max <= 0) return -1;
-    size_t nread = fread(buf, 1, (size_t)max, stdin);
-    if (nread == 0 && ferror(stdin)) return -1;
-    return (int64_t)nread;
-}
 
 
 // Check if stdin is at EOF. Returns 1 if EOF has been reached, 0 otherwise.
-int32_t kova_io_eof(void) {
-    // Peek without consuming: clear EOF if not set, then check.
-    // Note: if data is buffered by stdio, this may return 0 even though
-    // no more lines are available until the buffer is drained.
-    if (feof(stdin)) return 1;
-    int c = fgetc(stdin);
-    if (c == EOF) return 1;
-    ungetc(c, stdin);
-    return 0;
-}
 
 // ============================================================
 // Byte-level operations
