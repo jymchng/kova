@@ -1832,8 +1832,12 @@ func (c *checker) checkIdent(v *ast.Ident) Expr {
 			return &UnitLit{SpanV: v.S}
 		}
 	}
-	// Look up function in global symbol table
-	if fn, ok := c.prog.Symbols.Functions[name]; ok {
+	// Look up function in global symbol table, through the module's own
+	// declarations and imported names first: a function used as a *value*
+	// (`let f = helper; f(1)`) has to resolve to the same declaration the
+	// equivalent call `helper(1)` resolves to, including a private helper of
+	// the module the expression is written in.
+	if fn := c.lookupFunctionName(name); fn != nil {
 		return c.makeFunctionRef(fn, v.S)
 	}
 	// A `const` (of this module, or imported by short name). It is consulted

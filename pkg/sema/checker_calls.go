@@ -555,21 +555,24 @@ func (c *checker) checkCall(v *ast.CallExpr) Expr {
 		if len(id.Path) > 1 {
 			fn = c.lookupQualifiedFunction(id.Path)
 		}
-		// A name the module brought into scope with `use` names a function of
-		// the module its `use` points at; see pkg/sema/checker_imports.go.
+		// A bare name is resolved through the module's own declarations first
+		// (lookupFunctionName): a private helper of the module the call is
+		// written in is visible there, whatever its visibility, because `pub`
+		// governs cross-module access only.
+		//
+		// Then a name the module brought into scope with `use` names a function
+		// of the module its `use` points at; see pkg/sema/checker_imports.go.
 		// This is consulted before the nova-wide short-name slot because an
 		// import *selects*: `use nova::right::value;` must call right's
 		// `value` even when another module's `value` is what the nova-wide
 		// slot happens to hold. The nova-wide slot is the fallback for a name
-		// the module did not import -- checking it first made an explicit
-		// import silently call an unrelated function of the same name.
+		// the module did not declare or import -- checking it first made an
+		// explicit import silently call an unrelated function of the same
+		// name, and it holds only `pub` functions (the resolver registers
+		// nothing else there for a child module), so a bare call to a private
+		// function of *another* module still reports `unknown function`.
 		if fn == nil {
-			fn = c.importedFunction(name)
-		}
-		if fn == nil {
-			if f, ok := c.prog.Symbols.Functions[name]; ok {
-				fn = f
-			}
+			fn = c.lookupFunctionName(name)
 		}
 		if fn != nil {
 			// Validate parameter declaration ordering (defaults after required).

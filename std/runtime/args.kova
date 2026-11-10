@@ -56,7 +56,7 @@ pub extern "C" fn kova_arg_count() -> i64 {
 // kova_arg_strlen is the length of a NUL-terminated C string, which is what an
 // argv entry is. It stops at the terminator rather than trusting a length,
 // because the kernel gives a pointer and no length.
-pub fn kova_arg_strlen(s: *u8) -> i64 {
+fn kova_arg_strlen(s: *u8) -> i64 {
     let n: i64 = 0
     while *(s + n) != 0 {
         n = n + 1

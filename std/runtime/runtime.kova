@@ -444,7 +444,7 @@ pub extern "C" fn kova_str_cmp(a: *u8, a_len: i64, b: *u8, b_len: i64) -> i32 {
 // is_space_byte is the whitespace class the trim builtins strip: the C
 // `isspace` set for the ASCII range, spelled out so the runtime does not depend
 // on the C library's locale.
-pub fn is_space_byte(b: u8) -> bool {
+fn is_space_byte(b: u8) -> bool {
     if b == 32 {
         return true
     }

@@ -60,7 +60,7 @@ static in_pos: i64 = 0
 // The three outcomes are distinct so that callers can keep "no more data" and
 // "the read failed" apart - the C version asked feof()/ferror() for the same
 // distinction.
-pub fn io_fill() -> i64 {
+fn io_fill() -> i64 {
     if in_pos < in_len {
         return 1
     }
@@ -102,7 +102,7 @@ pub fn io_fill() -> i64 {
 // different amounts ("\n" for read_line, "\n" and then "\r" for
 // read_line_result), and doing it once with the trailing bytes still present
 // keeps that difference in one place.
-pub fn io_read_line_raw(status: *i64) -> KovaStrSlice {
+fn io_read_line_raw(status: *i64) -> KovaStrSlice {
     let empty = KovaStrSlice { ptr: 0 as *u8, len: 0 }
     let first = io_fill()
     if first != 1 {
@@ -162,7 +162,7 @@ pub fn io_read_line_raw(status: *i64) -> KovaStrSlice {
 
 // in_strip_newline returns len minus a trailing "\n" and, when that newline
 // followed a "\r", minus the "\r" as well.
-pub fn io_strip_newline(buf: *u8, len: i64, strip_cr: i64) -> i64 {
+fn io_strip_newline(buf: *u8, len: i64, strip_cr: i64) -> i64 {
     let n = len
     if n > 0 {
         if (*(buf + n - 1)) == 10 {

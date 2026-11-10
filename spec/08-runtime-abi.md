@@ -341,8 +341,13 @@ pub extern "C" fn kova_bytes_find_byte(s: *u8, len: i64, byte_val: i32) -> i64 {
 }
 ```
 
-`pub` is required: the runtime module is compiled as an ordinary module, and an
-item that is not public is not visible to the code written against it.
+`pub` is needed only when the caller is **another** module: the runtime module is
+compiled as an ordinary module, so a non-`pub` item is absent from the
+program-wide short-name slot and from the export lookup. Code written *inside*
+`std/runtime/*.kova` — a helper calling a helper, or a function calling a private
+`extern "C"` declaration — sees every item of its own module, `pub` or not
+(chapter 06 §10), which is why the runtime's internal helpers are declared plain
+`fn`.
 
 Two properties of that spelling make it a drop-in replacement:
 

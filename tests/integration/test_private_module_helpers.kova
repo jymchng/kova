@@ -1,0 +1,52 @@
+// `pub` governs cross-module access only: inside the module that declares an
+// item, every item is visible.
+//
+// This fixture is the runtime-port shape. Every helper below is declared
+// without `pub`, and every one of them is called from another function of the
+// same module - two of them from an `extern "C"` declaration that is private as
+// well. Before the resolver consulted the module's own declaration list, each of
+// these calls was `E-CALL-114 unknown function helper` even though the helper
+// was declared a few lines above, which is why every internal helper of
+// std/runtime/*.kova had to be marked `pub` before its own module could call it.
+//
+// The module is a file module (`mod util;` would pull in util.kova); an inline
+// module body is the same module machinery, so the rule is pinned here inline.
+
+mod util {
+    // Two private helpers, one calling the other.
+    fn double(n: i32) -> i32 { return n + n }
+
+    fn double_plus(n: i32, extra: i32) -> i32 { return double(n) + extra }
+
+    // A private extern declaration: a module item, so the module that declares
+    // it may call it. The symbol stays the C one (`write`), not a mangled name.
+    extern "C" fn write(fd: i32, buf: *u8, n: usize) -> isize;
+    extern "C" fn malloc(n: usize) -> *u8;
+
+    // A private helper that calls the private externs.
+    fn emit(byte: u8) -> isize {
+        let p = malloc(1)
+        *p = byte
+        return write(1, p, 1)
+    }
+
+    // Private, and used as a *value* rather than called: the same name in value
+    // position has to mean the same declaration the call position means.
+    fn triple(n: i32) -> i32 { return n * 3 }
+
+    pub fn report() -> i32 {
+        let f: fn(i32) -> i32 = triple
+        return double_plus(f(4), 1)
+    }
+
+    pub fn banner() -> isize {
+        return emit(66)   // 'B'
+    }
+}
+
+fn main() {
+    let n = util::banner()
+    println("")
+    println(util::report())
+    println(n)
+}

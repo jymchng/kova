@@ -34,9 +34,9 @@
 // access/mkdir/unlink/rmdir/rename have no such alias, so they are used under
 // their own names: no fixture declares a function with any of those names.
 
-pub extern "C" fn __open(path: *u8, flags: i32, mode: i32) -> i32;
-pub extern "C" fn __close(fd: i32) -> i32;
-pub extern "C" fn __lseek(fd: i32, off: i64, whence: i32) -> i64;
+extern "C" fn __open(path: *u8, flags: i32, mode: i32) -> i32;
+extern "C" fn __close(fd: i32) -> i32;
+extern "C" fn __lseek(fd: i32, off: i64, whence: i32) -> i64;
 pub extern "C" fn __read(fd: i32, buf: *u8, n: i64) -> i64;
 pub extern "C" fn __write(fd: i32, buf: *u8, n: i64) -> i64;
 pub extern "C" fn __errno_location() -> *i32;
@@ -47,7 +47,7 @@ pub extern "C" fn __errno_location() -> *i32;
 // to that user-facing function instead of the extern (the resolver bug that is
 // recorded as its own task). The `*at` names collide with nothing, take the
 // same arguments plus a directory descriptor, and are not variadic.
-pub extern "C" fn faccessat(dirfd: i32, path: *u8, mode: i32, flags: i32) -> i32;
+extern "C" fn faccessat(dirfd: i32, path: *u8, mode: i32, flags: i32) -> i32;
 pub extern "C" fn mkdirat(dirfd: i32, path: *u8, mode: i32) -> i32;
 pub extern "C" fn unlinkat(dirfd: i32, path: *u8, flags: i32) -> i32;
 pub extern "C" fn renameat(old_dirfd: i32, old_path: *u8, new_dirfd: i32, new_path: *u8) -> i32;
@@ -115,7 +115,7 @@ pub fn map_errno_to_io_err(e: i32) -> i32 {
 // NUL-terminated buffer for the libc calls. The buffer is GC-allocated and
 // owned, exactly as the C `make_cstr` did: it is handed to no one and released
 // by nothing, which is what the C version did too.
-pub fn fs_cstr(path: *u8, len: i64) -> *u8 {
+fn fs_cstr(path: *u8, len: i64) -> *u8 {
     let buf = kova_gc_alloc_owned(len + 1)
     kova_bytes_copy(buf, path, len);
     (*(buf + len)) = 0 as u8
@@ -125,7 +125,7 @@ pub fn fs_cstr(path: *u8, len: i64) -> *u8 {
 // fs_write_all writes len bytes, retrying on a short write. It returns the
 // number of bytes written, so a caller compares it against len instead of
 // having to interpret an errno: a short count is a failed write.
-pub fn fs_write_all(fd: i32, data: *u8, len: i64) -> i64 {
+fn fs_write_all(fd: i32, data: *u8, len: i64) -> i64 {
     let done: i64 = 0
     let ok = 1
     while done < len {
@@ -145,7 +145,7 @@ pub fn fs_write_all(fd: i32, data: *u8, len: i64) -> i64 {
 
 // fs_read_to_end reads from fd until EOF or until the buffer is full, which is
 // what the C fread(buf, 1, size, f) did for a file whose size was known.
-pub fn fs_read_to_end(fd: i32, buf: *u8, size: i64, err_out: *i32) -> i64 {
+fn fs_read_to_end(fd: i32, buf: *u8, size: i64, err_out: *i32) -> i64 {
     (*err_out) = 0
     let done: i64 = 0
     let stop = 0

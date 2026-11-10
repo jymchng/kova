@@ -1,0 +1,15 @@
+// The other half of the rule: `pub` still governs cross-module access, so a
+// private function of another module is not reachable from here. The qualified
+// spelling names the real problem (E-USE-PRIVATE), rather than the `unknown
+// function` a bare name gets, because only the qualified path names a module.
+
+mod m {
+    fn helper(n: i32) -> i32 { return n + 1 }
+
+    pub fn entry() -> i32 { return helper(1) }
+}
+
+fn main() {
+    println(m::entry())
+    println(m::helper(2))
+}

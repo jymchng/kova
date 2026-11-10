@@ -42,11 +42,11 @@ pub struct KovaSplitResult {
 // kova_split_part is the i-th element of a split result. The stride is written
 // out rather than taken from a `sizeof`: the runtime has no `sizeof`, and the
 // layout of KovaStrSlice is fixed at 16 bytes (pointer + length).
-pub fn kova_split_part(parts: *u8, i: i64) -> *KovaStrSlice {
+fn kova_split_part(parts: *u8, i: i64) -> *KovaStrSlice {
     return (parts + i * 16) as *KovaStrSlice
 }
 
-pub extern "C" fn strtoll(s: *u8, end: *u8, base: i32) -> i64;
+extern "C" fn strtoll(s: *u8, end: *u8, base: i32) -> i64;
 pub extern "C" fn malloc(n: usize) -> *u8;
 pub extern "C" fn free(p: *u8);
 
@@ -386,7 +386,7 @@ pub extern "C" fn kova_u64_to_str(value: u64, buf: *u8) {
 // kova_put_u64 writes `mag` in base 10 starting at offset `pos` and terminates
 // the text. Digits are produced least-significant first into a scratch buffer
 // and then reversed into the caller's buffer.
-pub fn kova_put_u64(mag: u64, buf: *u8, pos: i64) {
+fn kova_put_u64(mag: u64, buf: *u8, pos: i64) {
     let tmp: *u8 = malloc(32)
     let n: i64 = 0
     let m: u64 = mag

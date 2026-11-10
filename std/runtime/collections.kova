@@ -25,7 +25,7 @@
 // The multiplication is an i64 `mul`, which wraps exactly like the C
 // `hash *= 1099511628211ULL` did - signed wrap and unsigned wrap agree on the
 // low 64 bits, which is all the table reads.
-pub extern "C" fn kova_hash(data: *u8, len: i64) -> i64 {
+extern "C" fn kova_hash(data: *u8, len: i64) -> i64 {
     let hash: i64 = 1469598103934665603
     let i: i64 = 0
     while i < len {
@@ -43,7 +43,7 @@ pub extern "C" fn kova_hash(data: *u8, len: i64) -> i64 {
 
 // kova_vec_new: a Vec with no buffer. `{ null, 0, 0 }` - the emitter builds the
 // struct value and fills len/cap itself.
-pub extern "C" fn kova_vec_new() -> *u8 {
+extern "C" fn kova_vec_new() -> *u8 {
     return 0 as *u8
 }
 
@@ -115,11 +115,11 @@ pub extern "C" fn kova_vec_pop(data: *u8, len: *i64, elem_size: i64, out: *u8) -
 
 // kova_vec_len and kova_vec_is_empty are the length the descriptor already
 // holds; the emitter passes it by value because there is nothing to compute.
-pub extern "C" fn kova_vec_len(len: i64) -> i64 {
+extern "C" fn kova_vec_len(len: i64) -> i64 {
     return len
 }
 
-pub extern "C" fn kova_vec_is_empty(len: i64) -> i32 {
+extern "C" fn kova_vec_is_empty(len: i64) -> i32 {
     if len == 0 {
         return 1
     }
@@ -138,7 +138,7 @@ pub extern "C" fn kova_vec_is_empty(len: i64) -> i32 {
 // plain byte comparison of the stored key.
 
 // kova_hashmap_new: a map with no buckets yet. The first insert allocates 8.
-pub extern "C" fn kova_hashmap_new() -> *u8 {
+extern "C" fn kova_hashmap_new() -> *u8 {
     return 0 as *u8
 }
 
@@ -280,11 +280,11 @@ pub extern "C" fn kova_hashmap_remove(buckets: *u8, cap: i64, key_size: i64, val
     return 0
 }
 
-pub extern "C" fn kova_hashmap_len(len: i64) -> i64 {
+extern "C" fn kova_hashmap_len(len: i64) -> i64 {
     return len
 }
 
-pub extern "C" fn kova_hashmap_is_empty(len: i64) -> i32 {
+extern "C" fn kova_hashmap_is_empty(len: i64) -> i32 {
     if len == 0 {
         return 1
     }
@@ -298,7 +298,7 @@ pub extern "C" fn kova_hashmap_is_empty(len: i64) -> i32 {
 // case. The four wrappers exist so the emitter's declare lines stay one per
 // container operation rather than one per (container, arity) pair.
 
-pub extern "C" fn kova_set_new() -> *u8 {
+extern "C" fn kova_set_new() -> *u8 {
     return kova_hashmap_new()
 }
 

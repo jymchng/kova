@@ -89,23 +89,23 @@ static gc_table_used: i64 = 0
 
 // Tombstone marker for a deleted table slot: the C table used `(char *)1`, and
 // so does this one - an address no payload can have.
-pub fn gc_tombstone() -> *u8 {
+fn gc_tombstone() -> *u8 {
     return 1 as *u8
 }
 
 // gc_payload is the address a caller sees: the header plus its size.
-pub fn gc_payload(obj: *u8) -> *u8 {
+fn gc_payload(obj: *u8) -> *u8 {
     return obj + gc_header_bytes
 }
 
-pub fn gc_object_of(p: *u8) -> *GcObject {
+fn gc_object_of(p: *u8) -> *GcObject {
     return p as *GcObject
 }
 
 // gc_ptr_hash mixes a payload address into a table index. It only has to be
 // deterministic and spread aligned addresses; it deliberately avoids
 // multiplication, so nothing here can overflow an i64.
-pub fn gc_ptr_hash(p: *u8) -> i64 {
+fn gc_ptr_hash(p: *u8) -> i64 {
     let v: i64 = (p as i64) >> 4
     v = v ^ (v >> 17)
     v = (v ^ (v << 13)) & 1099511627775
@@ -113,14 +113,14 @@ pub fn gc_ptr_hash(p: *u8) -> i64 {
     return v
 }
 
-pub fn gc_slot_at(i: i64) -> *GcSlot {
+fn gc_slot_at(i: i64) -> *GcSlot {
     return (gc_table + i * gc_slot_bytes) as *GcSlot
 }
 
 // gc_table_put inserts or updates one entry. It grows the table first when the
 // load factor would pass 70%, tombstones included, and reuses the first
 // tombstone on the probe chain.
-pub fn gc_table_put(key: *u8, obj: *u8) {
+fn gc_table_put(key: *u8, obj: *u8) {
     if gc_table_cap == 0 || (gc_table_used + 1) * 10 >= gc_table_cap * 7 {
         gc_table_grow()
     }
@@ -159,7 +159,7 @@ pub fn gc_table_put(key: *u8, obj: *u8) {
 }
 
 // gc_lookup is the live object whose payload starts exactly at `p`, or null.
-pub fn gc_lookup(p: *u8) -> *GcObject {
+fn gc_lookup(p: *u8) -> *GcObject {
     if (p as i64) == 0 || gc_table_cap == 0 {
         return 0 as *GcObject
     }
@@ -187,7 +187,7 @@ pub fn gc_lookup(p: *u8) -> *GcObject {
 
 // gc_table_remove drops `key` from the table, leaving a tombstone so probe
 // chains that ran through the slot stay findable.
-pub fn gc_table_remove(p: *u8) {
+fn gc_table_remove(p: *u8) {
     if (p as i64) == 0 || gc_table_cap == 0 {
         return
     }
@@ -219,7 +219,7 @@ pub fn gc_table_remove(p: *u8) {
 
 // gc_table_grow doubles the table and reinserts every live entry. A failed
 // calloc keeps the old table: correctness does not depend on growth.
-pub fn gc_table_grow() {
+fn gc_table_grow() {
     let old_cap: i64 = gc_table_cap
     let old: *u8 = gc_table
     let new_cap: i64 = old_cap * 2
@@ -250,7 +250,7 @@ pub fn gc_table_grow() {
 
 // gc_child_count is how many heap pointers a payload holds. Only the recorded
 // stride layout has children; anything else has none.
-pub fn gc_child_count(obj: *GcObject) -> i64 {
+fn gc_child_count(obj: *GcObject) -> i64 {
     if (*(obj)).kind != gc_kind_stride {
         return 0
     }
@@ -261,7 +261,7 @@ pub fn gc_child_count(obj: *GcObject) -> i64 {
 }
 
 // gc_child is the i-th child pointer of a payload.
-pub fn gc_child(obj: *GcObject, i: i64) -> *u8 {
+fn gc_child(obj: *GcObject, i: i64) -> *u8 {
     let base: *u8 = gc_payload(obj as *u8)
     let at: *u8 = base + i * (*(obj)).stride + (*(obj)).child_off
     let word: *i64 = at as *i64
@@ -333,7 +333,7 @@ pub fn gc_alloc_owned(size: i64) -> *u8 {
 
 // gc_alloc_owned_strided is gc_alloc_owned for an array of `stride`-byte
 // elements whose heap pointer is at `off` inside the element.
-pub fn gc_alloc_owned_strided(size: i64, stride: i64) -> *u8 {
+fn gc_alloc_owned_strided(size: i64, stride: i64) -> *u8 {
     let p: *u8 = gc_alloc(size, stride)
     let obj: *GcObject = gc_lookup(p)
     if (obj as i64) != 0 {
@@ -362,7 +362,7 @@ pub fn gc_unlink(obj: *GcObject) {
 }
 
 // gc_free_object releases the children of a dead owner, then the object.
-pub fn gc_free_object(obj: *GcObject) {
+fn gc_free_object(obj: *GcObject) {
     let n: i64 = gc_child_count(obj)
     let i: i64 = 0
     while i < n {
@@ -381,7 +381,7 @@ pub fn gc_free_object(obj: *GcObject) {
 }
 
 // gc_mark_live marks `obj` and everything reachable from it as live.
-pub fn gc_mark_live_from(obj: *GcObject) {
+fn gc_mark_live_from(obj: *GcObject) {
     if (obj as i64) == 0 {
         return
     }
@@ -422,7 +422,7 @@ pub extern "C" fn kova_gc_alloc_owned(size: i64) -> *u8 {
 
 // kova_gc_alloc_strided: allocate an array of `stride`-byte elements whose
 // first word is a heap pointer (a Vec's backing buffer of heap values).
-pub extern "C" fn kova_gc_alloc_strided(size: i64, stride: i64) -> *u8 {
+extern "C" fn kova_gc_alloc_strided(size: i64, stride: i64) -> *u8 {
     return gc_alloc(size, stride)
 }
 
@@ -499,7 +499,7 @@ pub extern "C" fn kova_release(p: *u8) {
 }
 
 // kova_gc_rc: the reference count of the object `p` names, or 0.
-pub extern "C" fn kova_gc_rc(p: *u8) -> i64 {
+extern "C" fn kova_gc_rc(p: *u8) -> i64 {
     let obj: *GcObject = gc_lookup(p)
     if (obj as i64) == 0 {
         return 0
@@ -518,23 +518,23 @@ pub extern "C" fn kova_gc_stride_of(p: *u8) -> i64 {
     return (*(obj)).stride
 }
 
-pub extern "C" fn kova_gc_live_bytes() -> i64 {
+extern "C" fn kova_gc_live_bytes() -> i64 {
     return gc_live_bytes_total
 }
 
-pub extern "C" fn kova_gc_freed_bytes() -> i64 {
+extern "C" fn kova_gc_freed_bytes() -> i64 {
     return gc_freed_bytes_total
 }
 
-pub extern "C" fn kova_gc_alloc_count() -> i64 {
+extern "C" fn kova_gc_alloc_count() -> i64 {
     return gc_allocations
 }
 
-pub extern "C" fn kova_gc_free_count() -> i64 {
+extern "C" fn kova_gc_free_count() -> i64 {
     return gc_frees
 }
 
-pub extern "C" fn kova_gc_collect_count() -> i64 {
+extern "C" fn kova_gc_collect_count() -> i64 {
     return gc_collections
 }
 
@@ -635,10 +635,10 @@ pub extern "C" fn kova_gc_collect() -> i64 {
 // gc_unlink_dead_for_collect and gc_release_memory are the two operations the
 // collector performs on a dead object, behind names of their own so the
 // collection body reads as one step per line.
-pub fn gc_unlink_dead_for_collect(obj: *GcObject) {
+fn gc_unlink_dead_for_collect(obj: *GcObject) {
     gc_table_remove(gc_payload(obj as *u8))
 }
 
-pub fn gc_release_memory(block: *u8) {
+fn gc_release_memory(block: *u8) {
     free(block)
 }

@@ -200,15 +200,24 @@ emitted IR).
 
 ### How a Kova runtime works
 
-A runtime function is spelled `pub extern "C" fn` **with a body**:
+A runtime function is spelled `extern "C" fn` **with a body**, and `pub` when
+another module calls it:
 
 ```kova
-pub extern "C" fn kova_vec_len(v: *u8) -> i64 {
-    return (*(v as *VecHeader)).len
+pub extern "C" fn kova_vec_get(data: *u8, len: i64, elem_size: i64, idx: i64) -> *u8 {
+    if idx < 0 || idx >= len {
+        return 0 as *u8
+    }
+    return data + idx * elem_size
 }
 ```
 
-`extern` suppresses name mangling, so the emitted symbol is exactly `kova_vec_len`
+`pub` is needed because the emitter's call is written in the *program's* module,
+not in `std/runtime/collections.kova`; a helper that only its own module calls
+needs no `pub`, and most of the runtime's internal helpers are declared without it
+(chapter 06 §10: `pub` governs cross-module access only).
+
+`extern` suppresses name mangling, so the emitted symbol is exactly `kova_vec_get`
 — the name the emitter already declares — and the body makes it a definition
 rather than a declaration, so the C ABI in chapter 08 §4 applies to both sides.
 Nothing else is needed: `pkg/rtsrc` locates `std/runtime/*.kova`, parses it, and

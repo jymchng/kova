@@ -78,6 +78,55 @@ func (c *checker) userDeclaresFunction(path []string) bool {
 	return c.lookupQualifiedFunction(path) != nil
 }
 
+// lookupFunctionName resolves a bare (single-segment) function name the way a
+// call written in a module body is resolved: the module's *own* declaration
+// wins, then a name the module brought into scope with `use`, and only then the
+// program-wide short-name slot the resolver fills for a `pub` function (or any
+// function of the root module).
+//
+// The resolver registers a function under its short name only when it is `pub`
+// or belongs to the root module, so a private helper of a child module used to
+// be reachable *only* by its module-qualified path -- even from inside that very
+// module:
+//
+//	mod m {
+//	    fn helper(n: i32) -> i32 { return n + 1 }       // private helper
+//	    pub fn caller() -> i32 { return helper(1) }     // E-CALL-114
+//	}
+//
+// was rejected with `E-CALL-114 unknown function helper` for the function
+// declared eight lines above the call, and every internal helper of
+// std/runtime/*.kova had to be made `pub` before its own module could call it.
+// Public visibility governs *cross-module* access; inside a module every item is
+// visible, so the module's own declaration list -- which the resolver fills
+// whatever the visibility, exactly like Module.Consts for lookupConstName -- is
+// consulted explicitly.
+//
+// Registering the short name globally instead would make two modules that each
+// declare a private `helper` shadow one another, and a bare call written in a
+// third module could then reach a private function *before* the visibility
+// check could reject it. So the declaring module's own list is consulted and the
+// program-wide slot keeps exactly the reach it had: a private function of
+// another module is still not a candidate for a bare name, and its qualified
+// spelling still trips the `E-USE-PRIVATE` check in checkCall.
+//
+// Methods are skipped: `foo(..)` written bare names a free function, and a
+// method of the same short name in the same module's impl blocks is reached
+// through its owner type.
+func (c *checker) lookupFunctionName(name string) *Function {
+	if c.cur != nil {
+		for _, f := range c.cur.Functions {
+			if f != nil && f.Name == name && !f.IsMethod {
+				return f
+			}
+		}
+	}
+	if f := c.importedFunction(name); f != nil {
+		return f
+	}
+	return c.prog.Symbols.Functions[name]
+}
+
 // lookupQualifiedFunction resolves a multi-segment function path against the
 // spellings qualifiedCandidates produces and returns the first match, or nil
 // when the path names no declared function.

@@ -42,7 +42,7 @@
 // keeps the runtime correct until that lookup is fixed; the bytes still go to
 // the same place.
 pub extern "C" fn __write(fd: i32, buf: *u8, n: i64) -> i64;
-pub extern "C" fn strfromd(dst: *u8, n: i64, fmt: *u8, v: f64) -> i32;
+extern "C" fn strfromd(dst: *u8, n: i64, fmt: *u8, v: f64) -> i32;
 pub extern "C" fn exit(code: i32);
 pub extern "C" fn abort();
 pub extern "C" fn malloc(n: usize) -> *u8;
@@ -62,7 +62,7 @@ static fmt_scratch: *u8 = 0 as *u8
 // fmt_scratch_base hands out the shared scratch block, allocating it on first
 // use. A failed malloc would be a broken process anyway; the callers below all
 // write through the pointer, so a null simply crashes where a null always does.
-pub fn fmt_scratch_base() -> *u8 {
+fn fmt_scratch_base() -> *u8 {
     if (fmt_scratch as i64) == 0 {
         fmt_scratch = malloc(fmt_scratch_bytes as usize)
     }
@@ -74,7 +74,7 @@ pub fn fmt_scratch_base() -> *u8 {
 // fmt_write_all writes n bytes to fd, retrying a short write. A negative result
 // from write(2) is a hard error for a stream we do not own, so it stops rather
 // than spins.
-pub fn fmt_write_all(fd: i32, p: *u8, n: i64) {
+fn fmt_write_all(fd: i32, p: *u8, n: i64) {
     if n <= 0 {
         return
     }
@@ -97,7 +97,7 @@ pub fn fmt_write_all(fd: i32, p: *u8, n: i64) {
 }
 
 // fmt_newline writes the single byte that ends a println.
-pub fn fmt_newline(fd: i32) {
+fn fmt_newline(fd: i32) {
     let p: *u8 = fmt_scratch_base() + fmt_print_off
     (*(p)) = 10
     fmt_write_all(fd, p, 1)
@@ -112,7 +112,7 @@ pub fn fmt_newline(fd: i32) {
 // on each is the exact text.
 
 // fmt_text_panic_prefix is "kova: panic: " (13 bytes).
-pub fn fmt_text_panic_prefix() -> i64 {
+fn fmt_text_panic_prefix() -> i64 {
     let p: *u8 = fmt_scratch_base() + fmt_text_off
     (*(p + 0)) = 107   // k
     (*(p + 1)) = 111   // o
@@ -132,7 +132,7 @@ pub fn fmt_text_panic_prefix() -> i64 {
 
 // fmt_text_no_message is "(no message)" (12 bytes), the message used when
 // kova_panic is handed a null pointer.
-pub fn fmt_text_no_message() -> i64 {
+fn fmt_text_no_message() -> i64 {
     let p: *u8 = fmt_scratch_base() + fmt_text_off
     (*(p + 0)) = 40    // (
     (*(p + 1)) = 110   // n
@@ -150,7 +150,7 @@ pub fn fmt_text_no_message() -> i64 {
 }
 
 // fmt_text_double_panic is "kova: double panic detected; aborting\n" (39 bytes).
-pub fn fmt_text_double_panic() -> i64 {
+fn fmt_text_double_panic() -> i64 {
     let p: *u8 = fmt_scratch_base() + fmt_text_off
     (*(p + 0)) = 107   // k
     (*(p + 1)) = 111   // o
@@ -195,7 +195,7 @@ pub fn fmt_text_double_panic() -> i64 {
 
 // fmt_text_kova_prefix is "kova: " (6 bytes), the prefix of
 // kova_abort_with_msg.
-pub fn fmt_text_kova_prefix() -> i64 {
+fn fmt_text_kova_prefix() -> i64 {
     let p: *u8 = fmt_scratch_base() + fmt_text_off
     (*(p + 0)) = 107   // k
     (*(p + 1)) = 111   // o
@@ -207,7 +207,7 @@ pub fn fmt_text_kova_prefix() -> i64 {
 }
 
 // fmt_cstr_len counts the bytes before the NUL that ends a C string.
-pub fn fmt_cstr_len(s: *u8) -> i64 {
+fn fmt_cstr_len(s: *u8) -> i64 {
     if (s as i64) == 0 {
         return 0
     }
@@ -239,7 +239,7 @@ pub fn fmt_cstr_len(s: *u8) -> i64 {
 //   ftype  0 = `%g` (the default), 1 = `%f`, 2 = `%e`
 
 // fmt_hex_letter is the 'x'/'X' that follows a 0x prefix.
-pub fn fmt_hex_letter(upper: i64) -> u8 {
+fn fmt_hex_letter(upper: i64) -> u8 {
     if upper != 0 {
         return 88
     }
@@ -247,7 +247,7 @@ pub fn fmt_hex_letter(upper: i64) -> u8 {
 }
 
 // fmt_is_prefix_letter is true for the letter of a 0x, 0o or 0b prefix.
-pub fn fmt_is_prefix_letter(b: u8) -> bool {
+fn fmt_is_prefix_letter(b: u8) -> bool {
     if b == 120 || b == 88 || b == 111 || b == 98 {
         return true
     }
@@ -261,7 +261,7 @@ pub fn fmt_is_prefix_letter(b: u8) -> bool {
 // of the zeros: `{n:06}` is `000042`, `{neg:08x}` is `-0x0002a`. The two are not
 // alternatives - a negative value written in a base has both - so the head is
 // measured for the sign first and then for the prefix.
-pub extern "C" fn kova_fmt_pad(body: *u8, blen: i64, width: i64, align: i64, fill: i64, zero: i64, out_len: *i64) -> *u8 {
+extern "C" fn kova_fmt_pad(body: *u8, blen: i64, width: i64, align: i64, fill: i64, zero: i64, out_len: *i64) -> *u8 {
     let pad: i64 = 0
     if width > blen {
         pad = width - blen
@@ -355,7 +355,7 @@ pub extern "C" fn kova_fmt_pad(body: *u8, blen: i64, width: i64, align: i64, fil
 // kova_fmt_magnitude renders mag in `base`, most significant digit first, and
 // returns the number of bytes written. The digits are reversed into a scratch
 // buffer first because the division produces them least significant first.
-pub extern "C" fn kova_fmt_magnitude(mag: u64, base: i64, upper: i64, out: *u8) -> i64 {
+extern "C" fn kova_fmt_magnitude(mag: u64, base: i64, upper: i64, out: *u8) -> i64 {
     let b: i64 = base
     if b < 2 || b > 16 {
         b = 10
@@ -394,7 +394,7 @@ pub extern "C" fn kova_fmt_magnitude(mag: u64, base: i64, upper: i64, out: *u8) 
 
 // fmt_int_body renders v (with its sign and any base prefix) into `out` and
 // returns the byte count. It is shared by kova_fmt_int and the print surface.
-pub fn fmt_int_body(out: *u8, v: i64, base_in: i64, upper: i64) -> i64 {
+fn fmt_int_body(out: *u8, v: i64, base_in: i64, upper: i64) -> i64 {
     let base: i64 = base_in
     if base != 2 && base != 8 && base != 16 {
         base = 10
@@ -464,7 +464,7 @@ pub extern "C" fn kova_fmt_uint(v: u64, base: i64, upper: i64, width: i64, align
 // fmt_float_spec writes a strfromd conversion such as "%.3f" or "%g" into `out`
 // and returns its byte length. A negative prec means "no precision named", which
 // is what `{}` and `{:f}` both mean.
-pub fn fmt_float_spec(out: *u8, prec: i64, conv: u8) -> i64 {
+fn fmt_float_spec(out: *u8, prec: i64, conv: u8) -> i64 {
     (*(out)) = 37
     let k: i64 = 1
     if prec >= 0 {
@@ -574,7 +574,7 @@ pub extern "C" fn kova_print_float(v: f64) {
 }
 
 // fmt_write_word writes "true" or "false".
-pub fn fmt_write_word(v: i64) {
+fn fmt_write_word(v: i64) {
     let p: *u8 = fmt_scratch_base() + fmt_print_off
     if v != 0 {
         (*(p)) = 116
@@ -600,7 +600,7 @@ pub extern "C" fn kova_print_bool(v: i32) {
     fmt_write_word(v as i64)
 }
 
-pub extern "C" fn kova_print_bool_int(v: i32) {
+extern "C" fn kova_print_bool_int(v: i32) {
     fmt_write_word(v as i64)
 }
 
@@ -620,7 +620,7 @@ pub extern "C" fn kova_eprint_str(ptr: *u8, len: i64) {
     }
 }
 
-pub extern "C" fn kova_eprintln_str(ptr: *u8, len: i64) {
+extern "C" fn kova_eprintln_str(ptr: *u8, len: i64) {
     if len > 0 {
         fmt_write_all(2, ptr, len)
     }
@@ -681,7 +681,7 @@ pub extern "C" fn kova_panic(msg: *u8) {
 
 // kova_abort_with_msg is "kova: <msg>" followed by abort, used where a panic
 // would be a lie: the process is in a state no program can continue from.
-pub extern "C" fn kova_abort_with_msg(msg: *u8) {
+extern "C" fn kova_abort_with_msg(msg: *u8) {
     let n: i64 = fmt_text_kova_prefix()
     fmt_write_all(2, fmt_scratch_base() + fmt_text_off, n)
     if (msg as i64) != 0 {

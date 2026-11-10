@@ -434,6 +434,16 @@ The standard-library contents are specified in chapter 10.
 An item declared without `pub` is **private** to its module. A `pub` item is
 reachable from another module by a qualified path or through a `use` import.
 
+`pub` governs **cross-module** access only: inside the module that declares an
+item, every item is visible, whether or not it is `pub`. A private helper is
+called by the module's own functions with a bare name, exactly as a `pub` one is,
+and a private `extern "C" fn` declaration is callable from the module that
+declares it. (The reference implementation resolved a bare name only through the
+program-wide short-name slot, which the resolver fills for `pub` items, so a
+private helper of a child module was `E-CALL-114 unknown function` inside its own
+module; every internal helper of the standard library's runtime modules had to be
+made `pub` for that reason alone.)
+
 Visibility is enforced on **qualified paths** (`m::item`) and on imports. A bare
 name is shared across modules: the root module's declaration wins a name
 collision, so a bare name is not the way to cross a module boundary. Write
