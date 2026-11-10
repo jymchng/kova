@@ -75,11 +75,11 @@ type ref struct {
 }
 
 type field struct {
-	Go     string // Go field name, printed verbatim by the dumper
-	Kova   string // Kova field name (snake_case)
-	Ref    ref
-	Embed  bool
-	Doc    string
+	Go    string // Go field name, printed verbatim by the dumper
+	Kova  string // Kova field name (snake_case)
+	Ref   ref
+	Embed bool
+	Doc   string
 }
 
 type structT struct {
@@ -841,6 +841,150 @@ func manifest(m *model) string {
 }
 
 // ---------------------------------------------------------------------------
+// generation, in-process
+// ---------------------------------------------------------------------------
+//
+// The generator is split so a test can drive it without a subprocess:
+// outputFiles builds the content of every file astgen owns, checkStale compares
+// that content with what is committed, and writeFiles installs it. main is the
+// only part that talks to the process (flags, exit codes).
+//
+// This shape exists because of how the guard below was missing before it: the
+// check lived inside main, so the only way to exercise it was to run the
+// binary, and nothing in the test suite did -- compiler/ast.kova drifted from
+// pkg/ast until it would not even parse (`finally: Vec<Block>`, and `finally`
+// is a keyword). A generated file that no test compares is not maintained, it
+// is merely committed.
+
+// generatedFiles is the base name of every file astgen owns, in output order.
+var generatedFiles = []string{"ast.kova", "ast.shape"}
+
+// outputFiles parses stage-0 and renders the mirror. The map is keyed by base
+// name; warnings are non-fatal notes worth printing.
+func outputFiles() (map[string]string, []string, error) {
+	ps := newParser()
+	for _, dir := range []string{"pkg/diagnostics", "pkg/ast"} {
+		if err := ps.addDir(dir); err != nil {
+			return nil, nil, err
+		}
+	}
+	ps.build()
+	// diagnostics.Position / diagnostics.Span are mirrored as Kova structs too.
+	ps.resolve()
+
+	return map[string]string{
+		"ast.kova":  generate(ps.m),
+		"ast.shape": manifest(ps.m),
+	}, ps.warnings, nil
+}
+
+// checkStale compares the generated content with the files in dir and returns a
+// diff-like report, one block per file that is missing or out of date. It
+// returns the empty string when everything is up to date.
+//
+// The report names the field and the line, not just the file: "compiler/ast.kova
+// is stale" says nothing about which of 1300 lines moved, and the whole point is
+// that somebody edited pkg/ast without regenerating.
+func checkStale(dir string, files map[string]string) string {
+	var b strings.Builder
+	for _, name := range generatedFiles {
+		want, ok := files[name]
+		if !ok {
+			continue
+		}
+		path := filepath.Join(dir, name)
+		got, err := os.ReadFile(path)
+		if err != nil {
+			fmt.Fprintf(&b, "%s: missing; regenerate with `go run ./cmd/astgen`\n", path)
+			continue
+		}
+		if string(got) == want {
+			continue
+		}
+		fmt.Fprintf(&b, "%s: stale; regenerate with `go run ./cmd/astgen`\n", path)
+		b.WriteString(firstDifference(string(got), want))
+	}
+	return b.String()
+}
+
+// firstDifference renders the first line on which the committed text and the
+// generated text disagree, labelled with the field that line declares when it
+// declares one.
+func firstDifference(committed, generated string) string {
+	got := strings.Split(committed, "\n")
+	want := strings.Split(generated, "\n")
+	n := len(got)
+	if len(want) > n {
+		n = len(want)
+	}
+	for i := 0; i < n; i++ {
+		var g, w string
+		if i < len(got) {
+			g = got[i]
+		}
+		if i < len(want) {
+			w = want[i]
+		}
+		if g == w {
+			continue
+		}
+		var b strings.Builder
+		switch {
+		case fieldOf(g) != "":
+			fmt.Fprintf(&b, "  field `%s`, line %d:\n", fieldOf(g), i+1)
+		case fieldOf(w) != "":
+			fmt.Fprintf(&b, "  field `%s`, line %d:\n", fieldOf(w), i+1)
+		default:
+			fmt.Fprintf(&b, "  line %d:\n", i+1)
+		}
+		fmt.Fprintf(&b, "  - committed: %s\n", g)
+		fmt.Fprintf(&b, "  + generated: %s\n", w)
+		return b.String()
+	}
+	return ""
+}
+
+// fieldOf reports the field name a generated struct line declares, so the
+// report can name it instead of leaving the reader to parse the line. It
+// returns "" for a line that declares no field (a brace, a comment, a header).
+func fieldOf(line string) string {
+	line = strings.TrimSpace(line)
+	if line == "" || strings.HasPrefix(line, "//") || strings.HasPrefix(line, "#") {
+		return ""
+	}
+	name, _, ok := strings.Cut(line, ":")
+	if !ok {
+		return ""
+	}
+	name = strings.TrimSpace(name)
+	if name == "" || strings.ContainsAny(name, " \t{}()<>[]") {
+		return ""
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		isIdent := c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+		if !isIdent {
+			return ""
+		}
+	}
+	return name
+}
+
+// writeFiles installs the generated content in dir.
+func writeFiles(dir string, files map[string]string) error {
+	for _, name := range generatedFiles {
+		path := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(path, []byte(files[name]), 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ---------------------------------------------------------------------------
 // main
 // ---------------------------------------------------------------------------
 
@@ -851,59 +995,30 @@ func main() {
 	)
 	flag.Parse()
 
-	ps := newParser()
-	for _, dir := range []string{"pkg/diagnostics", "pkg/ast"} {
-		if err := ps.addDir(dir); err != nil {
-			fmt.Fprintf(os.Stderr, "astgen: %v\n", err)
-			os.Exit(1)
-		}
-	}
-	ps.build()
-	// diagnostics.Position / diagnostics.Span are mirrored as Kova structs too.
-	ps.resolve()
-
-	for _, w := range ps.warnings {
+	files, warnings, err := outputFiles()
+	for _, w := range warnings {
 		fmt.Fprintf(os.Stderr, "astgen: note: %s\n", w)
 	}
-
-	astSrc := generate(ps.m)
-	man := manifest(ps.m)
-
-	files := map[string]string{
-		filepath.Join(*out, "ast.kova"):   astSrc,
-		filepath.Join(*out, "ast.shape"):  man,
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "astgen: %v\n", err)
+		os.Exit(1)
 	}
-	names := make([]string, 0, len(files))
-	for n := range files {
-		names = append(names, n)
-	}
-	sort.Strings(names)
 
 	if *check {
-		stale := false
-		for _, n := range names {
-			old, err := os.ReadFile(n)
-			if err != nil || string(old) != files[n] {
-				fmt.Fprintf(os.Stderr, "astgen: %s is stale\n", n)
-				stale = true
-			}
-		}
-		if stale {
+		report := checkStale(*out, files)
+		if report != "" {
+			fmt.Fprint(os.Stderr, report)
 			os.Exit(1)
 		}
 		fmt.Println("astgen: generated files are up to date")
 		return
 	}
 
-	for _, n := range names {
-		if err := os.MkdirAll(filepath.Dir(n), 0o755); err != nil {
-			fmt.Fprintf(os.Stderr, "astgen: %v\n", err)
-			os.Exit(1)
-		}
-		if err := os.WriteFile(n, []byte(files[n]), 0o644); err != nil {
-			fmt.Fprintf(os.Stderr, "astgen: %v\n", err)
-			os.Exit(1)
-		}
-		fmt.Printf("astgen: wrote %s\n", n)
+	if err := writeFiles(*out, files); err != nil {
+		fmt.Fprintf(os.Stderr, "astgen: %v\n", err)
+		os.Exit(1)
+	}
+	for _, name := range generatedFiles {
+		fmt.Printf("astgen: wrote %s\n", filepath.Join(*out, name))
 	}
 }
