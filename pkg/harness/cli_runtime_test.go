@@ -36,6 +36,17 @@ func runtimeLookupEnv(extra ...string) []string {
 	return cleanEnv(append([]string{"KOVA_RUNTIME=", "KOVA_RUNTIME_DIR="}, extra...)...)
 }
 
+// kovaStdEnv is runtimeLookupEnv plus KOVA_STD pointing at this repository's
+// std/, so the Kova runtime (std/runtime/*.kova, compiled into every program -
+// pkg/rtsrc) is found while the test varies only the C-runtime lookup. The
+// binary these tests build is deliberately bare: it has no std/ beside it, so
+// without this the *runtime source* would be the thing reported missing.
+func kovaStdEnv(t *testing.T, extra ...string) []string {
+	t.Helper()
+	withStd := append([]string{"KOVA_STD=" + filepath.Join(repoRoot(t), "std")}, extra...)
+	return runtimeLookupEnv(withStd...)
+}
+
 // buildCLI builds ./cmd/kova from the repository sources into outPath.
 //
 // withBakedRoot mirrors what `make build` does (the Makefile passes
@@ -88,7 +99,7 @@ func TestCLIRunsFromForeignWorkingDirectory(t *testing.T) {
 	mustWrite(t, filepath.Join(work, "valid.kova"), kovaProg)
 
 	// (a) the in-tree binary, run from elsewhere.
-	if out, err := runIn(t, work, runtimeLookupEnv(), inTree, "run", "valid.kova"); err != nil {
+	if out, err := runIn(t, work, kovaStdEnv(t), inTree, "run", "valid.kova"); err != nil {
 		t.Fatalf("in-tree kova run from %s failed: %v\n%s", work, err, out)
 	} else if out != "1\n" {
 		t.Errorf("in-tree kova run printed %q, want %q", out, "1\n")
@@ -101,7 +112,7 @@ func TestCLIRunsFromForeignWorkingDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	copyFile(t, inTree, filepath.Join(relocated, "kova"), 0o755)
-	if out, err := runIn(t, work, runtimeLookupEnv(), filepath.Join(relocated, "kova"), "run", "valid.kova"); err != nil {
+	if out, err := runIn(t, work, kovaStdEnv(t), filepath.Join(relocated, "kova"), "run", "valid.kova"); err != nil {
 		t.Fatalf("relocated kova run failed (is -X main.buildRuntimeDir wired into `make build`?): %v\n%s", err, out)
 	} else if out != "1\n" {
 		t.Errorf("relocated kova run printed %q, want %q", out, "1\n")
@@ -127,7 +138,7 @@ func TestCLIFindsRuntimeBesideItsOwnBinary(t *testing.T) {
 
 	work := filepath.Join(root, "work")
 	mustWrite(t, filepath.Join(work, "valid.kova"), kovaProg)
-	out, err := runIn(t, work, runtimeLookupEnv(), bin, "run", "valid.kova")
+	out, err := runIn(t, work, kovaStdEnv(t), bin, "run", "valid.kova")
 	if err != nil {
 		t.Fatalf("kova run failed although runtime/kova.c sits beside the binary: %v\n%s", err, out)
 	}
@@ -153,7 +164,7 @@ func TestCLIFindsInstalledRuntimeLayout(t *testing.T) {
 
 	work := filepath.Join(root, "work")
 	mustWrite(t, filepath.Join(work, "valid.kova"), kovaProg)
-	out, err := runIn(t, work, runtimeLookupEnv(), bin, "run", "valid.kova")
+	out, err := runIn(t, work, kovaStdEnv(t), bin, "run", "valid.kova")
 	if err != nil {
 		t.Fatalf("kova run failed for the installed layout: %v\n%s", err, out)
 	}
@@ -178,7 +189,7 @@ func TestCLIRuntimeEnvOverride(t *testing.T) {
 	mustWrite(t, filepath.Join(work, "valid.kova"), kovaProg)
 	repoRuntime := filepath.Join(repoRoot(t), "runtime", "kova.c")
 
-	out, err := runIn(t, work, runtimeLookupEnv("KOVA_RUNTIME="+repoRuntime), bin, "run", "valid.kova")
+	out, err := runIn(t, work, kovaStdEnv(t, "KOVA_RUNTIME="+repoRuntime), bin, "run", "valid.kova")
 	if err != nil {
 		t.Fatalf("KOVA_RUNTIME override failed: %v\n%s", err, out)
 	}
@@ -186,7 +197,7 @@ func TestCLIRuntimeEnvOverride(t *testing.T) {
 		t.Errorf("KOVA_RUNTIME run printed %q, want %q", out, "1\n")
 	}
 
-	out, err = runIn(t, work, runtimeLookupEnv("KOVA_RUNTIME_DIR="+repoRoot(t)), bin, "run", "valid.kova")
+	out, err = runIn(t, work, kovaStdEnv(t, "KOVA_RUNTIME_DIR="+repoRoot(t)), bin, "run", "valid.kova")
 	if err != nil {
 		t.Fatalf("KOVA_RUNTIME_DIR override failed: %v\n%s", err, out)
 	}
@@ -195,7 +206,7 @@ func TestCLIRuntimeEnvOverride(t *testing.T) {
 	}
 
 	bogus := filepath.Join(root, "no-such-dir", "kova.c")
-	out, err = runIn(t, work, runtimeLookupEnv("KOVA_RUNTIME="+bogus), bin, "run", "valid.kova")
+	out, err = runIn(t, work, kovaStdEnv(t, "KOVA_RUNTIME="+bogus), bin, "run", "valid.kova")
 	requireFailure(t, "KOVA_RUNTIME pointing at a missing file", err, out)
 	if !strings.Contains(out, "KOVA_RUNTIME") || !strings.Contains(out, bogus) {
 		t.Errorf("diagnostic for a bogus KOVA_RUNTIME should name the variable and the path; got:\n%s", out)
@@ -213,8 +224,14 @@ func TestCLIReportsMissingRuntimeInsteadOfGccError(t *testing.T) {
 	}
 	// A system-wide runtime would legitimately satisfy the search and make the
 	// "nothing found" case unreachable.
-	if _, err := os.Stat("/usr/local/share/kova/runtime/kova.c"); err == nil {
-		t.Skip("/usr/local/share/kova/runtime/kova.c exists on this machine")
+	//
+	// The runtime the compiler looks for first is the Kova one: std/runtime/*.kova
+	// is compiled into every program (pkg/rtsrc), so a tree with no std/ at all
+	// reports the missing Kova source - naming every directory considered and
+	// the KOVA_STD override - before the C-runtime lookup (still needed for the
+	// symbols not yet ported) is reached.
+	if _, err := os.Stat("/usr/local/share/kova/std/runtime"); err == nil {
+		t.Skip("/usr/local/share/kova/std/runtime exists on this machine")
 	}
 
 	root := t.TempDir()
@@ -230,21 +247,21 @@ func TestCLIReportsMissingRuntimeInsteadOfGccError(t *testing.T) {
 	if strings.Contains(out, "cc1: fatal error") {
 		t.Errorf("still surfacing the raw gcc failure:\n%s", out)
 	}
-	if !strings.Contains(out, "cannot find the Kova C runtime") {
+	if !strings.Contains(out, "no Kova runtime source found") {
 		t.Errorf("missing the runtime headline:\n%s", out)
 	}
 	// Every path the search considered must be listed, including the ones
 	// derived from the executable's own directory.
 	for _, p := range []string{
-		filepath.Join(binDir, "runtime", "kova.c"),
-		filepath.Join(root, "runtime", "kova.c"),
-		filepath.Join(work, "runtime", "kova.c"),
+		filepath.Join(binDir, "std", "runtime"),
+		filepath.Join(root, "std", "runtime"),
+		filepath.Join(work, "std", "runtime"),
 	} {
 		if !strings.Contains(out, p) {
 			t.Errorf("diagnostic does not list searched path %q:\n%s", p, out)
 		}
 	}
-	if !strings.Contains(out, "KOVA_RUNTIME") {
-		t.Errorf("diagnostic does not mention the KOVA_RUNTIME override:\n%s", out)
+	if !strings.Contains(out, "KOVA_STD") {
+		t.Errorf("diagnostic does not mention the KOVA_STD override:\n%s", out)
 	}
 }

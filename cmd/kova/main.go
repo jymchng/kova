@@ -26,6 +26,7 @@ import (
 	"github.com/kova/kova-compiler/pkg/manifest"
 	"github.com/kova/kova-compiler/pkg/modloader"
 	"github.com/kova/kova-compiler/pkg/parser"
+	"github.com/kova/kova-compiler/pkg/rtsrc"
 	"github.com/kova/kova-compiler/pkg/sema"
 	"github.com/kova/kova-compiler/pkg/source"
 )
@@ -222,6 +223,21 @@ func compileToIR(files []string, o *opts) (string, *diagnostics.Bag) {
 		}
 	}
 
+	if bag.HasErrors() {
+		bag.Render(os.Stderr, fetchSource)
+		return "", bag
+	}
+
+	// The runtime is Kova source, not a C archive: std/runtime/*.kova is
+	// parsed and compiled into the same module as the user's program. Its
+	// functions are `extern "C" fn` with bodies, so they define the exact
+	// `kova_*` symbols the emitter calls (see pkg/rtsrc).
+	rtFiles, rtPaths, rtErr := rtsrc.Files(bag)
+	if rtErr != nil {
+		fail(diagnostics.ECliModuleLoad, "%v", rtErr)
+	}
+	astFiles = append(astFiles, rtFiles...)
+	modulePaths = append(modulePaths, rtPaths...)
 	if bag.HasErrors() {
 		bag.Render(os.Stderr, fetchSource)
 		return "", bag

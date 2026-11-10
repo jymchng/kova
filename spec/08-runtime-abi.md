@@ -274,7 +274,10 @@ version; variadic parameters are parsed but have no variadic semantics
 ## 5. The runtime library
 
 Every native build links `runtime/kova.c`, compiled to an object with the system
-C compiler. The runtime provides:
+C compiler. **This is being replaced**: the runtime is moving into Kova source
+under `std/runtime/`, one symbol at a time, and the C file shrinks by exactly the
+symbols that move. §5.1 describes the mechanism; the list below is the set of
+operations either form must provide.
 
 - the garbage-collected allocator and collector (§6);
 - string construction, comparison, conversion, search, trim, case conversion,
@@ -316,6 +319,46 @@ Runtime entry points that generated code calls directly include:
 
 The exact C signatures are in `runtime/kova.h`. The header is the normative
 interface between generated code and the runtime.
+
+### 5.1 Runtime functions written in Kova
+
+A runtime function may be implemented in Kova instead of C. It is written in
+`std/runtime/*.kova` as an `extern "C" fn` **with a body**:
+
+```kova
+extern "C" fn kova_bytes_find_byte(s: *u8, len: i64, byte_val: i32) -> i64 {
+    let target = (byte_val & 255) as u8
+    let i = 0
+    while i < len {
+        if *(s + i) == target { return i }
+        i = i + 1
+    }
+    return 0 - 1
+}
+```
+
+Two properties of that spelling make it a drop-in replacement:
+
+- `extern` suppresses name mangling (`fnLLVMName` in `pkg/sema/resolver.go`), so
+  the emitted symbol is exactly `kova_bytes_find_byte` - the same name the
+  emitter already calls and the same name the C runtime defined;
+- a body makes it a *definition*, so codegen emits
+  `define i64 @kova_bytes_find_byte(i8*, i64, i32)` with the C ABI described in
+  §4, not a `declare`.
+
+The compiler compiles these sources into every program it builds (`pkg/rtsrc`,
+found through the same std search as `use std::...`; `KOVA_STD` overrides it), so
+the emitted module is self-contained: it defines the runtime, it does not expect
+an archive. Three rules follow, and each is enforced by a test:
+
+1. A symbol is defined in exactly one place. Moving a function to Kova deletes
+   its C body in the same change (`pkg/rtsrc/rtsrc_test.go` fails on any symbol
+   defined in both).
+2. The emitter must not `declare` a symbol that the runtime defines - llc
+   rejects a module that both declares and defines a function, so those entries
+   are removed from `emitRuntimeDecls` as symbols move.
+3. The signature is the C one: `i32` for a boolean, `i64` for a size, `*u8` for
+   a `char *`, and a null pointer is `0 as *u8`.
 
 ## 6. Memory management at run time
 

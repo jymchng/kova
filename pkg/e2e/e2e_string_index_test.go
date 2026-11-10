@@ -305,7 +305,33 @@ fn main() {
 	}
 	// The array element is an i32 value; nothing about it is zero-extended
 	// from an i8 byte.
-	for _, m := range strIndexZextRe.FindAllStringSubmatch(r.LLVMIR, -1) {
-		t.Errorf("array indexing zero-extended %s from %s; IR:\n%s", m[1], m[2], r.LLVMIR)
+	//
+	// Only main's body is inspected: the Kova runtime (std/runtime/*.kova) is
+	// compiled into every module and legitimately converts between i8 and i32
+	// (kova_bytes_cmp returns a byte difference as an i32), so a whole-module
+	// scan would flag the runtime rather than the lowering under test.
+	body := mainBody(r.LLVMIR)
+	if body == "" {
+		t.Fatalf("no `define i32 @__kova_main()` in the emitted IR; IR:\n%s", r.LLVMIR)
 	}
+	for _, m := range strIndexZextRe.FindAllStringSubmatch(body, -1) {
+		t.Errorf("array indexing zero-extended %s from %s; IR:\n%s", m[1], m[2], body)
+	}
+}
+
+// mainBody returns the LLVM IR of the compiled program's own main function -
+// from its `define i32 @__kova_main()` line to the next definition - so an
+// assertion about lowering is not satisfied or violated by the runtime module
+// that is compiled into the same translation unit.
+func mainBody(ir string) string {
+	const marker = "define i32 @__kova_main()"
+	start := strings.Index(ir, marker)
+	if start < 0 {
+		return ""
+	}
+	rest := ir[start+len(marker):]
+	if end := strings.Index(rest, "\ndefine "); end >= 0 {
+		return rest[:end]
+	}
+	return rest
 }

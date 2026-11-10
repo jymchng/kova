@@ -54,6 +54,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/kova/kova-compiler/pkg/ast"
@@ -648,6 +649,45 @@ func stdSearchDirs() []string {
 	}
 	add(filepath.Join("/usr/local/share/kova", "std"))
 	return dirs
+}
+
+// RuntimeSources returns the Kova source files that implement the runtime the
+// compiler bundles into every program it builds: std/runtime/*.kova.
+//
+// They are ordinary Kova modules, so they are found the same way a `use std::`
+// module is (stdSearchDirs: $KOVA_STD, the executable's own std/, the build
+// root, a std/ above the cwd, the system install). That is deliberate - the
+// runtime a compiler uses must be the runtime that ships beside it, not one
+// found relative to whatever directory the user happens to be in.
+//
+// The files are returned in sorted order so that the module the compiler sees
+// is the same on every machine and every run, which keeps emitted IR
+// reproducible.
+func RuntimeSources() ([]string, error) {
+	var candidates []string
+	for _, d := range stdSearchDirs() {
+		dir := filepath.Join(d, "runtime")
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			candidates = append(candidates, dir)
+			continue
+		}
+		var files []string
+		for _, e := range entries {
+			if e.IsDir() || !strings.HasSuffix(e.Name(), ".kova") {
+				continue
+			}
+			files = append(files, filepath.Join(dir, e.Name()))
+		}
+		if len(files) > 0 {
+			sort.Strings(files)
+			return files, nil
+		}
+		candidates = append(candidates, dir)
+	}
+	return nil, fmt.Errorf(
+		"no Kova runtime source found: looked for std/runtime/*.kova in\n  %s\nhint: set KOVA_STD=/path/to/std to point at the standard library explicitly",
+		strings.Join(candidates, "\n  "))
 }
 
 // findStdModuleFile resolves a standard-library module name (e.g. "string") to

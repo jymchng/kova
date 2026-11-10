@@ -375,13 +375,11 @@ func (e *Emitter) emitRuntimeDecls() {
 	e.declare("declare i64 @kova_io_write_bytes(i8*, i64)\n")
 	e.declare("declare void @kova_eprint_str(i8*, i64)\n")
 	e.declare("declare void @kova_eprintln_str(i8*, i64)\n")
-	// Byte-level runtime functions
-	e.declare("declare i32 @kova_bytes_cmp(i8*, i64, i8*, i64)\n")
-	e.declare("declare i32 @kova_bytes_eq(i8*, i64, i8*, i64)\n")
-	e.declare("declare void @kova_bytes_copy(i8*, i8*, i64)\n")
-	e.declare("declare void @kova_bytes_fill(i8*, i64, i32)\n")
-	e.declare("declare i64 @kova_bytes_find_byte(i8*, i64, i32)\n")
-	e.declare("declare i64 @kova_bytes_count_byte(i8*, i64, i32)\n")
+	// Byte-level runtime functions are not declared here: they are *defined* in
+	// std/runtime/runtime.kova, which is compiled into every program (see
+	// pkg/rtsrc). A module that both declares and defines a symbol is rejected
+	// by llc ("invalid redefinition of function"), so a function moves out of
+	// this list in the same change that gives it a Kova definition.
 	// Vec search operations
 	e.declare("declare i32 @kova_vec_contains(i8*, i64, i64, i8*)\n")
 	e.declare("declare i64 @kova_vec_index_of(i8*, i64, i64, i8*)\n")

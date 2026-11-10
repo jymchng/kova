@@ -1,0 +1,151 @@
+package rtsrc
+
+// These tests pin the invariant the runtime port lives or dies by: a runtime
+// symbol is defined in exactly one place. A `kova_*` function that still has a
+// C body in runtime/kova.c must not also have an `extern "C" fn` in
+// std/runtime/*.kova, because both definitions end up in the same linked
+// binary - and llc rejects the module outright if the *same* compilation both
+// declares and defines it. Half-porting a function therefore fails here, in a
+// unit test, instead of at link time in a user's build.
+
+import (
+	"os"
+	"path/filepath"
+
+	"github.com/kova/kova-compiler/pkg/modloader"
+	"regexp"
+	"runtime"
+	"sort"
+	"strings"
+	"testing"
+)
+
+// repoRoot walks up from this test file to the module root (the directory that
+// holds go.mod), so the test works whatever the package's working directory is.
+func repoRoot(t *testing.T) string {
+	t.Helper()
+	_, file, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("runtime.Caller failed")
+	}
+	dir := filepath.Dir(file)
+	for i := 0; i < 10; i++ {
+		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+			return dir
+		}
+		dir = filepath.Dir(dir)
+	}
+	t.Fatal("no go.mod found above pkg/rtsrc")
+	return ""
+}
+
+// kovaRuntimeSymbols returns the `kova_*` symbols defined by
+// std/runtime/*.kova, i.e. every `extern "C" fn kova_x(...)` with a body. The
+// `;` form is a declaration with no body (the libc externs the runtime itself
+// calls), which defines nothing.
+func kovaRuntimeSymbols(t *testing.T) []string {
+	t.Helper()
+	re := regexp.MustCompile(`(?m)^extern\s+"?C"?\s+fn\s+(kova_[A-Za-z0-9_]*)\s*\([^;\n]*\)\s*(->\s*[^{;\n]+)?\{`)
+	files, err := modloader.RuntimeSources()
+	if err != nil {
+		t.Fatalf("RuntimeSources: %v", err)
+	}
+	seen := map[string]string{}
+	for _, f := range files {
+		src, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatalf("read %s: %v", f, err)
+		}
+		for _, m := range re.FindAllStringSubmatch(string(src), -1) {
+			if prev, ok := seen[m[1]]; ok {
+				t.Errorf("%s is defined in both %s and %s", m[1], filepath.Base(prev), filepath.Base(f))
+			}
+			seen[m[1]] = f
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for s := range seen {
+		out = append(out, s)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// cRuntimeSymbols returns the `kova_*` functions still defined in
+// runtime/kova.c. The file is removed when the port is complete; until then its
+// remaining symbols are the port's to-do list, and the test still has to be
+// able to run before the directory exists.
+func cRuntimeSymbols(t *testing.T) map[string]bool {
+	t.Helper()
+	path := filepath.Join(repoRoot(t), "runtime", "kova.c")
+	src, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		t.Fatalf("read %s: %v", path, err)
+	}
+	// A definition, not a call or a prototype: the line starts with a return
+	// type at column 0 and the name is followed by `(` and ends with `{` on the
+	// same line.
+	re := regexp.MustCompile(`(?m)^[A-Za-z_][A-Za-z0-9_ \t\*]*\b(kova_[A-Za-z0-9_]*)\s*\([^;\n]*\)\s*\{`)
+	defined := map[string]bool{}
+	for _, m := range re.FindAllStringSubmatch(string(src), -1) {
+		defined[m[1]] = true
+	}
+	return defined
+}
+
+// TestRuntimeHasKovaSources is the "the runtime really is Kova now" check: at
+// least one source file is found, and it is found through the same search the
+// compiler uses.
+func TestRuntimeHasKovaSources(t *testing.T) {
+	files, err := modloader.RuntimeSources()
+	if err != nil {
+		t.Fatalf("RuntimeSources: %v", err)
+	}
+	if len(files) == 0 {
+		t.Fatal("RuntimeSources returned no files")
+	}
+	for _, f := range files {
+		if !strings.HasSuffix(f, ".kova") {
+			t.Errorf("runtime source %q is not a .kova file", f)
+		}
+		if _, err := os.Stat(f); err != nil {
+			t.Errorf("runtime source %q does not exist: %v", f, err)
+		}
+	}
+}
+
+// TestByteOpcodesArePorted is the concrete instance of the invariant: the six
+// byte-level functions moved to Kova, so they must be gone from the C file.
+func TestByteOpcodesArePorted(t *testing.T) {
+	ported := map[string]bool{}
+	for _, s := range kovaRuntimeSymbols(t) {
+		ported[s] = true
+	}
+	c := cRuntimeSymbols(t)
+	for _, s := range []string{
+		"kova_bytes_cmp", "kova_bytes_eq", "kova_bytes_copy",
+		"kova_bytes_fill", "kova_bytes_find_byte", "kova_bytes_count_byte",
+	} {
+		if !ported[s] {
+			t.Errorf("%s is not defined in std/runtime/*.kova", s)
+		}
+		if c[s] {
+			t.Errorf("%s is still defined in runtime/kova.c; porting a symbol means deleting the C body in the same change", s)
+		}
+	}
+}
+
+// TestNoRuntimeSymbolIsDefinedTwice states the invariant for every symbol, not
+// just the ones ported so far: the intersection of the two implementations must
+// stay empty as the port proceeds.
+func TestNoRuntimeSymbolIsDefinedTwice(t *testing.T) {
+	c := cRuntimeSymbols(t)
+	for _, s := range kovaRuntimeSymbols(t) {
+		if c[s] {
+			t.Errorf("%s is defined in both std/runtime/*.kova and runtime/kova.c", s)
+		}
+	}
+}

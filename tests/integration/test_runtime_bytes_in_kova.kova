@@ -1,0 +1,68 @@
+// test_runtime_bytes_in_kova.kova - the byte primitives are Kova code now.
+//
+// Six `kova_*` symbols used to be C functions in runtime/kova.c:
+// kova_bytes_cmp, kova_bytes_eq, kova_bytes_copy, kova_bytes_fill,
+// kova_bytes_find_byte and kova_bytes_count_byte. They are defined in
+// std/runtime/runtime.kova instead, compiled into every program, and the C
+// definitions are gone in the same change - a symbol may be defined in exactly
+// one place, and llc rejects a module that both declares and defines it, so this
+// program cannot link at all if the swap was done halfway.
+//
+// The output is computed from the results, so a wrong loop is visible here
+// rather than hidden behind the runtime: `bytes_equal` must compare content and
+// length, `find_byte` must answer -1 for an absent byte, `count_byte` must not
+// stop at the first hit, and `bytes_copy`/`bytes_fill` must write exactly n
+// bytes into a buffer obtained from malloc.
+//
+// The last group checks the boundary the C version had: a mask of the low byte
+// (`val & 0xFF`), so a value outside 0..255 fills with its low byte, and
+// counting works on the whole range rather than up to the first match.
+
+extern "C" fn malloc(n: usize) -> *u8;
+extern "C" fn free(p: *u8);
+
+fn main() {
+    // eq: content and length both matter.
+    println(bytes_equal("abc", "abc"))
+    println(bytes_equal("abc", "abd"))
+    println(bytes_equal("abc", "abcd"))
+    println(bytes_equal("", ""))
+
+    // find_byte over a &str literal and over a heap buffer.
+    let s = "banana"
+    println(byte_len(s))
+    println(find_byte(s, 97))
+    println(find_byte(s, 110))
+    println(find_byte(s, 122))
+
+    // count_byte counts every occurrence, not just the first.
+    println(count_byte(s, 97))
+    println(count_byte(s, 110))
+    println(count_byte(s, 122))
+
+    // A heap buffer: fill with the low byte of a value wider than 0..255,
+    // then overwrite a prefix by copying from a string view.
+    let buf = malloc(8 as usize)
+    bytes_fill(buf, 8, 65)
+    let b0 = *buf
+    println(b0 as i64)
+    bytes_copy(buf, s, 3)
+    let b1 = *buf
+    println(b1 as i64)
+    // The copy wrote exactly three bytes: the fourth still holds the fill.
+    let p3 = buf + 3
+    let b3 = *p3
+    println(b3 as i64)
+    let p2 = buf + 2
+    let b2 = *p2
+    println(b2 as i64)
+
+    // The mask: 321 & 0xFF is 65, the same byte as an explicit 65.
+    let masked = malloc(4 as usize)
+    bytes_fill(masked, 4, 321)
+    let m0 = *masked
+    println(m0 as i64)
+
+    free(buf)
+    free(masked)
+}

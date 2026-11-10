@@ -1797,46 +1797,11 @@ int32_t kova_io_eof(void) {
 // Byte-level operations
 // ============================================================
 
-int32_t kova_bytes_cmp(const char *a, int64_t a_len,
-                       const char *b, int64_t b_len) {
-    int64_t min = a_len < b_len ? a_len : b_len;
-    int32_t r = memcmp(a, b, min);
-    if (r != 0) return r;
-    if (a_len < b_len) return -1;
-    if (a_len > b_len) return 1;
-    return 0;
-}
-
-int32_t kova_bytes_eq(const char *a, int64_t a_len,
-                      const char *b, int64_t b_len) {
-    if (a_len != b_len) return 0;
-    return memcmp(a, b, a_len) == 0 ? 1 : 0;
-}
-
-void kova_bytes_copy(char *dst, const char *src, int64_t n) {
-    if (n > 0 && dst && src) memcpy(dst, src, n);
-}
-
-void kova_bytes_fill(char *dst, int64_t n, int32_t val) {
-    if (n > 0 && dst) memset(dst, (int)(val & 0xFF), n);
-}
-
-int64_t kova_bytes_find_byte(const char *s, int64_t len, int32_t byte_val) {
-    char target = (char)(byte_val & 0xFF);
-    for (int64_t i = 0; i < len; i++) {
-        if (s[i] == target) return i;
-    }
-    return -1;
-}
-
-int64_t kova_bytes_count_byte(const char *s, int64_t len, int32_t byte_val) {
-    char target = (char)(byte_val & 0xFF);
-    int64_t count = 0;
-    for (int64_t i = 0; i < len; i++) {
-        if (s[i] == target) count++;
-    }
-    return count;
-}
+// The byte-level operations (kova_bytes_cmp, kova_bytes_eq, kova_bytes_copy,
+// kova_bytes_fill, kova_bytes_find_byte, kova_bytes_count_byte) now live in
+// std/runtime/runtime.kova and are compiled into every program, so they are no
+// longer defined here. A symbol must be defined in exactly one of the two
+// places: llc rejects a module that both declares and defines it.
 
 // ---- Vec search operations ----
 

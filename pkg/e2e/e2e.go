@@ -12,6 +12,7 @@ import (
 	"github.com/kova/kova-compiler/pkg/codegen/llvm"
 	"github.com/kova/kova-compiler/pkg/diagnostics"
 	"github.com/kova/kova-compiler/pkg/parser"
+	"github.com/kova/kova-compiler/pkg/rtsrc"
 	"github.com/kova/kova-compiler/pkg/sema"
 	"github.com/kova/kova-compiler/pkg/source"
 )
@@ -27,12 +28,25 @@ type Result struct {
 // Compile runs lex -> parse -> sema -> (optional) codegen on the supplied
 // source text. If emitIR is true, the LLVM IR is generated and stored in
 // result.LLVMIR. Diagnostics are always captured in result.Bag.
+//
+// The Kova-written runtime (std/runtime/*.kova) is compiled into the same
+// module, exactly as `kova build` does, so the IR this returns is the module
+// the compiler really emits - with the runtime's definitions in it and without
+// the `declare` lines they replace. A test that asserted IR shape against a
+// runtime that lives in a C archive would otherwise be checking a module that
+// cannot be assembled.
 func Compile(src string, emitIR bool) Result {
 	bag := diagnostics.NewBag()
 	sf := source.New("<e2e>", src)
 	p := parser.New(sf, bag)
 	f := p.ParseFile()
-	prog := sema.AnalyzeModules([]*ast.File{f}, []string{""}, bag)
+	files := []*ast.File{f}
+	paths := []string{""}
+	if rtFiles, rtPaths, err := rtsrc.Files(bag); err == nil {
+		files = append(files, rtFiles...)
+		paths = append(paths, rtPaths...)
+	}
+	prog := sema.AnalyzeModules(files, paths, bag)
 	r := Result{Bag: bag, Program: prog}
 	if emitIR && !bag.HasErrors() {
 		emitter := llvm.New(prog)
