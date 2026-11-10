@@ -176,6 +176,31 @@ func TestComprehensionRejections(t *testing.T) {
 `,
 			want: "fixed-length source",
 		},
+		// The other two length-at-run-time sources name themselves in the same
+		// message: a slice is a view whose length lives in its descriptor, and a
+		// string's length is a byte count only the value knows. Both are
+		// iterable, so only the fixed-length rule refuses them - which is what
+		// these two cases pin, since the message promises exactly that.
+		{
+			name: "a slice is not a fixed-length source either",
+			src: `fn main() {
+    let xs = [1, 2, 3, 4]
+    let s = xs[0..2]
+    let t = (x for x in s)
+    println(t.0)
+}
+`,
+			want: "fixed-length source",
+		},
+		{
+			name: "a string is not a fixed-length source either",
+			src: `fn main() {
+    let t = (c for c in "ab")
+    println(t.0)
+}
+`,
+			want: "fixed-length source",
+		},
 		{
 			name: "a tuple comprehension takes one clause",
 			src: `fn main() {
