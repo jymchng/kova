@@ -1,5 +1,11 @@
 // test_std_app.kova - Program G: Small file-processing application
 // Counts non-empty lines and words in a text file using str_split.
+//
+// Every path below is relative. The integration harness runs this program with a
+// private, empty scratch directory as its working directory, so the files it
+// creates land there and the run never depends on /tmp having space; see
+// "Where a program may write" in tests/run_integration.sh.
+
 fn count_words_in_line(line: &str) -> i32 {
     let parts = str_split(line, " ")
     let mut count = 0
@@ -34,13 +40,13 @@ fn count_lines_and_words(content: &str) -> (i32, i32) {
 
 fn main() {
     let content = "hello world\nthis is a test\n\nfourth line here\n"
-    let werr = fs_write_file("/tmp/kova_wordcount.txt", content)
+    let werr = fs_write_file("kova_wordcount.txt", content)
     if werr != 0 {
         eprintln("error: could not write test file")
         return
     }
 
-    let read_content = fs_read_file("/tmp/kova_wordcount.txt")
+    let read_content = fs_read_file("kova_wordcount.txt")
     if len(read_content) == 0 {
         eprintln("error: could not read test file")
         return
@@ -53,5 +59,5 @@ fn main() {
     println(f"lines: {line_count}")
     println(f"words: {word_count}")
 
-    let _ = fs_remove("/tmp/kova_wordcount.txt")
+    let _ = fs_remove("kova_wordcount.txt")
 }

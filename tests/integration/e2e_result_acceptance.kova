@@ -8,6 +8,11 @@
 // This test does NOT run examples/acceptance/result_io/main.kova as a
 // subprocess (the integration runner doesn't easily support that);
 // instead it inlines the same logic to verify the same behavior.
+//
+// Every path below is relative. The integration harness runs this program with a
+// private, empty scratch directory as its working directory, so the files it
+// creates land there and the run never depends on /tmp having space; see
+// "Where a program may write" in tests/run_integration.sh.
 
 use std::fs
 use std::io
@@ -48,8 +53,8 @@ fn process_file(input_path: String, output_path: String) -> Result<(), i32> {
 }
 
 fn main() {
-    let input_path = "/tmp/kova_e2e_result_in.txt"
-    let output_path = "/tmp/kova_e2e_result_out.txt"
+    let input_path = "kova_e2e_result_in.txt"
+    let output_path = "kova_e2e_result_out.txt"
 
     // ---- Normal input file ----
     let _ = fs::write_string(input_path, "line 1\nline 2\nline 3\n")
@@ -62,7 +67,7 @@ fn main() {
     }
 
     // ---- Empty input file (distinct from missing) ----
-    let empty_path = "/tmp/kova_e2e_result_empty.txt"
+    let empty_path = "kova_e2e_result_empty.txt"
     let _ = fs::write_string(empty_path, "")
     let r2 = process_file(empty_path, output_path)
     if r2.is_ok() {
@@ -73,7 +78,7 @@ fn main() {
     }
 
     // ---- Missing input file (returns Err via ?) ----
-    let r3 = process_file("/tmp/kova_does_not_exist_xyz.txt", output_path)
+    let r3 = process_file("kova_does_not_exist_xyz.txt", output_path)
     if r3.is_err() {
         io::println("missing: Err (correct)")
     } else {

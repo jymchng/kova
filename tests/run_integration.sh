@@ -26,6 +26,20 @@
 #                            is how the std::io error path is exercised
 #                            (read_line_result() must return Err, not EOF)
 #
+# Where a program may write:
+#   Every case gets a private scratch directory, and the program the case
+#   compiles runs with that directory as its *current* directory. A fixture that
+#   needs to touch the filesystem therefore names its files relative to `.` -
+#   "note.txt", "case_dir/note.txt" - and never an absolute path such as
+#   /tmp/note.txt. The base the scratch directories are created under is
+#   KOVA_TEST_TMPDIR, defaulting to $TMPDIR and then /tmp (the mktemp default),
+#   and it is probed by creating a directory and writing a byte into it before
+#   anything else runs: a base that cannot do that is reported as an environment
+#   failure (exit 2, naming the directory and KOVA_TEST_TMPDIR) instead of
+#   surfacing later as a pile of failing filesystem fixtures. Hardcoding /tmp is
+#   what made nine fixtures report content diffs on a host whose /tmp happened to
+#   be full, which reads exactly like a compiler regression and is not one.
+#
 # Usage: ./tests/run_integration.sh [test_name]
 #
 # Every compiler invocation -- and the compiled program itself -- runs under a
@@ -70,6 +84,50 @@ TEST_DIR="${KOVA_TEST_DIR:-$SCRIPT_DIR/integration}"
 source /tmp/env.sh 2>/dev/null || true
 
 cd "$PROJECT_DIR"
+
+# ---------------------------------------------------------------------------
+# Where the suite is allowed to write.
+#
+# Resolved once, here, before anything else creates a directory: the timeout
+# guard below needs a FIFO, every case needs a scratch directory, the compiler
+# writes its temporary IR through os.TempDir(), llc and gcc write objects, and a
+# fixture's program writes the files it is testing. All of it lands under one
+# base, and TMPDIR is exported as that base so the child tools inherit it.
+#
+# The probe is a real write, not an access(2) check: a full tmpfs is writable by
+# mode and still fails to hold a byte, which is precisely the case that made
+# nine filesystem fixtures fail as content diffs on a machine whose /tmp was at
+# 100% while the compiler under test was perfectly healthy.
+# ---------------------------------------------------------------------------
+SCRATCH_BASE="${KOVA_TEST_TMPDIR:-${TMPDIR:-/tmp}}"
+case "$SCRATCH_BASE" in
+    /*) ;;
+    *) SCRATCH_BASE="$PROJECT_DIR/$SCRATCH_BASE" ;;
+esac
+
+# scratch_base_failure reports an unusable scratch base as the environment
+# failure it is and stops the run, rather than letting the fixtures discover it
+# one content diff at a time.
+scratch_base_failure() {
+    echo "ERROR: the integration suite's scratch directory is unusable: $SCRATCH_BASE" >&2
+    echo "       $1" >&2
+    echo "       Every case writes its files there, and so do the compiler, llc and gcc," >&2
+    echo "       so this is an environment failure, not a test failure - no case has run." >&2
+    echo "       Point the suite at a writable directory:" >&2
+    echo "           KOVA_TEST_TMPDIR=/path/with/space $0 ${1:+[test_name]}" >&2
+    exit 2
+}
+
+[ -d "$SCRATCH_BASE" ] || scratch_base_failure "it is not a directory."
+
+SCRATCH_PROBE=""
+SCRATCH_PROBE=$(mktemp -d "$SCRATCH_BASE/kova-scratch-probe.XXXXXX" 2>/dev/null) \
+    || scratch_base_failure "a directory cannot be created in it (mktemp -d failed)."
+printf 'probe\n' > "$SCRATCH_PROBE/probe" 2>/dev/null \
+    || { rm -rf "$SCRATCH_PROBE" 2>/dev/null; scratch_base_failure "a file cannot be written in it (it may be read-only or full)."; }
+rm -rf "$SCRATCH_PROBE"
+
+export TMPDIR="$SCRATCH_BASE"
 
 # ---------------------------------------------------------------------------
 # Per-invocation wall-clock limits.
@@ -371,6 +429,17 @@ timed() {
     TIMED_OUTPUT=$(<"$TIMED_OUTPUT_FILE")
 }
 
+# run_program_in_scratch runs the compiled program with the case's scratch
+# directory as its working directory, which is the contract the fixtures rely on
+# when they name a file "note.txt" instead of "/tmp/note.txt". It is a shell
+# function rather than a `cd` around the call because guard_run backgrounds the
+# command it is given; the `cd` then applies to that one subshell and cannot
+# change the directory the rest of the run compiles from.
+run_program_in_scratch() {
+    cd "${PROGRAM_CWD:-.}" 2>/dev/null || return 126
+    exec "$1"
+}
+
 # run_program executes the compiled program with the stdin convention chosen by
 # the caller (STDIN_MODE: none, pipe or closed), under the per-invocation limit
 # so a program that never exits fails its own case instead of stalling the run.
@@ -378,7 +447,7 @@ timed() {
 # killed), which is what the callers' `actual=$(run_program 2>&1)` captures.
 run_program() {
     local status out
-    guard_run "$STDIN_MODE" "$PROGRAM_EXE"
+    guard_run "$STDIN_MODE" run_program_in_scratch "$PROGRAM_EXE"
     status=$?
     out=$(<"$TIMED_OUTPUT_FILE")
     [ -n "$out" ] && printf '%s\n' "$out"
@@ -480,7 +549,14 @@ run_test() {
             local expected_file="${test_file%.kova}.expected"
         fi
     fi
-    local tmpdir=$(mktemp -d)
+    local tmpdir
+    if ! tmpdir=$(mktemp -d "$SCRATCH_BASE/kova-case.XXXXXX" 2>/dev/null); then
+        echo "ERROR: cannot create a scratch directory for case '$test_name' in $SCRATCH_BASE" >&2
+        echo "       That is an environment failure, not a test failure (see 'Where a program" >&2
+        echo "       may write' in this script's header)." >&2
+        guard_cleanup
+        exit 2
+    fi
 
     if [ ! -f "$expected_file" ]; then
         echo "SKIP: $test_name (no .expected file)"
@@ -619,6 +695,7 @@ run_test() {
 
         # Execute and capture stderr.
         local PROGRAM_EXE="$tmpdir/exe"
+        local PROGRAM_CWD="$tmpdir"
         local STDIN_MODE=none
         actual=$(run_program 2>&1)
         exit_code=$?
@@ -745,10 +822,13 @@ run_test() {
         return
     fi
 
-    # Execute. If a .stdin file exists next to the test, pipe its
+    # Execute. The program runs inside the case's scratch directory, so a
+    # fixture that writes a file names it relative to `.` (see the header). If a
+    # .stdin file exists next to the test, pipe its
     # contents into the program's stdin. A .stdin_closed marker runs the
     # program with stdin closed instead (the std::io error path).
     local PROGRAM_EXE="$tmpdir/exe"
+    local PROGRAM_CWD="$tmpdir"
     local STDIN_FILE="${test_file%.kova}.stdin"
     if [ -f "${test_file%.kova}.stdin_closed" ]; then
         local STDIN_MODE=closed

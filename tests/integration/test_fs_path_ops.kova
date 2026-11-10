@@ -6,11 +6,17 @@
 // could otherwise hide: a directory can be created, renamed and removed, an
 // empty directory remove and a file remove both report success, and the size
 // reported for a file is the size read_file returns.
+//
+// Every path below is relative. The integration harness runs this program with a
+// private, empty scratch directory as its working directory, so the files it
+// creates land there and the run never depends on /tmp having space; see
+// "Where a program may write" in tests/run_integration.sh.
+
 fn main() {
-    let dir = "/tmp/kova_fs_ops_dir"
-    let dir2 = "/tmp/kova_fs_ops_dir2"
-    let file = "/tmp/kova_fs_ops_dir/note.txt"
-    let moved = "/tmp/kova_fs_ops_dir2/note.txt"
+    let dir = "kova_fs_ops_dir"
+    let dir2 = "kova_fs_ops_dir2"
+    let file = "kova_fs_ops_dir/note.txt"
+    let moved = "kova_fs_ops_dir2/note.txt"
 
     // A fresh start, in case a previous run was interrupted.
     let _ = fs_remove(moved)

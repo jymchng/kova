@@ -10,15 +10,20 @@
 //   - Append to a file (Ok(n))
 //   - Distinguish Ok from Err using is_ok / is_err / unwrap
 //   - Distinguish a successful empty result from a failed read
+//
+// Every path below is relative. The integration harness runs this program with a
+// private, empty scratch directory as its working directory, so the files it
+// creates land there and the run never depends on /tmp having space; see
+// "Where a program may write" in tests/run_integration.sh.
 
 use std::fs
 use std::io
 
 fn main() {
-    let path = "/tmp/kova_result_api_test.txt"
+    let path = "kova_result_api_test.txt"
 
     // ---- Read a nonexistent file -> Err ----
-    let missing = fs::read_to_string("/tmp/kova_does_not_exist_xyz.txt")
+    let missing = fs::read_to_string("kova_does_not_exist_xyz.txt")
     assert(missing.is_err())
     io::println("missing file: Err (correct)")
 
@@ -42,7 +47,7 @@ fn main() {
     io::println(f"overwrite: Ok({wres2.unwrap()})")
 
     // ---- Write an empty string -> Ok(0) distinguishable from Err ----
-    let empty_path = "/tmp/kova_result_api_empty.txt"
+    let empty_path = "kova_result_api_empty.txt"
     let wempty = fs::write_string(empty_path, "")
     assert(wempty.is_ok())
     let written = wempty.unwrap()
@@ -69,7 +74,7 @@ fn main() {
     io::println(f"read after append: Ok(byte_len={byte_len(s3)})")
 
     // ---- Missing file: distinguish error from empty content ----
-    let bad = fs::read_to_string("/tmp/kova_does_not_exist_xyz.txt")
+    let bad = fs::read_to_string("kova_does_not_exist_xyz.txt")
     if bad.is_err() {
         io::println("missing file: Err (distinguishable from empty content)")
     } else {

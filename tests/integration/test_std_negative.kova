@@ -1,16 +1,22 @@
 // test_std_negative.kova - Negative tests for stdlib built-ins
+//
+// Every path below is relative. The integration harness runs this program with a
+// private, empty scratch directory as its working directory, so the files it
+// creates land there and the run never depends on /tmp having space; see
+// "Where a program may write" in tests/run_integration.sh.
+
 fn main() {
     // Reading a non-existent file returns empty string (not a panic)
-    let missing = fs_read_file("/tmp/kova_definitely_nonexistent_file_xyz.txt")
+    let missing = fs_read_file("kova_definitely_nonexistent_file_xyz.txt")
     let missing_len = len(missing)
     println(f"missing file len: {missing_len}")
 
     // fs_exists returns false for missing file
-    let exists = fs_exists("/tmp/kova_definitely_nonexistent_file_xyz.txt")
+    let exists = fs_exists("kova_definitely_nonexistent_file_xyz.txt")
     println(f"missing exists: {exists}")
 
     // fs_file_size returns -1 for missing file
-    let size = fs_file_size("/tmp/kova_definitely_nonexistent_file_xyz.txt")
+    let size = fs_file_size("kova_definitely_nonexistent_file_xyz.txt")
     println(f"missing size: {size}")
 
     // str_find returns -1 when substring not found

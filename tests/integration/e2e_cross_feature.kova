@@ -15,6 +15,11 @@
 //   - Uses Vec.map/filter/fold with unannotated closures.
 //   - Calls std::net::tcp and std::crypto::hash::sha256 functions
 //     from nested modules.
+//
+// Every path below is relative. The integration harness runs this program with a
+// private, empty scratch directory as its working directory, so the files it
+// creates land there and the run never depends on /tmp having space; see
+// "Where a program may write" in tests/run_integration.sh.
 
 use std::io
 use std::fs
@@ -31,7 +36,7 @@ fn main() {
     io::println(f"sha256 block: {bs}, output: {os}")
 
     // ---- Result-aware file I/O ----
-    let path = "/tmp/kova_cross_feature.txt"
+    let path = "kova_cross_feature.txt"
     let content = "Hello, 世界!\nKova 编译器\n"
     let wres = fs::write_string(path, content)
     if wres.is_err() {

@@ -7638,6 +7638,24 @@ starting with `warning:` asserts that the program type-checks (exit 0) while
 the compiler emits that warning, and a `.stdin` fixture (or a `.stdin_closed`
 marker) supplies the program's standard input.
 
+Every case also gets a private, empty scratch directory, and the compiled program
+runs with that directory as its working directory. A fixture that touches the
+filesystem therefore names its files relatively (`"note.txt"`,
+`"case_dir/note.txt"`) and never an absolute `/tmp/...` path - a hardcoded `/tmp`
+made the suite's verdict depend on the machine, because on a host whose `/tmp` is
+a full or read-only tmpfs the filesystem fixtures write nothing and fail as
+content diffs, which looks like a compiler regression and is not one. The scratch
+directories are created under `KOVA_TEST_TMPDIR`, which defaults to `$TMPDIR` and
+then `/tmp` (the `mktemp` default); the base is probed with a real write before
+the first case runs, is exported as `TMPDIR` for the compiler's temporary IR and
+for `llc`/`gcc` intermediates, and an unusable base is reported as an
+*environment* failure - exit status 2 naming the directory - instead of as a pile
+of failing fixtures:
+
+```sh
+KOVA_TEST_TMPDIR=/var/tmp/kova-tests ./tests/run_integration.sh
+```
+
 Acceptance programs live in `tests/acceptance/`. They are complete Kova
 programs - built and executed by the real compiler, LLVM backend and standard
 library, with the runtime compiled in from `std/runtime/` - for the seven Section 8 acceptance programs (generic

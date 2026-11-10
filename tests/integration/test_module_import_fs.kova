@@ -1,11 +1,16 @@
 // test_module_import_fs.kova - Importing std::fs works end-to-end.
 // Uses the result-aware API (Result<T, i32>).
+//
+// Every path below is relative. The integration harness runs this program with a
+// private, empty scratch directory as its working directory, so the files it
+// creates land there and the run never depends on /tmp having space; see
+// "Where a program may write" in tests/run_integration.sh.
 
 use std::fs
 use std::io
 
 fn main() {
-    let path = "/tmp/kova_import_fs_test.txt"
+    let path = "kova_import_fs_test.txt"
     let wres = fs::write_string(path, "abc\n")
     if wres.is_ok() {
         io::println("write: ok")

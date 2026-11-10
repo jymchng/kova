@@ -2,6 +2,11 @@
 //
 // Imports std::io, std::string, and std::fs, and exercises at least one
 // public API from each.
+//
+// Every path below is relative. The integration harness runs this program with a
+// private, empty scratch directory as its working directory, so the files it
+// creates land there and the run never depends on /tmp having space; see
+// "Where a program may write" in tests/run_integration.sh.
 
 use std::io
 use std::string
@@ -9,7 +14,7 @@ use std::fs
 
 fn main() {
     // Write a file with non-ASCII content.
-    let path = "/tmp/kova_cross_module.txt"
+    let path = "kova_cross_module.txt"
     let content = "Hello, 世界!\nKova 编译器\n"
 
     // Use std::fs (result-aware API).

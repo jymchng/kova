@@ -5,12 +5,17 @@
 // Writes a file, reads it back, appends, reads again, and removes it.
 // Verifies the resulting file contents match expectations and that
 // the file no longer exists after cleanup.
+//
+// Every path below is relative. The integration harness runs this program with a
+// private, empty scratch directory as its working directory, so the files it
+// creates land there and the run never depends on /tmp having space; see
+// "Where a program may write" in tests/run_integration.sh.
 
 use std::fs
 use std::io
 
 fn main() {
-    let path = "/tmp/kova_e2e_file.txt"
+    let path = "kova_e2e_file.txt"
     let content = "line 1\nline 2\nline 3\n"
 
     // Write a file.
@@ -62,7 +67,7 @@ fn main() {
     io::println(f"exists after remove: {exists2}")
 
     // Test reading a missing file — read_to_string returns Err.
-    let missing = fs::read_to_string("/tmp/kova_does_not_exist.txt")
+    let missing = fs::read_to_string("kova_does_not_exist.txt")
     if missing.is_err() {
         io::println("missing file: Err (correct)")
     } else {
