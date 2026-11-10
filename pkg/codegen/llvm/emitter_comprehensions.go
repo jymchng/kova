@@ -49,7 +49,7 @@ func (e *Emitter) lowerComprehension(v *sema.ComprehensionExpr) string {
 	}
 	slot := e.beginVecSlot(nil)
 	e.lowerComprehensionClause(v, 0, func() {
-		e.pushVecElem(slot, elemLL, e.coerce(e.lowerExpr(v.Expr), v.Expr.Type(), elemTy))
+		e.pushVecElemTyped(slot, elemLL, elemTy, e.coerce(e.lowerExpr(v.Expr), v.Expr.Type(), elemTy))
 	})
 	return e.endForCollect(slot)
 }
@@ -160,6 +160,8 @@ func (e *Emitter) insertSetElem(slot string, elemTy *sema.Type, val string) {
 	if size == 0 {
 		size = 1
 	}
+	// The set's bucket array owns its copy of the member.
+	e.retainStore(val, elemTy, false)
 	bAddr := e.fresh("sc.b")
 	e.emitf("%s = getelementptr inbounds { i8*, i64, i64 }, { i8*, i64, i64 }* %s, i32 0, i32 0", bAddr, slot)
 	lAddr := e.fresh("sc.l")
@@ -200,6 +202,9 @@ func (e *Emitter) insertMapEntry(slot string, keyTy, valTy *sema.Type, key, val 
 	if valSize == 0 {
 		valSize = 1
 	}
+	// The map's bucket array owns its copies of the key and the value.
+	e.retainStore(key, keyTy, false)
+	e.retainStore(val, valTy, false)
 	bAddr := e.fresh("mc.b")
 	e.emitf("%s = getelementptr inbounds { i8*, i64, i64 }, { i8*, i64, i64 }* %s, i32 0, i32 0", bAddr, slot)
 	lAddr := e.fresh("mc.l")

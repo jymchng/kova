@@ -24,8 +24,25 @@ func (e *Emitter) lowerCoerceExpr(v *sema.CoerceExpr) string {
         if v.IsStrRefToString {
                 innerVal := e.lowerExpr(v.Inner)
                 sp, sl := e.extractStrPtrLenFromExpr(innerVal, v.Inner)
-                // Allocate a GC buffer of size sl + 1 (for the NUL terminator).
-                // Use kova_str_concat with an empty src/dst pair to copy the bytes:
+                // A string literal is not a heap object: its bytes live in a
+                // global for the life of the program. Copying them into a
+                // managed buffer buys nothing and costs a leak under reference
+                // counting -- the copy is an expression temporary, and no local
+                // ever owns it, so nothing would release it. `join("abc",
+                // "def")` leaked one 3-byte object per literal that way.
+                //
+                // Naming the global directly is safe because a String's bytes
+                // are never written in place: every operation that produces
+                // text (`+`, `to_upper`, `replace`, ...) allocates a new
+                // buffer, and `cap == len` here says as much. It is also safe
+                // to release: `kova_release` resolves its argument against the
+                // managed heap's pointer table, and a global is not in it.
+                if _, isLit := v.Inner.(*sema.StringLit); isLit {
+                        return e.buildString(sp, sl)
+                }
+                // Otherwise the view names a buffer an owner still holds, so a
+                // String needs bytes of its own. Allocate a GC buffer of size
+                // sl and copy the source bytes into it:
                 // kova_str_concat(NULL, 0, sp, sl) returns a GC-allocated copy.
                 ptrReg := e.fresh("srs.ptr")
                 e.emitf("%s = call i8* @kova_str_concat(i8* null, i64 0, i8* %s, i64 %s)", ptrReg, sp, sl)

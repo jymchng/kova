@@ -31,264 +31,455 @@
 // definitions of kova_future etc. The structs needed by the stdlib
 // runtime extensions are defined locally below.
 
-// ---- Memory ----
+// ---- Memory: reference counting with a cycle collector ----
 //
-// Kova's garbage collector is a simple mark-and-sweep collector.
-// Allocations are tracked in a linked list of GC objects. Each object
-// has a header containing: size, mark flag, and next pointer.
+// Kova's heap is reference counted. Every allocation carries a header with
 //
-// kova_gc_alloc: allocates memory and registers it with the GC.
-// kova_gc_collect: performs a mark-and-sweep collection cycle.
+//   - `rc`, the number of *owned* references to the object;
+//   - the layout of the object's children, so a release and the cycle
+//     collector can walk the object graph without guessing (see below).
 //
-// Root discovery: the GC scans the stack for pointers that fall within
-// the GC heap's address range. This is conservative but correct.
-// Object tracing: the GC scans allocated objects for interior pointers.
+// Ownership is emitted by the compiler, not inferred here. The emitter emits
+// `kova_retain` at every point where a heap-backed value (String, Vec, Set,
+// HashMap, closure environment, boxed aggregate) is copied into a new owner,
+// and `kova_release` at every point where that owner dies. Codegen describes
+// the copy/drop points in spec/07-memory.md; the runtime only counts.
+//
+// Three properties are deliberate:
+//
+//  1. **A fresh allocation has `rc == 0`.** Allocation does not by itself
+//     create an owned reference; the first `kova_retain` does. An object no
+//     owner ever claims - a temporary that is read and discarded inside one
+//     expression - therefore stays at `rc == 0` and is never freed by a
+//     release. That is the safe direction: an unbalanced retain leaks, it
+//     cannot free memory another part of the program is still reading.
+//
+//  2. **`kova_retain`/`kova_release` are validated.** They resolve their
+//     argument against the heap's pointer table and do nothing when it names
+//     no live object. A release therefore cannot be tricked by a string
+//     literal (a global, not a heap object), a slice view (an interior
+//     pointer) or an already freed allocation into corrupting memory. This
+//     is also what makes the emitted calls cheap to get right: a redundant
+//     one is a no-op rather than a crash.
+//
+//  3. **`gc_collect()` is a cycle collector.** Reference counting reclaims
+//     acyclic garbage at the moment the last owner goes away, so the only
+//     garbage left is a cycle: two or more objects that keep each other at
+//     `rc >= 1` while nothing outside the cycle points at any of them.
+//     Collection is a trial deletion (Bacon & Rajan): subtract every
+//     reference that comes from inside the heap from a copy of each count,
+//     then treat the objects whose count is still positive as externally
+//     referenced and mark everything reachable from them. What is left is
+//     unreachable, and is freed. There is **no conservative stack scan**: the
+//     collector never looks at the machine stack or the registers, because
+//     with reference counting every live reference is already accounted for
+//     in an object's count.
+//
+// Objects that no owner ever claimed (`rc == 0`) are never freed by a
+// collection either, because a borrowed temporary in a live frame can point
+// at one and the collector has no root set to prove otherwise. They are the
+// price of a language with no borrow checker, and spec/07-memory.md records
+// it as a limit rather than hiding it.
+
+// The child layout of an object.
+//
+// KOVA_GC_CHILDREN_NONE   the payload holds no heap pointers (a character
+//                         buffer, a hash-table bucket array, ...).
+// KOVA_GC_CHILDREN_STRIDE the payload is an array of `stride`-byte elements
+//                         whose *first* word is a heap pointer: a Vec's
+//                         backing buffer of Strings, of Vecs, ...
+//
+// Only layouts that are exactly true are ever recorded. An object whose real
+// layout is unknown is tagged NONE, which makes the collector under-count its
+// references; under-counting keeps an object alive (a leak), while
+// over-counting could free one that is still referenced.
+#define KOVA_GC_CHILDREN_NONE   0
+#define KOVA_GC_CHILDREN_STRIDE 1
+
+// Collector marks (only live for the duration of one collection).
+#define GC_MARK_CANDIDATE 1 // a cycle-collection candidate, not yet known live
+#define GC_MARK_UNOWNED   2 // rc == 0: never collected (see (1) above)
+#define GC_MARK_LIVE      3 // reachable from an externally referenced object
+#define GC_MARK_DEAD      4 // proven garbage, about to be freed
+
+// Forward declarations: gc_alloc collects at the threshold, gc_free_object
+// releases children through the public entry point.
+int64_t kova_gc_collect(void);
+void kova_release(void *p);
 
 typedef struct gc_object {
-    size_t size;
-    int marked;
+    size_t size;   // payload size in bytes
+    int64_t rc;    // owned references; 0 means "no owner"
+    int64_t trial; // scratch: rc minus internal references, per collection
+    int32_t kind;  // KOVA_GC_CHILDREN_*
+    int32_t marked;
+    int64_t stride; // element stride when kind == KOVA_GC_CHILDREN_STRIDE
     struct gc_object *next;
-    // User data follows here
+    struct gc_object *prev; // doubly linked so a free can unlink in O(1)
+    // Payload follows the header, 8-byte aligned by the header's own size.
 } gc_object_t;
 
 static gc_object_t *gc_head = NULL;
-static size_t gc_total_allocated = 0;
-static size_t gc_threshold = 1024 * 1024; // 1MB before collection
-static void **gc_stack_high = NULL; // highest stack address observed
+static int64_t gc_live_bytes = 0;    // bytes currently allocated
+static int64_t gc_freed_bytes = 0;   // bytes returned by releases
+static int64_t gc_alloc_count = 0;   // allocations ever made
+static int64_t gc_free_count = 0;    // objects ever freed at rc == 0
+static int64_t gc_collect_count = 0; // explicit + threshold collections
+static int64_t gc_threshold = 1024 * 1024;
 
-// Forward declaration
-int64_t kova_gc_collect(void);
+// A pointer table keyed by payload address.
+//
+// `kova_release` runs once per dead owner, so resolving its argument must not
+// walk the object list: a program that builds 60 000 strings would pay
+// O(objects) per release. The table is open addressed with tombstones and
+// grows at a 70% load factor, which keeps both retain and release constant
+// time, and it answers exactly - an interior pointer does not resolve.
+typedef struct gc_slot {
+    char *key; // payload address, NULL when empty, (char *)1 when a tombstone
+    gc_object_t *obj;
+} gc_slot_t;
 
-// kova_gc_alloc: allocates memory and registers it with the GC.
-void *kova_gc_alloc(int64_t size) {
-    if (size <= 0) size = 1;
-    // Track the highest stack address seen so collection can scan all
-    // live Kova frames (the C stack grows downward on the supported
-    // targets).  This is updated on every allocation, before a possible
-    // collection, so the first GC happens after many frames have run.
-    {
-        void *stack_marker;
-        void **sp = &stack_marker;
-        if (gc_stack_high == NULL || sp > gc_stack_high) gc_stack_high = sp;
+static gc_slot_t *gc_table = NULL;
+static size_t gc_table_cap = 0;
+static size_t gc_table_len = 0;   // live entries
+static size_t gc_table_used = 0;  // live entries + tombstones
+
+static size_t gc_ptr_hash(const char *p) {
+    uint64_t v = (uint64_t)(uintptr_t)p;
+    v ^= v >> 33;
+    v *= 0xff51afd7ed558ccdULL;
+    v ^= v >> 33;
+    v *= 0xc4ceb9fe1a85ec53ULL;
+    v ^= v >> 33;
+    return (size_t)v;
+}
+
+static void gc_table_put(char *key, gc_object_t *obj);
+
+static void gc_table_grow(void) {
+    size_t old_cap = gc_table_cap;
+    gc_slot_t *old = gc_table;
+    size_t new_cap = old_cap ? old_cap * 2 : 1024;
+    gc_slot_t *fresh = (gc_slot_t *)calloc(new_cap, sizeof(gc_slot_t));
+    if (!fresh) return; // keep the old table; correctness does not depend on it
+    gc_table = fresh;
+    gc_table_cap = new_cap;
+    gc_table_len = 0;
+    gc_table_used = 0;
+    for (size_t i = 0; i < old_cap; i++) {
+        if (old[i].key && old[i].key != (char *)1) gc_table_put(old[i].key, old[i].obj);
     }
-    // Check if we should collect
-    if (gc_total_allocated + size > gc_threshold) {
+    free(old);
+}
+
+static void gc_table_put(char *key, gc_object_t *obj) {
+    if (gc_table_cap == 0 || (gc_table_used + 1) * 10 >= gc_table_cap * 7) gc_table_grow();
+    if (gc_table_cap == 0) return;
+    size_t mask = gc_table_cap - 1;
+    size_t i = gc_ptr_hash(key) & mask;
+    size_t tombstone = (size_t)-1;
+    while (gc_table[i].key) {
+        if (gc_table[i].key == key) {
+            gc_table[i].obj = obj;
+            return;
+        }
+        if (gc_table[i].key == (char *)1 && tombstone == (size_t)-1) tombstone = i;
+        i = (i + 1) & mask;
+    }
+    if (tombstone != (size_t)-1) {
+        i = tombstone;
+    } else {
+        gc_table_used++;
+    }
+    gc_table[i].key = key;
+    gc_table[i].obj = obj;
+    gc_table_len++;
+}
+
+// gc_lookup: the live object whose payload starts exactly at `p`, or NULL.
+static gc_object_t *gc_lookup(const void *p) {
+    if (!p || gc_table_cap == 0) return NULL;
+    char *key = (char *)p;
+    size_t mask = gc_table_cap - 1;
+    size_t i = gc_ptr_hash(key) & mask;
+    size_t probes = 0;
+    while (gc_table[i].key) {
+        if (gc_table[i].key == key) return gc_table[i].obj;
+        i = (i + 1) & mask;
+        if (++probes > gc_table_cap) break;
+    }
+    return NULL;
+}
+
+// gc_table_remove: drop `key` from the pointer table, leaving a tombstone.
+static void gc_table_remove(const void *p) {
+    if (!p || gc_table_cap == 0) return;
+    char *key = (char *)p;
+    size_t mask = gc_table_cap - 1;
+    size_t i = gc_ptr_hash(key) & mask;
+    size_t probes = 0;
+    while (gc_table[i].key) {
+        if (gc_table[i].key == key) {
+            gc_table[i].key = (char *)1; // tombstone
+            gc_table[i].obj = NULL;
+            gc_table_len--;
+            return;
+        }
+        i = (i + 1) & mask;
+        if (++probes > gc_table_cap) return;
+    }
+}
+
+static void gc_free_object(gc_object_t *obj);
+
+// gc_child_count / gc_child: enumerate the heap objects a payload points at.
+static int64_t gc_child_count(const gc_object_t *obj) {
+    if (obj->kind != KOVA_GC_CHILDREN_STRIDE) return 0;
+    if (obj->stride < 8) return 0;
+    return (int64_t)(obj->size / (size_t)obj->stride);
+}
+
+static void *gc_child(const gc_object_t *obj, int64_t i) {
+    return *(void **)((char *)(obj + 1) + (size_t)i * (size_t)obj->stride);
+}
+
+// gc_alloc: allocate `size` bytes with the given child layout, rc == 0.
+static void *gc_alloc(int64_t size, int64_t stride) {
+    if (size <= 0) size = 1;
+    if (gc_live_bytes + size > gc_threshold) {
         kova_gc_collect();
-        // After collection, raise threshold if still near limit
-        if (gc_total_allocated + size > gc_threshold) {
-            gc_threshold = (gc_total_allocated + size) * 2;
+        if (gc_live_bytes + size > gc_threshold) {
+            gc_threshold = (gc_live_bytes + size) * 2;
         }
     }
-    gc_object_t *obj = (gc_object_t *)malloc(sizeof(gc_object_t) + size);
+    gc_object_t *obj = (gc_object_t *)malloc(sizeof(gc_object_t) + (size_t)size);
     if (!obj) {
         fprintf(stderr, "kova: out of memory (alloc %lld bytes)\n", (long long)size);
         exit(1);
     }
     obj->size = (size_t)size;
+    obj->rc = 0;
+    obj->trial = 0;
+    obj->kind = (stride >= 8) ? KOVA_GC_CHILDREN_STRIDE : KOVA_GC_CHILDREN_NONE;
+    obj->stride = (stride >= 8) ? stride : 0;
     obj->marked = 0;
     obj->next = gc_head;
+    obj->prev = NULL;
+    if (gc_head) gc_head->prev = obj;
     gc_head = obj;
-    gc_total_allocated += size;
-    return (void *)(obj + 1); // user data starts after header
+    gc_live_bytes += size;
+    gc_alloc_count++;
+    gc_table_put((char *)(obj + 1), obj);
+    return (void *)(obj + 1);
 }
 
-// Address index over the live object list.
+// kova_gc_alloc: allocate `size` bytes of managed memory with no children.
+void *kova_gc_alloc(int64_t size) {
+    return gc_alloc(size, 0);
+}
+
+// gc_alloc_owned: allocate a buffer the runtime hands to a program-visible
+// value, so the value's descriptor owns exactly one reference from birth.
+// Everything the runtime builds - a concatenated string's characters, a Vec's
+// backing buffer, a hash table's buckets - is allocated this way; codegen then
+// retains it once per copy of the descriptor and releases it when the last copy
+// dies, which is what makes a release able to free runtime-built storage.
+static void *gc_alloc_owned(int64_t size) {
+    void *p = gc_alloc(size, 0);
+    gc_object_t *obj = gc_lookup(p);
+    if (obj) obj->rc = 1;
+    return p;
+}
+
+// gc_alloc_owned_strided: as gc_alloc_owned, for an array of `stride`-byte
+// elements whose first word is a heap pointer.
+static void *gc_alloc_owned_strided(int64_t size, int64_t stride) {
+    void *p = gc_alloc(size, stride);
+    gc_object_t *obj = gc_lookup(p);
+    if (obj) obj->rc = 1;
+    return p;
+}
+
+// gc_stride_of: the child stride recorded for `p` (0 when it has no children).
+static int64_t gc_stride_of(const void *p) {
+    gc_object_t *obj = gc_lookup(p);
+    return obj ? obj->stride : 0;
+}
+
+// kova_gc_alloc_strided: allocate an array of `stride`-byte elements whose
+// first word is a heap pointer (a Vec's backing buffer of heap values).
+void *kova_gc_alloc_strided(int64_t size, int64_t stride) {
+    return gc_alloc(size, stride);
+}
+
+// kova_gc_set_children: record the child layout of an existing allocation.
 //
-// Resolving one pointer slot by walking the whole object list is O(objects)
-// per slot, so a collection costs O(objects x slots).  A heap whose live set
-// sits near the collection threshold is exactly the case the collector is
-// built for, and there the walk dominates: a `Vec` of 30 000 strings (about
-// 0.5MB live, about 1.1MB allocated over the run, so the 1MB threshold fires
-// mid-loop) took 18.4s, because every slot of the backing buffer walked the
-// entire list, cache-missing each node.
+// Codegen knows the element type of the Vec it is building and calls this once
+// the first element has allocated the backing buffer. A later request for a
+// different stride is ignored: the layout of a buffer is a property of its
+// first allocation, and a caller that disagrees has the wrong type.
+void kova_gc_set_children(void *p, int64_t stride) {
+    gc_object_t *obj = gc_lookup(p);
+    if (!obj) return;
+    if (obj->kind != KOVA_GC_CHILDREN_NONE) return;
+    if (stride < 8) return;
+    obj->kind = KOVA_GC_CHILDREN_STRIDE;
+    obj->stride = stride;
+}
+
+// kova_retain: record one more owned reference to `p`. Returns `p`, so the
+// emitter can wrap a value where it is produced.
+void *kova_retain(void *p) {
+    gc_object_t *obj = gc_lookup(p);
+    if (obj) obj->rc++;
+    return p;
+}
+
+// gc_unlink: remove `obj` from the live object list in O(1).
 //
-// The list itself, and the collection algorithm, are unchanged; an array of
-// the objects' data ranges is sorted once per collection and a slot is
-// resolved by binary search, which turns the mark phase into O(slots x log n).
-// The index is rebuilt at the start of every collection because a collection
-// frees objects; nothing allocates managed memory while an index is live.
-typedef struct gc_index_entry {
-    char *start;
-    char *end;
-    gc_object_t *obj;
-} gc_index_entry_t;
-
-static gc_index_entry_t *gc_index = NULL;
-static size_t gc_index_cap = 0;
-static size_t gc_index_len = 0;
-
-static int gc_index_cmp(const void *a, const void *b) {
-    const gc_index_entry_t *x = (const gc_index_entry_t *)a;
-    const gc_index_entry_t *y = (const gc_index_entry_t *)b;
-    if (x->start < y->start) return -1;
-    if (x->start > y->start) return 1;
-    return 0;
+// The list is threaded through the objects themselves and every free goes
+// through here, so it must not walk: a program that allocates and drops
+// 60 000 strings would pay O(live) per free, which is quadratic.
+static void gc_unlink(gc_object_t *obj) {
+    if (obj->prev) {
+        obj->prev->next = obj->next;
+    } else {
+        gc_head = obj->next;
+    }
+    if (obj->next) obj->next->prev = obj->prev;
 }
 
-// gc_index_build: snapshot the object list into the sorted address index.
-// Leaves gc_index_len == 0 (and the linear fallback in effect) if the array
-// cannot be grown, so a failed realloc degrades speed, never correctness.
-static void gc_index_build(void) {
-    size_t n = 0;
-    for (gc_object_t *o = gc_head; o; o = o->next) n++;
-    gc_index_len = 0;
-    if (n > gc_index_cap) {
-        gc_index_entry_t *grown =
-            (gc_index_entry_t *)realloc(gc_index, n * sizeof(gc_index_entry_t));
-        if (!grown) return;
-        gc_index = grown;
-        gc_index_cap = n;
+// gc_free_object: release the children of a dead owner, then the object.
+static void gc_free_object(gc_object_t *obj) {
+    int64_t n = gc_child_count(obj);
+    for (int64_t i = 0; i < n; i++) {
+        void *child = gc_child(obj, i);
+        if (child) kova_release(child);
     }
-    size_t i = 0;
-    for (gc_object_t *o = gc_head; o; o = o->next) {
-        char *data_start = (char *)(o + 1);
-        gc_index[i].start = data_start;
-        gc_index[i].end = data_start + o->size;
-        gc_index[i].obj = o;
-        i++;
-    }
-    gc_index_len = i;
-    if (gc_index_len > 1)
-        qsort(gc_index, gc_index_len, sizeof(gc_index_entry_t), gc_index_cmp);
+    gc_table_remove((char *)(obj + 1));
+    gc_unlink(obj);
+    gc_live_bytes -= (int64_t)obj->size;
+    gc_freed_bytes += (int64_t)obj->size;
+    gc_free_count++;
+    free(obj);
 }
 
-// gc_index_find: the object whose data range contains `candidate`, or NULL.
-// Interior pointers resolve to their containing object, as the linear scan
-// did; the ranges of live objects never overlap, so the last range starting
-// at or below the candidate is the only one that can contain it.
-static gc_object_t *gc_index_find(const char *candidate) {
-    if (gc_index_len == 0) {
-        for (gc_object_t *o = gc_head; o; o = o->next) {
-            char *s = (char *)(o + 1);
-            if (candidate >= s && candidate < s + o->size) return o;
-        }
-        return NULL;
-    }
-    size_t lo = 0, hi = gc_index_len;
-    while (lo < hi) {
-        size_t mid = lo + (hi - lo) / 2;
-        if (gc_index[mid].start <= candidate) lo = mid + 1;
-        else hi = mid;
-    }
-    if (lo == 0) return NULL;
-    gc_index_entry_t *e = &gc_index[lo - 1];
-    if (candidate < e->end) return e->obj;
-    return NULL;
+// kova_release: drop one owned reference to `p`, freeing it when the count
+// reaches zero. A pointer that names no live object is ignored, and an object
+// no owner ever claimed (rc == 0) is not freed: see the header comment.
+void kova_release(void *p) {
+    gc_object_t *obj = gc_lookup(p);
+    if (!obj) return;
+    if (obj->rc <= 0) return;
+    obj->rc--;
+    if (obj->rc == 0) gc_free_object(obj);
 }
 
-static void gc_mark(void *ptr, size_t size);
+// kova_gc_rc: the reference count of the object `p` names, or 0.
+int64_t kova_gc_rc(void *p) {
+    gc_object_t *obj = gc_lookup(p);
+    return obj ? obj->rc : 0;
+}
 
-// gc_mark_slot: treat one word of a root area or of an object as a possible
-// pointer, and mark the object it points into.
-static void gc_mark_slot(void *candidate) {
-    gc_object_t *obj = gc_index_find((const char *)candidate);
-    if (obj && !obj->marked) {
-        obj->marked = 1;
-        gc_mark((void *)(obj + 1), obj->size);
+// kova_gc_live_bytes: bytes currently held by managed allocations.
+int64_t kova_gc_live_bytes(void) { return gc_live_bytes; }
+
+// kova_gc_freed_bytes: bytes returned to the allocator at rc == 0.
+int64_t kova_gc_freed_bytes(void) { return gc_freed_bytes; }
+
+// kova_gc_alloc_count: allocations ever made from the managed heap.
+int64_t kova_gc_alloc_count(void) { return gc_alloc_count; }
+
+// kova_gc_free_count: objects ever freed because their count reached zero.
+int64_t kova_gc_free_count(void) { return gc_free_count; }
+
+// kova_gc_collect_count: collections performed (explicit or at the threshold).
+int64_t kova_gc_collect_count(void) { return gc_collect_count; }
+
+// gc_mark_live: mark `obj` and everything reachable from it as live.
+static void gc_mark_live(gc_object_t *obj) {
+    if (!obj || obj->marked == GC_MARK_LIVE || obj->marked == GC_MARK_DEAD) return;
+    obj->marked = GC_MARK_LIVE;
+    int64_t n = gc_child_count(obj);
+    for (int64_t i = 0; i < n; i++) {
+        gc_object_t *child = gc_lookup(gc_child(obj, i));
+        if (child) gc_mark_live(child);
     }
 }
 
-// Mark an object (recursively trace its contents for interior pointers).
-static void gc_mark(void *ptr, size_t size) {
-    // Scan the object's bytes for pointers that look like GC pointers
-    void **start = (void **)ptr;
-    void **end = (void **)((char *)ptr + size);
-    for (void **p = start; p < end; p++) {
-        gc_mark_slot(*p);
-    }
-}
-
-// kova_gc_collect: performs a mark-and-sweep collection cycle.
-// Returns the number of bytes freed.
+// kova_gc_collect: reclaim reference cycles, and nothing else.
+//
+// Acyclic garbage is already gone - every release freed at the moment its
+// last owner died - so a collection only has work when objects keep each
+// other alive. The algorithm is trial deletion:
+//
+//   1. copy each object's count into `trial`;
+//   2. subtract one from `trial` for every reference that comes from inside
+//      the heap (the child layout recorded at allocation time makes this
+//      exact, not a guess);
+//   3. any object whose `trial` is still positive is referenced from outside
+//      the heap - from a live frame - and is therefore a root: mark it and
+//      everything it reaches as live;
+//   4. everything that is still a candidate is unreachable, so it is a cycle:
+//      free it.
+//
+// Objects with `rc == 0` take no part: no owner exists, so no release can free
+// them and the collector has no root set that could prove a borrowed temporary
+// in a live frame is not pointing at one.
+//
+// Returns the number of bytes reclaimed.
 int64_t kova_gc_collect(void) {
-    // Phase 1: Mark — scan the stack for roots.
-    // We use a conservative approach: scan the current stack frame for
-    // any values that look like GC pointers.
-    void *stack_ptr;
-    void **sp = &stack_ptr; // current stack position
-    if (gc_stack_high == NULL || sp > gc_stack_high) gc_stack_high = sp;
-    if (gc_stack_high == NULL) gc_stack_high = sp;
-
-    // Walk the GC object list and unmark everything
-    gc_object_t *obj = gc_head;
-    while (obj) {
-        obj->marked = 0;
-        obj = obj->next;
-    }
-
-    // Snapshot the object list so every root slot below resolves with a
-    // binary search instead of a walk of the whole list (see gc_index).
-    gc_index_build();
-
-    // Conservative root scan: scan the current thread's committed stack
-    // memory from the current stack pointer upward.  Using the kernel's
-    // VMA for the stack (rather than a guessed high-water mark) guarantees
-    // that only mapped, readable pages are dereferenced; scanning stops at
-    // the first unmapped guard page above the stack.  This avoids reading
-    // unmapped memory while covering every live stack slot, including
-    // caller frames that hold GC roots.
-    {
-        void **stack_lo = sp;
-        void **stack_hi = sp;
-        // Find the memory mapping that contains the current stack pointer.
-        FILE *maps = fopen("/proc/self/maps", "r");
-        if (maps) {
-            char line[512];
-            while (fgets(line, sizeof(line), maps)) {
-                unsigned long long lo, hi;
-                char perms[8] = {0};
-                if (sscanf(line, "%llx-%llx %7s", &lo, &hi, perms) == 3) {
-                    if (perms[0] == 'r' &&
-                        (unsigned long long)(uintptr_t)sp >= lo &&
-                        (unsigned long long)(uintptr_t)sp < hi) {
-                        stack_lo = sp;
-                        stack_hi = (void **)hi;
-                        break;
-                    }
-                }
-            }
-            fclose(maps);
-        }
-        if (stack_hi <= stack_lo) stack_hi = stack_lo + 1;
-        for (void **p = stack_lo; p < stack_hi; p++) {
-            gc_mark_slot(*p);
-        }
-    }
-
-    // Flush and scan the machine registers (via setjmp's saved context)
-    // so that GC pointers held only in callee-saved registers are also
-    // treated as roots.  setjmp itself spills them onto the stack.
-    {
-        jmp_buf gc_regs;
-        if (setjmp(gc_regs) == 0) {
-            void **reg_start = (void **)&gc_regs;
-            void **reg_limit = (void **)((char *)&gc_regs + sizeof(gc_regs));
-            if (reg_limit < reg_start) reg_limit = reg_start;
-            for (void **p = reg_start; p < reg_limit; p++) {
-                gc_mark_slot(*p);
-            }
-        }
-    }
-
-    // Phase 2: Sweep — free unmarked objects
-    gc_object_t **pprev = &gc_head;
-    gc_object_t *cur = gc_head;
+    gc_collect_count++;
     int64_t freed = 0;
-    while (cur) {
-        if (!cur->marked) {
-            *pprev = cur->next;
-            gc_total_allocated -= cur->size;
-            freed += cur->size;
-            gc_object_t *to_free = cur;
-            cur = cur->next;
-            free(to_free);
-        } else {
-            pprev = &cur->next;
-            cur = cur->next;
+    for (gc_object_t *o = gc_head; o; o = o->next) {
+        o->trial = o->rc;
+        o->marked = (o->rc > 0) ? GC_MARK_CANDIDATE : GC_MARK_UNOWNED;
+    }
+    // Phase 1: trial deletion - subtract every reference that comes from
+    // inside the heap.
+    for (gc_object_t *o = gc_head; o; o = o->next) {
+        int64_t n = gc_child_count(o);
+        for (int64_t i = 0; i < n; i++) {
+            gc_object_t *child = gc_lookup(gc_child(o, i));
+            if (child) child->trial--;
         }
+    }
+    // Phase 2: mark from the objects that are referenced from outside.
+    for (gc_object_t *o = gc_head; o; o = o->next) {
+        if (o->marked == GC_MARK_CANDIDATE && o->trial > 0) gc_mark_live(o);
+    }
+    // Phase 3: what is still a candidate is an unreachable cycle.
+    for (gc_object_t *o = gc_head; o; o = o->next) {
+        if (o->marked == GC_MARK_CANDIDATE) o->marked = GC_MARK_DEAD;
+    }
+    // Phase 4: free the garbage. Children inside the garbage set are freed
+    // with it, so they are not released here; a child outside the set is a
+    // live owner and its count must drop.
+    for (gc_object_t *o = gc_head; o; o = o->next) {
+        if (o->marked != GC_MARK_DEAD) continue;
+        int64_t n = gc_child_count(o);
+        for (int64_t i = 0; i < n; i++) {
+            gc_object_t *child = gc_lookup(gc_child(o, i));
+            if (child && child->marked != GC_MARK_DEAD) kova_release(child);
+        }
+    }
+    gc_object_t *cur = gc_head;
+    while (cur) {
+        gc_object_t *next = cur->next;
+        if (cur->marked == GC_MARK_DEAD) {
+            gc_unlink(cur);
+            gc_table_remove((char *)(cur + 1));
+            gc_live_bytes -= (int64_t)cur->size;
+            gc_freed_bytes += (int64_t)cur->size;
+            gc_free_count++;
+            freed += (int64_t)cur->size;
+            free(cur);
+        }
+        cur = next;
     }
     return freed;
 }
+
 
 // kova_panic prints a panic message to stderr and aborts the process.
 //
@@ -337,17 +528,17 @@ int32_t kova_str_cmp(const char *a, int64_t la, const char *b, int64_t lb) {
 char *kova_str_concat(const char *a, int64_t la, const char *b, int64_t lb) {
     if (la <= 0 || a == NULL) {
         int64_t sz = lb > 0 ? lb : 0;
-        char *buf = (char *)kova_gc_alloc(sz);
+        char *buf = (char *)gc_alloc_owned(sz);
         if (lb > 0 && b) memcpy(buf, b, (size_t)lb);
         return buf;
     }
     if (lb <= 0 || b == NULL) {
-        char *buf = (char *)kova_gc_alloc(la);
+        char *buf = (char *)gc_alloc_owned(la);
         memcpy(buf, a, (size_t)la);
         return buf;
     }
     int64_t total = la + lb;
-    char *buf = (char *)kova_gc_alloc(total);
+    char *buf = (char *)gc_alloc_owned(total);
     memcpy(buf, a, (size_t)la);
     memcpy(buf + la, b, (size_t)lb);
     return buf;
@@ -410,7 +601,7 @@ static char *kova_fmt_pad(const char *body, int64_t blen, int64_t width,
     // Python's `0` implies both a '0' fill and `=` alignment (zeros go after the
     // sign), which is what the head handling below implements.
     char pad_byte = zero ? '0' : (char)fill;
-    char *buf = (char *)kova_gc_alloc(total > 0 ? total : 1);
+    char *buf = (char *)gc_alloc_owned(total > 0 ? total : 1);
     int64_t pos = 0;
     int64_t head = 0;
     if (zero && pad > 0) {
@@ -746,10 +937,28 @@ void *kova_vec_push(void *data, int64_t *len, int64_t *cap, int64_t elem_size, v
     int64_t cur_cap = *cap;
     if (cur_len >= cur_cap) {
         int64_t new_cap = cur_cap == 0 ? 4 : cur_cap * 2;
-        void *new_data = kova_gc_alloc(new_cap * elem_size);
+        // A grown buffer keeps the child layout its elements were allocated
+        // with, so the cycle collector can still walk the Vec's elements.
+        int64_t stride = gc_stride_of(data);
+        void *new_data = gc_alloc_owned_strided(new_cap * elem_size, stride);
         if (data && cur_len > 0) {
             memcpy(new_data, data, (size_t)(cur_len * elem_size));
+            // The copy owns the elements it now holds, so each element's
+            // reference is counted once for the new buffer. Without this the
+            // release of the old buffer below would free the very objects the
+            // new buffer just took over, because a growth *moves* the elements
+            // rather than duplicating them.
+            if (stride >= 8) {
+                for (int64_t i = 0; i < cur_len; i++) {
+                    void *child = *(void **)((char *)new_data + (size_t)(i * stride));
+                    if (child) kova_retain(child);
+                }
+            }
         }
+        // The descriptor's reference moves to the new buffer; another
+        // descriptor that copied the old one keeps it alive through its own
+        // reference, which is why this release cannot free a shared buffer.
+        kova_release(data);
         data = new_data;
         *cap = new_cap;
     }
@@ -823,14 +1032,14 @@ void *kova_hashmap_insert(void *buckets, int64_t *len, int64_t *cap,
     int64_t cur_cap = *cap;
     if (cur_cap == 0) {
         cur_cap = 8;
-        buckets = kova_gc_alloc(cur_cap * slot_size);
+        buckets = gc_alloc_owned(cur_cap * slot_size);
         memset(buckets, 0, (size_t)(cur_cap * slot_size));
         *cap = cur_cap;
     }
     // Check load factor — resize if > 75%
     if (*len * 4 >= cur_cap * 3) {
         int64_t new_cap = cur_cap * 2;
-        void *new_buckets = kova_gc_alloc(new_cap * slot_size);
+        void *new_buckets = gc_alloc_owned(new_cap * slot_size);
         memset(new_buckets, 0, (size_t)(new_cap * slot_size));
         // Rehash all existing entries
         for (int64_t i = 0; i < cur_cap; i++) {
@@ -848,7 +1057,10 @@ void *kova_hashmap_insert(void *buckets, int64_t *len, int64_t *cap,
                 idx = (idx + 1) % new_cap;
             }
         }
-        // Don't free old buckets — GC will collect them
+        // The descriptor's reference moves to the new bucket array. Every key
+        // and value copied into it was retained at insert time, so the copies
+        // in the old array are aliases and dropping the array loses nothing.
+        kova_release(buckets);
         buckets = new_buckets;
         cur_cap = new_cap;
         *cap = cur_cap;
@@ -997,7 +1209,7 @@ typedef struct kova_split_result {
 
 // Helper: copy path to a NUL-terminated buffer (GC-allocated)
 static char *make_cstr(const char *path, int64_t path_len) {
-    char *buf = (char *)kova_gc_alloc(path_len + 1);
+    char *buf = (char *)gc_alloc_owned(path_len + 1);
     memcpy(buf, path, path_len);
     buf[path_len] = '\0';
     return buf;
@@ -1019,7 +1231,7 @@ int32_t kova_fs_read_file(const char *path, int64_t path_len,
     long size = ftell(f);
     fseek(f, 0, SEEK_SET);
     if (size < 0) { fclose(f); return 2; }
-    char *buf = (char *)kova_gc_alloc(size + 1);
+    char *buf = (char *)gc_alloc_owned(size + 1);
     if (!buf) { fclose(f); return 3; }
     size_t nread = fread(buf, 1, size, f);
     fclose(f);
@@ -1137,7 +1349,7 @@ void kova_fs_read_to_string(const char *path, int64_t path_len,
     }
     // Allocate size + 1 (a size of 0 still allocates 1 byte for the
     // NUL terminator, so empty files return a valid empty String).
-    char *buf = (char *)kova_gc_alloc((size_t)size + 1);
+    char *buf = (char *)gc_alloc_owned((size_t)size + 1);
     if (!buf) {
         *out_err = KOVA_IO_ERR_NOMEM;
         fclose(f);
@@ -1273,7 +1485,7 @@ int64_t kova_str_trim_end(const char *s, int64_t len) {
 }
 
 char *kova_str_to_lower(const char *s, int64_t len) {
-    char *buf = (char *)kova_gc_alloc(len + 1);
+    char *buf = (char *)gc_alloc_owned(len + 1);
     for (int64_t i = 0; i < len; i++) {
         char c = s[i];
         if (c >= 'A' && c <= 'Z') c += 32;
@@ -1284,7 +1496,7 @@ char *kova_str_to_lower(const char *s, int64_t len) {
 }
 
 char *kova_str_to_upper(const char *s, int64_t len) {
-    char *buf = (char *)kova_gc_alloc(len + 1);
+    char *buf = (char *)gc_alloc_owned(len + 1);
     for (int64_t i = 0; i < len; i++) {
         char c = s[i];
         if (c >= 'a' && c <= 'z') c -= 32;
@@ -1299,7 +1511,7 @@ kova_split_result kova_str_split(const char *s, int64_t slen,
     kova_split_result res = {NULL, 0};
     if (dlen == 0) {
         // Split by characters
-        res.parts = (kova_str_slice *)kova_gc_alloc(slen * sizeof(kova_str_slice));
+        res.parts = (kova_str_slice *)gc_alloc_owned(slen * sizeof(kova_str_slice));
         for (int64_t i = 0; i < slen; i++) {
             res.parts[i].ptr = s + i;
             res.parts[i].len = 1;
@@ -1317,7 +1529,7 @@ kova_split_result kova_str_split(const char *s, int64_t slen,
             i++;
         }
     }
-    res.parts = (kova_str_slice *)kova_gc_alloc(count * sizeof(kova_str_slice));
+    res.parts = (kova_str_slice *)gc_alloc_owned(count * sizeof(kova_str_slice));
     int64_t part_idx = 0;
     int64_t start = 0;
     for (int64_t i = 0; i <= slen - dlen; ) {
@@ -1341,12 +1553,12 @@ kova_split_result kova_str_split(const char *s, int64_t slen,
 
 char *kova_str_repeat(const char *s, int64_t slen, int64_t n) {
     if (n <= 0) {
-        char *buf = (char *)kova_gc_alloc(1);
+        char *buf = (char *)gc_alloc_owned(1);
         buf[0] = '\0';
         return buf;
     }
     int64_t total = slen * n;
-    char *buf = (char *)kova_gc_alloc(total + 1);
+    char *buf = (char *)gc_alloc_owned(total + 1);
     for (int64_t i = 0; i < n; i++) {
         memcpy(buf + i * slen, s, slen);
     }
@@ -1358,7 +1570,7 @@ char *kova_str_replace(const char *s, int64_t slen,
                        const char *old_str, int64_t old_len,
                        const char *new_str, int64_t new_len) {
     if (old_len == 0) {
-        char *buf = (char *)kova_gc_alloc(slen + 1);
+        char *buf = (char *)gc_alloc_owned(slen + 1);
         memcpy(buf, s, slen);
         buf[slen] = '\0';
         return buf;
@@ -1374,7 +1586,7 @@ char *kova_str_replace(const char *s, int64_t slen,
         }
     }
     int64_t result_len = slen + count * (new_len - old_len);
-    char *buf = (char *)kova_gc_alloc(result_len + 1);
+    char *buf = (char *)gc_alloc_owned(result_len + 1);
     int64_t j = 0;
     int64_t i = 0;
     while (i < slen) {
@@ -1404,7 +1616,7 @@ kova_str_slice kova_io_read_line(void) {
         return res;
     }
     // Copy to GC-allocated buffer
-    char *gcbuf = (char *)kova_gc_alloc(n + 1);
+    char *gcbuf = (char *)gc_alloc_owned(n + 1);
     memcpy(gcbuf, buf, n);
     gcbuf[n] = '\0';
     free(buf);
@@ -1448,7 +1660,7 @@ void kova_io_read_line_result(char **out_data, int64_t *out_len,
         return;
     }
     // n > 0: a line was read. Copy to GC-allocated buffer.
-    char *gcbuf = (char *)kova_gc_alloc((size_t)n + 1);
+    char *gcbuf = (char *)gc_alloc_owned((size_t)n + 1);
     if (!gcbuf) {
         if (buf) free(buf);
         *status_out = 2;
@@ -1488,12 +1700,12 @@ kova_str_slice kova_io_read_all(void) {
     // Grow a heap buffer as we read chunks.
     int64_t cap = 4096;
     int64_t len = 0;
-    char *buf = (char *)kova_gc_alloc(cap);
+    char *buf = (char *)gc_alloc_owned(cap);
     if (!buf) return res;
     while (1) {
         if (len + 4096 > cap) {
             int64_t newcap = cap * 2;
-            char *newbuf = (char *)kova_gc_alloc(newcap);
+            char *newbuf = (char *)gc_alloc_owned(newcap);
             if (!newbuf) return res;
             memcpy(newbuf, buf, len);
             buf = newbuf;
@@ -1512,7 +1724,7 @@ kova_str_slice kova_io_read_all(void) {
     // NUL-terminate (does not affect len).
     if (len >= cap) {
         // Grow by one byte to safely NUL-terminate.
-        char *newbuf = (char *)kova_gc_alloc(len + 1);
+        char *newbuf = (char *)gc_alloc_owned(len + 1);
         if (!newbuf) return res;
         memcpy(newbuf, buf, len);
         buf = newbuf;
@@ -1770,13 +1982,13 @@ kova_str_slice kova_string_from_utf8(const char *s, int64_t len) {
     if (!s || len < 0) return empty;
     if (len == 0) {
         // Empty string: return a valid empty slice pointing to a null-terminated empty buffer.
-        char *p = (char *)kova_gc_alloc(1);
+        char *p = (char *)gc_alloc_owned(1);
         if (p) p[0] = '\0';
         kova_str_slice r = { p, 0 };
         return r;
     }
     if (!kova_is_valid_utf8(s, len)) return empty;
-    char *p = (char *)kova_gc_alloc(len + 1);
+    char *p = (char *)gc_alloc_owned(len + 1);
     if (!p) return empty;
     memcpy(p, s, len);
     p[len] = '\0';

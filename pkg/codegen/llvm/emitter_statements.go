@@ -11,19 +11,29 @@ import (
 // ---- Block lowering ----
 
 func (e *Emitter) lowerBlock(b *sema.Block) string {
-        if b == nil {
-                return ""
-        }
-        for _, s := range b.Stmts {
-                e.lowerStmt(s)
-        }
-        var lastVal string
-        // Skip trailing-expr emission if the block is already terminated
-        // (e.g. the last statement was a return, panic, or break).
-        if b.Expr != nil && !(e.cur.curBB != nil && e.cur.curBB.terminated) {
-                lastVal = e.lowerExpr(b.Expr)
-        }
-        return lastVal
+	if b == nil {
+		return ""
+	}
+	// A block is a lexical scope: every handle-typed `let` inside it owns a
+	// reference that dies here (emitter_rc.go). The value of a block, if it has
+	// one, escapes that scope, so it is retained before the scope's slots are
+	// released - and it is then the caller's, exactly like a value returned
+	// from a function.
+	e.pushRCScope()
+	for _, s := range b.Stmts {
+		e.lowerStmt(s)
+	}
+	var lastVal string
+	// Skip trailing-expr emission if the block is already terminated
+	// (e.g. the last statement was a return, panic, or break).
+	if b.Expr != nil && !(e.cur.curBB != nil && e.cur.curBB.terminated) {
+		lastVal = e.lowerExpr(b.Expr)
+		if isHandleType(b.Expr.Type()) && e.cur.curBB != nil && !e.cur.curBB.terminated {
+			e.emitRetain(lastVal, b.Expr.Type())
+		}
+	}
+	e.releaseRCScope()
+	return lastVal
 }
 
 func (e *Emitter) lowerStmt(s sema.Stmt) {
@@ -61,6 +71,19 @@ func (e *Emitter) lowerStmt(s sema.Stmt) {
                                 if v.Init != nil {
                                         val := e.lowerExpr(v.Init)
                                         val = e.coerce(val, v.Init.Type(), v.Ty)
+                                        // The binding becomes an owner of a
+                                        // handle-typed value: a fresh value (a
+                                        // call, a concatenation, a
+                                        // comprehension) hands its reference
+                                        // over, a copy is retained here, and
+                                        // the reference is released when the
+                                        // enclosing scope ends.
+                                        if !(e.cur.curBB != nil && e.cur.curBB.terminated) && isHandleType(v.Ty) {
+                                                if !isFreshHandleRef(v.Init) {
+                                                        e.emitRetain(val, v.Ty)
+                                                }
+                                                e.ownHandleSlot(slot, v.Ty)
+                                        }
                                         // The initializer may have diverged (a
                                         // `panic(...)`, `return`, or a match
                                         // every arm of which diverges). The
@@ -69,6 +92,11 @@ func (e *Emitter) lowerStmt(s sema.Stmt) {
                                         if e.cur.curBB == nil || !e.cur.curBB.terminated {
                                                 e.emitf("store %s %s, %s* %s", pty, val, pty, slot)
                                         }
+                                } else if isHandleType(v.Ty) {
+                                        // `let v: String` with no initializer holds no
+                                        // reference yet; the first assignment to it must
+                                        // not release the alloca's contents.
+                                        e.rcMarkUninitialised(slot)
                                 }
                         }
                 }
@@ -118,6 +146,9 @@ func (e *Emitter) lowerStmt(s sema.Stmt) {
                         // Bare return: check function's return type.
                         // For main() (which returns i32 for C ABI), emit ret i32 0.
                         // For void/unit functions, emit ret void.
+                        // Nothing escapes a bare return, so the frame's owned
+                        // handle locals are released here.
+                        e.releaseAllRCScopes()
                         if e.cur.fn != nil && e.cur.fn.Name == "main" {
                                 e.emitf("ret i32 0")
                         } else if e.cur.fn != nil && e.cur.fn.RetType != nil && e.cur.fn.RetType.Kind != sema.TypeUnit {
@@ -163,6 +194,21 @@ func (e *Emitter) lowerStmt(s sema.Stmt) {
                                 // This handles cases like `return -1` in a function that
                                 // returns i64, where the literal -1 defaults to i32.
                                 val = e.coerce(val, ty, retTy)
+                                // The returned handle becomes the caller's. Its
+                                // reference is taken *before* the frame's locals are
+                                // released, or the release could free the very value
+                                // being returned (emitter_rc.go rule 4).
+                                if !e.cur.isAsync {
+                                        // A returned handle is retained before the
+                                        // releases below, so the frame cannot free
+                                        // the value it is handing back; the frame's
+                                        // other owned locals die with the frame
+                                        // whatever the return type is.
+                                        if isHandleType(retTy) && !isFreshHandleRef(v.Value) {
+                                                e.emitRetain(val, retTy)
+                                        }
+                                        e.releaseAllRCScopes()
+                                }
                                 lt := e.llvmType(retTy)
                                 if lt == "{}" || lt == "void" {
                                         e.emitf("ret void")
@@ -207,6 +253,31 @@ func (e *Emitter) lowerStmt(s sema.Stmt) {
                 val := e.lowerExpr(v.Value)
                 val = e.coerce(val, v.Value.Type(), v.Target.Type())
                 lt := e.llvmType(v.Target.Type())
+                // A handle-typed place is an owner: assigning over it drops the
+                // reference it held and takes one on the new value (never on a
+                // fresh value, whose reference is moved in). A place that has
+                // never held a value - a `let` without an initializer - has
+                // nothing to drop.
+                if isHandleType(v.Target.Type()) && !e.cur.isAsync {
+                        fresh := isFreshHandleRef(v.Value)
+                        uninitialised := false
+                        if ve, ok := v.Target.(*sema.VarExpr); ok && ve.Var != nil {
+                                if slot, ok2 := e.cur.varSlots[ve.Var]; ok2 {
+                                        uninitialised = e.rcTakeUninitialised(slot)
+                                        if !uninitialised {
+                                                e.ownHandleSlot(slot, v.Target.Type())
+                                        }
+                                }
+                        }
+                        if !uninitialised {
+                                old := e.fresh("rc.old")
+                                e.emitf("%s = load %s, %s* %s", old, lt, lt, addr)
+                                e.emitRelease(old, v.Target.Type())
+                        }
+                        if !fresh {
+                                e.emitRetain(val, v.Target.Type())
+                        }
+                }
                 e.emitf("store %s %s, %s* %s", lt, val, lt, addr)
         case *sema.IfStmt:
                 cond := e.lowerExpr(v.Cond)
@@ -712,16 +783,24 @@ func (e *Emitter) lowerForBody(v *sema.ForStmt) {
         if v.Body != nil && v.Body.Expr != nil {
                 val = e.coerce(val, v.Body.Expr.Type(), elemTy)
         }
-        e.pushVecElem(slot, elemLL, val)
+        e.pushVecElemTyped(slot, elemLL, elemTy, val)
 }
 
 // pushVecElem appends one element of LLVM type elemLL to the vector in vecSlot,
 // growing it through the runtime's kova_vec_push, which owns the reallocation and
 // returns the vector's new data pointer.
 func (e *Emitter) pushVecElem(vecSlot, elemLL, val string) {
+        e.pushVecElemTyped(vecSlot, elemLL, nil, val)
+}
+
+// pushVecElemTyped is pushVecElem with the element's sema type, so that a
+// buffer holding handles records its child layout and owns the element it is
+// given (see emitter_rc.go).
+func (e *Emitter) pushVecElemTyped(vecSlot, elemLL string, elemTy *sema.Type, val string) {
         if elemLL == "" {
                 elemLL = "i64"
         }
+        e.retainStore(val, elemTy, false)
         elemSize, _ := llvmTypeSizeAlign(elemLL)
         if elemSize == 0 {
                 elemSize = 1
@@ -743,6 +822,7 @@ func (e *Emitter) pushVecElem(vecSlot, elemLL, val string) {
         e.emitf("%s = call i8* @kova_vec_push(i8* %s, i64* %s, i64* %s, i64 %d, i8* %s)",
                 newData, dataVal, lenAddr, capAddr, elemSize, elemCast)
         e.emitf("store i8* %s, i8** %s", newData, dataAddr)
+        e.tagVecBuffer(newData, elemTy, elemSize)
 }
 
 // endForCollect loads the collected vector out of its slot, which is the value of

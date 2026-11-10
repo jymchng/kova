@@ -1,0 +1,56 @@
+// A handle whose reference count reaches zero is freed at that moment, and the
+// runtime's counters are the evidence: no collection, no heuristics, no "it will
+// be reclaimed later".
+//
+// `hold_and_release` builds one string through a call boundary and stores it in
+// a local. Two things happen to its reference count:
+//
+//   - kova_str_concat allocates the character buffer owned (count 1) and the
+//     `let` takes that reference over rather than adding one - a call result is
+//     a fresh value, so the callee hands its reference over instead of the
+//     caller retaining a second one;
+//   - the local's scope ends when the function returns, which emits the release
+//     for it (emitter_rc.go). The count goes 1 -> 0 and the buffer is freed
+//     right there, inside the call, before main asks any question.
+//
+// The assertions are deltas, not absolute numbers, because how many buffers the
+// rest of the program allocates is not a property of this case. What is pinned
+// is that a scope-owned handle's death frees something, that the bytes freed
+// grow by at least the string's own length, and that a collection afterwards
+// finds nothing at all: acyclic garbage is already gone, which is exactly the
+// difference between reference counting and the mark-and-sweep collector this
+// replaced.
+//
+// The live-byte total is deliberately NOT asserted here. An unowned temporary -
+// the copy `&str -> String` makes for a literal passed as a `String` argument -
+// is never claimed by an owner, so it is never released; spec/07-memory.md
+// records that as the price of a language with no borrow checker. Asserting on
+// it would pin that limit instead of the property this case is about, so the
+// counters used are the ones that only move when a release actually frees.
+fn join(a: String, b: String) -> String {
+    return a + b
+}
+
+// hold_and_release returns the byte length of a string it builds and drops.
+fn hold_and_release() -> i64 {
+    let s = join("released", "-at-zero")
+    return byte_len(s)
+}
+
+fn main() {
+    let frees_before = gc_free_count()
+    let bytes_before = gc_freed_bytes()
+
+    let n = hold_and_release()
+
+    let frees_after = gc_free_count()
+    let bytes_after = gc_freed_bytes()
+
+    println(n)
+    // One object at least was freed by a release, with no collection involved.
+    println(frees_after > frees_before)
+    // ... and the bytes it held are back with the allocator.
+    println(bytes_after - bytes_before >= n)
+    // A collection must find nothing: acyclic garbage is already gone.
+    println(gc_collect() == 0)
+}

@@ -358,6 +358,8 @@ func (e *Emitter) lowerExprInner(ex sema.Expr) string {
 					ety = el.Type()
 				}
 				val = e.coerce(val, el.Type(), ety)
+				// An array element that holds a handle is an owner of it.
+				e.retainStore(val, ety, isFreshHandleRef(el))
 				ptr := e.fresh("aptr")
 				e.emitf("%s = getelementptr inbounds %s, %s* %s, i64 0, i64 %d",
 					ptr, ty, ty, reg, i)
@@ -373,6 +375,8 @@ func (e *Emitter) lowerExprInner(ex sema.Expr) string {
 		e.emitf("%s = alloca %s", reg, ty)
 		for i, el := range v.Elems {
 			val := e.lowerExpr(el)
+			// A tuple element that holds a handle is an owner of it.
+			e.retainStore(val, el.Type(), isFreshHandleRef(el))
 			ptr := e.fresh("tptr")
 			e.emitf("%s = getelementptr inbounds %s, %s* %s, i64 0, i32 %d",
 				ptr, ty, ty, reg, i)
@@ -490,6 +494,8 @@ func (e *Emitter) lowerExprInner(ex sema.Expr) string {
 			// storing that into an i64 field used to emit ill-typed IR that
 			// llc rejected.
 			val = e.coerce(val, f.Value.Type(), f.Field.Type)
+			// A field that holds a handle is an owner of it (emitter_rc.go).
+			e.retainStore(val, f.Field.Type, isFreshHandleRef(f.Value))
 			fty := e.llvmType(f.Field.Type)
 			ptr := e.fresh("fptr")
 			e.emitf("%s = getelementptr inbounds %s, %s* %s, i32 0, i32 %d",
@@ -522,6 +528,8 @@ func (e *Emitter) lowerExprInner(ex sema.Expr) string {
 					continue
 				}
 				val := e.lowerExpr(a)
+				// An enum payload field that holds a handle is an owner of it.
+				e.retainStore(val, f.Type, isFreshHandleRef(a))
 				e.storeEnumField(ty, arrLL, reg, e.llvmType(f.Type), val, offs[i])
 			}
 		}

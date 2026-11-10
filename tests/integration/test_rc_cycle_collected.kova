@@ -1,0 +1,49 @@
+// A cycle is the one kind of garbage reference counting cannot free by itself:
+// two objects that point at each other keep each other's count at 1, so nothing
+// ever reaches zero. `gc_collect()` exists for exactly that shape, and this case
+// pins it.
+//
+// `build_cycle` builds two vectors and pushes each into the other:
+//
+//     a.push(b)   -> a's buffer holds a reference to b's buffer
+//     b.push(a)   -> b's buffer holds a reference to a's buffer
+//
+// When the frame ends, the two locals' references are released, but each buffer
+// is still referenced from inside the other, so both survive with count 1 and no
+// owner outside the pair. That is unreachable garbage that reference counting
+// alone cannot see, and it is exactly what the collector's trial deletion finds:
+// it subtracts, from each count, the references that come from inside the heap
+// and discovers that nothing outside the pair points at either object.
+//
+// The buffers are tagged with their element stride (24 bytes, the size of a Vec
+// descriptor) when they are first pushed, which is what lets the collector walk
+// the pair without guessing: an over-count could free a live object, so the
+// emitter only records a layout that is exactly true.
+fn build_cycle() {
+    // The seed only gives `b` a buffer to be referenced by.
+    let seed = Vec::new[i32]()
+    seed.push(1)
+    let b = Vec::new[Vec[i32]]()
+    b.push(seed)
+    let a = Vec::new[Vec[i32]]()
+    // a's buffer references b's buffer...
+    a.push(b)
+    // ... and b's buffer references a's buffer.
+    b.push(a)
+}
+
+fn main() {
+    let live_before = gc_live_bytes()
+    build_cycle()
+    let live_after_build = gc_live_bytes()
+    // The cycle survived the frame that built it: nothing is reachable from
+    // main, but both counts are still 1.
+    println(live_after_build > live_before)
+    // A collection reclaims it.
+    let reclaimed = gc_collect()
+    println(reclaimed > 0)
+    let live_after_collect = gc_live_bytes()
+    println(live_after_collect < live_after_build)
+    // A second collection has nothing left to do.
+    println(gc_collect() == 0)
+}

@@ -311,6 +311,11 @@ func (e *Emitter) lowerMethodCall(v *sema.MethodCallExpr) string {
                                 return "undef"
                         }
                         elemVal := e.lowerExpr(v.Args[0])
+                        // The buffer becomes an owner of the element
+                        // (emitter_rc.go rule 3): the element's reference is
+                        // released when the buffer dies, not when the source
+                        // local does.
+                        e.retainStore(elemVal, vecTy.Elem, isFreshHandleRef(v.Args[0]))
                         elemSlot := e.fresh("vp.elem")
                         e.emitf("%s = alloca %s", elemSlot, elemTy)
                         e.emitf("store %s %s, %s* %s", elemTy, elemVal, elemTy, elemSlot)
@@ -320,6 +325,7 @@ func (e *Emitter) lowerMethodCall(v *sema.MethodCallExpr) string {
                         e.emitf("%s = call i8* @kova_vec_push(i8* %s, i64* %s, i64* %s, i64 %d, i8* %s)",
                                 newData, dataVal, lenAddr, capAddr, elemSize, elemCast)
                         e.emitf("store i8* %s, i8** %s", newData, dataAddr)
+                        e.tagVecBuffer(newData, vecTy.Elem, elemSize)
                         return ""
                 case "vec_pop":
                         vecAddr := e.lowerAddr(v.Recv)
@@ -607,6 +613,8 @@ func (e *Emitter) lowerMethodCall(v *sema.MethodCallExpr) string {
                         e.emitf("%s = load %s, %s* %s", elemVal, inElemLL, inElemLL, elemPtr)
                         // Call the closure with elemVal.
                         callRes := e.emitClosureCall(closureVal, closureTy, []string{elemVal}, []*sema.Type{inElemTy}, outElemTy)
+                        // The result buffer owns the mapped element.
+                        e.retainStore(callRes, outElemTy, false)
                         // Push callRes to result vec.
                         pushSlot := e.fresh("vm.psh")
                         e.emitf("%s = alloca %s", pushSlot, outElemLL)
@@ -619,6 +627,7 @@ func (e *Emitter) lowerMethodCall(v *sema.MethodCallExpr) string {
                         e.emitf("%s = call i8* @kova_vec_push(i8* %s, i64* %s, i64* %s, i64 %d, i8* %s)",
                                 newRd, rdVal, rld, rcd, outElemSize, pushCast)
                         e.emitf("store i8* %s, i8** %s", newRd, rpd)
+                        e.tagVecBuffer(newRd, outElemTy, outElemSize)
                         // i = i + 1.
                         oneReg := e.fresh("vm.one")
                         e.emitf("%s = add i64 %s, 1", oneReg, iReg)
@@ -686,6 +695,8 @@ func (e *Emitter) lowerMethodCall(v *sema.MethodCallExpr) string {
                         elemVal := e.fresh("vf.ev")
                         e.emitf("%s = load %s, %s* %s", elemVal, inElemLL, inElemLL, elemPtr)
                         predVal := e.emitClosureCall(closureVal, closureTy, []string{elemVal}, []*sema.Type{inElemTy}, e.prog.Types.Bool)
+                        // The result buffer owns the element it keeps.
+                        e.retainStore(elemVal, inElemTy, false)
                         // If predVal (i1) is true, push elemVal to result, else skip.
                         keepCmp := e.fresh("vf.kc")
                         e.emitf("%s = icmp ne i1 %s, 0", keepCmp, predVal)
@@ -702,6 +713,7 @@ func (e *Emitter) lowerMethodCall(v *sema.MethodCallExpr) string {
                         e.emitf("%s = call i8* @kova_vec_push(i8* %s, i64* %s, i64* %s, i64 %d, i8* %s)",
                                 newRd, rdVal, rld, rcd, inElemSize, pushCast)
                         e.emitf("store i8* %s, i8** %s", newRd, rpd)
+                        e.tagVecBuffer(newRd, inElemTy, inElemSize)
                         e.emitf("br label %%%s", incLabel)
                         e.newBB(incLabel)
                         oneReg := e.fresh("vf.one")
@@ -1306,6 +1318,9 @@ func (e *Emitter) lowerMethodCall(v *sema.MethodCallExpr) string {
                         }
                         keyVal := e.lowerExpr(v.Args[0])
                         valVal := e.lowerExpr(v.Args[1])
+                        // The bucket array owns its key and value copies.
+                        e.retainStore(keyVal, mapTy.Elem, isFreshHandleRef(v.Args[0]))
+                        e.retainStore(valVal, mapTy.Output, isFreshHandleRef(v.Args[1]))
                         // Allocate temp slots
                         keySlot := e.fresh("hi.k")
                         e.emitf("%s = alloca %s", keySlot, keyTy)
@@ -1477,6 +1492,8 @@ func (e *Emitter) lowerMethodCall(v *sema.MethodCallExpr) string {
                                 return "undef"
                         }
                         keyVal := e.lowerExpr(v.Args[0])
+                        // The bucket array owns its copy of the member.
+                        e.retainStore(keyVal, setTy.Elem, isFreshHandleRef(v.Args[0]))
                         keySlot := e.fresh("si.k")
                         e.emitf("%s = alloca %s", keySlot, keyTy)
                         e.emitf("store %s %s, %s* %s", keyTy, keyVal, keyTy, keySlot)

@@ -182,8 +182,23 @@ func (c *checker) checkCall(v *ast.CallExpr) Expr {
 			return e
 		}
 		// gc_collect() -> i64 (bytes freed)
+		//
+		// With reference counting this reclaims cycles only: acyclic garbage
+		// is freed the moment its last owner releases it, so a collection has
+		// work to do exactly when objects keep each other alive. The return
+		// value is the number of bytes reclaimed.
 		if name == "gc_collect" {
 			return &BuiltinExpr{SpanV: v.S, Name: "gc_collect", Args: nil, Ty: c.prog.Types.I64}
+		}
+		// Reference-counting counters, so a program (and the memory fixtures)
+		// can observe reclamation instead of trusting it:
+		//   gc_live_bytes()  bytes currently held by managed allocations
+		//   gc_freed_bytes() bytes returned to the allocator at refcount zero
+		//   gc_alloc_count() allocations ever made from the managed heap
+		//   gc_free_count()  objects ever freed because their count hit zero
+		switch name {
+		case "gc_live_bytes", "gc_freed_bytes", "gc_alloc_count", "gc_free_count":
+			return &BuiltinExpr{SpanV: v.S, Name: name, Args: nil, Ty: c.prog.Types.I64}
 		}
 		// ---- std.fs built-in functions ----
 		// fs_read_file(path: &str) -> String

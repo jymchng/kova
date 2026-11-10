@@ -166,10 +166,11 @@ was a conflict error (`E-BORROW-CONFLICT`) before the pass was removed.
 
 A reference MUST NOT outlive the storage it names.
 
-- For a heap-backed value the storage lives on the managed heap, and the
-  collector keeps it alive for as long as any handle or view of it is reachable
-  (§7.1). A reference stored in a heap object — a field, an element, a closure
-  environment — is itself traced, so it keeps its target alive.
+- For a heap-backed value the storage lives on the managed heap, and an owner
+  keeps it alive: the object is freed when the last handle that holds a
+  reference to it is released (§7.1). A reference stored in a heap object — a
+  field, an element, a closure environment — is an owner like any other, so it
+  keeps its target alive.
 - For an inline value the storage is a stack slot, and its lifetime is the
   lifetime of the frame. Nothing extends it: capturing the address of a local in
   a value that outlives the frame produces a dangling reference.
@@ -224,8 +225,8 @@ first closure that captures a local by reference, the local's storage is
 allocated from the managed heap, the stack slot's value is copied into it, and
 from that point on the enclosing frame and every closure that captures that
 variable share the one cell. The environment holds the cell's address, the
-collector traces the environment, and the value lives for as long as the closure
-that captured it is reachable:
+environment counts as an owner of the cell, and the value lives for as long as
+the closure that captured it is reachable:
 
 ```kova
 fn make() -> dyn Fn() -> i32 {
@@ -266,38 +267,73 @@ the form for every `count`. The alternative, duplicating the buffer per slot,
 would allocate `count` buffers that nothing ever frees and that no operation can
 tell apart, because Kova strings are immutable.
 
-## 7. Heap memory and garbage collection
+## 7. Heap memory, reference counting and cycle collection
 
 ### 7.1 The managed heap
 
 All heap storage — string buffers, `Vec` backing arrays, hash-map buckets, set
 slots, closure environments, and any compiler-allocated temporary that outlives
-its expression — is allocated by the runtime's garbage-collected allocator
+its expression — is allocated by the runtime's managed allocator
 (`kova_gc_alloc`). There is no manual `free`, no `unsafe` block, and no
 user-visible allocator API.
 
-The collector is a **mark-and-sweep** collector:
+Reclamation is **reference counting**. Every managed object carries a count of
+the owned references to it, and the compiler emits the two calls that move that
+count: `kova_retain` where a handle is copied into a new owner, and
+`kova_release` where an owner dies. An owner is
 
-1. **Mark.** Roots are discovered conservatively by scanning the current
-   thread's committed stack and the machine registers saved by the collector.
-   Every word that looks like a pointer into a managed object marks that object;
-   an interior pointer marks the object containing it. Marked objects are traced
-   recursively through their bytes.
-2. **Sweep.** Unmarked objects are freed and returned to the system allocator.
+- a local of handle type (`String`, `Vec`, `Set`, `HashMap`), released when the
+  lexical scope that declared it exits and before a `return` leaves the frame;
+- a container — a `Vec`'s backing buffer, a set's or map's buckets — released as
+  a unit, which releases its elements through the layout the emitter records
+  with `kova_gc_set_children`;
+- an aggregate field, retained when the value is stored into it and released
+  when the aggregate dies.
 
-The collector runs automatically when the total allocated bytes exceed a
-threshold. The initial threshold is 1 MiB; if a collection does not bring the
-heap below the threshold, the threshold doubles. A program may request a
-collection explicitly with the builtin `gc_collect()`, which returns the number
-of bytes freed as `i64`.
+An object whose count reaches zero is freed **immediately**, together with the
+children it owns. Garbage therefore does not accumulate: a loop that builds and
+drops 60 000 strings holds one string's worth of heap at a time, and the bytes a
+frame owned are back with the system allocator before the next statement runs
+(§7.2 — no user code runs on that path).
 
-Because root discovery is conservative, a value that is unreachable from the
-program may still be kept alive by a stale word on the stack or in a register.
-That is not a correctness problem — it only delays reclamation — and it is not
-observable except through memory use. A value reachable only through a pointer
-the collector cannot see, such as a pointer held in memory the collector does not
-scan, MAY be collected; conforming programs MUST keep managed values reachable
-through ordinary locals, fields, aggregates or closure environments.
+Reference counting alone cannot free everything. Two objects that name each
+other keep each other's count at 1, so no release ever reaches zero and the pair
+is unreachable garbage. That shape, and only that shape, is what the **cycle
+collector** exists for, and what `gc_collect()` runs:
+
+1. **Trial deletion.** Copy every count into a scratch field, then subtract one
+   for each reference that comes from inside the heap. The element layout
+   recorded at allocation time makes that exact rather than a guess.
+2. **Mark from outside.** An object whose scratch count is still positive is
+   referenced from a live frame, so it is a root; it and everything it reaches
+   stay.
+3. **Free the rest.** Every remaining candidate is inside an unreachable cycle
+   and is freed.
+
+`gc_collect()` returns the number of bytes it reclaimed as `i64`. A program
+without cycles gets 0 from it, because there is nothing left to reclaim — that
+is the reference count having done the work already, not a failure to collect. A
+collection also runs on its own when allocation crosses a threshold (1 MiB
+initially, doubling whenever a collection does not bring the heap below it), so
+a program that builds cycles and never calls `gc_collect()` still reclaims them.
+
+Reclamation is exact, not conservative: a value is freed when its last owner is
+gone, and never before. Nothing rescues a value whose only reference is a word
+on the stack, in a register, or in a struct a raw pointer wrote through — the
+ownership the compiler emits is the whole of the guarantee. Conforming programs
+MUST NOT keep the only reference to a managed value anywhere the compiler cannot
+see it as a local, a field, an element or a closure environment.
+
+Two limits are recorded rather than papered over:
+
+- A local of an `async` function lives in the state struct that outlives the
+  poll call that created it, so it is not released at scope exit; the
+  environment's lifetime governs it instead.
+- A handle built and consumed inside a single expression — a `&str` view copied
+  into a `String` to satisfy a parameter type, for instance — is named by no
+  local, so no release is emitted for it. A string literal in that position
+  allocates nothing, which is the common case; a view into a larger buffer still
+  costs one copy per call.
 
 ### 7.2 No finalizers
 
@@ -311,7 +347,8 @@ Copying a `String`, `Vec`, `HashMap`, or `Set` descriptor copies the handle, not
 the buffer, so two handles may point at one allocation, and so may any number of
 references and views. Mutating through one is visible through the others (§3.3).
 That is the language's memory model rather than a gap in it: allocation is
-reclaimed by reachability, and shared mutation is what a reference means. A
+reclaimed by a reference count that every owner shares, and shared mutation is
+what a reference means. A
 program that needs two independent buffers MUST build the second one.
 
 ## 8. Deterministic resource release
@@ -358,8 +395,8 @@ identifier (`E-WITH-PARSE`). A resource type that does not implement
 `ContextManager` is `E-WITH-TRAIT`.
 
 Because `close` consumes the binding's *representation*, releasing a handle does
-not itself free the buffer: the collector reclaims it once nothing reachable
-holds it. `with` is about running `close`, not about freeing memory.
+not itself free the buffer while another owner still names it: the runtime frees
+it once the last owner releases it. `with` is about running `close`, not about freeing memory.
 
 ### 8.2 `try` / `finally`
 
@@ -425,10 +462,14 @@ bounds; chapter 11 records this deviation. `Vec` cannot be indexed directly
 7. **No destructors or finalizers**; heap reclamation runs no user code (§7.2).
 8. **No stack unwinding**; a panic terminates the process and skips `finally`
    (§8.3).
-9. **The collector is conservative**, so unreachable objects may survive until a
-   later collection (§7.1).
-10. **Closure environments and captured cells are collected by reachability**,
-    not by scope: a closure kept alive by a global keeps its captures alive.
+9. **A reference cycle is reclaimed only by a collection**, not by the release
+   that would have freed a chain: `gc_collect()`, or the automatic collection at
+   the allocation threshold, is what frees it (§7.1).
+10. **Closure environments and captured cells are owned by the closure**, not by
+    the frame that made it: a closure kept alive by a global keeps its captures
+    alive, and they die with the closure's last owner.
+11. **Some handles are never released**, listed in §7.1: a local of an `async`
+    function, and a handle built and consumed inside one expression.
 
 ## 11. Implementation evidence
 
@@ -439,8 +480,13 @@ bounds; chapter 11 records this deviation. `Vec` cannot be indexed directly
   `kova_gc_alloc` in `pkg/codegen/llvm/emitter_expressions.go`.
 - The repeat-form rule: `pkg/sema/checker_repeat_copy.go`
   (`repeatElementOwnsHeap`), applied from `pkg/sema/checker_calls.go`.
-- Heap and collector: `runtime/kova.c` (`kova_gc_alloc`, `gc_mark`,
-  `gc_mark_slot`, `kova_gc_collect`, `kova_panic`).
+- Heap, reference counts and cycle collector: `runtime/kova.c` (`gc_alloc`,
+  `gc_unlink`, `kova_retain`, `kova_release`, `gc_free_object`,
+  `kova_gc_collect`, `kova_panic`), and the retain/release decisions in
+  `pkg/codegen/llvm/emitter_rc.go`.
+- Executable evidence for counts and cycles:
+  `tests/integration/test_rc_free_at_zero.kova`, `test_rc_cycle_collected.kova`,
+  `test_rc_cycle_no_leak.kova`, `test_gc_reclaim.kova`, `test_gc_live_set.kova`.
 - Resource release: `std/context.kova`, `pkg/sema/checker_with.go`
   (`withProtocolTrait`, `withCloseMethod`, `withCloseBlock`).
 - Slicing and UTF-8 checks: `pkg/codegen/llvm/emitter_slices.go`

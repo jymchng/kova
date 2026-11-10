@@ -394,7 +394,7 @@ byte-identical apart from the prefix.
 | ✅ | **Built-ins**: `print`, `println`, `eprint`, `eprintln`, `len`, `panic`, `block_on`, `spawn`, `make_future` |
 | ✅ | **Macros** (skeleton): `vec!`, `println!`, `format!` |
 | ✅ | **Explicit generic constructors** — `Ok[i32, String](42)` and the `Ok::<i32, String>(42)` spelling parse into the same explicit type-argument list, which is validated (count, known type names, payload compatibility) and honoured rather than discarded — see [Generic constructors](#generic-constructors) |
-| ✅ | **Garbage-collected memory** — every heap allocation is owned by a mark-and-sweep collector (conservative stack and register roots, interior-pointer tracing, a 1 MiB threshold that doubles, `gc_collect()`); there is no borrow checker, no ownership pass, and no `free` for a program to call |
+| ✅ | **Reference-counted memory with cycle collection** — the compiler emits `kova_retain`/`kova_release` around every copy and every dead owner, so an acyclic object is freed the moment its last owner goes; `gc_collect()` (and an automatic collection at a 1 MiB threshold that doubles) reclaims the cycles a count cannot, by trial deletion. There is no borrow checker, no ownership pass, and no `free` for a program to call |
 | ✅ | **Standard library: Vec\<T\>** — growable heap-backed array with `push`, `pop`, `get`, `len`, `is_empty`, and `Vec::new[T]()` turbofish construction; runtime-backed dynamic allocation with automatic growth |
 | ✅ | **Standard library: HashMap\<K,V\>** — hash table with `insert`, `get`, `contains`, `remove`, `len`, `is_empty`; FNV-1a hashing, open addressing with linear probing, automatic resize at 75% load factor |
 | ✅ | **Standard library: Set\<T\>** — hash set (HashMap\<T, unit\>) with `insert`, `contains`, `remove`, `len`, `is_empty` |
@@ -402,7 +402,7 @@ byte-identical apart from the prefix.
 | ✅ | **Standard library: Option\<T\>** — `Some(T)` / `None` with `unwrap`, `is_some`, `is_none` |
 | ✅ | **Standard library: Result\<T,E\>** — `Ok(T)` / `Err(E)` with `unwrap`, `is_ok`, `is_err` |
 | ✅ | **Standard library: String** — growable UTF-8 string with `String::new()`, `push_str`, `len` |
-| ✅ | **Mark-and-sweep GC** — conservative stack-scanning root discovery, interior pointer tracing, automatic collection at 1MB threshold, `gc_collect()` builtin |
+| ✅ | **Reference counting + cycle collector** — retain/release emitted at every copy and every dead owner, immediate free at count zero, trial-deletion cycle collection behind the `gc_collect()` builtin and an automatic 1 MiB threshold |
 | ✅ | **Debug info** — DWARF line tables via LLVM `!DICompileUnit` metadata for gdb/lldb integration |
 | ✅ | **Pub visibility** — non-`pub` items are not visible by short name outside their declaring module |
 | ✅ | **Metaprogramming** — unified attribute system with `@Namespace.Name` syntax, `@derive(Debug)` macro, typed `@annotation` schemas with field validation, declarative `macro name!($a:expr)` expansion with substitution, built-in attribute recognition (`@inline`, `@derive`, `@deprecated`, `@cfg`, `@proc_macro`) |
@@ -417,9 +417,9 @@ byte-identical apart from the prefix.
 
 Kova has **no borrow checker**. There is no ownership pass, no move tracking and
 no lifetime checking: `pkg/sema` type-checks a program and lowers it, and nothing
-rejects a program for *how* it uses a value. Heap memory is reclaimed by a
-mark-and-sweep collector, and what remains is a model a program has to keep
-true about itself. Chapter 07 of the specification is the normative statement.
+rejects a program for *how* it uses a value. Heap memory is reclaimed by
+reference counting, with a cycle collector for the shapes a count cannot free,
+and what remains is a model a program has to keep true about itself. Chapter 07 of the specification is the normative statement.
 
 ### What a value is
 
@@ -510,13 +510,21 @@ closures" below for the halves that are pinned by fixtures.
 
 ### Garbage collection
 
-Heap storage comes from `kova_gc_alloc` and is reclaimed by a mark-and-sweep
-collector: roots are found conservatively by scanning the thread's stack and the
-registers the collector saved, an interior pointer marks the object containing
-it, and unmarked objects are swept. Collection runs when the allocated bytes
-exceed a threshold (1 MiB at first, doubled when a collection does not bring the
-heap under it), and `gc_collect()` runs one on demand and returns the bytes
-freed.
+Heap storage comes from `kova_gc_alloc`, and every managed object carries a
+count of the owned references to it. The compiler emits `kova_retain` where a
+handle is copied into a new owner and `kova_release` where an owner dies — a
+local at the end of its scope, a container when its buffer dies, an aggregate
+field with the aggregate — so an acyclic object is freed the moment the last
+owner lets go, and garbage does not accumulate.
+
+Two objects that name each other keep each other's count at 1, and no release
+ever reaches zero. That is the one case a count cannot handle, and what
+`gc_collect()` is for: it subtracts, from each count, the references that come
+from inside the heap, and everything still unreferenced from outside is inside
+an unreachable cycle and is freed. It returns the bytes it reclaimed, which is
+0 for a program with no cycles. A collection also runs on its own when the
+allocated bytes exceed a threshold (1 MiB at first, doubled when a collection
+does not bring the heap under it).
 
 There are no destructors and no finalizers, so a resource that must be released
 deterministically uses `with`, which lowers to `try { .. } finally { close() }`.

@@ -1,38 +1,36 @@
-// A live set that crosses the collection threshold, and that is reachable only
-// through the heap: 60 000 strings are built inside `build`, which returns the
-// `Vec`, so by the time `main` collects, the slots the building loop used are
-// below the collector's stack pointer and are no longer scanned. The strings are
-// then reachable exactly one way -- through the `Vec`'s backing buffer -- which
-// is the heap-to-heap leg of the trace (buffer -> string object -> character
-// data). Nothing in the vector is garbage.
+// A live set that outlives the loop that built it: 60 000 strings are built
+// inside `build`, which returns the `Vec`. After that call no local names any
+// element -- they are reachable exactly one way, through the `Vec`'s backing
+// buffer -- so the buffer is the only thing keeping them alive. Nothing in the
+// vector is garbage.
 //
-// WHAT THIS PINS, AND WHY IT IS NOT THE RECLAIMED BYTE COUNT
+// WHAT THIS PINS
 //
-// This case used to assert `gc_collect() < 120000` on the number of bytes the
-// collection reported freeing. That number is not a property of the live set: it
-// also counts the growth buffers the `Vec` abandoned while doubling, which are
-// garbage, and how much of that garbage is still around when the explicit
-// collection runs depends on when the threshold collections fired during
-// `build`. The same program, compiled against the same collector by different
-// C compilers, reported 54 457 bytes with gcc 15 and 1 234 110 with gcc 13 --
-// while every element survived in both, which is exactly what the assertion was
-// trying to detect and could not distinguish from the garbage.
+// Every element must still read back as "sx" after 60 000 fresh two-character
+// strings have been allocated and discarded. The churn is what makes the check
+// real: an element that a premature release freed is handed back out by the
+// allocator and overwritten, so reading it back interleaved with the churn
+// cannot hide the mistake. With the buffer's child layout unrecorded (so its
+// elements are never released with it) this case does not fail -- it leaks;
+// with an element released while the buffer still names it, it does.
 //
-// So the case asserts the property directly instead: every live element must
-// still read back as "sx" *after* 60 000 fresh two-character strings have been
-// allocated and discarded. The churn is what makes the check real. A swept chunk
-// keeps its old bytes until something reuses it, which is why reading the text
-// back alone once proved nothing; interposing the same number of same-sized
-// allocations forces any wrongly freed element to be handed out and overwritten.
-// With the trace from the backing buffer to the strings disabled, this case
-// fails (measured on the same tree that passes).
+// This case used to also assert `gc_collect() < 120000` on the byte count the
+// collection reported freeing. That number was not a property of the live set:
+// it also counted the growth buffers the `Vec` abandoned while doubling, and
+// how much of that garbage was still around when the collection ran depended
+// on when the threshold collections fired. The same program, compiled against
+// the same collector by different C compilers, reported 54 457 bytes with gcc
+// 15 and 1 234 110 with gcc 13 -- while every element survived in both, which
+// is exactly what the assertion was trying to detect and could not distinguish
+// from the garbage. Reclamation is now immediate (the runtime counts
+// references, see `test_gc_reclaim`), so the byte count has no reader either.
 //
-// The mark phase resolves a slot with a binary search over an address index
-// built once per collection. When it walked the whole object list per slot
-// instead, this program took 238.7s (18.4s at half the elements), so the case
-// also guards that regression: the harness kills a case that exceeds its
-// wall-clock limit (30s by default) and reports it as a failure. With the index
-// it runs in about 0.1s.
+// The case also guards the cost of a release. Freeing an object used to unlink
+// it by walking the runtime's live-object list, which is O(live) per free and
+// made this program quadratic: 15.1s at 40 000 elements, 33.6s at 60 000. The
+// harness kills a case that exceeds its wall-clock limit (30s by default) and
+// reports it as a failure, so a reintroduced walk shows up here; with the list
+// threaded both ways the program runs in about 0.08s.
 fn join(a: String, b: String) -> String {
     return a + b
 }
@@ -49,12 +47,8 @@ fn build(n: i32) -> Vec[String] {
 
 fn main() {
     let v = build(60000)
-    // A collection with the whole live set reachable. It may reclaim the growth
-    // buffers the doubling left behind; it may not reclaim an element. The byte
-    // count is deliberately not printed: it is a scheduling artefact (see above).
-    let freed = gc_collect()
     // Churn: 60 000 fresh strings, allocated and immediately dropped, so any
-    // element the collection wrongly freed is reused and overwritten here.
+    // element that was wrongly freed is reused and overwritten here.
     let mut j = 0
     while j < 60000 {
         let junk = join("q", "z")

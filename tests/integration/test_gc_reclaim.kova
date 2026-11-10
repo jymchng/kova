@@ -1,8 +1,19 @@
-// `gc_collect()` must actually reclaim: every string the loop builds is
-// unreachable once its iteration ends, so the collection reports a positive
-// byte count instead of merely a non-negative one. The live string built before
-// the loop is read back afterwards, so a collector that frees a reachable
-// object fails here as well.
+// Reclamation is immediate: the runtime counts references, so an object that
+// nothing owns any more is freed at the moment its last owner lets go, without
+// a collection having to run.
+//
+// This case used to assert `gc_collect() > 0`, which was the mark-and-sweep
+// contract: garbage accumulated until a collection found it. Under reference
+// counting the 2 000 strings the loop builds are acyclic and die as each
+// iteration ends, so the collector has nothing left to do and reporting zero is
+// the correct answer. Asserting a positive count here would now pin the exact
+// defect this case is meant to catch - garbage surviving until something scans
+// for it.
+//
+// So the case asserts the reclamation itself: the number of objects freed grows
+// by at least one per iteration, the managed heap does not grow with the churn,
+// and the string built before the loop is still intact at the end (a runtime
+// that frees a reachable object fails on the last line).
 //
 // As in `test_gc_stress`, the concatenation crosses a function boundary: an
 // inline `"abc" + "def"` is constant-folded and would allocate nothing.
@@ -12,13 +23,23 @@ fn join(a: String, b: String) -> String {
 
 fn main() {
     let keep = join("keep", "-me")
+    let freed_before = gc_free_count()
+    let live_before = gc_live_bytes()
     let mut i = 0
     while i < 2000 {
         let junk = join("abc", "def")
         let _ = len(junk)
         i = i + 1
     }
-    let freed = gc_collect()
-    println(freed > 0)
+    let freed_after = gc_free_count()
+    let live_after = gc_live_bytes()
+    // 2000 two-part concatenations, each building a string object and a
+    // character buffer, and each dying with its iteration.
+    println(freed_after - freed_before >= 2000)
+    // Nothing the loop built is still on the managed heap.
+    println(live_after - live_before)
+    // A cycle collector called on a heap with no cycles reclaims nothing
+    // because there is nothing left to reclaim.
+    println(gc_collect() == 0)
     println(keep)
 }

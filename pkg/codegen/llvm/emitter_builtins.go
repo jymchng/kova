@@ -207,6 +207,12 @@ func (e *Emitter) lowerBuiltin(v *sema.BuiltinExpr) string {
                 reg := e.fresh("gc")
                 e.emitf("%s = call i64 @kova_gc_collect()", reg)
                 return reg
+        // Reference-counting counters. Each one reads a counter the runtime
+        // keeps, so a program can assert on reclamation rather than trust it.
+        case "gc_live_bytes", "gc_freed_bytes", "gc_alloc_count", "gc_free_count":
+                reg := e.fresh("gcnt")
+                e.emitf("%s = call i64 @kova_%s()", reg, v.Name)
+                return reg
         // ---- std.fs built-in lowering ----
         case "fs_read_file":
                 // Returns String { i8* ptr, i64 len, i64 cap }

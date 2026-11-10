@@ -1,0 +1,287 @@
+package llvm
+
+import (
+	"github.com/kova/kova-compiler/pkg/sema"
+)
+
+// Reference counting in emitted code.
+//
+// The runtime counts references (see the memory section of runtime/kova.c);
+// this file is where the compiler says *when* a count changes. Codegen emits
+// exactly two calls:
+//
+//	kova_retain(i8*)    a heap-backed value has been copied into a new owner
+//	kova_release(i8*)   an owner has died
+//
+// A "heap-backed value" - a *handle* - is one whose representation is a small
+// descriptor whose first word points into the managed heap:
+//
+//	String     { i8* data, i64 len }          -> word 0 owns `data`
+//	Vec[T]     { i8* data, i64 len, i64 cap } -> word 0 owns `data`
+//	Set[T]     { i8* data, i64 len, i64 cap } -> word 0 owns the buckets
+//	HashMap    { i8* data, i64 len, i64 cap } -> word 0 owns the buckets
+//
+// Copies of an *inline* value (an integer, a struct, an array, a `&T`) are
+// byte copies of something that owns no heap buffer, so nothing is emitted for
+// them; a struct or tuple that contains a handle is retained field by field at
+// the point where it is built, in the literal lowerings.
+//
+// Ownership rules, in one place, because every emit site below depends on
+// them holding:
+//
+//  1. A **fresh** handle - the result of a call, a method call, a builtin that
+//     builds a value, a comprehension, or a string concatenation - carries one
+//     owned reference with it. Storing it into a local or returning it moves
+//     that reference; no retain is emitted.
+//  2. Any **copy** of an existing handle - a variable read, a field read, an
+//     index read, an `if`/`match`/block value, a coercion - is retained before
+//     it is stored into a new owner, because two owners now name one object.
+//  3. Every owner **releases** what it holds when it dies:
+//       - a local's slot, at the end of the lexical scope that declared it
+//         (`rcScope`, below) and before a `return`;
+//       - a container element, key or value, by the buffer that holds it -
+//         the buffer is released as a unit and the runtime releases its
+//         children through the child layout the emitter records with
+//         `kova_gc_set_children` (see tagVecBuffer);
+//       - a struct/tuple/array/enum payload, field by field, at the point
+//         where the aggregate is built (see retainStore).
+//  4. A `return`ed handle is retained before the returning frame's locals are
+//     released, so the value the caller receives cannot be freed by the frame
+//     that produced it.
+//
+// The failure modes are deliberately asymmetric. A retain that is never
+// matched leaks one reference and the object survives; a *release* that is
+// unmatched could free an object another owner still names. The runtime makes
+// even that survivable - `kova_release` resolves its argument against the
+// heap's pointer table and ignores anything that is not a live object's
+// payload start, and it never frees an object no owner has claimed - but the
+// rules above are what keep the counts balanced rather than merely safe.
+
+// isHandleType reports whether a value of type t is a reference-counted
+// handle: a descriptor whose word 0 is a pointer into the managed heap.
+func isHandleType(t *sema.Type) bool {
+	if t == nil {
+		return false
+	}
+	switch t.Kind {
+	case sema.TypeString, sema.TypeVec, sema.TypeSet, sema.TypeHashMap:
+		return true
+	}
+	return false
+}
+
+// isFreshHandleRef reports whether the expression produces a handle that
+// already carries an owned reference (rule 1 above), so that storing it into a
+// new owner must not retain it. Everything else is a copy (rule 2).
+func isFreshHandleRef(ex sema.Expr) bool {
+	if ex == nil {
+		return false
+	}
+	switch v := ex.(type) {
+	case *sema.MethodCallExpr:
+		// Most methods that return a handle build a new one (`to_string`,
+		// `split`, `map`, `trim`, ...), so the result carries its own
+		// reference. The element readers do not: `get`, `pop`, `first`,
+		// `last`, `front`, `back` and `peek` hand back a *copy* of a
+		// descriptor the container still owns, so the copy has to be
+		// retained before it is stored anywhere.
+		if v.IsBuiltin {
+			switch v.BuiltinName {
+			case "get", "pop", "first", "last", "front", "back", "peek":
+				return false
+			}
+		}
+		if v.Method != nil {
+			switch v.Method.Name {
+			case "get", "pop", "first", "last", "front", "back", "peek":
+				return false
+			}
+		}
+		return true
+	case *sema.CallExpr, *sema.BuiltinExpr,
+		*sema.ComprehensionExpr, *sema.StringLit, *sema.FunctionRefExpr,
+		*sema.ClosureExpr:
+		// A string literal is not a heap object at all (its bytes live in a
+		// global), which the validated release copes with; treating it as
+		// fresh keeps the emitted IR smaller.
+		return true
+	case *sema.BinaryExpr:
+		// `a + b` on two strings allocates a new buffer.
+		return isHandleType(ex.Type())
+	case *sema.CoerceExpr:
+		return isFreshHandleRef(v.Inner)
+	}
+	return false
+}
+
+// handlePtr extracts the heap pointer of a handle value: word 0 of the
+// descriptor, which is the allocation the reference is counted on.
+func (e *Emitter) handlePtr(val string, t *sema.Type) string {
+	reg := e.fresh("rc.ptr")
+	e.emitf("%s = extractvalue %s %s, 0", reg, e.llvmType(t), val)
+	return reg
+}
+
+// emitRetain records one more owner of `val`. It is a no-op for a value that
+// is not a handle, and it returns the register a caller may keep using.
+func (e *Emitter) emitRetain(val string, t *sema.Type) string {
+	if !isHandleType(t) || val == "" {
+		return val
+	}
+	ptr := e.handlePtr(val, t)
+	reg := e.fresh("rc.ret")
+	e.emitf("%s = call i8* @kova_retain(i8* %s)", reg, ptr)
+	return reg
+}
+
+// emitRelease drops one owner of `val`. The runtime ignores a pointer that
+// names no live allocation, so this is safe on a global string literal or on
+// an object that another release already freed.
+func (e *Emitter) emitRelease(val string, t *sema.Type) {
+	if !isHandleType(t) || val == "" {
+		return
+	}
+	ptr := e.handlePtr(val, t)
+	e.emitf("call void @kova_release(i8* %s)", ptr)
+}
+
+// retainStore retains `val` before it is stored into a heap-owning field,
+// element or payload slot, so the aggregate names the object with a reference
+// of its own. `fresh` says whether the value already carries an owned
+// reference that the store is taking over.
+func (e *Emitter) retainStore(val string, t *sema.Type, fresh bool) {
+	if fresh {
+		return
+	}
+	e.emitRetain(val, t)
+}
+
+// tagVecBuffer records the child layout of a Vec's backing buffer.
+//
+// The collector has to know which words of a buffer are heap pointers without
+// guessing: an over-count could free a live object, so a layout is only ever
+// recorded when it is exactly true. A Vec of strings, of Vecs, of sets or of
+// maps stores a descriptor per element whose word 0 is the element's own
+// allocation, which is precisely KOVA_GC_CHILDREN_STRIDE with stride =
+// element size. A Vec of integers, floats, chars, structs or arrays owns no
+// heap memory, so nothing is recorded and the collector under-counts (keeping
+// objects alive rather than freeing them).
+func (e *Emitter) tagVecBuffer(dataPtr string, elemTy *sema.Type, elemSize int64) {
+	if !isHandleType(elemTy) || dataPtr == "" || elemSize <= 0 {
+		return
+	}
+	e.emitf("call void @kova_gc_set_children(i8* %s, i64 %d)", dataPtr, elemSize)
+}
+
+// ---- Tracking a `let` with no initializer ----
+
+// rcMarkUninitialised records that `slot` has never held a value, so an
+// assignment to it must not release the garbage the alloca contains.
+func (e *Emitter) rcMarkUninitialised(slot string) {
+	if e.cur == nil || slot == "" {
+		return
+	}
+	if e.cur.rcUninit == nil {
+		e.cur.rcUninit = make(map[string]bool)
+	}
+	e.cur.rcUninit[slot] = true
+}
+
+// rcTakeUninitialised reports whether `slot` was still uninitialised, and
+// clears the mark: the first assignment initialises it.
+func (e *Emitter) rcTakeUninitialised(slot string) bool {
+	if e.cur == nil || e.cur.rcUninit == nil {
+		return false
+	}
+	if !e.cur.rcUninit[slot] {
+		return false
+	}
+	delete(e.cur.rcUninit, slot)
+	return true
+}
+
+// ---- Scope tracking: where a local's reference is released ----
+
+// rcSlot is one owned local: the alloca that holds a handle.
+type rcSlot struct {
+	slot string
+	ty   *sema.Type
+}
+
+// rcScope is the set of owned locals introduced by one lexical block.
+type rcScope struct {
+	slots []rcSlot
+}
+
+// pushRCScope starts a lexical scope. lowerBlock calls it on entry and
+// popRCScope on exit, so a `let` inside a loop body releases its value once per
+// iteration instead of at the end of the function.
+func (e *Emitter) pushRCScope() {
+	if e.cur == nil {
+		return
+	}
+	e.cur.rcScopes = append(e.cur.rcScopes, &rcScope{})
+}
+
+// ownHandleSlot records that `slot` holds an owned reference to a handle of
+// type ty, to be released when its scope ends.
+func (e *Emitter) ownHandleSlot(slot string, ty *sema.Type) {
+	if e.cur == nil || !isHandleType(ty) || slot == "" {
+		return
+	}
+	// Locals of an async function live in the GC-allocated state struct and
+	// outlive the poll call that created them; an async closure's captures
+	// likewise live in an environment. Releasing those here would free storage
+	// the state machine still reads, so they are left to the environment's
+	// lifetime instead (recorded as a limit in spec/07-memory.md).
+	if e.cur.isAsync {
+		return
+	}
+	n := len(e.cur.rcScopes)
+	if n == 0 {
+		return
+	}
+	e.cur.rcScopes[n-1].slots = append(e.cur.rcScopes[n-1].slots, rcSlot{slot: slot, ty: ty})
+}
+
+// releaseRCScope releases the owned locals of the innermost scope, newest
+// first, and pops it. It emits nothing once the current block is terminated:
+// the value is already dead on that path and the release would be unreachable
+// IR (the leak it leaves is bounded by the frame that is returning).
+func (e *Emitter) releaseRCScope() {
+	if e.cur == nil || len(e.cur.rcScopes) == 0 {
+		return
+	}
+	n := len(e.cur.rcScopes)
+	sc := e.cur.rcScopes[n-1]
+	e.cur.rcScopes = e.cur.rcScopes[:n-1]
+	e.releaseSlots(sc)
+}
+
+// releaseAllRCScopes releases every scope still open in the current function,
+// innermost first. `return` uses it so a frame's locals die with the frame.
+func (e *Emitter) releaseAllRCScopes() {
+	if e.cur == nil {
+		return
+	}
+	for len(e.cur.rcScopes) > 0 {
+		n := len(e.cur.rcScopes)
+		sc := e.cur.rcScopes[n-1]
+		e.cur.rcScopes = e.cur.rcScopes[:n-1]
+		e.releaseSlots(sc)
+	}
+}
+
+// releaseSlots emits the releases for one scope, last declared first.
+func (e *Emitter) releaseSlots(sc *rcScope) {
+	if sc == nil || e.cur.curBB == nil || e.cur.curBB.terminated {
+		return
+	}
+	for i := len(sc.slots) - 1; i >= 0; i-- {
+		s := sc.slots[i]
+		lt := e.llvmType(s.ty)
+		reg := e.fresh("rc.load")
+		e.emitf("%s = load %s, %s* %s", reg, lt, lt, s.slot)
+		e.emitRelease(reg, s.ty)
+	}
+}

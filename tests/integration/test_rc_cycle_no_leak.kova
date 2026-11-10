@@ -1,0 +1,42 @@
+// A program that leaks cycles in a loop and then collects them: the point is
+// that the leak is bounded by a collection, not permanent.
+//
+// Each iteration of the loop calls `build_cycle`, which leaves two buffers
+// pointing at each other with no owner outside the pair. Reference counting
+// cannot free them - both counts stay at 1 - so the live set grows with every
+// iteration. That is the leak. One `gc_collect()` afterwards must take the live
+// set back to where it was before the loop, and a second collection must find
+// nothing, which is what "does not leak after collection" means operationally:
+// the bytes are back with the allocator, not merely unreachable.
+//
+// The numbers are compared against a baseline taken before the loop rather than
+// printed, so the case cannot be satisfied by a program that prints plausible
+// constants.
+fn build_cycle() {
+    let seed = Vec::new[i32]()
+    seed.push(1)
+    let b = Vec::new[Vec[i32]]()
+    b.push(seed)
+    let a = Vec::new[Vec[i32]]()
+    a.push(b)
+    b.push(a)
+}
+
+fn main() {
+    let baseline = gc_live_bytes()
+    let mut i = 0
+    while i < 200 {
+        build_cycle()
+        i = i + 1
+    }
+    let after_loop = gc_live_bytes()
+    // The cycles are unreachable but alive: this is the leak.
+    println(after_loop > baseline)
+    // One collection reclaims all of them.
+    let reclaimed = gc_collect()
+    println(reclaimed > 0)
+    let after_collect = gc_live_bytes()
+    println(after_collect <= baseline)
+    // And there is nothing left for a second collection to do.
+    println(gc_collect() == 0)
+}

@@ -85,6 +85,14 @@ type funcCtx struct {
 	// and hide a mutation from one of the two views.
 	heapSlots map[*sema.LocalVar]bool
 
+	// rcScopes is the stack of lexical scopes whose owned handle-typed
+	// locals must be released when the scope ends. See emitter_rc.go, which
+	// also documents the copy points where a retain is emitted.
+	rcScopes []*rcScope
+	// rcUninit holds the slots of `let` bindings without an initializer, so
+	// the first assignment to one does not release uninitialised storage.
+	rcUninit map[string]bool
+
 	// ---- Loop context (for break/continue) ----
 	// loopStack is a stack of (continueLabel, breakLabel) pairs, one
 	// entry per enclosing loop. `break` branches to breakLabel;
@@ -293,6 +301,16 @@ func (e *Emitter) emitRuntimeDecls() {
 	e.declare("declare { i8* (i8*, i32*)*, i8* } @kova_make_ready_future(i8*)\n")
 	// GC runtime
 	e.declare("declare i64 @kova_gc_collect()\n")
+	// Reference counting: retain at a copy point, release when an owner dies,
+	// record a buffer's child layout for the cycle collector, and expose the
+	// counters the memory fixtures assert on. See emitter_rc.go.
+	e.declare("declare i8* @kova_retain(i8*)\n")
+	e.declare("declare void @kova_release(i8*)\n")
+	e.declare("declare void @kova_gc_set_children(i8*, i64)\n")
+	e.declare("declare i64 @kova_gc_live_bytes()\n")
+	e.declare("declare i64 @kova_gc_freed_bytes()\n")
+	e.declare("declare i64 @kova_gc_alloc_count()\n")
+	e.declare("declare i64 @kova_gc_free_count()\n")
 	// Vec runtime
 	e.declare("declare i8* @kova_vec_new()\n")
 	e.declare("declare i8* @kova_vec_push(i8*, i64*, i64*, i64, i8*)\n")
