@@ -1,0 +1,11 @@
+// A raw pointer is dereferenceable; an integer is not.
+//
+// The rule that used to reject `*T` outright is still the rule for everything
+// that is not a reference or a pointer: dereferencing a plain value is a
+// mistake and is reported (E-TYPE-013), not silently accepted because the
+// pointer case was opened up.
+fn main() {
+    let n = 41
+    let v = *n
+    println(v)
+}

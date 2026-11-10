@@ -1,0 +1,76 @@
+// test_raw_ptr_memory.kova - raw memory is readable and writable from Kova.
+//
+// The runtime port (a GC allocator, string storage and Vec/HashMap storage
+// written in Kova instead of C) stands on exactly three operations that this
+// program pins:
+//
+//   - `*p` reads the pointee of a raw pointer, and `*p = v` writes it. Both
+//     were rejected before: the checker required a reference, so a `*T`
+//     obtained from allocation could not be looked through at all, and a
+//     runtime had no way to read or write the header of the memory it owns.
+//   - `p + n` and `p - n` step by whole elements of `*T`, not by bytes. A
+//     buffer is walked by adding to the pointer, and an unscaled add would
+//     hand the next access a misaligned address.
+//   - `p as *U` reinterprets the block, which is how a `*u8` from malloc
+//     becomes a typed header.
+//
+// Nothing here goes through the runtime: the only outside calls are malloc and
+// free, declared below. The numbers printed are read back through the pointer,
+// so a wrong store is visible in the output rather than hidden behind a
+// helper.
+//
+// `(*h).field` is a dereference of `h` and then a field access, and
+// `(*h).rc = 5` stores through that same path. The parentheses are needed on
+// the left of a plain `=`: the statement parser does not treat a bare leading
+// `*expr = value` as an assignment (a compound `*p += 1` and `(*p) = v` both
+// work). The field of a pointee is the shape a collector's header uses, so
+// that spelling is what matters here.
+
+extern "C" fn malloc(n: usize) -> *u8;
+extern "C" fn free(p: *u8);
+
+struct Header {
+    size: i64,
+    rc: i64,
+}
+
+fn main() {
+    // One block, room for four headers.
+    let raw = malloc(64 as usize)
+    // The reinterpretation a runtime performs on every allocation it manages.
+    let h = raw as *Header
+
+    // Write through the pointer, read back through it.
+    (*h) = Header { size: 32, rc: 1 }
+    println((*h).size)
+    println((*h).rc)
+
+    // Element-scaled arithmetic: `h + 1` is 16 bytes past `h` (the size of a
+    // Header), not one byte past it.
+    let second = h + 1
+    (*second) = Header { size: 7, rc: 9 }
+    println((*second).size)
+    // ... and the first header is untouched by that store, which is what
+    // would fail if the step were a byte rather than an element.
+    println((*h).size)
+
+    // A walk by pointer addition, the loop a collector's sweep performs.
+    let total: i64 = 0
+    let i = 0
+    while i < 2 {
+        let slot = h + i
+        total = total + (*slot).size
+        i = i + 1
+    }
+    println(total)
+
+    // Store through a field of a pointee: `(*h).rc = 5`.
+    (*h).rc = 5
+    println((*h).rc)
+    // Stepping backwards reaches the first header from the second.
+    let back = second - 1
+    println((*back).rc)
+
+    free(raw)
+    println(1)
+}

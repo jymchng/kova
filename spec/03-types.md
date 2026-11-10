@@ -284,14 +284,32 @@ Those two spellings are special-cased by the type resolver.
 
 `*T` and `*mut T` are raw pointers, 8 bytes. They are distinct from references:
 a pointer is not a reference and nothing tracks what it points at. A
-pointer is produced by an explicit `as` cast from a reference or another
-pointer. In this version the dereference operator accepts only references; a
-`*T` cannot be dereferenced (`E-TYPE-013`), so pointers are useful only as
-opaque addresses passed to `extern` functions. Chapter 11 records this limit.
+pointer is produced by an explicit `as` cast from a reference, an integer, or
+another pointer (a pointer-to-pointer cast is a bitcast).
+
+A raw pointer **is** dereferenceable: `*p` reads the pointee and `(*p) = v`
+writes it, exactly as `*(&x)` does for a reference. This is the escape hatch a
+runtime written in Kova needs and cannot be written without: managed memory is
+reached through the address an allocator returned, reinterpreted with
+`p as *Header`, never through a reference, because there is no expression that
+turns an allocated address into one. A dereference of anything that is neither
+a reference nor a pointer is still `E-TYPE-013`.
+
+Pointers support element-scaled arithmetic: `p + n` and `p - n`, where `p` is a
+pointer and `n` is an integer, yield a pointer `n` elements away (the step is
+`sizeof(T)`, not one byte). Buffers are walked with it. A pointer on the right
+(`n + p`) and pointer-plus-pointer have no meaning and are rejected. Pointers
+do not support comparison: two addresses are compared as integers, `p as usize`.
 
 There is no `null` value of pointer type in the conforming language. The token
 `null` is lexed and parsed, but the checker does not resolve it; it reports an
-undefined name (chapter 11).
+undefined name (chapter 11). An allocation result is tested against zero
+through `p as usize == 0`.
+
+On the left of a plain `=` a dereference must be parenthesized - `(*p) = v`,
+not `*p = v`; the statement parser reads a leading `*` as an unwritten
+multiplicand. `*p += v` is accepted, and `(*p).field = v` is the form used for
+a header.
 
 ### 4.6 Function types
 

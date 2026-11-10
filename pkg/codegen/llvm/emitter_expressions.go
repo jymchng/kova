@@ -910,6 +910,19 @@ func (e *Emitter) numericConvert(val, prefix string, from, to *sema.Type) string
 		e.emitf("%s = trunc i64 %s to %s", reg, wide, e.llvmType(to))
 		return reg
 	}
+	// Pointer-to-pointer conversion: a bitcast. This is what reinterprets a
+	// block of raw bytes as a typed header (`p as *GcHeader`), which a runtime
+	// written in Kova needs on every allocation it manages. Without it the
+	// value was handed on unchanged, and llc rejected the module because the
+	// register's type (`i8*`) did not match the declared type (`%GcHeader*`).
+	if from.Kind == sema.TypePtr && to.Kind == sema.TypePtr {
+		if e.llvmType(from) == e.llvmType(to) {
+			return val
+		}
+		reg := e.fresh(prefix)
+		e.emitf("%s = bitcast %s %s to %s", reg, e.llvmType(from), val, e.llvmType(to))
+		return reg
+	}
 	if from.IsInteger() && to.Kind == sema.TypePtr {
 		addr := val
 		if from.Size < 8 {
@@ -1019,6 +1032,37 @@ func (e *Emitter) lowerBinary(v *sema.BinaryExpr) string {
 			r := e.lowerExpr(v.R)
 			return e.lowerStringBinary(v.Op, l, lty, r, rty)
 		}
+	}
+	// Raw-pointer arithmetic: `p + n` and `p - n` are element-scaled address
+	// calculations - sema types only a pointer-left/integer-right pair this
+	// way - so they lower to a GEP, which scales the index by the pointee's
+	// size. Emitting an `add` instead would move by bytes and hand the load a
+	// misaligned address; that is why the checker, not the emitter, decides
+	// the shape and records the pointer as the operand type.
+	if (v.Op == "+" || v.Op == "-") && lty != nil && lty.Kind == sema.TypePtr &&
+		rty != nil && rty.IsInteger() {
+		base := e.lowerExpr(v.L)
+		idx := e.lowerExpr(v.R)
+		// The GEP index is an i64. A narrow index is widened to it, signed
+		// or unsigned by its own kind, so `p + -1` steps back one element.
+		if rty.Size < 8 {
+			wide := e.fresh("idx")
+			ext := "zext"
+			if rty.IsSigned() {
+				ext = "sext"
+			}
+			e.emitf("%s = %s %s %s to i64", wide, ext, e.llvmType(rty), idx)
+			idx = wide
+		}
+		if v.Op == "-" {
+			neg := e.fresh("negidx")
+			e.emitf("%s = sub i64 0, %s", neg, idx)
+			idx = neg
+		}
+		reg := e.fresh("ptraddr")
+		e.emitf("%s = getelementptr inbounds %s, %s %s, i64 %s",
+			reg, e.llvmType(lty.Elem), e.llvmType(lty), base, idx)
+		return reg
 	}
 	l := e.lowerExpr(v.L)
 	r := e.lowerExpr(v.R)

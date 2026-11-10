@@ -1424,7 +1424,16 @@ func (c *checker) checkExpr(e ast.Expr) Expr {
 		return &RefExpr{SpanV: v.S, Inner: inner, IsMut: v.IsMut, Ty: ty}
 	case *ast.DerefExpr:
 		inner := c.checkExpr(v.Inner)
-		if inner.Type() == nil || inner.Type().Kind != TypeRef {
+		// A reference and a raw pointer are both dereferenceable here. The
+		// reference case is the language's ordinary `&T`/`&mut T` view; the
+		// pointer case is the escape hatch a runtime written in Kova needs,
+		// because managed memory is reached through a `*T` obtained from
+		// allocation and from `as` casts, never through a reference (there is
+		// no way to spell `&header_of(p)`). Both lower identically - the
+		// emitter loads the pointee - so allowing `*T` costs no new codegen
+		// path, and `*p = v` works because lowerAddr of a deref is just `p`.
+		if inner.Type() == nil ||
+			(inner.Type().Kind != TypeRef && inner.Type().Kind != TypePtr) {
 			c.bag.Error(diagnostics.EType013, v.S, "cannot dereference %s", inner.Type())
 			return &DerefExpr{SpanV: v.S, Inner: inner, Ty: c.prog.Types.Unit}
 		}
@@ -2327,6 +2336,17 @@ func (c *checker) checkBinary(v *ast.BinaryExpr, expected *Type) Expr {
 				c.checkIntLitFits(r, lt)
 			}
 		}
+	}
+	// Raw-pointer arithmetic: `p + n` and `p - n` step by whole elements of
+	// `*T`, which is how a runtime written in Kova walks a buffer it owns.
+	// The emitter lowers both to a GEP, so the index is scaled by the
+	// pointee's size rather than by bytes. Only a pointer on the left with an
+	// integer on the right is an address calculation; `n + p` and `p + q`
+	// have no meaning here and fall through to the ordinary rules, which
+	// report them.
+	if (v.Op == "+" || v.Op == "-") && lt != nil && lt.Kind == TypePtr &&
+		rt != nil && rt.IsInteger() {
+		return &BinaryExpr{SpanV: v.S, Op: v.Op, L: l, R: r, Ty: lt, OperandTy: lt}
 	}
 	switch v.Op {
 	case "==", "!=", "<", ">", "<=", ">=":
