@@ -57,7 +57,13 @@ func readRuntimeSource(t *testing.T) string {
 // TestRuntimeHasNoTracingOrStackScanningCollector pins the removal. Each name
 // here belonged to the mark-and-sweep collector: `gc_mark_slot` marked from a
 // scanned word, and a scanned root set is what made interior pointers and
-// `__builtin_frame_address` part of the design.
+// `__builtin_frame_address` part of the design. The `setjmp` and
+// `/proc/self/maps` entries are the two halves of that scan -- a register save
+// area and the stack VMA -- and they are here because of the reclaim-count
+// episode spec/07-memory.md §7.4 records: with a scan in place the bytes a
+// collection reports depend on what the C compiler left in dead stack slots, so
+// the same program reported 54 457 bytes under gcc 15 and 1 234 110 under
+// gcc 13. Reference counts have no such input.
 func TestRuntimeHasNoTracingOrStackScanningCollector(t *testing.T) {
 	src := readRuntimeSource(t)
 	for _, gone := range []string{
@@ -67,6 +73,10 @@ func TestRuntimeHasNoTracingOrStackScanningCollector(t *testing.T) {
 		"__builtin_frame_address",
 		"pthread_attr_getstack",
 		"gc_roots",
+		"gc_stack_high",
+		"setjmp",
+		"/proc/self/maps",
+		"malloc_usable_size",
 	} {
 		if strings.Contains(src, gone) {
 			t.Errorf("the runtime sources still contain %q: the collector is a cycle "+

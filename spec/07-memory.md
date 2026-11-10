@@ -365,6 +365,67 @@ reclaimed by a reference count that every owner shares, and shared mutation is
 what a reference means. A
 program that needs two independent buffers MUST build the second one.
 
+### 7.4 What a byte count means, and why it no longer depends on the C compiler
+
+`gc_collect()` returns the sum of the sizes the allocator was asked for, over the
+objects it freed, and `gc_live_bytes()` is maintained the same way: the requested
+`sz` is added when an object is allocated and subtracted when it is freed. Both
+are therefore arithmetic on the request rather than a measurement of the process
+heap — a 2-byte `String` counts 2 bytes whatever the allocator rounds it up to,
+and the figures do not move with the C library.
+
+The counters are also a function of the emitted IR alone. Root discovery is the
+`kova_retain`/`kova_release` the compiler emits, and the collector reaches an
+object's children through the layout `kova_gc_set_children` recorded, so what is
+live is what the counts say is live. The same program compiled against these
+sources reports the same `gc_live_bytes()` and the same reclaimed byte count
+under any conforming compiler at any optimisation level.
+
+That was not always true, and the record matters because a fixture can be built
+on the numbers. The pre-port C collector — the file that lived in `runtime/`
+and that the runtime port deleted (chapter 08 §5.1) — discovered roots by
+scanning memory: it walked the mapped stack from the current stack pointer to
+the top of the stack's VMA, scanned the `setjmp` register save area, and traced
+an object by treating any word in its payload that happened to fall inside
+*another* managed object as a reference. Its allocation accounting was exact too,
+but the set of objects those scans called live was a function of what words
+happen to sit in dead stack slots and stale save areas — the C compiler's
+choice, not the program's. No undefined behaviour was involved; the input to the
+collector was codegen.
+
+The consequence was measured, not theorised. `test_gc_live_set.kova` builds
+60 000 two-byte strings into a `Vec` — whose doubling abandons growth buffers
+summing to 2²…2¹⁶ elements × 8 bytes = 1 048 544 bytes on the way — and then
+calls `gc_collect()` with the whole set still reachable through the buffer. Same
+emitted IR, same runtime source, same `-O2`: **gcc 15 reported 54 457 bytes
+reclaimed and gcc 13.3.0 reported 1 234 110**, the second figure being that
+abandoned pool nearly intact, while the number of threshold collections that had
+fired on the way was 5 against 3. The feedback is the point: the threshold is
+tested against bytes the accounting says are allocated, so retaining garbage — a
+stale stack word naming it — delays the next collection, which leaves more
+garbage standing when the explicit one runs. Every element read back as `sx` in
+both runs, so the count was never a property of the live set.
+
+The same sensitivity reproduces on one compiler by changing only codegen: a
+standalone reconstruction of that collector, driven through the same allocation
+sequence, reports 382 142 bytes reclaimed and 644 322 live under `gcc -O0`, and
+382 144 / 644 288 under `-O1` — one object's worth of difference, every element
+intact in both. Nothing about the program changed; a stack slot did.
+
+Two rules follow.
+
+- A fixture MUST NOT assert an absolute byte count whose value depends on when a
+  collection fired. Assert what is read back, or a delta across an operation the
+  fixture performs itself. `test_gc_live_set.kova` asserts the 60 000 elements
+  and the length; the count assertions that remain — `test_rc_free_at_zero.kova`,
+  `test_gc_reclaim.kova`, `test_rc_cycle_collected.kova`,
+  `test_rc_cycle_no_leak.kova`, `test_rc_boxed_trait_dropped.kova`,
+  `test_rc_closure_env_bounded.kova` — are deltas around a release or a
+  `gc_collect()` the fixture calls, which §7.1 makes exact.
+- A collector MUST NOT rediscover roots by scanning memory. A scan is exactly
+  what made the numbers toolchain-dependent, and
+  `pkg/harness/rc_runtime_test.go` fails if one comes back.
+
 ## 8. Deterministic resource release
 
 ### 8.1 `with`
@@ -505,6 +566,10 @@ bounds; chapter 11 records this deviation. `Vec` cannot be indexed directly
 - Executable evidence for counts and cycles:
   `tests/integration/test_rc_free_at_zero.kova`, `test_rc_cycle_collected.kova`,
   `test_rc_cycle_no_leak.kova`, `test_gc_reclaim.kova`, `test_gc_live_set.kova`.
+- The toolchain dependence §7.4 records, and the guard against its return:
+  `pkg/harness/rc_runtime_test.go` (`TestRuntimeHasNoTracingOrStackScanningCollector`
+  fails if a stack VMA walk, a register save area or an interior-pointer payload
+  scan reappears in `std/runtime/*.kova`).
 - Resource release: `std/context.kova`, `pkg/sema/checker_with.go`
   (`withProtocolTrait`, `withCloseMethod`, `withCloseBlock`).
 - Slicing and UTF-8 checks: `pkg/codegen/llvm/emitter_slices.go`
