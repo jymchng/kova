@@ -21,7 +21,7 @@ kinds are:
 | `trait` | a trait (method set and associated items) |
 | `impl` | an inherent or trait implementation |
 | `const` | a compile-time constant |
-| `static` | a static variable (parsed, not implemented; §8) |
+| `static` | a static variable (one address for the whole run; §8) |
 | `type` | a transparent type alias |
 | `mod` | a module (chapter 06) |
 | `use` | an import (chapter 06) |
@@ -458,16 +458,49 @@ static mut HEAD: *Node = 0 as *Node      // the null a list head starts as
 static GREETING: &str = "static"         // {pointer, length} over .rodata
 ```
 
-The initializer is a **constant expression** - a literal, a `&str` literal, or a
-cast or negation of one - because the storage exists before `main` runs, so
-there is no moment at which a computed initializer could execute. Anything else
-is `E-CONST-UNSUPPORTED`.
+The initializer is a **constant expression** - a literal, a `&str` literal, a
+cast or negation of one, or an **aggregate literal whose every field is itself
+one of those** - because the storage exists before `main` runs, so there is no
+moment at which a computed initializer could execute. Anything else is
+`E-CONST-UNSUPPORTED`.
+
+```kova
+struct Pair { a: i32, b: i32 }
+struct GcState { head: *u8, live: i64, threshold: i64, tracing: bool }
+
+static mut COUNT: i64 = 0
+static mut PAIR: Pair = Pair { a: 10, b: 20 }                      // struct literal
+static mut STATE: GcState = GcState { head: 0 as *u8, live: 0, threshold: 1024, tracing: false }
+static mut ORDER: (i32, f64, bool) = (7, 2.5, true)               // tuple literal
+static mut BUF: [u8; 4] = [1, 2, 3, 4]                           // array literal
+static mut ZEROED: [u8; 64] = [0; 64]                            // repeat form
+```
+
+An aggregate is a constant exactly when every part of it is, and the rule is
+recursive: a struct literal may contain a nested struct literal, a tuple literal
+or an array literal, and each of those is judged by the same rule. The aggregate
+is laid out as one global of the aggregate's type, initialised with the
+corresponding constant struct or array initialiser, so module state can be one
+object of the shape the code wants rather than several scalars every reader has
+to reassemble. Two consequences:
+
+- the fields are written in the **declared** order on the storage, whatever order
+  the literal named them in, and an omitted field carries the default the checker
+  inserted, exactly as in a `let`;
+- the length of an array initializer is part of the type, so a repeat count
+  (`[v; N]`) must itself be a compile-time integer.
+
+Reading and writing a field of an aggregate static is ordinary field access on
+the global's address (`PAIR.a = 65`), and `&PAIR` names that same storage; the
+aggregate is stored in place, never copied out to a temporary for a field read.
 
 A static may not have an owned heap type (`String`, `Vec`, `Set`, `HashMap`,
-`char`-independent closure environment, or a boxed `dyn Trait`): a global is an
-owner whose scope never ends, so such a value would never be released. The same
-code is reported, and the fix it names is the one a runtime uses: keep a raw
-pointer and allocate into it.
+`char`-independent closure environment, or a boxed `dyn Trait`), **at any
+depth**: a global is an owner whose scope never ends, so such a value would
+never be released, and an aggregate that merely *contains* one is refused for the
+same reason. The same code is reported either way, and the fix it names is the
+one a runtime uses: keep a raw pointer and allocate into it. Chapter 03 §9.5
+states the type rule and why the walk is recursive.
 
 Reading a static loads its storage and writing one stores to it, so a write in
 one function is visible to every other. As with `let`, `mut` is not enforced by
@@ -963,7 +996,7 @@ The principal item and statement diagnostics are:
 | `E-CONST-MISMATCH` | two const arguments for one parameter disagree |
 | `E-CONST-RANGE` | const argument does not fit its declared type |
 | `E-CONST-TYPE` | const parameter type is not an integer |
-| `E-CONST-UNSUPPORTED` | array length is not a constant expression |
+| `E-CONST-UNSUPPORTED` | not a constant expression (an array length, or a `static` initializer) |
 | `E-ARCH-MISSING` | construction omits a required field |
 | `E-ARCH-FIELD` | construction gives a field twice |
 | `E-ARCH-DEFAULT` | field default has the wrong type |
@@ -1010,8 +1043,11 @@ implementation status.
    value.
 4. **A missing `main`, or a `main` with parameters, is not diagnosed** by
    `check`; the failure appears at link time.
-5. **`static` is parsed but unimplemented.** Its initializer is not checked and
-   uses are undefined names.
+5. **`static mut` mutability is not enforced.** Writing to a static declared
+   without `mut` is accepted, exactly as assigning to a non-`mut` local is. A
+   static's *type* is checked (no owned handle at any depth) and its initializer
+   is checked as a constant expression, so an unimplemented-static claim would be
+   wrong: read and write a static as chapter 05 §8 describes.
 6. **Associated constants are not readable.** A trait may declare
    `const N: i32 = 3;` but `T::N` is undefined. Only `MAX`/`MIN` on primitive
    integer types work.

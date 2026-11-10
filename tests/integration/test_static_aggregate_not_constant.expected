@@ -1,0 +1,1 @@
+error[E-CONST-UNSUPPORTED]: a `static` initializer must be a constant expression

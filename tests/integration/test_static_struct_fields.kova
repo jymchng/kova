@@ -1,0 +1,94 @@
+// A `static` may hold an aggregate, initialised from a constant aggregate.
+//
+// A runtime's state is one object, not four scalars: a collector wants a head,
+// a live count, a threshold and a flag in the same place, and reassembling it
+// from separate globals at every read is what the "one global per scalar" rule
+// forced. This fixture is the shape goals #26 and #8 asked for: the whole state
+// is one `static` of a struct type, initialised before `main` runs and written
+// from one function and read from another.
+//
+// What is pinned:
+//
+//   - the struct's fields hold their *declared* initial values, not zeros (a
+//     zeroinitializer standing in for the literal would pass a shape-only test);
+//   - a write to one field in one call is visible in the next, so the storage is
+//     the global rather than a copy;
+//   - a tuple static and an array static (both the `[a, b, c]` and `[v; N]`
+//     forms) work the same way, including an element write;
+//   - a nested aggregate keeps its inner values, and a `&static` reference reads
+//     the fields through the same address.
+struct Pair { a: i32, b: i32 }
+
+struct Nested { p: Pair, tag: u8, nums: [i32; 3] }
+
+struct GcState { head: *u8, live: i64, threshold: i64, tracing: bool }
+
+static mut GC: GcState = GcState { head: 0 as *u8, live: 0, threshold: 1024, tracing: false }
+static mut P: Pair = Pair { a: 10, b: 20 }
+static mut T: (i32, f64, bool) = (7, 2.5, true)
+static mut A: [i32; 4] = [10, 20, 30, 40]
+static mut Z: [u8; 3] = [7; 3]
+static mut N: Nested = Nested { p: Pair { a: 5, b: 6 }, tag: 9u8, nums: [1, 2, 3] }
+
+// set_a writes one field of the module's state and returns nothing, so the only
+// way the caller can see the change is the global.
+fn set_a(v: i32) {
+    P.a = v
+}
+
+// account mutates two fields of the collector-shaped state.
+fn account(bytes: i64) {
+    GC.live = GC.live + 1
+    GC.threshold = GC.threshold - bytes
+}
+
+fn main() {
+    // The declared values survived the copy from .data.
+    println(P.a)
+    println(P.b)
+
+    // A write in one call is visible in the next call and in main.
+    set_a(65)
+    set_a(P.a + 1)
+    println(P.a)
+    println(P.b)
+
+    // Struct state: three field types, including a pointer that starts null.
+    println(GC.head as usize)
+    println(GC.live)
+    println(GC.threshold)
+    println(GC.tracing)
+    account(24)
+    account(24)
+    println(GC.live)
+    println(GC.threshold)
+
+    // Tuple static: every field, in order.
+    println(T.0)
+    println(T.1)
+    println(T.2)
+
+    // Array statics: element read, element write, and the length.
+    println(A[0])
+    A[2] = 99
+    println(A[2])
+    println(len(A))
+    println(Z[0])
+    println(Z[2])
+
+    // A nested aggregate keeps its inner values, and inner writes stick.
+    println(N.p.a)
+    println(N.p.b)
+    println(N.tag)
+    println(N.nums[1])
+    N.p.b = 77
+    N.nums[2] = 88
+    println(N.p.b)
+    println(N.nums[2])
+
+    // &static names the same storage, so the writes above are visible through it.
+    let r: &Nested = &N
+    println(r.tag)
+    println(r.p.b)
+    println(r.nums[2])
+}

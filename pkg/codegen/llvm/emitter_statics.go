@@ -88,8 +88,97 @@ func (e *Emitter) staticInit(v sema.Expr, t *sema.Type) string {
 		return zero
 	case *sema.CastExpr:
 		return e.castConstText(x, t)
+	case *sema.StructLit:
+		// A struct constant is its fields' constants in *declaration* order, which
+		// is the order llvmType wrote them in. The literal may name the fields in
+		// any order, so position comes from Field.Index rather than from the order
+		// they were written.
+		fields := aggregateFieldTypes(x.Ty)
+		if t != nil && t.Kind == sema.TypeStruct {
+			fields = t.Fields
+		}
+		if len(fields) == 0 && len(x.Fields) == 0 {
+			return "zeroinitializer"
+		}
+		parts := make([]string, len(fields))
+		filled := make([]bool, len(fields))
+		for _, f := range x.Fields {
+			idx := len(parts)
+			if f.Field != nil {
+				idx = f.Field.Index
+			}
+			if idx < 0 || idx >= len(parts) {
+				return zero
+			}
+			var ft *sema.Type
+			if idx < len(fields) {
+				ft = fields[idx].Type
+			}
+			if ft == nil {
+				ft = f.Value.Type()
+			}
+			parts[idx] = e.llvmType(ft) + " " + e.staticInit(f.Value, ft)
+			filled[idx] = true
+		}
+		for i := range parts {
+			if !filled[i] {
+				// Omitted fields carry their declared defaults, which the checker
+				// has already inserted; a gap here means a constant could not be
+				// rendered and zero is the defined fallback (sema has reported it).
+				ft := fields[i].Type
+				parts[i] = e.llvmType(ft) + " " + zero
+			}
+		}
+		return "{" + strings.Join(parts, ", ") + "}"
+	case *sema.TupleLit:
+		fields := aggregateFieldTypes(x.Ty)
+		parts := make([]string, len(x.Elems))
+		for i, el := range x.Elems {
+			var et *sema.Type
+			if i < len(fields) {
+				et = fields[i].Type
+			}
+			if et == nil {
+				et = el.Type()
+			}
+			parts[i] = e.llvmType(et) + " " + e.staticInit(el, et)
+		}
+		return "{" + strings.Join(parts, ", ") + "}"
+	case *sema.ArrayLit:
+		elemTy := t.Elem
+		n := t.Len
+		if elemTy == nil || n <= 0 {
+			return zero
+		}
+		et := e.llvmType(elemTy)
+		parts := make([]string, 0, n)
+		if x.RepeatVal != nil {
+			// `[v; N]` has no LLVM spelling: a constant array is written out.
+			one := et + " " + e.staticInit(x.RepeatVal, elemTy)
+			for i := 0; i < n; i++ {
+				parts = append(parts, one)
+			}
+		} else {
+			for _, el := range x.Elems {
+				parts = append(parts, et+" "+e.staticInit(el, elemTy))
+			}
+		}
+		return fmt.Sprintf("[%s]", strings.Join(parts, ", "))
 	}
 	return zero
+}
+
+// aggregateFieldTypes returns the field descriptors of a struct or tuple type,
+// which is where a literal's per-field types come from.
+func aggregateFieldTypes(t *sema.Type) []sema.Field {
+	if t == nil {
+		return nil
+	}
+	switch t.Kind {
+	case sema.TypeStruct, sema.TypeTuple:
+		return t.Fields
+	}
+	return nil
 }
 
 // intConstText renders an integer value as an LLVM integer constant of t.

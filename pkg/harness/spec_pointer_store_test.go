@@ -70,7 +70,17 @@ var correctivePhrases = regexp.MustCompile(`(?i)(` +
 var pointerDerefSubject = regexp.MustCompile(`(?i)(pointer dereference|dereferenc\w* a pointer|dereference of a pointer)`)
 
 // rejectedClaim is how a limits table says a feature is not there.
-var rejectedClaim = regexp.MustCompile(`(?i)(rejected|unsupported|not (implemented|supported)|does not compile|does not parse|parse error|syntax error|E-PARSE-016|E-TYPE-013)`)
+//
+// It deliberately does NOT list an error code on its own, and that is a fix, not
+// an omission: the first version counted a bare `E-TYPE-013` or `E-PARSE-016` as
+// a rejection, and the only sentence that code legitimately appears in names what
+// E-TYPE-013 is *for* - dereferencing a value that is neither a reference nor a
+// pointer, which is a different rule from "pointer dereference is unsupported".
+// Writing that correct sentence in chapter 03's limits list made this guard fire
+// on it, so a spec author was being pushed towards vagueness to stay green. The
+// chapter-11 row the guard was built for read "| Pointer dereference | rejected
+// (`E-TYPE-013`) |", which matches here on the word "rejected" alone.
+var rejectedClaim = regexp.MustCompile(`(?i)(rejected|unsupported|not (implemented|supported)|does not compile|does not parse|parse error|syntax error)`)
 
 // TestSpecDoesNotClaimPointerStoresNeedParens fails when a chapter tells the
 // reader that a store through a pointer has to be parenthesised, or that the

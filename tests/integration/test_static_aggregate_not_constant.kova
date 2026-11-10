@@ -1,0 +1,18 @@
+// A `static` initializer is a constant expression *all the way down*.
+//
+// An aggregate is a constant exactly when every part of it is, so a call in one
+// field is enough to reject the whole initializer. The diagnostic points at the
+// initializer rather than at the offending field, because the rule is about the
+// initializer as a whole: the storage exists before any code runs, so there is
+// no moment at which `make_state()` could be called.
+struct Pair { a: i32, b: i32 }
+
+fn make_state() -> i32 {
+    return 3
+}
+
+static mut P: Pair = Pair { a: make_state(), b: 1 }
+
+fn main() {
+    println(P.a)
+}

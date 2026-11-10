@@ -747,6 +747,43 @@ checker uses the discriminant for exhaustiveness and for `match` lowering.
 The `Option` and `Result` layouts are not niche-optimized: an `Option[&T]` is
 larger than a `&T`. Programs MUST NOT assume a particular padding byte value.
 
+### 9.5 Static storage
+
+A `static` is one address for the whole run, laid out exactly as chapter 05 §8
+describes its value, so its type has to satisfy one property that no other
+position requires: it must be **statically storable**. A type is statically
+storable when it has a fixed layout and owns no heap value, and the property is
+recursive over the type's structure:
+
+- a primitive, `&str`, reference, raw pointer, function type or unit is statically
+  storable;
+- a struct or tuple is statically storable when **every** field is;
+- an array or slice is statically storable when its element type is;
+- `String`, `Vec`, `Set`, `HashMap`, a closure environment and a boxed
+  `dyn Trait` are not, and neither is any aggregate that contains one.
+
+The last clause is the one that is easy to get wrong. A global is an owner whose
+scope never ends, so an owned handle reached through a struct field is never
+released; refusing only the top-level type would let
+`struct State { name: String }` through and leak the `String` for the life of the
+process. The walk therefore descends into fields and elements, and a value that
+fails it is reported where the static is declared (`E-CONST-UNSUPPORTED`), with
+the fix a runtime actually uses: keep a raw pointer and allocate into it.
+
+References and raw pointers stop the walk because they are addresses, not owners,
+which is exactly the shape a runtime's own state takes:
+
+```kova
+struct GcState { head: *u8, live: i64, threshold: i64, tracing: bool }
+
+static mut STATE: GcState = GcState { head: 0 as *u8, live: 0, threshold: 1024, tracing: false }
+```
+
+An aggregate literal is a legal initializer because it is itself a constant
+expression: every field is one, recursively (chapter 05 §8). A `String` field
+would make the literal non-constant as well as the type unstorable, and both
+checks agree rather than one masking the other.
+
 ## 10. Subtyping and variance
 
 Kova has no general subtyping. The only subtyping-like relations are:
@@ -809,7 +846,10 @@ implementation status.
 5. **`as` is unchecked.** A non-numeric cast is accepted and has no defined
    semantics; use it only for numeric conversions and reference-to-pointer.
 6. **`null` is parsed but unresolved.** There is no null value.
-7. **Pointers cannot be dereferenced.** `*T` is an opaque address type.
+7. **Pointer dereference is checked loosely.** `*p` reads and `*p = v` stores at
+   any depth (chapter 03 §4.5), but the checker does not prove that the address
+   is valid or that the pointee is alive; `E-TYPE-013` covers only dereferencing
+   a value that is neither a reference nor a pointer.
 8. **Struct and enum bounds are not enforced at instantiation.** Function and
    method bounds are.
 9. **Variadic type parameters have no variadic semantics.** `...T` is accepted
