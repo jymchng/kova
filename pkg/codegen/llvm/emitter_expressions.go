@@ -847,8 +847,15 @@ func (e *Emitter) numericConvert(val, prefix string, from, to *sema.Type) string
 		return reg
 	}
 	if from.IsInteger() && to.IsFloat() {
+		// Only an unsigned source is zero-extended: uitofp reads the payload as
+		// 0..2^n, sitofp as -2^(n-1)..2^(n-1). Using sitofp for both turned a
+		// `u8` payload of 200 into -56 - the same bits, the wrong number.
 		reg := e.fresh(prefix)
-		e.emitf("%s = sitofp %s %s to %s", reg, e.llvmType(from), val, e.llvmType(to))
+		op := "sitofp"
+		if !from.IsSigned() {
+			op = "uitofp"
+		}
+		e.emitf("%s = %s %s %s to %s", reg, op, e.llvmType(from), val, e.llvmType(to))
 		return reg
 	}
 	if from.IsFloat() && to.IsInteger() {

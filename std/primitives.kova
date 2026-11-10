@@ -1,15 +1,45 @@
 // std/primitives.kova - Kova standard library: primitive type values.
 //
 // `Primitive` is a tagged union with one variant for every primitive type the
-// language exposes. It lets code carry a primitive value of unknown type (for
-// example a dynamic value stack, a serialization format, or a small
-// interpreter) without falling back to byte-level encodings.
+// language exposes (spec/03-types.md section 2). It lets code carry a primitive
+// value of unknown type - a dynamic value stack, a serialization reader, a small
+// interpreter, a debug dump - without falling back to byte-level encodings and
+// without a trait object per primitive.
 //
-// Every variant stores the value by value; matching on the enum recovers the
-// original type exactly.
+// The variants, one per row of the type table:
+//
+//   Primitive::Unit          ()        the single unit value, size 0
+//   Primitive::Bool(bool)    bool      1 byte
+//   Primitive::I8(i8)        i8        1 byte, two's complement
+//   Primitive::I16(i16)      i16       2 bytes
+//   Primitive::I32(i32)      i32       4 bytes
+//   Primitive::I64(i64)      i64       8 bytes
+//   Primitive::ISize(isize)  isize     8 bytes, pointer width
+//   Primitive::U8(u8)        u8        1 byte, modulo 2^8
+//   Primitive::U16(u16)      u16       2 bytes
+//   Primitive::U32(u32)      u32       4 bytes
+//   Primitive::U64(u64)      u64       8 bytes
+//   Primitive::USize(usize)  usize     8 bytes, pointer width
+//   Primitive::F16(f16)      f16       2 bytes, IEEE-754 binary16
+//   Primitive::F32(f32)      f32       4 bytes, IEEE-754 binary32
+//   Primitive::F64(f64)      f64       8 bytes, IEEE-754 binary64
+//   Primitive::Char(char)    char      4 bytes, a Unicode scalar value
+//   Primitive::Str(&str)     str       16 bytes, { i8*, usize }: a UTF-8 view
+//
+// `String` has no variant on purpose: it is the owned, growable std type, not a
+// primitive, and a `Primitive` value never owns its text. Hold the borrowed
+// `&str` it derefs to, or keep the `String` itself alongside the tag.
+//
+// Every variant stores the value by value, so constructing one copies the value
+// and matching on the enum recovers the original type exactly - there is no
+// erased, `i64`-shaped middle state for a caller to get wrong.
+//
+// `i128`/`u128`/`f128` are also absent, and that is a property of the language
+// rather than of this file: the parser recognizes the names but the checker has
+// no type for them (spec/03-types.md section 2, note on 128-bit widths), so no
+// value of those types exists to carry.
 
 pub enum Primitive {
-    // The unit value, useful when a primitive slot is present but empty.
     Unit,
     Bool(bool),
     I8(i8),
@@ -22,31 +52,92 @@ pub enum Primitive {
     U32(u32),
     U64(u64),
     USize(usize),
+    F16(f16),
     F32(f32),
     F64(f64),
     Char(char),
-    Str(String),
+    Str(&str),
 }
 
-// Return the source-level name of a variant. The returned `&str` is a static
-// string literal, so callers can print it directly.
+// primitive_name returns the source-level spelling of the type a value carries,
+// so a dump reads `I32` rather than `2`. The returned `&str` is a static string
+// literal, so callers can print it directly and it never allocates.
 pub fn primitive_name(p: Primitive) -> &str {
     match p {
-        Primitive::Unit => "Unit",
-        Primitive::Bool(_) => "Bool",
-        Primitive::I8(_) => "I8",
-        Primitive::I16(_) => "I16",
-        Primitive::I32(_) => "I32",
-        Primitive::I64(_) => "I64",
-        Primitive::ISize(_) => "ISize",
-        Primitive::U8(_) => "U8",
-        Primitive::U16(_) => "U16",
-        Primitive::U32(_) => "U32",
-        Primitive::U64(_) => "U64",
-        Primitive::USize(_) => "USize",
-        Primitive::F32(_) => "F32",
-        Primitive::F64(_) => "F64",
-        Primitive::Char(_) => "Char",
-        Primitive::Str(_) => "Str",
+        Primitive::Unit => "unit",
+        Primitive::Bool(_) => "bool",
+        Primitive::I8(_) => "i8",
+        Primitive::I16(_) => "i16",
+        Primitive::I32(_) => "i32",
+        Primitive::I64(_) => "i64",
+        Primitive::ISize(_) => "isize",
+        Primitive::U8(_) => "u8",
+        Primitive::U16(_) => "u16",
+        Primitive::U32(_) => "u32",
+        Primitive::U64(_) => "u64",
+        Primitive::USize(_) => "usize",
+        Primitive::F16(_) => "f16",
+        Primitive::F32(_) => "f32",
+        Primitive::F64(_) => "f64",
+        Primitive::Char(_) => "char",
+        Primitive::Str(_) => "str",
+    }
+}
+
+// primitive_size is the size in bytes the payload occupies, taken from the type
+// table in spec/03-types.md section 2. It is a property of the variant's type and
+// not of the value, so it needs no payload read - which is exactly why it is
+// written as a match on the variant alone.
+//
+// The numbers are what make the enum useful for a buffer layout: a caller that
+// has to write a primitive into a fixed-width slot asks the tag how wide it is
+// instead of re-deriving the mapping.
+pub fn primitive_size(p: Primitive) -> usize {
+    match p {
+        Primitive::Unit => 0,
+        Primitive::Bool(_) => 1,
+        Primitive::I8(_) => 1,
+        Primitive::I16(_) => 2,
+        Primitive::I32(_) => 4,
+        Primitive::I64(_) => 8,
+        Primitive::ISize(_) => 8,
+        Primitive::U8(_) => 1,
+        Primitive::U16(_) => 2,
+        Primitive::U32(_) => 4,
+        Primitive::U64(_) => 8,
+        Primitive::USize(_) => 8,
+        Primitive::F16(_) => 2,
+        Primitive::F32(_) => 4,
+        Primitive::F64(_) => 8,
+        Primitive::Char(_) => 4,
+        Primitive::Str(_) => 16,
+    }
+}
+
+// primitive_is_numeric reports whether the payload is a number - an integer of
+// any width or a float - so a caller that only handles numbers can branch once
+// rather than listing every numeric variant at each site.
+//
+// `bool` and `char` are deliberately excluded: both are representable as integers
+// and both are values whose arithmetic is a bug, not a conversion.
+pub fn primitive_is_numeric(p: Primitive) -> bool {
+    match p {
+        Primitive::I8(_) => true,
+        Primitive::I16(_) => true,
+        Primitive::I32(_) => true,
+        Primitive::I64(_) => true,
+        Primitive::ISize(_) => true,
+        Primitive::U8(_) => true,
+        Primitive::U16(_) => true,
+        Primitive::U32(_) => true,
+        Primitive::U64(_) => true,
+        Primitive::USize(_) => true,
+        Primitive::F16(_) => true,
+        Primitive::F32(_) => true,
+        Primitive::F64(_) => true,
+        Primitive::Unit => false,
+        Primitive::Bool(_) => false,
+        Primitive::Char(_) => false,
+        Primitive::Str(_) => false,
     }
 }

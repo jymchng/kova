@@ -1,0 +1,17 @@
+unit 0 false
+bool true 1 false
+i8 true 1 true
+i16 true 2 true
+i32 true 4 true
+i64 true 8 true
+isize true 8 true
+u8 true 1 true
+u16 true 2 true
+u32 true 4 true
+u64 true 8 true
+usize true 8 true
+f16 true 2 true
+f32 true 4 true
+f64 true 8 true
+char true 4 false
+str true 16 false 6

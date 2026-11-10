@@ -1,0 +1,17 @@
+count 10
+i32 4 true
+u8 1 true
+i16 2 true
+f64 8 true
+f16 2 true
+usize 8 true
+bool 1 false
+char 4 false
+str 16 false
+unit 0 false
+numeric 6
+total -68790
+opaque bool
+opaque char
+opaque str
+opaque unit

@@ -1,0 +1,99 @@
+// test_primitives_roundtrip.kova - every `Primitive` variant, round-tripped.
+//
+// `std::primitives` declares one payload variant per row of the type table in
+// spec/03-types.md section 2. This program is the proof that each one carries its
+// value: it constructs the variant, matches it, and compares the recovered
+// payload to a literal of that same type. The comparison is what makes it a
+// round-trip rather than a print - `v == (-7) as i8` type-checks only if `v` came
+// back as an `i8`, so a variant that dropped, widened or re-tagged its payload
+// fails to compile or prints `false` here.
+//
+// The printed fields are, in order: the tag (`primitive_name`), whether the
+// payload survived (`true` for every line), the tag's width (`primitive_size`),
+// and whether the tag counts as numeric (`primitive_is_numeric`). Every number is
+// chosen to disagree with a plausible wrong implementation: -7 and 200 overflow
+// each other's widths, 4000000000 does not fit in an i32, 18000000000000000000
+// only fits in a u64, and "h\u{e9}llo" is 5 characters in 6 bytes.
+use std::primitives
+
+// check round-trips one value: match recovers the payload at its own type, the
+// literal it is compared against is that same type, and the tag's own accessors
+// describe it.
+fn check(p: Primitive) {
+    match p {
+        Primitive::Unit => {
+            println(f"{primitive_name(p)} {primitive_size(p)} {primitive_is_numeric(p)}");
+        }
+        Primitive::Bool(v) => {
+            println(f"{primitive_name(p)} {v == true} {primitive_size(p)} {primitive_is_numeric(p)}");
+        }
+        Primitive::I8(v) => {
+            println(f"{primitive_name(p)} {v == (-7) as i8} {primitive_size(p)} {primitive_is_numeric(p)}");
+        }
+        Primitive::I16(v) => {
+            println(f"{primitive_name(p)} {v == (-300) as i16} {primitive_size(p)} {primitive_is_numeric(p)}");
+        }
+        Primitive::I32(v) => {
+            println(f"{primitive_name(p)} {v == -70000} {primitive_size(p)} {primitive_is_numeric(p)}");
+        }
+        Primitive::I64(v) => {
+            println(f"{primitive_name(p)} {v == -5000000000} {primitive_size(p)} {primitive_is_numeric(p)}");
+        }
+        Primitive::ISize(v) => {
+            println(f"{primitive_name(p)} {v == (-4000000000) as isize} {primitive_size(p)} {primitive_is_numeric(p)}");
+        }
+        Primitive::U8(v) => {
+            println(f"{primitive_name(p)} {v == 200 as u8} {primitive_size(p)} {primitive_is_numeric(p)}");
+        }
+        Primitive::U16(v) => {
+            println(f"{primitive_name(p)} {v == 60000 as u16} {primitive_size(p)} {primitive_is_numeric(p)}");
+        }
+        Primitive::U32(v) => {
+            println(f"{primitive_name(p)} {v == 4000000000 as u32} {primitive_size(p)} {primitive_is_numeric(p)}");
+        }
+        Primitive::U64(v) => {
+            println(f"{primitive_name(p)} {v == 18000000000000000000} {primitive_size(p)} {primitive_is_numeric(p)}");
+        }
+        Primitive::USize(v) => {
+            println(f"{primitive_name(p)} {v == 9000000000 as usize} {primitive_size(p)} {primitive_is_numeric(p)}");
+        }
+        Primitive::F16(v) => {
+            println(f"{primitive_name(p)} {v == 1.5 as f16} {primitive_size(p)} {primitive_is_numeric(p)}");
+        }
+        Primitive::F32(v) => {
+            println(f"{primitive_name(p)} {v == 2.5 as f32} {primitive_size(p)} {primitive_is_numeric(p)}");
+        }
+        Primitive::F64(v) => {
+            println(f"{primitive_name(p)} {v == 3.25} {primitive_size(p)} {primitive_is_numeric(p)}");
+        }
+        Primitive::Char(v) => {
+            println(f"{primitive_name(p)} {v == 'q'} {primitive_size(p)} {primitive_is_numeric(p)}");
+        }
+        Primitive::Str(v) => {
+            // The payload is a `&str`: it is compared as one, and its byte
+            // length is read through the view - "h\u{e9}llo" is 6 bytes in 5
+            // characters, so a walk that counted characters would say 5.
+            println(f"{primitive_name(p)} {v == "h\u{e9}llo"} {primitive_size(p)} {primitive_is_numeric(p)} {v.len_bytes()}");
+        }
+    }
+}
+
+fn main() {
+    check(Primitive::Unit);
+    check(Primitive::Bool(true));
+    check(Primitive::I8((-7) as i8));
+    check(Primitive::I16((-300) as i16));
+    check(Primitive::I32(-70000));
+    check(Primitive::I64(-5000000000));
+    check(Primitive::ISize((-4000000000) as isize));
+    check(Primitive::U8(200 as u8));
+    check(Primitive::U16(60000 as u16));
+    check(Primitive::U32(4000000000 as u32));
+    check(Primitive::U64(18000000000000000000));
+    check(Primitive::USize(9000000000 as usize));
+    check(Primitive::F16(1.5 as f16));
+    check(Primitive::F32(2.5 as f32));
+    check(Primitive::F64(3.25));
+    check(Primitive::Char('q'));
+    check(Primitive::Str("h\u{e9}llo"));
+}

@@ -1,0 +1,91 @@
+// std_primitives.kova - `std::primitives` used as it is meant to be used.
+//
+// A `Vec<Primitive>` is a heterogeneous value stack: one collection holding
+// integers of four widths, floats of three, a bool, a char and a string view,
+// with each element still knowing which type it is. The program walks the vector
+// twice - once to describe every element through the module's three accessors,
+// once to fold the numeric subset into a total - which is the whole reason the
+// enum exists: the alternative is `i64` slots plus a parallel tag array, where a
+// caller can pair a tag with the wrong slot and no type checker notices.
+//
+// Every number disagrees with a plausible wrong implementation. The integers are
+// chosen so a truncated payload changes the total (70000 does not fit in an i16,
+// 4 in a u8 only if the width is read as unsigned), the float is 0.5 so the
+// total is not an integer, and the string and char are counted but never summed,
+// which is what `primitive_is_numeric` decides.
+use std::primitives
+
+// as_f64 converts any numeric payload to f64 and answers 0.0 for the tags that
+// are not numbers. The compiler forces every variant to be listed here, so a
+// primitive added to the language without being handled is a compile error rather
+// than a silent zero.
+fn as_f64(p: Primitive) -> f64 {
+    match p {
+        Primitive::I8(v) => v as f64,
+        Primitive::I16(v) => v as f64,
+        Primitive::I32(v) => v as f64,
+        Primitive::I64(v) => v as f64,
+        Primitive::ISize(v) => v as f64,
+        Primitive::U8(v) => v as f64,
+        Primitive::U16(v) => v as f64,
+        Primitive::U32(v) => v as f64,
+        Primitive::U64(v) => v as f64,
+        Primitive::USize(v) => v as f64,
+        Primitive::F16(v) => v as f64,
+        Primitive::F32(v) => v as f64,
+        Primitive::F64(v) => v,
+        Primitive::Unit => 0.0,
+        Primitive::Bool(_) => 0.0,
+        Primitive::Char(_) => 0.0,
+        Primitive::Str(_) => 0.0,
+    }
+}
+
+// describe prints one line per element: tag, payload width, and whether the tag
+// counts as a number.
+fn describe(p: Primitive) {
+    println(f"{primitive_name(p)} {primitive_size(p)} {primitive_is_numeric(p)}");
+}
+
+fn main() {
+    let mut log = Vec::new[Primitive]();
+    log.push(Primitive::I32(-70000));
+    log.push(Primitive::U8(200 as u8));
+    log.push(Primitive::I16(1000 as i16));
+    log.push(Primitive::F64(0.5));
+    log.push(Primitive::F16(2.5 as f16));
+    log.push(Primitive::USize(7 as usize));
+    log.push(Primitive::Bool(false));
+    log.push(Primitive::Char('k'));
+    log.push(Primitive::Str("kotva"));
+    log.push(Primitive::Unit);
+
+    println(f"count {len(log)}");
+
+    for p in log {
+        describe(p);
+    }
+
+    // The numeric fold, exactly: -70000 + 200 + 1000 + 0.5 + 2.5 + 7 = -68790.0.
+    // Every term is small enough to be exact in f64, so the total is a value the
+    // printer can show without rounding - a sum that needed `%g`'s six digits
+    // would hide a wrong payload behind a rounded one.
+    let mut total: f64 = 0.0;
+    let mut numeric_count: i32 = 0;
+    for p in log {
+        if primitive_is_numeric(p) {
+            total = total + as_f64(p);
+            numeric_count = numeric_count + 1;
+        }
+    }
+    println(f"numeric {numeric_count}");
+    println(f"total {total}");
+
+    // The non-numeric tags are the ones a serializer would have to special-case;
+    // naming them here pins which those are.
+    for p in log {
+        if !primitive_is_numeric(p) {
+            println(f"opaque {primitive_name(p)}");
+        }
+    }
+}
