@@ -401,10 +401,21 @@ is what keeps the build honest: a symbol the runtime defines must not also be
 deleted in the same change that moves its body. That list now carries only the
 libc entry points (`malloc`, `write`, `fopen`, …) that Kova source cannot define.
 
-Two spellings are worth knowing while writing this code. Assignment *through* a
-pointer has to be parenthesised - `(*(buf + i)) = v` - because `*p = v` is
-currently a parse error (`E-PARSE-016`). Loop counters and offsets are annotated
-`i64` rather than inferred, so the arithmetic matches the C ABI's `int64_t`.
+Two spellings are worth knowing while writing this code. A store through a
+pointer is written `*p = v`: a dereference is an assignment target like any other
+place, at any depth (`**pp = v`), and the parenthesis around either side is never
+required. Loop counters and offsets are annotated `i64` rather than inferred, so
+the arithmetic matches the C ABI's `int64_t`.
+
+Parenthesising the target is a readability choice, not a requirement. Where the
+address is itself a computed expression, `(*(buf + i)) = v` states the order of
+operations a routine like `kova_str_concat` wants - build the address, then
+store through it - and that spelling is what much of the ported runtime uses; it
+means exactly what `*(buf + i) = v` means, and either is accepted. The one rule to
+remember is the line rule, which chapters 03 §4.5 and 05 §12.3-12.4 state in
+full: a `*` that begins a line begins a dereference statement when that line
+carries an assignment operator, and is a multiplication otherwise, so the product
+of the previous statement's value survives when it is genuinely a product.
 
 ### 5.2 Command-line arguments
 
