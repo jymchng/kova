@@ -491,7 +491,7 @@ reject it with any appropriate diagnostic or fail at a later stage as noted.
 | `static` / `static mut` items | parsed, uses are `E-TYPE-035` |
 | `exit(status)` builtin | not available (`E-CALL-114`) |
 | `null` value | parsed, unresolved |
-| Pointer dereference | rejected (`E-TYPE-013`) |
+| Dereference of a value that is neither a reference nor a pointer | rejected (`E-TYPE-013`) |
 | Glob imports | rejected (`E-USE-GLOB`) |
 | Range patterns (`1..=5`) | unsupported |
 | Array patterns in `match` | rejected (`E-CALL-119`) |

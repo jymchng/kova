@@ -33,6 +33,7 @@ var pointerStoreMarkers = []string{
 	"*p",
 	"**p",
 	"(**",
+	"(*((",
 	"through a pointer",
 	"pointer store",
 	"dereference",
@@ -46,9 +47,30 @@ var parseFailureClaims = regexp.MustCompile(`(?i)(E-PARSE-016|parse error|does n
 // parenthesised spelling mandatory, or the plain one unavailable.
 var parensOrRequirement = regexp.MustCompile(`(?i)(parenthes|has to be written|must be written|only spelling|only form)`)
 
-// correctiveWords make a sentence a statement about the past or about a choice
-// rather than a requirement. They are the ones chapters 03, 05 and 08 use.
-var correctiveWords = regexp.MustCompile(`(?i)\b(no|not|never|nor|needs|needed|either|was|were|used to|no longer|instead|choice|optional|preferred|works|work|accepted|means exactly)\b`)
+// correctivePhrases make a sentence a statement about the past or about a
+// choice rather than a requirement: the ones chapters 03, 05 and 08 use.
+//
+// The first version of this list was a bag of single words and it was wrong in
+// the one direction that matters. `not` was in it, so "the plain form does not
+// parse" exempted itself; `needs` was in it, so "a dereference store needs
+// parentheses" did too. A guard whose exemptions are ordinary English words
+// accepts the claim in its most natural phrasing. Every entry here is therefore
+// a *phrase* that negates the requirement or moves it into the past, and none of
+// them is a word that can appear inside an ordinary requirement.
+var correctivePhrases = regexp.MustCompile(`(?i)(` +
+	`\bnever\b|\bwas\b|\bwere\b|used to|no longer|instead|` +
+	`no parenthes|needs no parenthes|never be (required|needed)|` +
+	`not required|not a requirement|is optional|either is accepted|either spelling` +
+	`)`)
+
+// pointerDerefSubject names the feature itself rather than the family. Chapter
+// 11 kept a limits-table row reading "| Pointer dereference | rejected
+// (`E-TYPE-013`) |" for a supported feature, which no wording rule about
+// parentheses would ever have caught: the row is false, not awkward.
+var pointerDerefSubject = regexp.MustCompile(`(?i)(pointer dereference|dereferenc\w* a pointer|dereference of a pointer)`)
+
+// rejectedClaim is how a limits table says a feature is not there.
+var rejectedClaim = regexp.MustCompile(`(?i)(rejected|unsupported|not (implemented|supported)|does not compile|does not parse|parse error|syntax error|E-PARSE-016|E-TYPE-013)`)
 
 // TestSpecDoesNotClaimPointerStoresNeedParens fails when a chapter tells the
 // reader that a store through a pointer has to be parenthesised, or that the
@@ -69,7 +91,17 @@ func TestSpecDoesNotClaimPointerStoresNeedParens(t *testing.T) {
 			t.Fatalf("read %s: %v", path, err)
 		}
 		rel, _ := filepath.Rel(root, path)
-		for _, claim := range sentencesOf(string(body)) {
+		for _, claim := range claimsOf(string(body)) {
+			// The feature's existence, judged first and on its own: a chapter
+			// may not list pointer dereference as rejected or unsupported.
+			if pointerDerefSubject.MatchString(claim) && rejectedClaim.MatchString(claim) &&
+				!correctivePhrases.MatchString(claim) {
+				t.Errorf("%s: lists pointer dereference as rejected or unsupported:\n  %s\n\n"+
+					"`*p` reads and `*p = v` stores; `E-TYPE-013` is for dereferencing a value that is "+
+					"neither a reference nor a pointer (chapter 03 §4.5). Delete the row or name the "+
+					"real limit.", filepath.ToSlash(rel), strings.TrimSpace(claim))
+				continue
+			}
 			if !mentionsPointerStore(claim) {
 				continue
 			}
@@ -81,7 +113,7 @@ func TestSpecDoesNotClaimPointerStoresNeedParens(t *testing.T) {
 			if !parseFailureClaims.MatchString(claim) && !parensOrRequirement.MatchString(claim) {
 				continue
 			}
-			if correctiveWords.MatchString(claim) {
+			if correctivePhrases.MatchString(claim) {
 				continue
 			}
 			t.Errorf("%s: presents parenthesising a pointer store as required (%s):\n  %s\n\n"+
@@ -94,6 +126,42 @@ func TestSpecDoesNotClaimPointerStoresNeedParens(t *testing.T) {
 	if judged < 3 {
 		t.Fatalf("only %d spec sentences were about storing through a pointer; the walk is not reaching the chapters", judged)
 	}
+}
+
+// claimsOf splits a chapter into the units it makes claims in: prose sentences,
+// and one unit per markdown table row.
+//
+// Reusing sentencesOf alone was wrong, and the reason is worth keeping. A table
+// row does not end in a period, so sentencesOf glues a whole limits table into one
+// "sentence" - chapter 11's table of twenty rows arrived as a single 1 600
+// character claim that contained both "parse error" and "dereference", which made
+// the guard fire on the table as a whole and name the wrong cause. A row is a
+// claim; a sentence is a claim; the two have different boundaries.
+func claimsOf(text string) []string {
+	var out []string
+	var prose strings.Builder
+	flush := func() {
+		if prose.Len() == 0 {
+			return
+		}
+		out = append(out, sentencesOf(prose.String())...)
+		prose.Reset()
+	}
+	for _, line := range strings.Split(text, "\n") {
+		trimmed := strings.TrimSpace(line)
+		switch {
+		case strings.HasPrefix(trimmed, "|"):
+			flush()
+			out = append(out, trimmed)
+		case trimmed == "", strings.HasPrefix(trimmed, "#"):
+			flush()
+		default:
+			prose.WriteString(trimmed)
+			prose.WriteString(" ")
+		}
+	}
+	flush()
+	return out
 }
 
 // TestSpecChaptersAgreeThatPointerStoresNeedNoParens is the positive half. A
