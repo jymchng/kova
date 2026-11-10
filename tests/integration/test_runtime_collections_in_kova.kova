@@ -1,0 +1,116 @@
+// test_runtime_collections_in_kova.kova - the container runtime is Kova now.
+//
+// Vec, HashMap and Set used to be C functions in runtime/kova.c. They are
+// defined by `pub extern "C" fn` in std/runtime/collections.kova and compiled
+// into the program module, so every branch that used to live in C is now
+// Kova code the compiler type-checks. This fixture drives the boundaries those
+// branches decide, because that is where a hand port goes wrong:
+//
+//   - Vec growth (0 -> 4 -> 8 -> 16 -> 32) and pop back down to empty;
+//   - HashMap overwrite of an existing key (len must not grow);
+//   - HashMap remove of a missing key, and of a present key, then lookup again;
+//   - HashMap growth across several rehashes at the 75% load factor (100 keys);
+//   - Set duplicate insert and remove of a missing / present element, and its
+//     own growth to 50 elements.
+//
+// Two neighbouring behaviours are deliberately *not* driven here because they
+// are broken independently of this port: a `String` key does not compile (the
+// insert lowering stores `{ ptr, i64 }` into a `{ ptr, i64, i64 }` slot) and
+// `get()` of an absent key loads through the null `kova_hashmap_get` returns
+// and crashes. Both reproduce on the pre-port commit.
+
+fn main() {
+    // ---- Vec: growth and pop ----
+    let v = Vec::new[i32]()
+    println(f"empty len={v.len()} is_empty={v.is_empty()}")
+
+    let i = 0
+    while i < 20 {
+        v.push(i * i)
+        i = i + 1
+    }
+    println(f"after 20 pushes len={v.len()} is_empty={v.is_empty()}")
+    println(f"v[0]={v.get(0)} v[15]={v.get(15)} v[19]={v.get(19)}")
+
+    let popped = v.pop()
+    println(f"popped={popped} len={v.len()} last={v.get(v.len() - 1)}")
+
+    // ---- HashMap: overwrite, remove, growth ----
+    let m = HashMap::new[i32, i32]()
+    println(f"map empty len={m.len()} is_empty={m.is_empty()}")
+    m.insert(1, 10)
+    m.insert(1, 11)
+    m.insert(1, 12)
+    println(f"after 3 inserts of one key len={m.len()} value={m.get(1)}")
+    println(f"remove missing={m.remove(99)} len={m.len()}")
+    println(f"remove present={m.remove(1)} len={m.len()} contains={m.contains(1)}")
+    println(f"is_empty after remove={m.is_empty()}")
+
+    let k = 0
+    while k < 20 {
+        m.insert(k, k * 100)
+        k = k + 1
+    }
+    println(f"after 20 keys len={m.len()}")
+    println(f"m[0]={m.get(0)} m[7]={m.get(7)} m[19]={m.get(19)}")
+    println(f"contains(500)={m.contains(500)} remove(500)={m.remove(500)} len={m.len()}")
+
+    // ---- Set: duplicates and remove ----
+    let s = Set::new[i32]()
+    println(f"set empty len={s.len()} is_empty={s.is_empty()}")
+    s.insert(5)
+    s.insert(5)
+    s.insert(6)
+    s.insert(5)
+    println(f"after 4 inserts of 2 values len={s.len()}")
+    println(f"remove missing={s.remove(77)} len={s.len()}")
+    println(f"remove present={s.remove(5)} len={s.len()} contains(5)={s.contains(5)} contains(6)={s.contains(6)}")
+
+    // ---- pop all the way down to empty ----
+    let shrinking = Vec::new[i32]()
+    let n = 0
+    while n < 9 {
+        shrinking.push(n)
+        n = n + 1
+    }
+    let total = 0
+    let guard = 0
+    while shrinking.is_empty() == false {
+        total = total + shrinking.pop()
+        guard = guard + 1
+        if guard > 20 {
+            break
+        }
+    }
+    println(f"drained total={total} pops={guard} len={shrinking.len()} is_empty={shrinking.is_empty()}")
+
+    // ---- wide key space: forces several rehashes at the 75% load factor ----
+    let wide = HashMap::new[i32, i32]()
+    let w = 0
+    while w < 100 {
+        wide.insert(w, w + 1)
+        w = w + 1
+    }
+    println(f"wide len={wide.len()}")
+    let found = 0
+    let x = 0
+    while x < 100 {
+        let value = wide.get(x)
+        if value != x + 1 {
+            found = found + 1
+        }
+        x = x + 1
+    }
+    println(f"wide mismatches={found}")
+    println(f"wide[0]={wide.get(0)} wide[50]={wide.get(50)} wide[99]={wide.get(99)}")
+
+    // ---- Set growth and the whole-element space ----
+    let big = Set::new[i32]()
+    let b = 0
+    while b < 50 {
+        big.insert(b)
+        big.insert(b)
+        b = b + 1
+    }
+    println(f"big set len={big.len()} contains(49)={big.contains(49)} contains(50)={big.contains(50)}")
+}

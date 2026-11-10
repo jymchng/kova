@@ -298,26 +298,9 @@ func (e *Emitter) emitRuntimeDecls() {
 	// Reference counting: retain at a copy point, release when an owner dies,
 	// record a buffer's child layout for the cycle collector, and expose the
 	// counters the memory fixtures assert on. See emitter_rc.go.
-	// Vec runtime
-	e.declare("declare i8* @kova_vec_new()\n")
-	e.declare("declare i8* @kova_vec_push(i8*, i64*, i64*, i64, i8*)\n")
-	e.declare("declare i8* @kova_vec_get(i8*, i64, i64, i64)\n")
-	e.declare("declare i32 @kova_vec_pop(i8*, i64*, i64, i8*)\n")
-	e.declare("declare i64 @kova_vec_len(i64)\n")
-	e.declare("declare i32 @kova_vec_is_empty(i64)\n")
-	// HashMap runtime
-	e.declare("declare i8* @kova_hashmap_new()\n")
-	e.declare("declare i8* @kova_hashmap_insert(i8*, i64*, i64*, i64, i64, i8*, i8*)\n")
-	e.declare("declare i8* @kova_hashmap_get(i8*, i64, i64, i64, i8*)\n")
-	e.declare("declare i32 @kova_hashmap_contains(i8*, i64, i64, i64, i8*)\n")
-	e.declare("declare i32 @kova_hashmap_remove(i8*, i64, i64, i64, i8*, i64*)\n")
-	e.declare("declare i64 @kova_hashmap_len(i64)\n")
-	e.declare("declare i32 @kova_hashmap_is_empty(i64)\n")
-	// Set runtime
-	e.declare("declare i8* @kova_set_new()\n")
-	e.declare("declare i8* @kova_set_insert(i8*, i64*, i64*, i64, i8*)\n")
-	e.declare("declare i32 @kova_set_contains(i8*, i64, i64, i8*)\n")
-	e.declare("declare i32 @kova_set_remove(i8*, i64, i64, i8*, i64*)\n")
+	// Vec, HashMap and Set runtime: defined in std/runtime/collections.kova.
+	// They are in the compiled module now, so there is no `declare` here - a
+	// module that both declares and defines a symbol is rejected by llc.
 	// std.fs runtime: file I/O (using output parameters, not struct returns)
 	e.declare("declare i32 @kova_fs_read_file(i8*, i64, i8**, i64*)\n")
 	e.declare("declare i32 @kova_fs_write_file(i8*, i64, i8*, i64)\n")

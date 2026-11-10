@@ -1,0 +1,21 @@
+empty len=0 is_empty=true
+after 20 pushes len=20 is_empty=false
+v[0]=0 v[15]=225 v[19]=361
+popped=361 len=19 last=324
+map empty len=0 is_empty=true
+after 3 inserts of one key len=1 value=12
+remove missing=false len=1
+remove present=true len=0 contains=false
+is_empty after remove=true
+after 20 keys len=20
+m[0]=0 m[7]=700 m[19]=1900
+contains(500)=false remove(500)=false len=20
+set empty len=0 is_empty=true
+after 4 inserts of 2 values len=2
+remove missing=false len=2
+remove present=true len=1 contains(5)=false contains(6)=true
+drained total=36 pops=9 len=0 is_empty=true
+wide len=100
+wide mismatches=0
+wide[0]=1 wide[50]=51 wide[99]=100
+big set len=50 contains(49)=true contains(50)=false

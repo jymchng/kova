@@ -146,6 +146,16 @@ func TestPortedSymbolsAreKova(t *testing.T) {
 		"kova_str_to_upper", "kova_str_repeat", "kova_str_replace",
 		"kova_str_split", "kova_string_from_utf8", "kova_int_to_str",
 		"kova_u64_to_str", "kova_str_to_int",
+		// Sixth tranche: the containers. Vec, HashMap and Set are Kova in
+		// std/runtime/collections.kova, including kova_hash, which used to be a
+		// `static` helper inside the C file.
+		"kova_vec_new", "kova_vec_push", "kova_vec_get", "kova_vec_pop",
+		"kova_vec_len", "kova_vec_is_empty",
+		"kova_hashmap_new", "kova_hashmap_insert", "kova_hashmap_get",
+		"kova_hashmap_contains", "kova_hashmap_remove", "kova_hashmap_len",
+		"kova_hashmap_is_empty",
+		"kova_set_new", "kova_set_insert", "kova_set_contains", "kova_set_remove",
+		"kova_hash",
 	} {
 		if !ported[s] {
 			t.Errorf("%s is not defined in std/runtime/*.kova", s)

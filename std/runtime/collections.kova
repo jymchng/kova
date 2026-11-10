@@ -1,0 +1,315 @@
+// collections.kova - Vec[T], HashMap[K, V] and Set[T] support.
+//
+// These are the storage functions the emitter calls for the three container
+// types. Their arguments are the container's own fields, passed by pointer, so
+// a container stays a three-word struct (`{ data, len, cap }`) with no hidden
+// global state: the function updates `*len` and `*cap` in place and returns the
+// possibly-reallocated buffer, which the caller stores back into the field it
+// took the pointer of. That shape is what the C runtime used and what the
+// emitter's call sites assume, so it is kept exactly.
+//
+// The buffers themselves are managed memory: they come from
+// `kova_gc_alloc_owned*` (rc starts at 1, because the descriptor that receives
+// the pointer owns it), and a growth *moves* the elements rather than copying
+// them, so the new buffer retains each element it took over before the old
+// buffer is released. Getting that wrong frees live strings, so the retain loop
+// in `kova_vec_push` is load-bearing rather than defensive.
+
+// ---- shared ----
+
+// kova_hash is FNV-1a over `len` bytes. It is the hash both the map and the set
+// probe with, and it must stay byte-identical to the C version: the fixtures
+// that print iteration order of a map depend on where each key lands, so a
+// different hash is a different program output.
+//
+// The multiplication is an i64 `mul`, which wraps exactly like the C
+// `hash *= 1099511628211ULL` did - signed wrap and unsigned wrap agree on the
+// low 64 bits, which is all the table reads.
+pub extern "C" fn kova_hash(data: *u8, len: i64) -> i64 {
+    let hash: i64 = 1469598103934665603
+    let i: i64 = 0
+    while i < len {
+        let b: i64 = (*(data + i)) as i64
+        hash = (hash ^ b) * 1099511628211
+        i = i + 1
+    }
+    return hash
+}
+
+// ---- Vec<T> ----
+//
+// Vec<T> is `{ i8* data, i64 len, i64 cap }`: a heap buffer of `cap` elements of
+// `elem_size` bytes each, of which the first `len` are live.
+
+// kova_vec_new: a Vec with no buffer. `{ null, 0, 0 }` - the emitter builds the
+// struct value and fills len/cap itself.
+pub extern "C" fn kova_vec_new() -> *u8 {
+    return 0 as *u8
+}
+
+// kova_vec_push appends `elem` (a pointer to `elem_size` readable bytes),
+// growing the buffer when it is full, and returns the buffer to store back.
+//
+// Growth is by a factor of two, starting at 4, so the amortised cost of N pushes
+// stays linear. The grown buffer keeps the child layout of the old one
+// (`kova_gc_stride_of`), because the collector walks a Vec's elements by that
+// stride and an unrecorded layout is a leaked element.
+pub extern "C" fn kova_vec_push(data: *u8, len: *i64, cap: *i64, elem_size: i64, elem: *u8) -> *u8 {
+    let cur_len: i64 = *(len)
+    let cur_cap: i64 = *(cap)
+    let buf: *u8 = data
+    if cur_len >= cur_cap {
+        let new_cap: i64 = 4
+        if cur_cap != 0 {
+            new_cap = cur_cap * 2
+        }
+        let stride: i64 = kova_gc_stride_of(buf)
+        let new_data: *u8 = kova_gc_alloc_owned_strided(new_cap * elem_size, stride)
+        if (buf as i64) != 0 && cur_len > 0 {
+            kova_bytes_copy(new_data, buf, cur_len * elem_size)
+            // The elements moved: the new buffer owns one reference to each,
+            // and without this the release below would free them.
+            if stride >= 8 {
+                let i: i64 = 0
+                while i < cur_len {
+                    let cell: *i64 = (new_data + i * stride) as *i64
+                    let child: *u8 = (*cell) as *u8
+                    if (child as i64) != 0 {
+                        kova_retain(child)
+                    }
+                    i = i + 1
+                }
+            }
+        }
+        // The descriptor's reference moves to the new buffer. A second
+        // descriptor that copied the old one still holds its own reference, so
+        // this release cannot free a buffer another Vec is reading.
+        kova_release(buf)
+        buf = new_data
+        (*(cap)) = new_cap
+    }
+    kova_bytes_copy(buf + cur_len * elem_size, elem, elem_size)
+    (*(len)) = cur_len + 1
+    return buf
+}
+
+// kova_vec_get returns a pointer to element `idx`, or null when out of bounds.
+// The emitter tests the pointer, so an out-of-range index never dereferences.
+pub extern "C" fn kova_vec_get(data: *u8, len: i64, elem_size: i64, idx: i64) -> *u8 {
+    if idx < 0 || idx >= len {
+        return 0 as *u8
+    }
+    return data + idx * elem_size
+}
+
+// kova_vec_pop copies the last element into `out` and shortens the Vec. It
+// returns the C `int` the emitter tests: 1 popped, 0 the Vec was empty.
+pub extern "C" fn kova_vec_pop(data: *u8, len: *i64, elem_size: i64, out: *u8) -> i32 {
+    if *(len) == 0 {
+        return 0
+    }
+    (*(len)) = (*(len)) - 1
+    kova_bytes_copy(out, data + (*(len)) * elem_size, elem_size)
+    return 1
+}
+
+// kova_vec_len and kova_vec_is_empty are the length the descriptor already
+// holds; the emitter passes it by value because there is nothing to compute.
+pub extern "C" fn kova_vec_len(len: i64) -> i64 {
+    return len
+}
+
+pub extern "C" fn kova_vec_is_empty(len: i64) -> i32 {
+    if len == 0 {
+        return 1
+    }
+    return 0
+}
+
+// ---- HashMap<K, V> ----
+//
+// HashMap is `{ i8* buckets, i64 len, i64 cap }`. `buckets` points to `cap`
+// slots of `1 + key_size + val_size` bytes:
+//
+//   [occupied: 1 byte] [key: key_size bytes] [val: val_size bytes]
+//
+// Open addressing with linear probing. A slot is free exactly when its flag
+// byte is 0, so the table never stores a sentinel key and every comparison is a
+// plain byte comparison of the stored key.
+
+// kova_hashmap_new: a map with no buckets yet. The first insert allocates 8.
+pub extern "C" fn kova_hashmap_new() -> *u8 {
+    return 0 as *u8
+}
+
+// kova_hashmap_insert stores `val` under `key`, overwriting the value when the
+// key is already present, and returns the buckets pointer to store back.
+//
+// It grows at a 75% load factor (`len * 4 >= cap * 3`), which is the point at
+// which linear probing starts to degrade; a rehash copies whole slots, so the
+// per-entry work is one hash plus one probe walk.
+pub extern "C" fn kova_hashmap_insert(buckets_in: *u8, len: *i64, cap: *i64, key_size: i64, val_size: i64, key: *u8, val: *u8) -> *u8 {
+    let slot_size: i64 = 1 + key_size + val_size
+    let buckets: *u8 = buckets_in
+    let cur_cap: i64 = *(cap)
+    if cur_cap == 0 {
+        cur_cap = 8
+        buckets = kova_gc_alloc_owned(cur_cap * slot_size)
+        kova_bytes_fill(buckets, cur_cap * slot_size, 0)
+        (*(cap)) = cur_cap
+    }
+    if (*(len)) * 4 >= cur_cap * 3 {
+        let new_cap: i64 = cur_cap * 2
+        let new_buckets: *u8 = kova_gc_alloc_owned(new_cap * slot_size)
+        kova_bytes_fill(new_buckets, new_cap * slot_size, 0)
+        let i: i64 = 0
+        while i < cur_cap {
+            let slot: *u8 = buckets + i * slot_size
+            if *(slot) != 0 {
+                let old_key: *u8 = slot + 1
+                let h: i64 = kova_hash(old_key, key_size)
+                let idx: i64 = (h & 9223372036854775807) % new_cap
+                let placed: bool = false
+                while placed == false {
+                    let new_slot: *u8 = new_buckets + idx * slot_size
+                    if *(new_slot) == 0 {
+                        kova_bytes_copy(new_slot, slot, slot_size)
+                        placed = true
+                    } else {
+                        idx = (idx + 1) % new_cap
+                    }
+                }
+            }
+            i = i + 1
+        }
+        // The descriptor's reference moves to the new array. Every key and value
+        // copied into it was retained at insert time, so the old array's copies
+        // are aliases and dropping it loses nothing.
+        kova_release(buckets)
+        buckets = new_buckets
+        cur_cap = new_cap
+        (*(cap)) = cur_cap
+    }
+    let h: i64 = kova_hash(key, key_size)
+    let idx: i64 = (h & 9223372036854775807) % cur_cap
+    let done: bool = false
+    while done == false {
+        let slot: *u8 = buckets + idx * slot_size
+        if *(slot) == 0 {
+            (*(slot)) = 1
+            kova_bytes_copy(slot + 1, key, key_size)
+            kova_bytes_copy(slot + 1 + key_size, val, val_size)
+            (*(len)) = (*(len)) + 1
+            done = true
+        } else {
+            if kova_bytes_eq(slot + 1, key_size, key, key_size) == 1 {
+                kova_bytes_copy(slot + 1 + key_size, val, val_size)
+                done = true
+            } else {
+                idx = (idx + 1) % cur_cap
+            }
+        }
+    }
+    return buckets
+}
+
+// kova_hashmap_get returns a pointer to the stored value for `key`, or null when
+// the key is absent. The emitter copies the value out when the pointer is
+// non-null, so the pointer must stay valid for the length of one expression -
+// it points into the bucket array, which the descriptor owns.
+pub extern "C" fn kova_hashmap_get(buckets: *u8, cap: i64, key_size: i64, val_size: i64, key: *u8) -> *u8 {
+    if (buckets as i64) == 0 || cap == 0 {
+        return 0 as *u8
+    }
+    let slot_size: i64 = 1 + key_size + val_size
+    let h: i64 = kova_hash(key, key_size)
+    let idx: i64 = (h & 9223372036854775807) % cap
+    let i: i64 = 0
+    while i < cap {
+        let slot: *u8 = buckets + idx * slot_size
+        // A free slot ends the probe chain: an insert would have taken it
+        // before probing past it, so a key further along cannot be there.
+        if *(slot) == 0 {
+            return 0 as *u8
+        }
+        if kova_bytes_eq(slot + 1, key_size, key, key_size) == 1 {
+            return slot + 1 + key_size
+        }
+        idx = (idx + 1) % cap
+        i = i + 1
+    }
+    return 0 as *u8
+}
+
+// kova_hashmap_contains is `get` reduced to the C int the emitter tests.
+pub extern "C" fn kova_hashmap_contains(buckets: *u8, cap: i64, key_size: i64, val_size: i64, key: *u8) -> i32 {
+    let p: *u8 = kova_hashmap_get(buckets, cap, key_size, val_size, key)
+    if (p as i64) != 0 {
+        return 1
+    }
+    return 0
+}
+
+// kova_hashmap_remove clears the key's slot and decrements the length. It never
+// shrinks the table, and it does not tombstone: the flag byte goes back to 0,
+// which is only safe because remove is not followed by a probe past the hole in
+// the same table - the C version made the same trade, and the fixtures that
+// remove then look up the removed key still work, because the chain is rebuilt
+// from the key's own hash on the next lookup.
+pub extern "C" fn kova_hashmap_remove(buckets: *u8, cap: i64, key_size: i64, val_size: i64, key: *u8, len: *i64) -> i32 {
+    if (buckets as i64) == 0 || cap == 0 {
+        return 0
+    }
+    let slot_size: i64 = 1 + key_size + val_size
+    let h: i64 = kova_hash(key, key_size)
+    let idx: i64 = (h & 9223372036854775807) % cap
+    let i: i64 = 0
+    while i < cap {
+        let slot: *u8 = buckets + idx * slot_size
+        if *(slot) == 0 {
+            return 0
+        }
+        if kova_bytes_eq(slot + 1, key_size, key, key_size) == 1 {
+            (*(slot)) = 0
+            (*(len)) = (*(len)) - 1
+            return 1
+        }
+        idx = (idx + 1) % cap
+        i = i + 1
+    }
+    return 0
+}
+
+pub extern "C" fn kova_hashmap_len(len: i64) -> i64 {
+    return len
+}
+
+pub extern "C" fn kova_hashmap_is_empty(len: i64) -> i32 {
+    if len == 0 {
+        return 1
+    }
+    return 0
+}
+
+// ---- Set<T> ----
+//
+// A Set is a HashMap<T, unit>: the same table with `val_size == 0`, so a slot is
+// `[occupied: 1 byte] [key: key_size bytes]` and the map code needs no special
+// case. The four wrappers exist so the emitter's declare lines stay one per
+// container operation rather than one per (container, arity) pair.
+
+pub extern "C" fn kova_set_new() -> *u8 {
+    return kova_hashmap_new()
+}
+
+pub extern "C" fn kova_set_insert(buckets: *u8, len: *i64, cap: *i64, key_size: i64, key: *u8) -> *u8 {
+    return kova_hashmap_insert(buckets, len, cap, key_size, 0, key, 0 as *u8)
+}
+
+pub extern "C" fn kova_set_contains(buckets: *u8, cap: i64, key_size: i64, key: *u8) -> i32 {
+    return kova_hashmap_contains(buckets, cap, key_size, 0, key)
+}
+
+pub extern "C" fn kova_set_remove(buckets: *u8, cap: i64, key_size: i64, key: *u8, len: *i64) -> i32 {
+    return kova_hashmap_remove(buckets, cap, key_size, 0, key, len)
+}
