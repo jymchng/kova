@@ -687,7 +687,7 @@ pub struct TryCatch {
     base: Base, // Go: Base
     body: Vec<Block>, // Go: *Block
     catches: Vec<CatchClause>, // Go: []CatchClause
-    finally: Vec<Block>, // Go: *Block
+    finally_: Vec<Block>, // Go: *Block
 }
 
 pub struct WithBinding {
@@ -773,7 +773,7 @@ pub struct MacroCallExpr {
 
 pub struct MacroRepeatExpr {
     base: Base, // Go: Base
-    var_: String, // Go: string
+    var: String, // Go: string
     separator: String, // Go: string
     body: Expr, // Go: Expr
 }

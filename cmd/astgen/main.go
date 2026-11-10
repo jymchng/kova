@@ -28,6 +28,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/kova/kova-compiler/pkg/lexer"
 )
 
 // ---------------------------------------------------------------------------
@@ -565,15 +567,19 @@ func (ps *parserState) resolve() {
 // naming
 // ---------------------------------------------------------------------------
 
-var kovaReserved = map[string]bool{
-	"as": true, "break": true, "const": true, "continue": true, "copy": true,
-	"drop": true, "else": true, "enum": true, "false": true, "fn": true,
-	"for": true, "if": true, "impl": true, "in": true, "let": true, "loop": true,
-	"match": true, "mod": true, "move": true, "mut": true, "pub": true,
-	"ref": true, "return": true, "self": true, "struct": true, "trait": true,
-	"true": true, "type": true, "use": true, "var": true, "while": true,
-	"span": true, "Self": true,
-}
+// kovaReserved is the set of names that may not be used as a bare field name in
+// the generated mirror. It is derived from the lexer's keyword table rather than
+// hand-maintained, because a copy drifts the moment a keyword is added and a
+// field named after a keyword makes the whole mirror unparseable (`finally` on
+// TryCatch was the first casualty). `span` is added because the dump protocol
+// renames that field to avoid shadowing the Span type name.
+var kovaReserved = func() map[string]bool {
+	m := map[string]bool{"span": true}
+	for _, kw := range lexer.Keywords() {
+		m[kw] = true
+	}
+	return m
+}()
 
 // snake converts a Go exported identifier into Kova's snake_case convention.
 func snake(s string) string {

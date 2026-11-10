@@ -8,6 +8,7 @@
 package lexer
 
 import (
+        "sort"
         "strings"
         "unicode/utf8"
 
@@ -222,6 +223,22 @@ var keywordText = func() map[TokenKind]string {
         }
         return m
 }()
+
+// Keywords returns every reserved keyword spelling, sorted.
+//
+// keywordMap is the single source of truth for what may not be used as a name,
+// so anything generating Kova source from Go identifiers (cmd/astgen, for
+// example) asks here rather than keeping a copy that silently goes stale when a
+// keyword is added -- which is how `finally` slipped past the generator and
+// produced a mirror that would not compile.
+func Keywords() []string {
+        out := make([]string, 0, len(keywordMap))
+        for text := range keywordMap {
+                out = append(out, text)
+        }
+        sort.Strings(out)
+        return out
+}
 
 // IsKeyword reports whether k is a reserved keyword. A keyword is a valid
 // token but not a valid identifier, which is what the parser needs to tell

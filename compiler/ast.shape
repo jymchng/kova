@@ -387,7 +387,7 @@ struct	CatchClause	4	body	Body	struct	Vec<Block>
 struct	TryCatch	0	base	Base	struct	Base	embedded
 struct	TryCatch	1	body	Body	struct	Vec<Block>
 struct	TryCatch	2	catches	Catches	struct	Vec<CatchClause>
-struct	TryCatch	3	finally	Finally	struct	Vec<Block>
+struct	TryCatch	3	finally_	Finally	struct	Vec<Block>
 struct	WithBinding	0	base	Base	struct	Base	embedded
 struct	WithBinding	1	name	Name	scalar	String
 struct	WithBinding	2	is_mut	IsMut	scalar	bool
@@ -434,7 +434,7 @@ struct	MacroCallExpr	1	name	Name	scalar	String
 struct	MacroCallExpr	2	args	Args	iface	Vec<Expr>
 struct	MacroCallExpr	3	raw	Raw	scalar	String
 struct	MacroRepeatExpr	0	base	Base	struct	Base	embedded
-struct	MacroRepeatExpr	1	var_	Var	scalar	String
+struct	MacroRepeatExpr	1	var	Var	scalar	String
 struct	MacroRepeatExpr	2	separator	Separator	scalar	String
 struct	MacroRepeatExpr	3	body	Body	iface	Expr
 struct	PanicExpr	0	base	Base	struct	Base	embedded
