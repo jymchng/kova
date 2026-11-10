@@ -43,6 +43,21 @@ fn main() {
     let nan: f64 = zero / zero;
     println(f"{nan == nan} {nan != nan} {nan == 0.0} {nan != 0.0}");
 
+    // The same two edge cases at the narrower widths. `oeq`/`une` are chosen by
+    // the operand type, so f32 and f16 have to answer identically - a fix that
+    // only special-cased `double` would pass the f64 lines above and fail here,
+    // and a bit-pattern comparison would answer `true` for -0.0 < 0.0 at every
+    // width.
+    let z32: f32 = 0.0 as f32;
+    let nan32: f32 = z32 / z32;
+    let nz32: f32 = -0.0 as f32;
+    println(f"{nan32 == nan32} {nan32 != nan32} {nz32 == z32} {nz32 != z32} {nz32 < z32}");
+
+    let z16: f16 = 0.0 as f16;
+    let nan16: f16 = z16 / z16;
+    let nz16: f16 = -0.0 as f16;
+    println(f"{nan16 == nan16} {nan16 != nan16} {nz16 == z16} {nz16 != z16} {nz16 < z16}");
+
     // Integers are untouched by the change: `==` on i32 is still an integer
     // comparison, so 1 == 1 and 1 != 2 answer in the integer domain.
     let i: i32 = 1;

@@ -30,6 +30,7 @@ func TestFloatEqualityUsesTheFloatDomain(t *testing.T) {
 fn main() {
     let a: f64 = 1.5
     let b: f16 = 0.5 as f16
+    let c: f32 = 0.5 as f32
     let i: i32 = 1
     let n: f64 = 0.0 / 0.0
     if a == 1.5 { println(1) }
@@ -39,15 +40,22 @@ fn main() {
     if n != n { println(5) }
     if i == 1 { println(6) }
     if i != 2 { println(7) }
+    if c == 0.5 as f32 { println(8) }
+    if c != 1.0 as f32 { println(9) }
 }
 `, true)
 	body := functionBody(t, r.LLVMIR, "i32 @__kova_main()")
 
 	// The float comparisons are fcmp, with the ordered predicate for `==` and the
-	// unordered-or-unequal one for `!=`.
+	// unordered-or-unequal one for `!=`. All three widths are required: the
+	// predicate is chosen from the operand type, so a fix that only special-cased
+	// `double` (the width the original error message named) would leave `half` and
+	// `float` unasserted and still look green.
 	for _, want := range []string{
 		"fcmp oeq double",
 		"fcmp une double",
+		"fcmp oeq float",
+		"fcmp une float",
 		"fcmp oeq half",
 		"fcmp une half",
 	} {
