@@ -1,0 +1,46 @@
+abcd
+x
+x
+
+0
+true
+false
+false
+true
+true
+false
+true
+4
+-1
+0
+true
+false
+true
+false
+true
+true
+mixed case 123
+MIXED CASE 123
+Éé
+Éé
+ababab
+
+0
+a--b--c
+bb
+abc
+abc
+3
+a
+c
+1 abc
+3
+1
+héllo
+6
+0
+-9223372036854775808
+9223372036854775807
+-9223372036854775808
+18446744073709551615
+18446744073709551615

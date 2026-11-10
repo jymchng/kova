@@ -138,6 +138,14 @@ func TestPortedSymbolsAreKova(t *testing.T) {
 		"kova_release", "kova_gc_rc", "kova_gc_collect",
 		"kova_gc_live_bytes", "kova_gc_freed_bytes", "kova_gc_alloc_count",
 		"kova_gc_free_count", "kova_gc_collect_count",
+		// Fifth tranche: the string builders and the conversions that used to
+		// be C (concat, ordering predicates, case folding, repeat, replace,
+		// split, from_utf8, the integer parsers and formatters).
+		"kova_str_concat", "kova_str_eq", "kova_str_contains", "kova_str_find",
+		"kova_str_starts_with", "kova_str_ends_with", "kova_str_to_lower",
+		"kova_str_to_upper", "kova_str_repeat", "kova_str_replace",
+		"kova_str_split", "kova_string_from_utf8", "kova_int_to_str",
+		"kova_u64_to_str", "kova_str_to_int",
 	} {
 		if !ported[s] {
 			t.Errorf("%s is not defined in std/runtime/*.kova", s)

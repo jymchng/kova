@@ -79,47 +79,9 @@ void kova_panic(const char *msg) {
 
 
 
-// kova_str_concat: allocate a new buffer holding a + b.
-// Returns the pointer (caller treats as { ptr, len, cap }).
-// Either input may be NULL (treated as empty).
-char *kova_str_concat(const char *a, int64_t la, const char *b, int64_t lb) {
-    if (la <= 0 || a == NULL) {
-        int64_t sz = lb > 0 ? lb : 0;
-        char *buf = (char *)kova_gc_alloc_owned(sz);
-        if (lb > 0 && b) memcpy(buf, b, (size_t)lb);
-        return buf;
-    }
-    if (lb <= 0 || b == NULL) {
-        char *buf = (char *)kova_gc_alloc_owned(la);
-        memcpy(buf, a, (size_t)la);
-        return buf;
-    }
-    int64_t total = la + lb;
-    char *buf = (char *)kova_gc_alloc_owned(total);
-    memcpy(buf, a, (size_t)la);
-    memcpy(buf + la, b, (size_t)lb);
-    return buf;
-}
 
-// Convert an i64 to a decimal string. Buffer must be at least 21 bytes.
-void kova_int_to_str(int64_t value, char *buf) {
-    snprintf(buf, 32, "%lld", (long long)value);
-}
 
-// Unsigned counterpart of kova_int_to_str: an unsigned value above i64::MAX has
-// no signed 64-bit spelling, so formatting it through kova_int_to_str (%-lld)
-// produced a negative number. Buffer must be at least 21 bytes.
-void kova_u64_to_str(uint64_t value, char *buf) {
-    snprintf(buf, 32, "%llu", (unsigned long long)value);
-}
 
-int64_t kova_str_to_int(const char *ptr, int64_t len) {
-    char tmp[32];
-    int64_t n = len < 31 ? len : 31;
-    memcpy(tmp, ptr, (size_t)n);
-    tmp[n] = 0;
-    return (int64_t)strtoll(tmp, NULL, 10);
-}
 
 // ---- F-string interpolation formatting (PRD p2-03) ----
 //
@@ -967,163 +929,17 @@ void kova_fs_append_string(const char *path, int64_t path_len,
 // std.string runtime: string operations
 // ============================================================
 
-int32_t kova_str_starts_with(const char *s, int64_t slen,
-                             const char *prefix, int64_t plen) {
-    if (plen > slen) return 0;
-    return memcmp(s, prefix, plen) == 0 ? 1 : 0;
-}
-
-int32_t kova_str_ends_with(const char *s, int64_t slen,
-                           const char *suffix, int64_t suflen) {
-    if (suflen > slen) return 0;
-    return memcmp(s + slen - suflen, suffix, suflen) == 0 ? 1 : 0;
-}
-
-int32_t kova_str_contains(const char *s, int64_t slen,
-                          const char *sub, int64_t sublen) {
-    if (sublen == 0) return 1;
-    if (sublen > slen) return 0;
-    for (int64_t i = 0; i <= slen - sublen; i++) {
-        if (memcmp(s + i, sub, sublen) == 0) return 1;
-    }
-    return 0;
-}
-
-int64_t kova_str_find(const char *s, int64_t slen,
-                      const char *sub, int64_t sublen) {
-    if (sublen == 0) return 0;
-    if (sublen > slen) return -1;
-    for (int64_t i = 0; i <= slen - sublen; i++) {
-        if (memcmp(s + i, sub, sublen) == 0) return i;
-    }
-    return -1;
-}
-
-int32_t kova_str_eq(const char *a, int64_t alen,
-                    const char *b, int64_t blen) {
-    if (alen != blen) return 0;
-    return memcmp(a, b, alen) == 0 ? 1 : 0;
-}
 
 
 
-char *kova_str_to_lower(const char *s, int64_t len) {
-    char *buf = (char *)kova_gc_alloc_owned(len + 1);
-    for (int64_t i = 0; i < len; i++) {
-        char c = s[i];
-        if (c >= 'A' && c <= 'Z') c += 32;
-        buf[i] = c;
-    }
-    buf[len] = '\0';
-    return buf;
-}
 
-char *kova_str_to_upper(const char *s, int64_t len) {
-    char *buf = (char *)kova_gc_alloc_owned(len + 1);
-    for (int64_t i = 0; i < len; i++) {
-        char c = s[i];
-        if (c >= 'a' && c <= 'z') c -= 32;
-        buf[i] = c;
-    }
-    buf[len] = '\0';
-    return buf;
-}
 
-kova_split_result kova_str_split(const char *s, int64_t slen,
-                                  const char *delim, int64_t dlen) {
-    kova_split_result res = {NULL, 0};
-    if (dlen == 0) {
-        // Split by characters
-        res.parts = (kova_str_slice *)kova_gc_alloc_owned(slen * sizeof(kova_str_slice));
-        for (int64_t i = 0; i < slen; i++) {
-            res.parts[i].ptr = s + i;
-            res.parts[i].len = 1;
-        }
-        res.count = slen;
-        return res;
-    }
-    // Count parts
-    int64_t count = 1;
-    for (int64_t i = 0; i <= slen - dlen; ) {
-        if (memcmp(s + i, delim, dlen) == 0) {
-            count++;
-            i += dlen;
-        } else {
-            i++;
-        }
-    }
-    res.parts = (kova_str_slice *)kova_gc_alloc_owned(count * sizeof(kova_str_slice));
-    int64_t part_idx = 0;
-    int64_t start = 0;
-    for (int64_t i = 0; i <= slen - dlen; ) {
-        if (memcmp(s + i, delim, dlen) == 0) {
-            res.parts[part_idx].ptr = s + start;
-            res.parts[part_idx].len = i - start;
-            part_idx++;
-            i += dlen;
-            start = i;
-        } else {
-            i++;
-        }
-    }
-    // Last part
-    res.parts[part_idx].ptr = s + start;
-    res.parts[part_idx].len = slen - start;
-    part_idx++;
-    res.count = part_idx;
-    return res;
-}
 
-char *kova_str_repeat(const char *s, int64_t slen, int64_t n) {
-    if (n <= 0) {
-        char *buf = (char *)kova_gc_alloc_owned(1);
-        buf[0] = '\0';
-        return buf;
-    }
-    int64_t total = slen * n;
-    char *buf = (char *)kova_gc_alloc_owned(total + 1);
-    for (int64_t i = 0; i < n; i++) {
-        memcpy(buf + i * slen, s, slen);
-    }
-    buf[total] = '\0';
-    return buf;
-}
 
-char *kova_str_replace(const char *s, int64_t slen,
-                       const char *old_str, int64_t old_len,
-                       const char *new_str, int64_t new_len) {
-    if (old_len == 0) {
-        char *buf = (char *)kova_gc_alloc_owned(slen + 1);
-        memcpy(buf, s, slen);
-        buf[slen] = '\0';
-        return buf;
-    }
-    // Count occurrences
-    int64_t count = 0;
-    for (int64_t i = 0; i <= slen - old_len; ) {
-        if (memcmp(s + i, old_str, old_len) == 0) {
-            count++;
-            i += old_len;
-        } else {
-            i++;
-        }
-    }
-    int64_t result_len = slen + count * (new_len - old_len);
-    char *buf = (char *)kova_gc_alloc_owned(result_len + 1);
-    int64_t j = 0;
-    int64_t i = 0;
-    while (i < slen) {
-        if (i <= slen - old_len && memcmp(s + i, old_str, old_len) == 0) {
-            memcpy(buf + j, new_str, new_len);
-            j += new_len;
-            i += old_len;
-        } else {
-            buf[j++] = s[i++];
-        }
-    }
-    buf[result_len] = '\0';
-    return buf;
-}
+
+
+
+
 
 // ============================================================
 // std.io runtime: stdin / stderr
@@ -1326,21 +1142,3 @@ int64_t kova_vec_index_of(void *data, int64_t len, int64_t elem_size, void *elem
 // kova_utf8_char_count) is implemented in std/runtime/runtime.kova and compiled
 // into every program, so it is not defined here.
 
-kova_str_slice kova_string_from_utf8(const char *s, int64_t len) {
-    kova_str_slice empty = { NULL, 0 };
-    if (!s || len < 0) return empty;
-    if (len == 0) {
-        // Empty string: return a valid empty slice pointing to a null-terminated empty buffer.
-        char *p = (char *)kova_gc_alloc_owned(1);
-        if (p) p[0] = '\0';
-        kova_str_slice r = { p, 0 };
-        return r;
-    }
-    if (!kova_is_valid_utf8(s, len)) return empty;
-    char *p = (char *)kova_gc_alloc_owned(len + 1);
-    if (!p) return empty;
-    memcpy(p, s, len);
-    p[len] = '\0';
-    kova_str_slice r = { p, len };
-    return r;
-}

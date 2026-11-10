@@ -283,14 +283,10 @@ func (e *Emitter) emitRuntimeDecls() {
 	e.declare("declare void @kova_print_bool(i32)\n")
 	e.declare("declare void @kova_print_char(i32)\n")
 	e.declare("declare void @kova_println_str(i8*, i64)\n")
-	e.declare("declare i8* @kova_str_concat(i8*, i64, i8*, i64)\n")
-	e.declare("declare void @kova_int_to_str(i64, i8*)\n")
 	e.declare("declare i8* @kova_fmt_int(i64, i64, i64, i64, i64, i64, i64, i64*)\n")
 	e.declare("declare i8* @kova_fmt_uint(i64, i64, i64, i64, i64, i64, i64, i64*)\n")
 	e.declare("declare i8* @kova_fmt_f64(double, i64, i64, i64, i64, i64, i64, i64*)\n")
 	e.declare("declare i8* @kova_fmt_str(i8*, i64, i64, i64, i64, i64*)\n")
-	e.declare("declare void @kova_u64_to_str(i64, i8*)\n")
-	e.declare("declare i64 @kova_str_to_int(i8*, i64)\n")
 	e.declare("declare void @kova_abort_with_msg(i8*)\n")
 	e.declare("declare i32 @putchar(i32)\n")
 	e.declare("declare i32 @fputc(i32, i8*)\n")
@@ -336,18 +332,8 @@ func (e *Emitter) emitRuntimeDecls() {
 	e.declare("declare i32 @kova_fs_rename(i8*, i64, i8*, i64)\n")
 	e.declare("declare i64 @kova_fs_file_size(i8*, i64)\n")
 	// std.string runtime: string operations
-	e.declare("declare i32 @kova_str_starts_with(i8*, i64, i8*, i64)\n")
-	e.declare("declare i32 @kova_str_ends_with(i8*, i64, i8*, i64)\n")
-	e.declare("declare i32 @kova_str_contains(i8*, i64, i8*, i64)\n")
-	e.declare("declare i64 @kova_str_find(i8*, i64, i8*, i64)\n")
-	e.declare("declare i32 @kova_str_eq(i8*, i64, i8*, i64)\n")
-	e.declare("declare i8* @kova_str_to_lower(i8*, i64)\n")
-	e.declare("declare i8* @kova_str_to_upper(i8*, i64)\n")
 	// kova_split_result: { i8* parts, i64 count }
 	// parts points to array of { i8* ptr, i64 len }
-	e.declare("declare { i8*, i64 } @kova_str_split(i8*, i64, i8*, i64)\n")
-	e.declare("declare i8* @kova_str_repeat(i8*, i64, i64)\n")
-	e.declare("declare i8* @kova_str_replace(i8*, i64, i8*, i64, i8*, i64)\n")
 	// std.io runtime: stdin / stderr
 	// kova_str_slice: { i8* ptr, i64 len }
 	e.declare("declare { i8*, i64 } @kova_io_read_line()\n")
@@ -370,7 +356,6 @@ func (e *Emitter) emitRuntimeDecls() {
 	// UTF-8 operations are *defined* in std/runtime/runtime.kova (char_to_utf8,
 	// str_is_ascii, is_valid_utf8, utf8_decode_at, utf8_char_count), so they are
 	// not declared here - only string_from_utf8 is still C.
-	e.declare("declare { i8*, i64 } @kova_string_from_utf8(i8*, i64)\n")
 	e.out.WriteString("\n")
 	// Global stderr pointer
 	e.out.WriteString("@stderr = external global i8*\n")

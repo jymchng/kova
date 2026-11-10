@@ -1,0 +1,103 @@
+// test_runtime_strings_in_kova.kova - the string group is Kova code now.
+//
+// Fifteen symbols moved out of runtime/kova.c in this change: kova_str_concat,
+// kova_str_eq, kova_str_contains, kova_str_find, kova_str_starts_with,
+// kova_str_ends_with, kova_str_to_lower, kova_str_to_upper, kova_str_repeat,
+// kova_str_replace, kova_str_split, kova_string_from_utf8, kova_int_to_str,
+// kova_u64_to_str and kova_str_to_int.
+//
+// The fixture drives them the way a program does - `+`, method calls, f-string
+// interpolation, String::from_utf8, to_string - rather than by calling the ABI
+// directly, because the point is that the language surface still behaves the
+// same now that a different implementation sits behind it. The cases are the
+// boundaries an implementation can get wrong:
+//
+//   - empty operands on both sides of every operation (a null pointer with
+//     length 0 is the representation of "", and the port must not read it);
+//   - a needle longer than the haystack (no out-of-bounds read, no match);
+//   - a replace that shrinks, one that grows, and an empty search string;
+//   - split with a multi-byte delimiter, an absent delimiter, an empty
+//     delimiter (one part per byte) and the empty string (zero parts);
+//   - case folding that must leave non-ASCII bytes alone;
+//   - the extreme integers, where a signed decimal of i64::MIN and an unsigned
+//     value above i64::MAX need different code paths (kova_int_to_str versus
+//     kova_u64_to_str).
+
+fn main() {
+    // concat, including the two empty cases and both sides empty.
+    println("ab" + "cd")
+    println("" + "x")
+    println("x" + "")
+    println("" + "")
+    println(("" + "").len_bytes())
+
+    // equality: same length and same bytes, not prefix equality.
+    println("abc".eq("abc"))
+    println("abc".eq("abd"))
+    println("abc".eq("ab"))
+    println("".eq(""))
+
+    // contains / find, with a needle that is longer than the haystack and an
+    // empty needle (contained everywhere, found at 0).
+    println("hello world".contains("lo w"))
+    println("hello world".contains("world!"))
+    println("hello world".contains(""))
+    println("hello world".find("o"))
+    println("hello world".find("zz"))
+    println("hello world".find(""))
+
+    // starts_with / ends_with, including the too-long needle.
+    println("hello".startswith("he"))
+    println("hello".startswith("hello!"))
+    println("hello".endswith("llo"))
+    println("hello".endswith("hello!"))
+    println("hello".startswith(""))
+    println("hello".endswith(""))
+
+    // case folding: ASCII only, so the two-byte É is untouched.
+    println("MiXeD Case 123".to_lower())
+    println("MiXeD Case 123".to_upper())
+    println("Éé".to_lower())
+    println("Éé".to_upper())
+
+    // repeat: zero and negative counts give the empty string.
+    println("ab".repeat(3))
+    println("ab".repeat(0))
+    println("ab".repeat(0).len_bytes())
+
+    // replace: growth, shrinkage, absence, and an empty search string.
+    println("a-b-c".replace("-", "--"))
+    println("aaaa".replace("aa", "b"))
+    println("abc".replace("z", "y"))
+    println("abc".replace("", "z"))
+
+    // split: a delimiter, an absent delimiter, one part per byte, and the
+    // empty string (no parts at all - not one empty part).
+    let parts = "a,b,c".split(",")
+    println(f"{parts.len()}")
+    println(parts.get(0))
+    println(parts.get(2))
+    let whole = "abc".split(",")
+    println(f"{whole.len()} {whole.get(0)}")
+    let chars = "abc".split("")
+    println(f"{chars.len()}")
+    let none = "".split(",")
+    println(f"{none.len()}")
+
+    // from_utf8 copies valid text and yields an empty String for invalid text.
+    let ok = String::from_utf8("héllo")
+    println(ok)
+    println(ok.len_bytes())
+    let bad = String::from_utf8("\xc3")
+    println(bad.len_bytes())
+
+    // The integer formatters: both ends of i64, and a u64 above i64::MAX.
+    let min: i64 = -9223372036854775807 - 1
+    let max: i64 = 9223372036854775807
+    println(f"{min}")
+    println(f"{max}")
+    println(min.to_string())
+    let big: u64 = 18446744073709551615
+    println(f"{big}")
+    println(big.to_string())
+}

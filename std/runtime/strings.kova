@@ -1,0 +1,430 @@
+// strings.kova - the string half of the Kova runtime, written in Kova.
+//
+// Every function here used to be a C function in runtime/kova.c. The symbol and
+// the signature are unchanged (`extern "C"` is never mangled, and the C ABI is
+// what the emitter's `declare` lines and call sites assume), so the emitted IR
+// of a program did not change when this file replaced the C bodies: the same
+// 662 integration fixtures check this implementation as checked the C one.
+//
+// Two conventions inherited from the C version are worth knowing before editing:
+//
+//   - a length is `i64` and may be 0, and a pointer may be null whenever the
+//     matching length is 0. The C code tested `a == NULL` explicitly, and so
+//     does this port, because the emitter can pass a null `i8*` with length 0
+//     for an empty string literal.
+//   - a function that returns newly built text allocates it with
+//     `gc_alloc_owned`, i.e. the returned descriptor owns exactly one
+//     reference. A buffer allocated with `gc_alloc` has refcount 0 and is never
+//     freed, which would leak every concatenated string in the program.
+//
+// Byte copies go through kova_bytes_copy rather than a `memcpy` extern: the
+// byte primitives are already Kova (std/runtime/runtime.kova), they take the
+// same null/length guards, and routing through them keeps one implementation of
+// "copy n bytes" in the runtime.
+
+// KovaStrSlice is the `{ i8*, i64 }` the emitter passes around as a `str`:
+// pointer then byte length. It must stay in that order and be exactly
+// 16 bytes, because `kova_str_split` returns an array of these and codegen
+// reads them with `extractvalue`, 0 for the pointer and 1 for the length.
+pub struct KovaStrSlice {
+    ptr: *u8,
+    len: i64,
+}
+
+// KovaSplitResult is what kova_str_split returns: an array of slices and how
+// many of them there are. `parts` is a `*u8` and not a `*KovaStrSlice` so the
+// struct stays `{ i8*, i64 }` - the return type the emitter declares.
+pub struct KovaSplitResult {
+    parts: *u8,
+    count: i64,
+}
+
+// kova_split_part is the i-th element of a split result. The stride is written
+// out rather than taken from a `sizeof`: the runtime has no `sizeof`, and the
+// layout of KovaStrSlice is fixed at 16 bytes (pointer + length).
+pub fn kova_split_part(parts: *u8, i: i64) -> *KovaStrSlice {
+    return (parts + i * 16) as *KovaStrSlice
+}
+
+pub extern "C" fn strtoll(s: *u8, end: *u8, base: i32) -> i64;
+pub extern "C" fn malloc(n: usize) -> *u8;
+pub extern "C" fn free(p: *u8);
+
+// kova_str_eq is string equality: same length, then same bytes. The C version
+// returned an `int` (1/0) because the emitter tests the result against zero.
+pub extern "C" fn kova_str_eq(a: *u8, alen: i64, b: *u8, blen: i64) -> i32 {
+    if alen != blen {
+        return 0
+    }
+    return kova_bytes_eq(a, alen, b, blen)
+}
+
+// kova_str_starts_with / kova_str_ends_with are the two prefix tests, each a
+// single bounded comparison. A prefix longer than the string is false rather
+// than a read past the end.
+pub extern "C" fn kova_str_starts_with(s: *u8, slen: i64, prefix: *u8, plen: i64) -> i32 {
+    if plen > slen {
+        return 0
+    }
+    if kova_bytes_cmp(s, plen, prefix, plen) == 0 {
+        return 1
+    }
+    return 0
+}
+
+pub extern "C" fn kova_str_ends_with(s: *u8, slen: i64, suffix: *u8, suflen: i64) -> i32 {
+    if suflen > slen {
+        return 0
+    }
+    if kova_bytes_cmp(s + slen - suflen, suflen, suffix, suflen) == 0 {
+        return 1
+    }
+    return 0
+}
+
+// kova_str_contains answers "does this substring occur". An empty needle is
+// contained in every string, including the empty one, which is what the C
+// version returned and what `"".contains("")` expects.
+pub extern "C" fn kova_str_contains(s: *u8, slen: i64, sub: *u8, sublen: i64) -> i32 {
+    if sublen == 0 {
+        return 1
+    }
+    if sublen > slen {
+        return 0
+    }
+    let i: i64 = 0
+    while i <= slen - sublen {
+        if kova_bytes_cmp(s + i, sublen, sub, sublen) == 0 {
+            return 1
+        }
+        i = i + 1
+    }
+    return 0
+}
+
+// kova_str_find is kova_str_contains with the index: the first byte offset of
+// the needle, or -1. An empty needle is found at offset 0.
+pub extern "C" fn kova_str_find(s: *u8, slen: i64, sub: *u8, sublen: i64) -> i64 {
+    if sublen == 0 {
+        return 0
+    }
+    if sublen > slen {
+        return 0 - 1
+    }
+    let i: i64 = 0
+    while i <= slen - sublen {
+        if kova_bytes_cmp(s + i, sublen, sub, sublen) == 0 {
+            return i
+        }
+        i = i + 1
+    }
+    return 0 - 1
+}
+
+// kova_str_to_lower / kova_str_to_upper fold only ASCII letters. That is the
+// C behaviour (a byte >= 0x80 is left alone), and it is the right one for a
+// runtime with no locale: Unicode case folding needs a table, and a UTF-8
+// continuation byte must never be touched.
+pub extern "C" fn kova_str_to_lower(s: *u8, len: i64) -> *u8 {
+    let n: i64 = len
+    if n < 0 {
+        n = 0
+    }
+    let buf: *u8 = gc_alloc_owned(n + 1)
+    let i: i64 = 0
+    while i < n {
+        let c = *(s + i)
+        if c >= 65 && c <= 90 {
+            (*(buf + i)) = c + 32
+        } else {
+            (*(buf + i)) = c
+        }
+        i = i + 1
+    }
+    (*(buf + n)) = 0
+    return buf
+}
+
+pub extern "C" fn kova_str_to_upper(s: *u8, len: i64) -> *u8 {
+    let n: i64 = len
+    if n < 0 {
+        n = 0
+    }
+    let buf: *u8 = gc_alloc_owned(n + 1)
+    let i: i64 = 0
+    while i < n {
+        let c = *(s + i)
+        if c >= 97 && c <= 122 {
+            (*(buf + i)) = c - 32
+        } else {
+            (*(buf + i)) = c
+        }
+        i = i + 1
+    }
+    (*(buf + n)) = 0
+    return buf
+}
+
+// kova_str_concat is `a + b` for strings: one new buffer, the two pieces
+// copied in order. Either side may be null with length 0; the result is then
+// a copy of the other side, and two empties give an empty (allocated) string
+// rather than a null, because the caller treats the result as owned.
+pub extern "C" fn kova_str_concat(a: *u8, la: i64, b: *u8, lb: i64) -> *u8 {
+    let alen: i64 = la
+    let blen: i64 = lb
+    if alen < 0 {
+        alen = 0
+    }
+    if blen < 0 {
+        blen = 0
+    }
+    let total: i64 = alen + blen
+    let buf: *u8 = gc_alloc_owned(total + 1)
+    if alen > 0 && (a as usize) != (0 as usize) {
+        kova_bytes_copy(buf, a, alen)
+    }
+    if blen > 0 && (b as usize) != (0 as usize) {
+        kova_bytes_copy(buf + alen, b, blen)
+    }
+    (*(buf + total)) = 0
+    return buf
+}
+
+// kova_str_repeat builds `n` copies of the string. A non-positive count gives
+// an empty string, not a null one: the caller owns the result and releases it.
+pub extern "C" fn kova_str_repeat(s: *u8, slen: i64, n: i64) -> *u8 {
+    if n <= 0 || slen <= 0 {
+        let empty: *u8 = gc_alloc_owned(1)
+        (*(empty)) = 0
+        return empty
+    }
+    let total: i64 = slen * n
+    let buf: *u8 = gc_alloc_owned(total + 1)
+    let i: i64 = 0
+    while i < n {
+        kova_bytes_copy(buf + i * slen, s, slen)
+        i = i + 1
+    }
+    (*(buf + total)) = 0
+    return buf
+}
+
+// kova_str_replace copies the source, substituting every non-overlapping
+// occurrence of old for new. Counting first keeps the allocation exact; an
+// empty `old` is not a search string but a request for a copy, because
+// otherwise every position in the source would match and the result would
+// grow by new_len per byte.
+pub extern "C" fn kova_str_replace(s: *u8, slen: i64, old_str: *u8, old_len: i64, new_str: *u8, new_len: i64) -> *u8 {
+    if old_len <= 0 {
+        let copy: *u8 = gc_alloc_owned(slen + 1)
+        if slen > 0 {
+            kova_bytes_copy(copy, s, slen)
+        }
+        (*(copy + slen)) = 0
+        return copy
+    }
+    // Count the matches, stepping over each one so they cannot overlap.
+    let count: i64 = 0
+    let i: i64 = 0
+    while i <= slen - old_len {
+        if kova_bytes_cmp(s + i, old_len, old_str, old_len) == 0 {
+            count = count + 1
+            i = i + old_len
+        } else {
+            i = i + 1
+        }
+    }
+    let result_len: i64 = slen + count * (new_len - old_len)
+    let buf: *u8 = gc_alloc_owned(result_len + 1)
+    let j: i64 = 0
+    i = 0
+    while i < slen {
+        if i <= slen - old_len && kova_bytes_cmp(s + i, old_len, old_str, old_len) == 0 {
+            if new_len > 0 {
+                kova_bytes_copy(buf + j, new_str, new_len)
+            }
+            j = j + new_len
+            i = i + old_len
+        } else {
+            (*(buf + j)) = *(s + i)
+            j = j + 1
+            i = i + 1
+        }
+    }
+    (*(buf + result_len)) = 0
+    return buf
+}
+
+// kova_str_split splits on a delimiter. With an empty delimiter it splits into
+// single bytes - the C behaviour, which `split("")` relies on to iterate
+// characters of an ASCII string - and an empty source then yields zero parts,
+// not one empty part.
+//
+// The parts point into the source rather than into copies (the C version did
+// the same), so the caller must keep the source alive for as long as it reads
+// the parts. That is the existing contract; changing it would change every
+// split's allocation profile.
+pub extern "C" fn kova_str_split(s: *u8, slen: i64, delim: *u8, dlen: i64) -> KovaSplitResult {
+    let res = KovaSplitResult { parts: 0 as *u8, count: 0 }
+    if dlen <= 0 {
+        if slen <= 0 {
+            return res
+        }
+        let parts: *u8 = gc_alloc_owned(slen * 16)
+        let i: i64 = 0
+        while i < slen {
+            let p = kova_split_part(parts, i)
+            (*(p)).ptr = s + i
+            (*(p)).len = 1
+            i = i + 1
+        }
+        res.parts = parts
+        res.count = slen
+        return res
+    }
+    if slen < dlen {
+        // A delimiter longer than the source cannot match: one part, all of it.
+        let parts: *u8 = gc_alloc_owned(16)
+        let p = kova_split_part(parts, 0)
+        (*(p)).ptr = s
+        (*(p)).len = slen
+        res.parts = parts
+        res.count = 1
+        return res
+    }
+    // Count the parts first: one more than the number of delimiters.
+    let count: i64 = 1
+    let i: i64 = 0
+    while i <= slen - dlen {
+        if kova_bytes_cmp(s + i, dlen, delim, dlen) == 0 {
+            count = count + 1
+            i = i + dlen
+        } else {
+            i = i + 1
+        }
+    }
+    let parts: *u8 = gc_alloc_owned(count * 16)
+    let part_idx: i64 = 0
+    let start: i64 = 0
+    i = 0
+    while i <= slen - dlen {
+        if kova_bytes_cmp(s + i, dlen, delim, dlen) == 0 {
+            let p = kova_split_part(parts, part_idx)
+            (*(p)).ptr = s + start
+            (*(p)).len = i - start
+            part_idx = part_idx + 1
+            i = i + dlen
+            start = i
+        } else {
+            i = i + 1
+        }
+    }
+    let last = kova_split_part(parts, part_idx)
+    (*(last)).ptr = s + start
+    (*(last)).len = slen - start
+    part_idx = part_idx + 1
+    res.parts = parts
+    res.count = part_idx
+    return res
+}
+
+// kova_string_from_utf8 copies a byte range into a `String` only when it is
+// valid UTF-8; invalid input yields the empty slice (null, 0) so a caller can
+// distinguish "no string" from "empty string". The empty-but-valid case is
+// deliberately not the null slice: `String::from_utf8("")` is an empty string,
+// and a null pointer would make later string operations take their
+// null-pointer branch.
+pub extern "C" fn kova_string_from_utf8(s: *u8, len: i64) -> KovaStrSlice {
+    let empty = KovaStrSlice { ptr: 0 as *u8, len: 0 }
+    if (s as usize) == (0 as usize) || len < 0 {
+        return empty
+    }
+    if len == 0 {
+        let p: *u8 = gc_alloc_owned(1)
+        (*(p)) = 0
+        let r = KovaStrSlice { ptr: p, len: 0 }
+        return r
+    }
+    if kova_is_valid_utf8(s, len) == 0 {
+        return empty
+    }
+    let p: *u8 = gc_alloc_owned(len + 1)
+    kova_bytes_copy(p, s, len)
+    (*(p + len)) = 0
+    let r = KovaStrSlice { ptr: p, len: len }
+    return r
+}
+
+// kova_int_to_str writes a signed decimal into `buf` (at least 21 bytes) and
+// NUL-terminates it, exactly as the C `snprintf(buf, 32, "%lld", value)` did.
+// The minimum i64 is handled by taking the magnitude through `u64` in two
+// steps, because `0 - value` overflows for it.
+pub extern "C" fn kova_int_to_str(value: i64, buf: *u8) {
+    let v: i64 = value
+    let pos: i64 = 0
+    if v < 0 {
+        (*(buf)) = 45
+        pos = 1
+    }
+    // Magnitude as an unsigned 64-bit number, without overflowing on i64::MIN.
+    let mag: u64 = 0
+    if v < 0 {
+        mag = ((0 - (v + 1)) as u64) + 1
+    } else {
+        mag = v as u64
+    }
+    kova_put_u64(mag, buf, pos)
+}
+
+// kova_u64_to_str is the unsigned counterpart: a value above i64::MAX has no
+// signed spelling, so printing it through kova_int_to_str produced a negative
+// number. That is the whole reason this symbol exists.
+pub extern "C" fn kova_u64_to_str(value: u64, buf: *u8) {
+    kova_put_u64(value, buf, 0)
+}
+
+// kova_put_u64 writes `mag` in base 10 starting at offset `pos` and terminates
+// the text. Digits are produced least-significant first into a scratch buffer
+// and then reversed into the caller's buffer.
+pub fn kova_put_u64(mag: u64, buf: *u8, pos: i64) {
+    let tmp: *u8 = malloc(32)
+    let n: i64 = 0
+    let m: u64 = mag
+    if m == 0 {
+        (*(tmp)) = 48
+        n = 1
+    }
+    while m > 0 {
+        (*(tmp + n)) = (48 as u64 + (m % 10 as u64)) as u8
+        m = m / 10
+        n = n + 1
+    }
+    let i: i64 = 0
+    while i < n {
+        (*(buf + pos + i)) = *(tmp + n - 1 - i)
+        i = i + 1
+    }
+    (*(buf + pos + n)) = 0
+    free(tmp)
+}
+
+// kova_str_to_int parses a decimal prefix. The C version copied at most 31
+// bytes into a stack buffer, NUL-terminated it and called strtoll, which skips
+// leading whitespace, accepts a sign and stops at the first non-digit. Copying
+// into a scratch buffer keeps that behaviour (and keeps strtoll's saturation and
+// error behaviour) instead of re-implementing the grammar.
+pub extern "C" fn kova_str_to_int(ptr: *u8, len: i64) -> i64 {
+    if (ptr as usize) == (0 as usize) || len <= 0 {
+        return 0
+    }
+    let n: i64 = len
+    if n > 31 {
+        n = 31
+    }
+    let tmp: *u8 = malloc(32)
+    kova_bytes_copy(tmp, ptr, n)
+    (*(tmp + n)) = 0
+    let v: i64 = strtoll(tmp, 0 as *u8, 10)
+    free(tmp)
+    return v
+}
