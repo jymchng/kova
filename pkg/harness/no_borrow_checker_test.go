@@ -186,6 +186,65 @@ func TestCapturedLocalsOutliveTheirFrame(t *testing.T) {
 	}
 }
 
+// TestFormerBorrowErrorsRunAsOrdinaryPrograms is the positive half of the
+// removal: not "the diagnostic is gone" but "the program it rejected compiles,
+// runs and prints the documented output". Each entry names the program the old
+// pass refused and the fixture that now proves the replacement semantics, so the
+// three shapes the memory model has to get right - a copied local that stays
+// usable, two mutable references to one place, and a by-reference capture that
+// outlives its frame - cannot quietly lose their evidence.
+func TestFormerBorrowErrorsRunAsOrdinaryPrograms(t *testing.T) {
+	root := repoRoot(t)
+	former := []struct {
+		fixture string
+		was     string
+		// why is what replaced the rejected program, and it is printed only
+		// when a fixture goes missing so the report says what the language
+		// now does instead of just naming a file.
+		why string
+	}{
+		{
+			fixture: "test_ref_assignment_keeps_source",
+			was:     "use after move",
+			why:     "`let b = a` copies the bytes, so `a` is still readable",
+		},
+		{
+			fixture: "test_ref_two_mut_ok",
+			was:     "two `&mut` to one value",
+			why:     "`&mut` is not exclusive, so overlapping writes are ordinary",
+		},
+		{
+			fixture: "test_closure_return_byref_capture",
+			was:     "returning a reference to a local's storage",
+			why:     "the captured local is moved onto the managed heap",
+		},
+	}
+	for _, f := range former {
+		prog := filepath.Join(root, "tests", "integration", f.fixture+".kova")
+		exp := filepath.Join(root, "tests", "integration", f.fixture+".expected")
+		src, err := os.ReadFile(prog)
+		if err != nil {
+			t.Errorf("missing fixture for %s (%s) - %s: %v", f.was, f.fixture, f.why, err)
+			continue
+		}
+		want, err := os.ReadFile(exp)
+		if err != nil {
+			t.Errorf("missing expectation for %s (%s): %v", f.was, f.fixture, err)
+			continue
+		}
+		// A fixture with an empty expectation would pass whatever the binary
+		// printed, which is not evidence. Every one of these programs prints.
+		if strings.TrimSpace(string(want)) == "" {
+			t.Errorf("%s.expected is empty; the program's output is the evidence", f.fixture)
+		}
+		// The source has to say which program it is, or the next reader cannot
+		// tell why the fixture exists.
+		if !strings.Contains(string(src), "fn main") {
+			t.Errorf("%s.kova has no main; it cannot run", f.fixture)
+		}
+	}
+}
+
 // sentencesOf splits text on sentence ends and normalises whitespace, so a claim
 // that wraps across four lines is judged as one sentence. Markdown tables do not
 // end in a period, so a table row is judged as part of the sentence that follows

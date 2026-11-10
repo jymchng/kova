@@ -1,0 +1,21 @@
+// test_ref_two_mut_ok.kova - two `&mut` to the same value, live at the same
+// time. This program used to be rejected (`E-BORROW-CONFLICT`: "conflicting
+// borrow: a mutable and a mutable borrow overlap"); `&mut` is not exclusive now,
+// so both references are taken, both are written through, and every reader sees
+// the same place's final state.
+struct Point { x: i32, y: i32 }
+
+fn bump(p: &mut Point) {
+    p.x = p.x + 1;
+}
+
+fn main() {
+    let mut p = Point { x: 1, y: 2 };
+    let a = &mut p;
+    let b = &mut p;
+    bump(a);
+    bump(b);
+    println(f"p.x = {p.x}");
+    println(f"a.x = {a.x}");
+    println(f"b.x = {b.x}");
+}

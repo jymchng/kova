@@ -477,6 +477,12 @@ collector keeps the bytes alive while any handle or reference to them is
 reachable; for an inline local the *frame* is the lifetime, and the compiler does
 not check it — see chapter 07 §4.3.
 
+Three programs that the removed pass rejected are fixtures now, because a model
+is proved by the programs it accepts: `test_ref_assignment_keeps_source` (use
+after a copy), `test_ref_two_mut_ok` (two `&mut` to one value, both written
+through) and `test_closure_return_byref_capture` (a reference to a local that
+outlives its frame because the capture moved the local to the heap).
+
 ### Closures capture by reference unless you say `move`
 
 A closure stores its captures in an environment struct allocated with

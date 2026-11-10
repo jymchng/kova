@@ -156,6 +156,12 @@ fn main() {
 Conforming programs MUST NOT rely on the compiler to reject overlapping
 references, and MUST NOT assume a `&mut` is the only live reference to its place.
 
+`tests/integration/test_ref_two_mut_ok.kova` is the executable form of that
+paragraph for the strictest case: two `&mut` to one struct are taken at the same
+time, both are passed to a function that writes through them, and the caller,
+each reference and the struct itself all print the same final field. The program
+was a conflict error (`E-BORROW-CONFLICT`) before the pass was removed.
+
 ### 4.3 Validity
 
 A reference MUST NOT outlive the storage it names.
