@@ -288,7 +288,12 @@ count: `kova_retain` where a handle is copied into a new owner, and
   a unit, which releases its elements through the layout the emitter records
   with `kova_gc_set_children`;
 - an aggregate field, retained when the value is stored into it and released
-  when the aggregate dies.
+  when the aggregate dies;
+- a boxing coercion's box — the concrete value behind a `dyn Trait` fat
+  pointer, or a closure's `{ fn_ptr, env_ptr }` pair — which is born owned and
+  released by the last copy of the pointer it sits behind. The owning word is
+  word 1 for those two: word 0 is a vtable or a code pointer, neither of which
+  is an allocation.
 
 An object whose count reaches zero is freed **immediately**, together with the
 children it owns. Garbage therefore does not accumulate: a loop that builds and
@@ -334,6 +339,15 @@ Two limits are recorded rather than papered over:
   local, so no release is emitted for it. A string literal in that position
   allocates nothing, which is the common case; a view into a larger buffer still
   costs one copy per call.
+
+One representation limit is not a leak but a shared-state rule. A `fn(T) -> R`
+value is a bare code pointer, so a capturing closure coerced to it cannot carry
+its environment; the environment lives in a per-site global that the thunk
+reads, and that global owns it — each creation releases the environment it
+replaces, so at most one is alive per closure site. Two `fn` values produced at
+the same site therefore share the most recent captures, and a program that needs
+independent capture state MUST use a `dyn Fn` object (whose fat pointer carries
+its own environment), not a `fn` pointer.
 
 ### 7.2 No finalizers
 

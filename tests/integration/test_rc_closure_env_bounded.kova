@@ -1,0 +1,38 @@
+// A capturing closure's environment does not grow without bound.
+//
+// A `fn(i32) -> i32` value is a bare code pointer: it cannot carry its
+// environment, so the environment goes into a per-site global that the thunk
+// reads. That makes the global the owner of the environment, and an owner has
+// to give up the one it held before, or a loop that builds a closure at that
+// site leaks one environment per iteration (measured before the fix: 1 000
+// iterations left 4 000 bytes behind, 0 freed).
+//
+// What is pinned here is the bound, not zero: at most one environment per
+// closure site is alive at a time, because each creation replaces -- and frees
+// -- the one the global held before. A stale `fn` value from an earlier
+// iteration reads the global and so sees the newest captures; that is the
+// representation's documented limit (spec/07-memory.md, and the comment on
+// `lowerClosureToFnCoerce`), and it is why replacing rather than accumulating
+// is the correct behaviour for this shape.
+fn make_adder(x: i32) -> fn(i32) -> i32 {
+    return move |y: i32| x + y
+}
+
+fn main() {
+    let live_before = gc_live_bytes()
+    let freed_before = gc_free_count()
+    let mut i = 0
+    let mut total = 0
+    while i < 1000 {
+        let f = make_adder(i)
+        total = total + f(1)
+        i = i + 1
+    }
+    let grown = gc_live_bytes() - live_before
+    let freed = gc_free_count() - freed_before
+    // At most one environment (4 bytes here: one captured i32) survives.
+    println(grown <= 8)
+    // Every iteration after the first released the environment it replaced.
+    println(freed >= 999)
+    println(total)
+}

@@ -623,7 +623,12 @@ func (e *Emitter) lowerExprInner(ex sema.Expr) string {
 				envSize = 1
 			}
 			envSlotRaw := e.fresh("cenv.raw")
-			e.emitf("%s = call i8* @kova_gc_alloc(i64 %d)", envSlotRaw, envSize)
+			// Owned: the closure value carries this reference, so the last
+			// copy of the fat pointer frees the environment (word 1 -- see
+			// `handleWord`). A count-0 environment, which is what
+			// `kova_gc_alloc` returns, is never freed and leaked once per
+			// closure a loop created.
+			e.emitf("%s = call i8* @kova_gc_alloc_owned(i64 %d)", envSlotRaw, envSize)
 			envSlot := e.fresh("cenv")
 			e.emitf("%s = bitcast i8* %s to %s*", envSlot, envSlotRaw, envLL)
 			// Fill each capture field.

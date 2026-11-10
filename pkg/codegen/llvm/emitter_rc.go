@@ -58,16 +58,35 @@ import (
 // rules above are what keep the counts balanced rather than merely safe.
 
 // isHandleType reports whether a value of type t is a reference-counted
-// handle: a descriptor whose word 0 is a pointer into the managed heap.
+// handle: a value that owns a managed allocation through one of its words.
 func isHandleType(t *sema.Type) bool {
+	return handleWord(t) >= 0
+}
+
+// handleWord is the index of the word in `t`'s representation that owns the
+// managed allocation, or -1 when `t` owns nothing.
+//
+// Most handles put it first: a `String`, `Vec`, `Set` or `HashMap` descriptor
+// is { ptr, ... }. A trait object is not a descriptor but a `{ vtable, data }`
+// fat pointer, and it is word **1** that owns the box a boxing coercion
+// allocated -- word 0 is a pointer to a global vtable, so counting it would
+// retain, release and free a constant, which is why the index has to be a
+// property of the type rather than of the calling site.
+func handleWord(t *sema.Type) int {
 	if t == nil {
-		return false
+		return -1
 	}
 	switch t.Kind {
 	case sema.TypeString, sema.TypeVec, sema.TypeSet, sema.TypeHashMap:
-		return true
+		return 0
+	case sema.TypeTraitObj:
+		return 1
+	case sema.TypeClosure:
+		// A closure value is { fn_ptr, env_ptr }: word 0 is code, word 1 is
+		// the environment the closure creation allocated.
+		return 1
 	}
-	return false
+	return -1
 }
 
 // isFreshHandleRef reports whether the expression produces a handle that
@@ -109,6 +128,13 @@ func isFreshHandleRef(ex sema.Expr) bool {
 		// `a + b` on two strings allocates a new buffer.
 		return isHandleType(ex.Type())
 	case *sema.CoerceExpr:
+		// The coercions that allocate a box produce a value that carries the
+		// reference the box was born with, so storing it must not retain.
+		// Every other coercion either reuses an existing pointer or produces
+		// something that owns nothing.
+		if coercerBoxes(v) {
+			return true
+		}
 		return isFreshHandleRef(v.Inner)
 	}
 	return false
@@ -118,7 +144,7 @@ func isFreshHandleRef(ex sema.Expr) bool {
 // descriptor, which is the allocation the reference is counted on.
 func (e *Emitter) handlePtr(val string, t *sema.Type) string {
 	reg := e.fresh("rc.ptr")
-	e.emitf("%s = extractvalue %s %s, 0", reg, e.llvmType(t), val)
+	e.emitf("%s = extractvalue %s %s, %d", reg, e.llvmType(t), val, handleWord(t))
 	return reg
 }
 
@@ -170,7 +196,12 @@ func (e *Emitter) tagVecBuffer(dataPtr string, elemTy *sema.Type, elemSize int64
 	if !isHandleType(elemTy) || dataPtr == "" || elemSize <= 0 {
 		return
 	}
-	e.emitf("call void @kova_gc_set_children(i8* %s, i64 %d)", dataPtr, elemSize)
+	off := int64(handleWord(elemTy)) * 8
+	if off == 0 {
+		e.emitf("call void @kova_gc_set_children(i8* %s, i64 %d)", dataPtr, elemSize)
+		return
+	}
+	e.emitf("call void @kova_gc_set_children_at(i8* %s, i64 %d, i64 %d)", dataPtr, elemSize, off)
 }
 
 // ---- Tracking a `let` with no initializer ----

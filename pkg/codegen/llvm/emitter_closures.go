@@ -145,7 +145,9 @@ func (e *Emitter) lowerCoerceExpr(v *sema.CoerceExpr) string {
         }
         _ = align
         dataPtr := e.fresh("co.data")
-        e.emitf("%s = call i8* @kova_gc_alloc(i64 %d)", dataPtr, size)
+        // Owned, not merely allocated: this box *is* the trait object's value,
+        // so the last copy of the fat pointer must be able to free it.
+        e.emitf("%s = call i8* @kova_gc_alloc_owned(i64 %d)", dataPtr, size)
         // Store the value
         castData := e.fresh("co.cast")
         e.emitf("%s = bitcast i8* %s to %s*", castData, dataPtr, lt)
@@ -159,6 +161,42 @@ func (e *Emitter) lowerCoerceExpr(v *sema.CoerceExpr) string {
         reg2 := e.fresh("co.fat2")
         e.emitf("%s = insertvalue { i8*, i8* } %s, i8* %s, 1", reg2, reg, dataPtr)
         return reg2
+}
+
+// coercerBoxes reports whether the coercion allocates a box that the resulting
+// value owns -- a concrete value stored behind a trait-object fat pointer, or a
+// closure's `{ fn_ptr, env_ptr }` pair stored behind an `Fn` object.
+//
+// Such a value carries its own reference from birth (the box is allocated with
+// `kova_gc_alloc_owned`), so storing it into a local or a field must not retain
+// it, while a copy of an existing fat pointer must. Getting this wrong in the
+// fresh direction leaks one box per value; getting it wrong in the other
+// direction frees a box that another owner still names.
+func coercerBoxes(v *sema.CoerceExpr) bool {
+	if v == nil {
+		return false
+	}
+	switch {
+	case v.IsStringToStrRef, v.IsSliceFromRef, v.IsResultErrRebuild,
+		v.IsResultOkRebuild, v.IsClosureToFn, v.IsUpcast:
+		// These either reuse a pointer an owner already holds (so a copy has
+		// to retain) or produce a value that owns nothing.
+		return false
+	case v.IsStrRefToString:
+		// A String built from a &str view owns its bytes; from a literal it
+		// names a global, whose release the runtime ignores.
+		return true
+	case v.IsFnTraitObj:
+		// An Fn object over a TypeFn names a code pointer, which is not an
+		// allocation; over a TypeClosure it boxes the fat pointer.
+		src := v.SrcType
+		if src == nil && v.Inner != nil {
+			src = v.Inner.Type()
+		}
+		return src != nil && src.Kind == sema.TypeClosure
+	}
+	// The default path boxes the concrete value behind a `dyn Trait`.
+	return true
 }
 
 // lowerClosureToFnCoerce lowers a CoerceExpr with IsClosureToFn=true.
@@ -209,9 +247,31 @@ func (e *Emitter) lowerClosureToFnCoerce(v *sema.CoerceExpr) string {
                 e.decls.WriteString(fmt.Sprintf("%s = global i8* null\n", envGlobalName))
                 e.closureToFnEmitted[siteID] = true
         }
-        // Store the current fn_ptr and env_ptr into the globals.
+        // The site's global becomes an owner of the environment.
+        //
+        // A bare `fn` value is a code pointer: it cannot carry the
+        // environment, so the globals do. That makes the global an owner, and
+        // an owner has to take a reference (the closure value's own reference
+        // dies with the value, which the coercion consumes) and give up the
+        // one it held before (the previous evaluation's environment, which
+        // nothing else can reach: a stale `fn` value's thunk reads these
+        // globals, never the pointer it replaced). Without the release, a loop
+        // that builds a closure at one site leaks one environment per
+        // iteration; with it, at most one environment per site is alive.
+        oldEnv := e.fresh("c2f.oldenv")
+        e.emitf("%s = load i8*, i8** %s", oldEnv, envGlobalName)
+        e.emitf("call void @kova_release(i8* %s)", oldEnv)
+        if isFreshHandleRef(v.Inner) {
+                // The closure value is a temporary whose reference this store
+                // takes over; retaining would leave the object with a count
+                // nothing owns.
+                e.emitf("store i8* %s, i8** %s", envPtr, envGlobalName)
+        } else {
+                // The closure came from a variable, so its reference stays with
+                // that owner and the global needs one of its own.
+                e.emitf("%s = call i8* @kova_retain(i8* %s)", e.fresh("c2f.ret"), envPtr)
+        }
         e.emitf("store i8* %s, i8** %s", fnPtr, fnGlobalName)
-        e.emitf("store i8* %s, i8** %s", envPtr, envGlobalName)
         // Emit the thunk function lazily (once per site).
         thunkName := fmt.Sprintf("__kova_c2f_thunk_%d", siteID)
         if !e.closureToFnThunkEmitted[siteID] {
@@ -360,7 +420,7 @@ func (e *Emitter) lowerFnTraitCoerce(v *sema.CoerceExpr) string {
                 // TypeClosure: heap-allocate a { fn_ptr, env_ptr } struct and
                 // store the fat pointer there. data = ptr to that struct.
                 fatPtrSlot := e.fresh("fnt.fat.slot")
-                e.emitf("%s = call i8* @kova_gc_alloc(i64 16)", fatPtrSlot)
+                e.emitf("%s = call i8* @kova_gc_alloc_owned(i64 16)", fatPtrSlot)
                 fatCast := e.fresh("fnt.fat.cast")
                 e.emitf("%s = bitcast i8* %s to { i8*, i8* }*", fatCast, fatPtrSlot)
                 e.emitf("store { i8*, i8* } %s, { i8*, i8* }* %s", innerVal, fatCast)

@@ -1,0 +1,45 @@
+// A trait object's box is reclaimed when its last owner dies.
+//
+// `let d: dyn Shape = Sq { s: 2 }` boxes the struct: a `dyn Shape` value is a
+// { vtable, data } fat pointer, and `data` is a managed allocation holding the
+// concrete value. The ownership word is therefore word 1, not word 0 -- word 0
+// is a pointer to a global vtable, and releasing that would look like a release
+// to the emitter while the runtime ignored it (a vtable is not a managed
+// allocation), which is exactly the leak this case was written for: 1 000
+// iterations used to leave 4 000 bytes behind with nothing freed.
+//
+// The counters are the assertion. `gc_live_bytes()` must be back where it
+// started, because every box died with the scope that made it, and
+// `gc_free_count()` must have moved once per iteration.
+trait Shape {
+    fn area(self) -> i32;
+}
+
+struct Sq {
+    s: i32,
+}
+
+impl Shape for Sq {
+    fn area(self) -> i32 {
+        return self.s * self.s
+    }
+}
+
+fn main() {
+    let live_before = gc_live_bytes()
+    let freed_before = gc_free_count()
+    let mut i = 0
+    let mut total = 0
+    while i < 1000 {
+        let d: dyn Shape = Sq { s: 2 }
+        total = total + d.area()
+        i = i + 1
+    }
+    let live_after = gc_live_bytes()
+    let freed_after = gc_free_count()
+    // Nothing the loop boxed is still on the managed heap.
+    println(live_after == live_before)
+    // One box per iteration died with the iteration's scope.
+    println(freed_after - freed_before == 1000)
+    println(total)
+}

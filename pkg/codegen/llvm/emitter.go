@@ -273,6 +273,8 @@ func (e *Emitter) emitRuntimeDecls() {
 	e.declare("declare i64 @write(i32, i8*, i64)\n")
 	// Kova runtime helpers
 	e.declare("declare i8* @kova_gc_alloc(i64)\n")
+	e.declare("declare i8* @kova_gc_alloc_owned(i64)\n")
+	e.declare("declare void @kova_gc_set_children_at(i8*, i64, i64)\n")
 	e.declare("declare void @kova_panic(i8*)\n")
 	e.declare("declare void @kova_print_str(i8*, i64)\n")
 	e.declare("declare void @kova_print_int(i64)\n")

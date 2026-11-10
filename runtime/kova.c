@@ -106,6 +106,7 @@
 // releases children through the public entry point.
 int64_t kova_gc_collect(void);
 void kova_release(void *p);
+void kova_gc_set_children_at(void *p, int64_t stride, int64_t off);
 
 typedef struct gc_object {
     size_t size;   // payload size in bytes
@@ -114,6 +115,7 @@ typedef struct gc_object {
     int32_t kind;  // KOVA_GC_CHILDREN_*
     int32_t marked;
     int64_t stride; // element stride when kind == KOVA_GC_CHILDREN_STRIDE
+    int64_t child_off; // byte offset of the pointer word inside one element
     struct gc_object *next;
     struct gc_object *prev; // doubly linked so a free can unlink in O(1)
     // Payload follows the header, 8-byte aligned by the header's own size.
@@ -240,7 +242,8 @@ static int64_t gc_child_count(const gc_object_t *obj) {
 }
 
 static void *gc_child(const gc_object_t *obj, int64_t i) {
-    return *(void **)((char *)(obj + 1) + (size_t)i * (size_t)obj->stride);
+    return *(void **)((char *)(obj + 1) + (size_t)i * (size_t)obj->stride +
+                      (size_t)obj->child_off);
 }
 
 // gc_alloc: allocate `size` bytes with the given child layout, rc == 0.
@@ -262,6 +265,7 @@ static void *gc_alloc(int64_t size, int64_t stride) {
     obj->trial = 0;
     obj->kind = (stride >= 8) ? KOVA_GC_CHILDREN_STRIDE : KOVA_GC_CHILDREN_NONE;
     obj->stride = (stride >= 8) ? stride : 0;
+    obj->child_off = 0;
     obj->marked = 0;
     obj->next = gc_head;
     obj->prev = NULL;
@@ -293,6 +297,16 @@ static void *gc_alloc_owned(int64_t size) {
 
 // gc_alloc_owned_strided: as gc_alloc_owned, for an array of `stride`-byte
 // elements whose first word is a heap pointer.
+// kova_gc_alloc_owned: allocate a buffer the emitter hands to a
+// program-visible value, so the value owns exactly one reference from birth.
+//
+// A boxing coercion (a concrete value stored behind a `dyn Trait` fat pointer,
+// a closure's `{ fn_ptr, env_ptr }` pair behind an `Fn` object) has to produce
+// something whose count starts at 1: `kova_gc_alloc` returns count 0, which by
+// design is never freed, so a box built that way could not be reclaimed when
+// the last copy of the fat pointer dies.
+void *kova_gc_alloc_owned(int64_t size) { return gc_alloc_owned(size); }
+
 static void *gc_alloc_owned_strided(int64_t size, int64_t stride) {
     void *p = gc_alloc(size, stride);
     gc_object_t *obj = gc_lookup(p);
@@ -319,12 +333,26 @@ void *kova_gc_alloc_strided(int64_t size, int64_t stride) {
 // different stride is ignored: the layout of a buffer is a property of its
 // first allocation, and a caller that disagrees has the wrong type.
 void kova_gc_set_children(void *p, int64_t stride) {
+    kova_gc_set_children_at(p, stride, 0);
+}
+
+// kova_gc_set_children_at: as kova_gc_set_children, for elements whose heap
+// pointer is not their first word.
+//
+// A `dyn Trait` element is a { vtable, data } fat pointer: the vtable is a
+// global and the data word is the allocation that owns the value, so a
+// `Vec[dyn Trait]` buffer can only be walked correctly with stride 16 and an
+// offset of 8. Without the offset the buffer would either not release its
+// elements (a leak) or release a vtable as if it were an allocation.
+void kova_gc_set_children_at(void *p, int64_t stride, int64_t off) {
     gc_object_t *obj = gc_lookup(p);
     if (!obj) return;
     if (obj->kind != KOVA_GC_CHILDREN_NONE) return;
     if (stride < 8) return;
+    if (off < 0 || off + 8 > stride) return;
     obj->kind = KOVA_GC_CHILDREN_STRIDE;
     obj->stride = stride;
+    obj->child_off = off;
 }
 
 // kova_retain: record one more owned reference to `p`. Returns `p`, so the
