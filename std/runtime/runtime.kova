@@ -32,7 +32,7 @@
 // kova_bytes_cmp orders two byte ranges the way memcmp does for the bytes they
 // share, then by length, so equal prefixes of different length never compare
 // equal.
-extern "C" fn kova_bytes_cmp(a: *u8, a_len: i64, b: *u8, b_len: i64) -> i32 {
+pub extern "C" fn kova_bytes_cmp(a: *u8, a_len: i64, b: *u8, b_len: i64) -> i32 {
     let min = a_len
     if b_len < min {
         min = b_len
@@ -58,7 +58,7 @@ extern "C" fn kova_bytes_cmp(a: *u8, a_len: i64, b: *u8, b_len: i64) -> i32 {
 // kova_bytes_eq is the equality the `bytes_equal` builtin and string `==` use:
 // same length and same bytes. It returns the C `int` the emitter tests against
 // zero, not a Kova bool.
-extern "C" fn kova_bytes_eq(a: *u8, a_len: i64, b: *u8, b_len: i64) -> i32 {
+pub extern "C" fn kova_bytes_eq(a: *u8, a_len: i64, b: *u8, b_len: i64) -> i32 {
     if a_len != b_len {
         return 0
     }
@@ -75,7 +75,7 @@ extern "C" fn kova_bytes_eq(a: *u8, a_len: i64, b: *u8, b_len: i64) -> i32 {
 // kova_bytes_copy copies n bytes forward, element by element. A forward walk is
 // correct for the callers here (destination and source never overlap: a caller
 // copying inside one buffer would need memmove's backwards walk).
-extern "C" fn kova_bytes_copy(dst: *u8, src: *u8, n: i64) {
+pub extern "C" fn kova_bytes_copy(dst: *u8, src: *u8, n: i64) {
     if n <= 0 {
         return
     }
@@ -87,14 +87,14 @@ extern "C" fn kova_bytes_copy(dst: *u8, src: *u8, n: i64) {
     }
     let i = 0
     while i < n {
-        *(dst + i) = *(src + i)
+        (*(dst + i)) = *(src + i)
         i = i + 1
     }
 }
 
 // kova_bytes_fill writes the low byte of `val` into n bytes, which is memset
 // with the mask the C version applied.
-extern "C" fn kova_bytes_fill(dst: *u8, n: i64, val: i32) {
+pub extern "C" fn kova_bytes_fill(dst: *u8, n: i64, val: i32) {
     if n <= 0 {
         return
     }
@@ -104,14 +104,14 @@ extern "C" fn kova_bytes_fill(dst: *u8, n: i64, val: i32) {
     let b = (val & 255) as u8
     let i = 0
     while i < n {
-        *(dst + i) = b
+        (*(dst + i)) = b
         i = i + 1
     }
 }
 
 // kova_bytes_find_byte returns the index of the first `byte_val` in the range,
 // or -1. `find_byte` lowers to it, and `String::find` builds on that.
-extern "C" fn kova_bytes_find_byte(s: *u8, len: i64, byte_val: i32) -> i64 {
+pub extern "C" fn kova_bytes_find_byte(s: *u8, len: i64, byte_val: i32) -> i64 {
     let target = (byte_val & 255) as u8
     let i = 0
     while i < len {
@@ -125,7 +125,7 @@ extern "C" fn kova_bytes_find_byte(s: *u8, len: i64, byte_val: i32) -> i64 {
 
 // kova_bytes_count_byte counts occurrences of `byte_val`; `count_byte` lowers to
 // it.
-extern "C" fn kova_bytes_count_byte(s: *u8, len: i64, byte_val: i32) -> i64 {
+pub extern "C" fn kova_bytes_count_byte(s: *u8, len: i64, byte_val: i32) -> i64 {
     let target = (byte_val & 255) as u8
     let count = 0
     let i = 0
@@ -134,6 +134,286 @@ extern "C" fn kova_bytes_count_byte(s: *u8, len: i64, byte_val: i32) -> i64 {
             count = count + 1
         }
         i = i + 1
+    }
+    return count
+}
+
+// ---- UTF-8 ----
+//
+// Five functions decide what a `str` is allowed to contain and how a `char`
+// becomes bytes. They are the ones `std::string::is_valid_utf8`,
+// `std::string::char_count`, string indexing by character and `println(c)` /
+// f-string `{c}` all go through, so both spellings of "print this char" share
+// one encoder - they did not, once: interpolation printed the code point, so
+// `println(f"{c}")` printed `101` for 'e' while `println(c)` printed `e`.
+//
+// Bytes are read as `*u8`, i.e. unsigned, which is what the C version's
+// `(unsigned char)` casts were for; a `*i8` here would make every high byte
+// negative and reject all non-ASCII text.
+
+// kova_char_to_utf8 encodes one code point as UTF-8 into `buf` (room for four
+// bytes) and returns the number of bytes written. A negative value and anything
+// past U+10FFFF encode to nothing and return 0, so the caller writes nothing
+// rather than a replacement character.
+//
+// It is a *encoder*, not a validator: a surrogate (U+D800..U+DFFF) is written as
+// its three-byte form, because a Kova `char` can hold one and the C version this
+// replaces did the same. Whether text is valid UTF-8 is kova_is_valid_utf8's
+// question, and it answers no for exactly those bytes.
+pub extern "C" fn kova_char_to_utf8(c: i32, buf: *u8) -> i64 {
+    if c < 0 {
+        return 0
+    }
+    let v = c as u32
+    if v < 128 {
+        (*(buf)) = c as u8
+        return 1
+    }
+    if v < 2048 {
+        (*(buf)) = (192 | ((v >> 6) as u8)) as u8
+        (*(buf + 1)) = (128 | ((v & 63) as u8)) as u8
+        return 2
+    }
+    if v < 65536 {
+        (*(buf)) = (224 | ((v >> 12) as u8)) as u8
+        (*(buf + 1)) = (128 | (((v >> 6) & 63) as u8)) as u8
+        (*(buf + 2)) = (128 | ((v & 63) as u8)) as u8
+        return 3
+    }
+    if v < 1114112 {
+        (*(buf)) = (240 | ((v >> 18) as u8)) as u8
+        (*(buf + 1)) = (128 | (((v >> 12) & 63) as u8)) as u8
+        (*(buf + 2)) = (128 | (((v >> 6) & 63) as u8)) as u8
+        (*(buf + 3)) = (128 | ((v & 63) as u8)) as u8
+        return 4
+    }
+    return 0
+}
+
+// kova_str_is_ascii answers "is every byte below 0x80". An empty range counts
+// as ASCII, which is what makes `is_ascii("")` true rather than a special case.
+pub extern "C" fn kova_str_is_ascii(s: *u8, len: i64) -> i32 {
+    if len <= 0 {
+        return 1
+    }
+    if (s as usize) == (0 as usize) {
+        return 1
+    }
+    let i = 0
+    while i < len {
+        if *(s + i) >= 128 {
+            return 0
+        }
+        i = i + 1
+    }
+    return 1
+}
+
+// kova_is_valid_utf8 validates RFC 3629: no invalid leading or continuation
+// bytes, no truncated sequence, no overlong encoding, no surrogate (D800..DFFF)
+// and nothing above U+10FFFF. Returning an `i32` rather than a Kova `bool` is
+// the C ABI the emitter's call site assumes; it tests the result against zero.
+pub extern "C" fn kova_is_valid_utf8(s: *u8, len: i64) -> i32 {
+    if len <= 0 {
+        return 1
+    }
+    if (s as usize) == (0 as usize) {
+        return 1
+    }
+    let i = 0
+    while i < len {
+        let b0 = *(s + i)
+        // ASCII: 00..7F
+        if b0 <= 127 {
+            i = i + 1
+        } else {
+            // Two bytes: C2..DF (C0/C1 are overlong encodings of ASCII).
+            if b0 >= 194 && b0 <= 223 {
+                if i + 1 >= len {
+                    return 0
+                }
+                let b1 = *(s + i + 1)
+                if (b1 & 192) != 128 {
+                    return 0
+                }
+                i = i + 2
+            } else {
+                // Three bytes: E0..EF, and the scalar must be >= U+0800 and
+                // outside the surrogate range.
+                if b0 >= 224 && b0 <= 239 {
+                    if i + 2 >= len {
+                        return 0
+                    }
+                    let b1 = *(s + i + 1)
+                    let b2 = *(s + i + 2)
+                    if (b1 & 192) != 128 {
+                        return 0
+                    }
+                    if (b2 & 192) != 128 {
+                        return 0
+                    }
+                    let cp = (((b0 & 15) as u32) << 12)
+                        | (((b1 & 63) as u32) << 6)
+                        | ((b2 & 63) as u32)
+                    if cp < 2048 {
+                        return 0
+                    }
+                    if cp >= 55296 && cp <= 57343 {
+                        return 0
+                    }
+                    i = i + 3
+                } else {
+                    // Four bytes: F0..F4, scalar >= U+10000 and <= U+10FFFF.
+                    if b0 >= 240 && b0 <= 244 {
+                        if i + 3 >= len {
+                            return 0
+                        }
+                        let b1 = *(s + i + 1)
+                        let b2 = *(s + i + 2)
+                        let b3 = *(s + i + 3)
+                        if (b1 & 192) != 128 {
+                            return 0
+                        }
+                        if (b2 & 192) != 128 {
+                            return 0
+                        }
+                        if (b3 & 192) != 128 {
+                            return 0
+                        }
+                        let cp = (((b0 & 7) as u32) << 18)
+                            | (((b1 & 63) as u32) << 12)
+                            | (((b2 & 63) as u32) << 6)
+                            | ((b3 & 63) as u32)
+                        if cp < 65536 {
+                            return 0
+                        }
+                        if cp > 1114111 {
+                            return 0
+                        }
+                        i = i + 4
+                    } else {
+                        // 80..C1 and F5..FF are not leading bytes.
+                        return 0
+                    }
+                }
+            }
+        }
+    }
+    return 1
+}
+
+// kova_utf8_decode_at decodes the sequence starting at byte offset `pos`.
+// Returns the bytes consumed (1..4) or 0 for invalid input, and stores the
+// scalar in `*out` when `out` is not null - the null the callers that only
+// want a length pass, so a null check on the pointer itself is part of the
+// contract rather than a mistake.
+pub extern "C" fn kova_utf8_decode_at(s: *u8, len: i64, pos: i64, out: *i32) -> i64 {
+    if pos < 0 || pos >= len {
+        return 0
+    }
+    if (s as usize) == (0 as usize) {
+        return 0
+    }
+    let b0 = *(s + pos)
+    if b0 <= 127 {
+        if (out as usize) != (0 as usize) {
+            (*(out)) = b0 as i32
+        }
+        return 1
+    }
+    if b0 >= 194 && b0 <= 223 {
+        if pos + 1 >= len {
+            return 0
+        }
+        let b1 = *(s + pos + 1)
+        if (b1 & 192) != 128 {
+            return 0
+        }
+        if (out as usize) != (0 as usize) {
+            (*(out)) = (((b0 & 31) as u32) << 6 | ((b1 & 63) as u32)) as i32
+        }
+        return 2
+    }
+    if b0 >= 224 && b0 <= 239 {
+        if pos + 2 >= len {
+            return 0
+        }
+        let b1 = *(s + pos + 1)
+        let b2 = *(s + pos + 2)
+        if (b1 & 192) != 128 {
+            return 0
+        }
+        if (b2 & 192) != 128 {
+            return 0
+        }
+        let cp = (((b0 & 15) as u32) << 12)
+            | (((b1 & 63) as u32) << 6)
+            | ((b2 & 63) as u32)
+        if cp < 2048 {
+            return 0
+        }
+        if cp >= 55296 && cp <= 57343 {
+            return 0
+        }
+        if (out as usize) != (0 as usize) {
+            (*(out)) = cp as i32
+        }
+        return 3
+    }
+    if b0 >= 240 && b0 <= 244 {
+        if pos + 3 >= len {
+            return 0
+        }
+        let b1 = *(s + pos + 1)
+        let b2 = *(s + pos + 2)
+        let b3 = *(s + pos + 3)
+        if (b1 & 192) != 128 {
+            return 0
+        }
+        if (b2 & 192) != 128 {
+            return 0
+        }
+        if (b3 & 192) != 128 {
+            return 0
+        }
+        let cp = (((b0 & 7) as u32) << 18)
+            | (((b1 & 63) as u32) << 12)
+            | (((b2 & 63) as u32) << 6)
+            | ((b3 & 63) as u32)
+        if cp < 65536 {
+            return 0
+        }
+        if cp > 1114111 {
+            return 0
+        }
+        if (out as usize) != (0 as usize) {
+            (*(out)) = cp as i32
+        }
+        return 4
+    }
+    return 0
+}
+
+// kova_utf8_char_count counts scalars by walking the string one sequence at a
+// time, so it returns the length in characters, not in bytes - the difference
+// `char_count("héllo") == 5` relies on. Invalid input returns -1 rather than a
+// guess, which the caller reports instead of silently truncating the string.
+pub extern "C" fn kova_utf8_char_count(s: *u8, len: i64) -> i64 {
+    if len <= 0 {
+        return 0
+    }
+    if (s as usize) == (0 as usize) {
+        return 0
+    }
+    let i: i64 = 0
+    let count: i64 = 0
+    while i < len {
+        let n = kova_utf8_decode_at(s, len, i, 0 as *i32)
+        if n == 0 {
+            return 0 - 1
+        }
+        i = i + n
+        count = count + 1
     }
     return count
 }

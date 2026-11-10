@@ -816,34 +816,14 @@ void kova_print_bool_int(int v) {
 // cannot disagree -- and they did: interpolation rendered the code point, so
 // `println(f"{c}")` printed `101` for 'e' while `println(c)` printed `e`, and a
 // newline interpolated into a log line became the text `10`.
-int64_t kova_char_to_utf8(int32_t c, char *buf) {
-    if (c < 0) {
-        return 0;
-    }
-    if (c < 0x80) {
-        buf[0] = (char)c;
-        return 1;
-    }
-    if (c < 0x800) {
-        buf[0] = (char)(0xC0 | (c >> 6));
-        buf[1] = (char)(0x80 | (c & 0x3F));
-        return 2;
-    }
-    if (c < 0x10000) {
-        buf[0] = (char)(0xE0 | (c >> 12));
-        buf[1] = (char)(0x80 | ((c >> 6) & 0x3F));
-        buf[2] = (char)(0x80 | (c & 0x3F));
-        return 3;
-    }
-    if (c < 0x110000) {
-        buf[0] = (char)(0xF0 | (c >> 18));
-        buf[1] = (char)(0x80 | ((c >> 12) & 0x3F));
-        buf[2] = (char)(0x80 | ((c >> 6) & 0x3F));
-        buf[3] = (char)(0x80 | (c & 0x3F));
-        return 4;
-    }
-    return 0;
-}
+// kova_char_to_utf8 is implemented in std/runtime/runtime.kova and compiled
+// into every program. kova_print_char below still calls it by name: the symbol
+// is unchanged, so a C caller and an emitted call reach the same definition.
+//
+// Those definitions are Kova source now, so this translation unit needs the
+// prototypes the removed C definitions used to provide.
+int64_t kova_char_to_utf8(int32_t c, char *buf);
+int32_t kova_is_valid_utf8(const char *s, int64_t len);
 
 void kova_print_char(int32_t c) {
     char buf[4];
@@ -1827,148 +1807,9 @@ int64_t kova_vec_index_of(void *data, int64_t len, int64_t elem_size, void *elem
 // UTF-8 operations
 // ============================================================
 
-int32_t kova_str_is_ascii(const char *s, int64_t len) {
-    if (!s || len <= 0) return 1;
-    for (int64_t i = 0; i < len; i++) {
-        if (((unsigned char)s[i]) >= 0x80) return 0;
-    }
-    return 1;
-}
-
-// Validate UTF-8 according to RFC 3629. Returns 1 if valid, 0 otherwise.
-// Rejects: invalid leading bytes, invalid continuation bytes (0x80..0xBF required),
-// truncated sequences, overlong encodings, surrogate code points (U+D800..U+DFFF),
-// and code points above U+10FFFF.
-int32_t kova_is_valid_utf8(const char *s, int64_t len) {
-    if (!s || len <= 0) return 1;
-    int64_t i = 0;
-    while (i < len) {
-        unsigned char b0 = (unsigned char)s[i];
-        // ASCII: 0x00..0x7F
-        if (b0 <= 0x7F) { i++; continue; }
-        // Two-byte: 0xC2..0xDF (0xC0/0xC1 are overlongs of ASCII)
-        if (b0 >= 0xC2 && b0 <= 0xDF) {
-            if (i + 1 >= len) return 0;
-            unsigned char b1 = (unsigned char)s[i+1];
-            if ((b1 & 0xC0) != 0x80) return 0;
-            i += 2;
-            continue;
-        }
-        // Three-byte: 0xE0..0xEF
-        if (b0 >= 0xE0 && b0 <= 0xEF) {
-            if (i + 2 >= len) return 0;
-            unsigned char b1 = (unsigned char)s[i+1];
-            unsigned char b2 = (unsigned char)s[i+2];
-            if ((b1 & 0xC0) != 0x80) return 0;
-            if ((b2 & 0xC0) != 0x80) return 0;
-            uint32_t cp = ((uint32_t)(b0 & 0x0F) << 12)
-                        | ((uint32_t)(b1 & 0x3F) << 6)
-                        | ((uint32_t)(b2 & 0x3F));
-            // Overlong check: minimum 3-byte encoding covers U+0800
-            if (cp < 0x0800) return 0;
-            // Surrogates: U+D800..U+DFFF
-            if (cp >= 0xD800 && cp <= 0xDFFF) return 0;
-            i += 3;
-            continue;
-        }
-        // Four-byte: 0xF0..0xF4
-        if (b0 >= 0xF0 && b0 <= 0xF4) {
-            if (i + 3 >= len) return 0;
-            unsigned char b1 = (unsigned char)s[i+1];
-            unsigned char b2 = (unsigned char)s[i+2];
-            unsigned char b3 = (unsigned char)s[i+3];
-            if ((b1 & 0xC0) != 0x80) return 0;
-            if ((b2 & 0xC0) != 0x80) return 0;
-            if ((b3 & 0xC0) != 0x80) return 0;
-            uint32_t cp = ((uint32_t)(b0 & 0x07) << 18)
-                        | ((uint32_t)(b1 & 0x3F) << 12)
-                        | ((uint32_t)(b2 & 0x3F) << 6)
-                        | ((uint32_t)(b3 & 0x3F));
-            // Overlong check: minimum 4-byte encoding covers U+10000
-            if (cp < 0x10000) return 0;
-            // Out-of-range: max is U+10FFFF
-            if (cp > 0x10FFFF) return 0;
-            // 0xF5..0xFF are invalid leading bytes
-            i += 4;
-            continue;
-        }
-        // 0x80..0xC1: invalid leading byte (continuation byte or overlong)
-        return 0;
-    }
-    return 1;
-}
-
-// Decode one UTF-8 sequence at byte offset `pos` in [s, s+len).
-// Returns the number of bytes consumed (1..4) on success, 0 on invalid input.
-// Writes the decoded scalar value (a value in [0, 0x10FFFF], excluding
-// surrogates) to *out_codepoint on success.
-int64_t kova_utf8_decode_at(const char *s, int64_t len, int64_t pos,
-                            uint32_t *out_codepoint) {
-    if (!s || pos < 0 || pos >= len) return 0;
-    unsigned char b0 = (unsigned char)s[pos];
-    // ASCII fast path
-    if (b0 <= 0x7F) {
-        if (out_codepoint) *out_codepoint = (uint32_t)b0;
-        return 1;
-    }
-    // Two-byte
-    if (b0 >= 0xC2 && b0 <= 0xDF) {
-        if (pos + 1 >= len) return 0;
-        unsigned char b1 = (unsigned char)s[pos+1];
-        if ((b1 & 0xC0) != 0x80) return 0;
-        if (out_codepoint) {
-            *out_codepoint = ((uint32_t)(b0 & 0x1F) << 6)
-                           | ((uint32_t)(b1 & 0x3F));
-        }
-        return 2;
-    }
-    // Three-byte
-    if (b0 >= 0xE0 && b0 <= 0xEF) {
-        if (pos + 2 >= len) return 0;
-        unsigned char b1 = (unsigned char)s[pos+1];
-        unsigned char b2 = (unsigned char)s[pos+2];
-        if ((b1 & 0xC0) != 0x80) return 0;
-        if ((b2 & 0xC0) != 0x80) return 0;
-        uint32_t cp = ((uint32_t)(b0 & 0x0F) << 12)
-                    | ((uint32_t)(b1 & 0x3F) << 6)
-                    | ((uint32_t)(b2 & 0x3F));
-        if (cp < 0x0800) return 0;
-        if (cp >= 0xD800 && cp <= 0xDFFF) return 0;
-        if (out_codepoint) *out_codepoint = cp;
-        return 3;
-    }
-    // Four-byte
-    if (b0 >= 0xF0 && b0 <= 0xF4) {
-        if (pos + 3 >= len) return 0;
-        unsigned char b1 = (unsigned char)s[pos+1];
-        unsigned char b2 = (unsigned char)s[pos+2];
-        unsigned char b3 = (unsigned char)s[pos+3];
-        if ((b1 & 0xC0) != 0x80) return 0;
-        if ((b2 & 0xC0) != 0x80) return 0;
-        if ((b3 & 0xC0) != 0x80) return 0;
-        uint32_t cp = ((uint32_t)(b0 & 0x07) << 18)
-                    | ((uint32_t)(b1 & 0x3F) << 12)
-                    | ((uint32_t)(b2 & 0x3F) << 6)
-                    | ((uint32_t)(b3 & 0x3F));
-        if (cp < 0x10000) return 0;
-        if (cp > 0x10FFFF) return 0;
-        if (out_codepoint) *out_codepoint = cp;
-        return 4;
-    }
-    return 0;
-}
-
-int64_t kova_utf8_char_count(const char *s, int64_t len) {
-    if (!s || len <= 0) return 0;
-    int64_t i = 0, count = 0;
-    while (i < len) {
-        int64_t n = kova_utf8_decode_at(s, len, i, NULL);
-        if (n == 0) return -1;
-        i += n;
-        count++;
-    }
-    return count;
-}
+// The UTF-8 group (kova_str_is_ascii, kova_is_valid_utf8, kova_utf8_decode_at,
+// kova_utf8_char_count) is implemented in std/runtime/runtime.kova and compiled
+// into every program, so it is not defined here.
 
 kova_str_slice kova_string_from_utf8(const char *s, int64_t len) {
     kova_str_slice empty = { NULL, 0 };

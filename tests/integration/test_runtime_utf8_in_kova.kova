@@ -1,0 +1,64 @@
+// test_runtime_utf8_in_kova.kova - the UTF-8 group is Kova code now.
+//
+// Five symbols moved out of runtime/kova.c in this change:
+// kova_char_to_utf8, kova_str_is_ascii, kova_is_valid_utf8,
+// kova_utf8_decode_at and kova_utf8_char_count. They decide what text is
+// allowed to be and how a char becomes bytes, so the checks below are the
+// boundaries an implementation can get wrong rather than a tour of the API:
+//
+//   - validation must accept every sequence length (1 to 4 bytes) and reject
+//     the three shapes that are invalid even though the bytes are well formed:
+//     an overlong encoding, a surrogate, and a scalar past U+10FFFF;
+//   - char_count must count scalars, not bytes, so the number differs from
+//     byte_len exactly when the text is not ASCII;
+//   - printing a char must encode it, so the three-byte and four-byte
+//     encodings are visible in the output rather than as code points;
+//   - the encoder is not a validator: a surrogate, spelled by casting an
+//     integer, still encodes (as its three-byte form, like the C version did),
+//     while a value past U+10FFFF encodes to nothing at all.
+//
+// Escapes are used to build sequences that no editor would type: \xNN gives the
+// exact bytes, so an overlong C0 80, a surrogate ED A0 80 and an out-of-range
+// F4 90 80 80 can be tested as data.
+
+fn main() {
+    // Validity, one case per sequence length plus the empty string.
+    println(is_valid_utf8(""))
+    println(is_valid_utf8("ascii"))
+    println(is_valid_utf8("é"))          // 2 bytes: C3 A9
+    println(is_valid_utf8("日"))          // 3 bytes: E6 97 A5
+    println(is_valid_utf8("😀"))          // 4 bytes: F0 9F 98 80
+
+    // The three rejections: overlong, surrogate, out of range.
+    println(is_valid_utf8("\xc0\x80"))
+    println(is_valid_utf8("\xed\xa0\x80"))
+    println(is_valid_utf8("\xf4\x90\x80\x80"))
+    // A truncated sequence and a stray continuation byte.
+    println(is_valid_utf8("\xc3"))
+    println(is_valid_utf8("\x80"))
+
+    // Character count versus byte count. Only ASCII makes them equal.
+    println(utf8_char_count("hello"))
+    println(len("hello"))
+    println(utf8_char_count("héllo"))
+    println(len("héllo"))
+    println(utf8_char_count("日本語"))
+    println(len("日本語"))
+    println(utf8_char_count("😀a"))
+
+    // Encoding: one char of each width, printed through kova_char_to_utf8.
+    println('a')
+    println('é')
+    println('日')
+    println('😀')
+
+    // Neither of these can be written as a literal, so both are cast from an
+    // integer. The surrogate encodes as its three-byte form - the encoder does
+    // not validate, which is why is_valid_utf8 rejects those same bytes above -
+    // and the value past U+10FFFF encodes to nothing, leaving an empty line.
+    let surrogate = 55296 as char
+    println(surrogate)
+    let too_big = 1114112 as char
+    println(too_big)
+    println(1)
+}

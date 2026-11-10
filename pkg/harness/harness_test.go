@@ -231,14 +231,28 @@ func newHangingCompilerProject(t *testing.T, caseFiles map[string]string) string
 			"trap '' TERM\n"+
 			"exec sleep 600\n")
 	repo := repoRoot(t)
-	copyFile(t, filepath.Join(repo, "runtime", "kova.c"),
-		filepath.Join(root, "runtime", "kova.c"), 0o644)
+	writeFixtureRuntime(t, root)
 	copyFile(t, filepath.Join(repo, "tests", "run_integration.sh"),
 		filepath.Join(root, "tests", "run_integration.sh"), 0o755)
 	for rel, content := range caseFiles {
 		mustWrite(t, filepath.Join(root, "tests", "integration", rel), content)
 	}
 	return root
+}
+
+// writeFixtureRuntime writes the runtime/kova.c that tests/run_integration.sh
+// compiles unconditionally. The projects below all run a *fake* program -- hand
+// written IR, or a compiler that never gets that far -- so the runtime is never
+// called: it only has to exist and compile. Writing a stub instead of copying the
+// real runtime/kova.c keeps these fixtures independent of how far the runtime
+// port has got, which matters because a program built by the real compiler
+// carries std/runtime and these hand-built ones do not.
+func writeFixtureRuntime(t *testing.T, root string) {
+	t.Helper()
+	mustWrite(t, filepath.Join(root, "runtime", "kova.c"),
+		"/* Stub runtime: the fake program these fixtures build calls libc only. */\n"+
+			"typedef long long kova_i64;\n"+
+			"kova_i64 kova_fixture_stub(void) { return 0; }\n")
 }
 
 // newFakeCompilerProgramProject builds a project whose fake compiler succeeds --
@@ -273,8 +287,7 @@ func newFakeCompilerProgramProject(t *testing.T, buildIR func(root string) strin
 			"\t@cp hang-program.sh kova\n"+
 			"\t@chmod +x kova\n")
 	repo := repoRoot(t)
-	copyFile(t, filepath.Join(repo, "runtime", "kova.c"),
-		filepath.Join(root, "runtime", "kova.c"), 0o644)
+	writeFixtureRuntime(t, root)
 	copyFile(t, filepath.Join(repo, "tests", "run_integration.sh"),
 		filepath.Join(root, "tests", "run_integration.sh"), 0o755)
 	for rel, content := range caseFiles {
@@ -617,8 +630,7 @@ func newRunnableFakeProject(t *testing.T, caseFiles map[string]string) string {
 			"trap '' TERM\n"+
 			"exec sleep 600\n")
 	repo := repoRoot(t)
-	copyFile(t, filepath.Join(repo, "runtime", "kova.c"),
-		filepath.Join(root, "runtime", "kova.c"), 0o644)
+	writeFixtureRuntime(t, root)
 	copyFile(t, filepath.Join(repo, "tests", "run_integration.sh"),
 		filepath.Join(root, "tests", "run_integration.sh"), 0o755)
 	for rel, content := range caseFiles {

@@ -294,7 +294,6 @@ func (e *Emitter) emitRuntimeDecls() {
 	e.declare("declare i8* @kova_fmt_uint(i64, i64, i64, i64, i64, i64, i64, i64*)\n")
 	e.declare("declare i8* @kova_fmt_f64(double, i64, i64, i64, i64, i64, i64, i64*)\n")
 	e.declare("declare i8* @kova_fmt_str(i8*, i64, i64, i64, i64, i64*)\n")
-	e.declare("declare i64 @kova_char_to_utf8(i32, i8*)\n")
 	e.declare("declare void @kova_u64_to_str(i64, i8*)\n")
 	e.declare("declare i64 @kova_str_to_int(i8*, i64)\n")
 	e.declare("declare void @kova_abort_with_msg(i8*)\n")
@@ -383,11 +382,9 @@ func (e *Emitter) emitRuntimeDecls() {
 	// Vec search operations
 	e.declare("declare i32 @kova_vec_contains(i8*, i64, i64, i8*)\n")
 	e.declare("declare i64 @kova_vec_index_of(i8*, i64, i64, i8*)\n")
-	// UTF-8 operations
-	e.declare("declare i32 @kova_str_is_ascii(i8*, i64)\n")
-	e.declare("declare i32 @kova_is_valid_utf8(i8*, i64)\n")
-	e.declare("declare i64 @kova_utf8_decode_at(i8*, i64, i64, i32*)\n")
-	e.declare("declare i64 @kova_utf8_char_count(i8*, i64)\n")
+	// UTF-8 operations are *defined* in std/runtime/runtime.kova (char_to_utf8,
+	// str_is_ascii, is_valid_utf8, utf8_decode_at, utf8_char_count), so they are
+	// not declared here - only string_from_utf8 is still C.
 	e.declare("declare { i8*, i64 } @kova_string_from_utf8(i8*, i64)\n")
 	e.out.WriteString("\n")
 	// Global stderr pointer

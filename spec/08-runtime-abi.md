@@ -323,10 +323,10 @@ interface between generated code and the runtime.
 ### 5.1 Runtime functions written in Kova
 
 A runtime function may be implemented in Kova instead of C. It is written in
-`std/runtime/*.kova` as an `extern "C" fn` **with a body**:
+`std/runtime/*.kova` as a `pub extern "C" fn` **with a body**:
 
 ```kova
-extern "C" fn kova_bytes_find_byte(s: *u8, len: i64, byte_val: i32) -> i64 {
+pub extern "C" fn kova_bytes_find_byte(s: *u8, len: i64, byte_val: i32) -> i64 {
     let target = (byte_val & 255) as u8
     let i = 0
     while i < len {
@@ -336,6 +336,9 @@ extern "C" fn kova_bytes_find_byte(s: *u8, len: i64, byte_val: i32) -> i64 {
     return 0 - 1
 }
 ```
+
+`pub` is required: the runtime module is compiled as an ordinary module, and an
+item that is not public is not visible to the code written against it.
 
 Two properties of that spelling make it a drop-in replacement:
 
@@ -359,6 +362,20 @@ an archive. Three rules follow, and each is enforced by a test:
    are removed from `emitRuntimeDecls` as symbols move.
 3. The signature is the C one: `i32` for a boolean, `i64` for a size, `*u8` for
    a `char *`, and a null pointer is `0 as *u8`.
+
+The port moves one group of symbols at a time. The Kova side currently defines
+the byte-level group (`kova_bytes_cmp`, `_eq`, `_copy`, `_fill`, `_find_byte`,
+`_count_byte`) and the UTF-8 group (`kova_char_to_utf8`, `kova_str_is_ascii`,
+`kova_is_valid_utf8`, `kova_utf8_decode_at`, `kova_utf8_char_count`); every other
+symbol in the table above is still C. A C function may keep *calling* a symbol
+that has moved: both definitions end up in the same binary under the same name
+with the same C ABI, so `runtime/kova.c` declares the moved symbol and the link
+resolves it against the Kova definition.
+
+Two spellings are worth knowing while writing this code. Assignment *through* a
+pointer has to be parenthesised - `(*(buf + i)) = v` - because `*p = v` is
+currently a parse error (`E-PARSE-016`). Loop counters and offsets are annotated
+`i64` rather than inferred, so the arithmetic matches the C ABI's `int64_t`.
 
 ## 6. Memory management at run time
 

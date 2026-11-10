@@ -45,7 +45,7 @@ func repoRoot(t *testing.T) string {
 // calls), which defines nothing.
 func kovaRuntimeSymbols(t *testing.T) []string {
 	t.Helper()
-	re := regexp.MustCompile(`(?m)^extern\s+"?C"?\s+fn\s+(kova_[A-Za-z0-9_]*)\s*\([^;\n]*\)\s*(->\s*[^{;\n]+)?\{`)
+	re := regexp.MustCompile(`(?m)^(?:pub\s+)?extern\s+"?C"?\s+fn\s+(kova_[A-Za-z0-9_]*)\s*\([^;\n]*\)\s*(->\s*[^{;\n]+)?\{`)
 	files, err := modloader.RuntimeSources()
 	if err != nil {
 		t.Fatalf("RuntimeSources: %v", err)
@@ -117,9 +117,10 @@ func TestRuntimeHasKovaSources(t *testing.T) {
 	}
 }
 
-// TestByteOpcodesArePorted is the concrete instance of the invariant: the six
-// byte-level functions moved to Kova, so they must be gone from the C file.
-func TestByteOpcodesArePorted(t *testing.T) {
+// TestPortedSymbolsAreKova is the concrete instance of the invariant: the two
+// tranches that have moved (byte-level and UTF-8) must be Kova and must be gone
+// from the C file.
+func TestPortedSymbolsAreKova(t *testing.T) {
 	ported := map[string]bool{}
 	for _, s := range kovaRuntimeSymbols(t) {
 		ported[s] = true
@@ -128,6 +129,8 @@ func TestByteOpcodesArePorted(t *testing.T) {
 	for _, s := range []string{
 		"kova_bytes_cmp", "kova_bytes_eq", "kova_bytes_copy",
 		"kova_bytes_fill", "kova_bytes_find_byte", "kova_bytes_count_byte",
+		"kova_char_to_utf8", "kova_str_is_ascii", "kova_is_valid_utf8",
+		"kova_utf8_decode_at", "kova_utf8_char_count",
 	} {
 		if !ported[s] {
 			t.Errorf("%s is not defined in std/runtime/*.kova", s)

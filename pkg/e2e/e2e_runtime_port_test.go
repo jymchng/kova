@@ -28,6 +28,11 @@ fn main() {
 `, true)
 
 	definitions := []string{
+		"define i64 @kova_char_to_utf8(i32 %arg.0, i8* %arg.1) {",
+		"define i32 @kova_str_is_ascii(i8* %arg.0, i64 %arg.1) {",
+		"define i32 @kova_is_valid_utf8(i8* %arg.0, i64 %arg.1) {",
+		"define i64 @kova_utf8_decode_at(i8* %arg.0, i64 %arg.1, i64 %arg.2, i32* %arg.3) {",
+		"define i64 @kova_utf8_char_count(i8* %arg.0, i64 %arg.1) {",
 		"define i32 @kova_bytes_cmp(i8* %arg.0, i64 %arg.1, i8* %arg.2, i64 %arg.3) {",
 		"define i32 @kova_bytes_eq(i8* %arg.0, i64 %arg.1, i8* %arg.2, i64 %arg.3) {",
 		"define void @kova_bytes_copy(i8* %arg.0, i8* %arg.1, i64 %arg.2) {",
@@ -46,6 +51,8 @@ fn main() {
 	for _, name := range []string{
 		"kova_bytes_cmp", "kova_bytes_eq", "kova_bytes_copy",
 		"kova_bytes_fill", "kova_bytes_find_byte", "kova_bytes_count_byte",
+		"kova_char_to_utf8", "kova_str_is_ascii", "kova_is_valid_utf8",
+		"kova_utf8_decode_at", "kova_utf8_char_count",
 	} {
 		if strings.Contains(res.LLVMIR, "declare "+"i32 @"+name+"(") ||
 			strings.Contains(res.LLVMIR, "declare "+"i64 @"+name+"(") ||

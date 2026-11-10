@@ -265,8 +265,11 @@ fn main() {
 	if def := defs[cond]; !strings.HasPrefix(def, "icmp uge i64") {
 		t.Fatalf("bounds condition %s is defined by %q, want an unsigned `icmp uge i64`", cond, def)
 	}
-	if strings.Contains(r.LLVMIR, "icmp sge i64") {
-		t.Errorf("the module contains a signed comparison, which would accept a negative offset; IR:\n%s", r.LLVMIR)
+	// main's body, not the whole module: the runtime's UTF-8 decoder is in the
+	// same translation unit and legitimately uses signed comparisons for its
+	// own offsets.
+	if body := mainBody(r.LLVMIR); strings.Contains(body, "icmp sge i64") {
+		t.Errorf("main contains a signed comparison, which would accept a negative offset; IR:\n%s", body)
 	}
 	// The index is sign-extended from the i32 default, so -1 is preserved and
 	// the unsigned comparison rejects it.

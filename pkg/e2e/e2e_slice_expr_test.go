@@ -106,7 +106,14 @@ func TestStringSliceEmitsUTF8Checks(t *testing.T) {
     let word = text[1..3]
     return len(word)
 }`, true)
-	ir := r.LLVMIR
+	// Only the program's own main is inspected: the Kova runtime
+	// (std/runtime/*.kova) is compiled into the same module and its UTF-8
+	// decoder has masks of its own, so a whole-module count would measure the
+	// runtime instead of this lowering.
+	ir := mainBody(r.LLVMIR)
+	if ir == "" {
+		t.Fatalf("no `define i32 @__kova_main()` in the emitted IR")
+	}
 
 	// Two cuts, so two boundary checks: the load, the 0xC0 mask and the
 	// comparison against 0x80 (both written as signed i8 literals by the
