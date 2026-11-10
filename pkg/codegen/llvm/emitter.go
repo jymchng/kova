@@ -286,8 +286,6 @@ func (e *Emitter) emitRuntimeDecls() {
 	e.declare("declare void @kova_print_bool(i32)\n")
 	e.declare("declare void @kova_print_char(i32)\n")
 	e.declare("declare void @kova_println_str(i8*, i64)\n")
-	e.declare("declare i64 @kova_str_len(i8*, i64)\n")
-	e.declare("declare i32 @kova_str_cmp(i8*, i64, i8*, i64)\n")
 	e.declare("declare i8* @kova_str_concat(i8*, i64, i8*, i64)\n")
 	e.declare("declare void @kova_int_to_str(i64, i8*)\n")
 	e.declare("declare i8* @kova_fmt_int(i64, i64, i64, i64, i64, i64, i64, i64*)\n")
@@ -354,8 +352,6 @@ func (e *Emitter) emitRuntimeDecls() {
 	e.declare("declare i32 @kova_str_contains(i8*, i64, i8*, i64)\n")
 	e.declare("declare i64 @kova_str_find(i8*, i64, i8*, i64)\n")
 	e.declare("declare i32 @kova_str_eq(i8*, i64, i8*, i64)\n")
-	e.declare("declare i64 @kova_str_trim_start(i8*, i64)\n")
-	e.declare("declare i64 @kova_str_trim_end(i8*, i64)\n")
 	e.declare("declare i8* @kova_str_to_lower(i8*, i64)\n")
 	e.declare("declare i8* @kova_str_to_upper(i8*, i64)\n")
 	// kova_split_result: { i8* parts, i64 count }

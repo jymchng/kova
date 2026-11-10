@@ -417,3 +417,66 @@ pub extern "C" fn kova_utf8_char_count(s: *u8, len: i64) -> i64 {
     }
     return count
 }
+
+// ---- String predicates and offsets ----
+//
+// The string operations that answer from the bytes they are handed without
+// building a buffer: length, ordering, and the two offsets the trim builtins
+// slice with. No allocation, so nothing here touches the collector, and each
+// one is a pure function of its arguments.
+
+// kova_str_len is the length the descriptor already carries. It exists because
+// the emitter calls it uniformly for `str` and `String` rather than reading the
+// second word of the slice itself.
+pub extern "C" fn kova_str_len(ptr: *u8, len: i64) -> i64 {
+    return len
+}
+
+// kova_str_cmp orders two strings byte-wise-as-unsigned, then by length. That
+// is what `memcmp` returns for the bytes the two share, so `str_to_int`-style
+// callers and the `<`/`>` operators see C ordering; the ported
+// `kova_bytes_cmp` already implements exactly that rule, so this is the same
+// function under the name the string operators call.
+pub extern "C" fn kova_str_cmp(a: *u8, a_len: i64, b: *u8, b_len: i64) -> i32 {
+    return kova_bytes_cmp(a, a_len, b, b_len)
+}
+
+// is_space_byte is the whitespace class the trim builtins strip: the C
+// `isspace` set for the ASCII range, spelled out so the runtime does not depend
+// on the C library's locale.
+pub fn is_space_byte(b: u8) -> bool {
+    if b == 32 {
+        return true
+    }
+    if b == 9 || b == 10 || b == 11 || b == 12 || b == 13 {
+        return true
+    }
+    return false
+}
+
+// kova_str_trim_start returns how many bytes to skip from the front: the length
+// of the leading whitespace run.
+pub extern "C" fn kova_str_trim_start(s: *u8, len: i64) -> i64 {
+    let i: i64 = 0
+    while i < len {
+        if !is_space_byte(*(s + i)) {
+            return i
+        }
+        i = i + 1
+    }
+    return i
+}
+
+// kova_str_trim_end returns the length the string keeps when trailing
+// whitespace is dropped. It stops at the first non-space byte *from the end*, so
+// it returns the offset just past the last one.
+pub extern "C" fn kova_str_trim_end(s: *u8, len: i64) -> i64 {
+    let i: i64 = len
+    while i > 0 {
+        if !is_space_byte(*(s + i - 1)) {
+            return i
+        }
+        i = i - 1
+    }
+    return i
+}

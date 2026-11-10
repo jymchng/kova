@@ -365,9 +365,17 @@ an archive. Three rules follow, and each is enforced by a test:
 
 The port moves one group of symbols at a time. The Kova side currently defines
 the byte-level group (`kova_bytes_cmp`, `_eq`, `_copy`, `_fill`, `_find_byte`,
-`_count_byte`) and the UTF-8 group (`kova_char_to_utf8`, `kova_str_is_ascii`,
-`kova_is_valid_utf8`, `kova_utf8_decode_at`, `kova_utf8_char_count`); every other
-symbol in the table above is still C. A C function may keep *calling* a symbol
+`_count_byte`), the UTF-8 group (`kova_char_to_utf8`, `kova_str_is_ascii`,
+`kova_is_valid_utf8`, `kova_utf8_decode_at`, `kova_utf8_char_count`) and the
+string predicates and offsets (`kova_str_len`, `kova_str_cmp`,
+`kova_str_trim_start`, `kova_str_trim_end`); every other symbol in the table
+above is still C.
+
+Each move is checked against the C function it replaces, not against a
+re-reading of it: a fixture that drives the builtins behind the symbol is run
+once on the commit before the move and once after, and the two outputs are
+compared byte for byte. That is what catches a sign flip in an ordering or an
+off-by-one in a trim offset, both of which produce plausible-looking output. A C function may keep *calling* a symbol
 that has moved: both definitions end up in the same binary under the same name
 with the same C ABI, so `runtime/kova.c` declares the moved symbol and the link
 resolves it against the Kova definition.

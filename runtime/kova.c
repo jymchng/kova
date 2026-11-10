@@ -537,18 +537,7 @@ void kova_panic(const char *msg) {
 
 // ---- String helpers ----
 
-int64_t kova_str_len(const char *ptr, int64_t len) {
-    return len;
-}
 
-int32_t kova_str_cmp(const char *a, int64_t la, const char *b, int64_t lb) {
-    int64_t min = la < lb ? la : lb;
-    int32_t r = memcmp(a, b, (size_t)min);
-    if (r != 0) return r;
-    if (la < lb) return -1;
-    if (la > lb) return 1;
-    return 0;
-}
 
 // kova_str_concat: allocate a new buffer holding a + b.
 // Returns the pointer (caller treats as { ptr, len, cap }).
@@ -1476,21 +1465,7 @@ int32_t kova_str_eq(const char *a, int64_t alen,
     return memcmp(a, b, alen) == 0 ? 1 : 0;
 }
 
-static int is_space(char c) {
-    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f';
-}
 
-int64_t kova_str_trim_start(const char *s, int64_t len) {
-    int64_t i = 0;
-    while (i < len && is_space(s[i])) i++;
-    return i; // number of bytes to skip from the start
-}
-
-int64_t kova_str_trim_end(const char *s, int64_t len) {
-    int64_t i = len;
-    while (i > 0 && is_space(s[i - 1])) i--;
-    return i; // new length
-}
 
 char *kova_str_to_lower(const char *s, int64_t len) {
     char *buf = (char *)gc_alloc_owned(len + 1);

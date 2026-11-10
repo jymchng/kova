@@ -1,0 +1,59 @@
+// The string predicates and offsets that moved from runtime/kova.c to
+// std/runtime/runtime.kova: kova_str_len, kova_str_cmp, kova_str_trim_start and
+// kova_str_trim_end. Everything here is reachable from ordinary `str`/`String`
+// code, so the fixture drives the Kova definitions through the same builtins a
+// user program uses - a wrong sign in the ordering, or an off-by-one in either
+// trim offset, changes the output.
+fn main() {
+    // len_bytes -> kova_str_len.
+    println("".len_bytes())
+    println("abc".len_bytes())
+
+    // trim -> kova_str_trim_start + kova_str_trim_end. The value of trim is the
+    // slice between the two offsets, so both halves are exercised by the
+    // equality and the explicit lengths below.
+    let padded: String = "  hi there  "
+    let trimmed: String = padded.trim()
+    println(trimmed.len_bytes())
+    println(trimmed == "hi there")
+    println(trimmed)
+    println(padded.trim_start().len_bytes())
+    println(padded.trim_end().len_bytes())
+
+    // Every byte of the C isspace set is stripped, and nothing else is: the
+    // tabs, newlines and the vertical tab / form feed below are leading and
+    // trailing whitespace, while the interior space and the 'x' are not. The two
+    // vertical codes need the hex escape - the language's escape set is
+    // `\n \t \r \\ \' \" \0 \xNN` and `\u{..}`, with no `\v` or `\f`.
+    let mixed: String = "\t\n\r\x0B\x0C x \x0C\x0B\r\n\t"
+    println(mixed.trim().len_bytes())
+    println(mixed.trim() == "x")
+    println(mixed.trim_start().len_bytes())
+    println(mixed.trim_end().len_bytes())
+
+    // An all-whitespace string trims to nothing, and trimming an already trimmed
+    // one is a no-op.
+    let blank: String = "   "
+    println(blank.trim().len_bytes())
+    println(trimmed.trim() == trimmed)
+
+    // <, <=, >, >= order through kova_str_cmp: byte-wise on the shared prefix,
+    // then by length.
+    let a: String = "abc"
+    let b: String = "abd"
+    println(a < b)
+    println(a > b)
+    println(a <= a)
+    println(a >= a)
+    println(b <= a)
+    println(a == b)
+    println(a == "abc")
+    println("" < "a")
+    println("a" < "aa")
+    println("aa" > "a")
+
+    // Ordering is by unsigned byte, not by character: the first byte of "é" is
+    // 0xC3, which is greater than 'z' (0x7A). memcmp's rule, preserved.
+    println("é" > "z")
+    println("Z" < "a")
+}

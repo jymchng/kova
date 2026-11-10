@@ -1,6 +1,7 @@
 package e2e
 
-// The byte-level runtime functions are the first tranche of the runtime port:
+// The byte-level, UTF-8 and string-predicate runtime functions are the tranches
+// of the runtime port that have landed:
 // they used to be C functions in runtime/kova.c and are now Kova functions in
 // std/runtime/runtime.kova, compiled into every program. These tests assert the
 // emitted module really carries the Kova definition and not the old
@@ -39,6 +40,10 @@ fn main() {
 		"define void @kova_bytes_fill(i8* %arg.0, i64 %arg.1, i32 %arg.2) {",
 		"define i64 @kova_bytes_find_byte(i8* %arg.0, i64 %arg.1, i32 %arg.2) {",
 		"define i64 @kova_bytes_count_byte(i8* %arg.0, i64 %arg.1, i32 %arg.2) {",
+		"define i64 @kova_str_len(i8* %arg.0, i64 %arg.1) {",
+		"define i32 @kova_str_cmp(i8* %arg.0, i64 %arg.1, i8* %arg.2, i64 %arg.3) {",
+		"define i64 @kova_str_trim_start(i8* %arg.0, i64 %arg.1) {",
+		"define i64 @kova_str_trim_end(i8* %arg.0, i64 %arg.1) {",
 	}
 	for _, d := range definitions {
 		if !strings.Contains(res.LLVMIR, d) {
