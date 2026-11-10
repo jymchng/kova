@@ -1,0 +1,644 @@
+// gc.kova - the managed heap: reference counting with a cycle collector.
+//
+// This is the port of the memory-management half of runtime/kova.c. The rules
+// it implements are unchanged, and so are the observable numbers the fixtures
+// assert (`gc_live_bytes`, `gc_alloc_count`, `gc_free_count`,
+// `gc_collect_count`, and the bytes a collection reports as reclaimed).
+//
+// Every allocation carries a header, and the payload follows it. The header is
+// `GcObject`:
+//
+//   - `rc`, the number of *owned* references to the object. A fresh allocation
+//     has rc == 0: allocating does not create an owner, the first `kova_retain`
+//     does. A temporary nobody claims therefore stays at 0 and is never freed
+//     by a release, which is the safe direction - an unbalanced retain leaks,
+//     it cannot free memory another part of the program still reads.
+//   - `kind`/`stride`/`child_off`, the layout of the object's children, so a
+//     release and the cycle collector can walk the object graph without
+//     guessing. Only layouts that are exactly true are recorded; an unknown
+//     layout is tagged NONE, which under-counts references and so leaks rather
+//     than frees something still in use.
+//   - `next`/`prev`, the live-object list, doubly linked so a free unlinks in
+//     O(1) instead of walking.
+//
+// `rc == 0` and `rc > 0` are different worlds, and the collector respects the
+// line: an object with no owner takes no part in a collection, because the
+// collector has no root set that could prove a borrowed temporary in a live
+// frame is not pointing at it.
+//
+// The header is 64 bytes (three i64, two i32, four i64 - fields of this
+// type are read and written only through `GcObject`, so its layout is this
+// module's own business, but the payload offset must stay 8-byte aligned:
+// malloc returns 16-byte aligned memory and 64 is a multiple of 8).
+//
+// The pointer table is open addressed with tombstones, keyed by payload
+// address, because `kova_release` runs once per dead owner: resolving its
+// argument must not walk the object list, or a program that builds 60 000
+// strings would pay O(objects) per release. It grows at a 70% load factor and
+// answers exactly - an interior pointer (a slice view) does not resolve, which
+// is what makes a redundant release a no-op instead of a corruption.
+
+pub struct GcObject {
+    size: i64,
+    rc: i64,
+    trial: i64,
+    kind: i32,
+    marked: i32,
+    stride: i64,
+    child_off: i64,
+    next: *u8,
+    prev: *u8,
+}
+
+pub struct GcSlot {
+    key: *u8,
+    obj: *u8,
+}
+
+// Header size in bytes, and the stride of one table slot. Both are the size of
+// the struct above; see the note on alignment.
+const gc_header_bytes: i64 = 64
+const gc_slot_bytes: i64 = 16
+
+// Child layouts.
+const gc_kind_none: i32 = 0
+const gc_kind_stride: i32 = 1
+
+// Collector marks, live only for the duration of one collection.
+const gc_mark_candidate: i32 = 1
+const gc_mark_unowned: i32 = 2
+const gc_mark_live: i32 = 3
+const gc_mark_dead: i32 = 4
+
+pub extern "C" fn malloc(n: usize) -> *u8;
+pub extern "C" fn calloc(n: usize, size: usize) -> *u8;
+pub extern "C" fn free(p: *u8);
+pub extern "C" fn abort();
+
+static gc_head: *u8 = 0 as *u8
+static gc_live_bytes_total: i64 = 0
+static gc_freed_bytes_total: i64 = 0
+static gc_allocations: i64 = 0
+static gc_frees: i64 = 0
+static gc_collections: i64 = 0
+static gc_threshold: i64 = 1048576
+static gc_table: *u8 = 0 as *u8
+static gc_table_cap: i64 = 0
+static gc_table_len: i64 = 0
+static gc_table_used: i64 = 0
+
+// Tombstone marker for a deleted table slot: the C table used `(char *)1`, and
+// so does this one - an address no payload can have.
+pub fn gc_tombstone() -> *u8 {
+    return 1 as *u8
+}
+
+// gc_payload is the address a caller sees: the header plus its size.
+pub fn gc_payload(obj: *u8) -> *u8 {
+    return obj + gc_header_bytes
+}
+
+pub fn gc_object_of(p: *u8) -> *GcObject {
+    return p as *GcObject
+}
+
+// gc_ptr_hash mixes a payload address into a table index. It only has to be
+// deterministic and spread aligned addresses; it deliberately avoids
+// multiplication, so nothing here can overflow an i64.
+pub fn gc_ptr_hash(p: *u8) -> i64 {
+    let v: i64 = (p as i64) >> 4
+    v = v ^ (v >> 17)
+    v = (v ^ (v << 13)) & 1099511627775
+    v = v ^ (v >> 23)
+    return v
+}
+
+pub fn gc_slot_at(i: i64) -> *GcSlot {
+    return (gc_table + i * gc_slot_bytes) as *GcSlot
+}
+
+// gc_table_put inserts or updates one entry. It grows the table first when the
+// load factor would pass 70%, tombstones included, and reuses the first
+// tombstone on the probe chain.
+pub fn gc_table_put(key: *u8, obj: *u8) {
+    if gc_table_cap == 0 || (gc_table_used + 1) * 10 >= gc_table_cap * 7 {
+        gc_table_grow()
+    }
+    if gc_table_cap == 0 {
+        return
+    }
+    let mask: i64 = gc_table_cap - 1
+    let i: i64 = gc_ptr_hash(key) & mask
+    let tomb: i64 = 0 - 1
+    let probing: bool = true
+    while probing {
+        let slot: *GcSlot = gc_slot_at(i)
+        let k: i64 = (*(slot)).key as i64
+        if k == 0 {
+            probing = false
+        } else {
+            if k == (key as i64) {
+                (*(slot)).obj = obj
+                return
+            }
+            if k == 1 && tomb < 0 {
+                tomb = i
+            }
+            i = (i + 1) & mask
+        }
+    }
+    if tomb >= 0 {
+        i = tomb
+    } else {
+        gc_table_used = gc_table_used + 1
+    }
+    let target: *GcSlot = gc_slot_at(i)
+    (*(target)).key = key
+    (*(target)).obj = obj
+    gc_table_len = gc_table_len + 1
+}
+
+// gc_lookup is the live object whose payload starts exactly at `p`, or null.
+pub fn gc_lookup(p: *u8) -> *GcObject {
+    if (p as i64) == 0 || gc_table_cap == 0 {
+        return 0 as *GcObject
+    }
+    let mask: i64 = gc_table_cap - 1
+    let i: i64 = gc_ptr_hash(p) & mask
+    let probes: i64 = 0
+    let searching: bool = true
+    while searching {
+        let slot: *GcSlot = gc_slot_at(i)
+        let k: i64 = (*(slot)).key as i64
+        if k == 0 {
+            return 0 as *GcObject
+        }
+        if k == (p as i64) {
+            return (*(slot)).obj as *GcObject
+        }
+        i = (i + 1) & mask
+        probes = probes + 1
+        if probes > gc_table_cap {
+            searching = false
+        }
+    }
+    return 0 as *GcObject
+}
+
+// gc_table_remove drops `key` from the table, leaving a tombstone so probe
+// chains that ran through the slot stay findable.
+pub fn gc_table_remove(p: *u8) {
+    if (p as i64) == 0 || gc_table_cap == 0 {
+        return
+    }
+    let mask: i64 = gc_table_cap - 1
+    let i: i64 = gc_ptr_hash(p) & mask
+    let probes: i64 = 0
+    let searching: bool = true
+    while searching {
+        let slot: *GcSlot = gc_slot_at(i)
+        let k: i64 = (*(slot)).key as i64
+        if k == 0 {
+            searching = false
+        } else {
+            if k == (p as i64) {
+                (*(slot)).key = gc_tombstone()
+                (*(slot)).obj = 0 as *u8
+                gc_table_len = gc_table_len - 1
+                searching = false
+            } else {
+                i = (i + 1) & mask
+                probes = probes + 1
+                if probes > gc_table_cap {
+                    searching = false
+                }
+            }
+        }
+    }
+}
+
+// gc_table_grow doubles the table and reinserts every live entry. A failed
+// calloc keeps the old table: correctness does not depend on growth.
+pub fn gc_table_grow() {
+    let old_cap: i64 = gc_table_cap
+    let old: *u8 = gc_table
+    let new_cap: i64 = old_cap * 2
+    if old_cap == 0 {
+        new_cap = 1024
+    }
+    let fresh: *u8 = calloc(new_cap as usize, gc_slot_bytes as usize)
+    if (fresh as i64) == 0 {
+        return
+    }
+    gc_table = fresh
+    gc_table_cap = new_cap
+    gc_table_len = 0
+    gc_table_used = 0
+    let i: i64 = 0
+    while i < old_cap {
+        let slot: *GcSlot = (old + i * gc_slot_bytes) as *GcSlot
+        let k: i64 = (*(slot)).key as i64
+        if k != 0 && k != 1 {
+            gc_table_put((*(slot)).key, (*(slot)).obj)
+        }
+        i = i + 1
+    }
+    if (old as i64) != 0 {
+        free(old)
+    }
+}
+
+// gc_child_count is how many heap pointers a payload holds. Only the recorded
+// stride layout has children; anything else has none.
+pub fn gc_child_count(obj: *GcObject) -> i64 {
+    if (*(obj)).kind != gc_kind_stride {
+        return 0
+    }
+    if (*(obj)).stride < 8 {
+        return 0
+    }
+    return (*(obj)).size / (*(obj)).stride
+}
+
+// gc_child is the i-th child pointer of a payload.
+pub fn gc_child(obj: *GcObject, i: i64) -> *u8 {
+    let base: *u8 = gc_payload(obj as *u8)
+    let at: *u8 = base + i * (*(obj)).stride + (*(obj)).child_off
+    let word: *i64 = at as *i64
+    return (*word) as *u8
+}
+
+// gc_alloc allocates `size` bytes with the given child layout, rc == 0. It is
+// the one place the threshold is enforced; the collector frees only cycles, so
+// it can raise the threshold and try again rather than fail.
+pub fn gc_alloc(size: i64, stride: i64) -> *u8 {
+    let sz: i64 = size
+    if sz <= 0 {
+        sz = 1
+    }
+    if gc_live_bytes_total + sz > gc_threshold {
+        kova_gc_collect()
+        if gc_live_bytes_total + sz > gc_threshold {
+            gc_threshold = (gc_live_bytes_total + sz) * 2
+        }
+    }
+    let raw: *u8 = malloc((gc_header_bytes + sz) as usize)
+    if (raw as i64) == 0 {
+        // The C runtime printed the requested size here. There is no formatted
+        // error path in the runtime yet, so the process aborts without the
+        // byte count; the outcome a caller can observe (a non-zero death on an
+        // exhausted heap) is unchanged.
+        abort()
+    }
+    let obj: *GcObject = gc_object_of(raw)
+    (*(obj)).size = sz
+    (*(obj)).rc = 0
+    (*(obj)).trial = 0
+    if stride >= 8 {
+        (*(obj)).kind = gc_kind_stride
+        (*(obj)).stride = stride
+    } else {
+        (*(obj)).kind = gc_kind_none
+        (*(obj)).stride = 0
+    }
+    (*(obj)).child_off = 0
+    (*(obj)).marked = 0
+    (*(obj)).next = gc_head
+    (*(obj)).prev = 0 as *u8
+    if (gc_head as i64) != 0 {
+        let head: *GcObject = gc_object_of(gc_head)
+        (*(head)).prev = raw
+    }
+    gc_head = raw
+    gc_live_bytes_total = gc_live_bytes_total + sz
+    gc_allocations = gc_allocations + 1
+    gc_table_put(gc_payload(raw), obj as *u8)
+    return gc_payload(raw)
+}
+
+// gc_alloc_owned allocates a buffer the runtime hands to a program-visible
+// value, so the value's descriptor owns exactly one reference from birth.
+// Everything the runtime builds - a concatenated string's characters, a Vec's
+// backing buffer, a hash table's buckets - is allocated this way; codegen then
+// retains it once per copy of the descriptor and releases it when the last copy
+// dies, which is what makes a release able to free runtime-built storage.
+pub fn gc_alloc_owned(size: i64) -> *u8 {
+    let p: *u8 = gc_alloc(size, 0)
+    let obj: *GcObject = gc_lookup(p)
+    if (obj as i64) != 0 {
+        (*(obj)).rc = 1
+    }
+    return p
+}
+
+// gc_alloc_owned_strided is gc_alloc_owned for an array of `stride`-byte
+// elements whose heap pointer is at `off` inside the element.
+pub fn gc_alloc_owned_strided(size: i64, stride: i64) -> *u8 {
+    let p: *u8 = gc_alloc(size, stride)
+    let obj: *GcObject = gc_lookup(p)
+    if (obj as i64) != 0 {
+        (*(obj)).rc = 1
+    }
+    return p
+}
+
+// gc_unlink removes an object from the live-object list in O(1). The list is
+// threaded through the objects themselves and every free goes through here, so
+// it must not walk: a program that allocates and drops 60 000 strings would pay
+// O(live) per free, which is quadratic.
+pub fn gc_unlink(obj: *GcObject) {
+    let prev: *u8 = (*(obj)).prev
+    let next: *u8 = (*(obj)).next
+    if (prev as i64) != 0 {
+        let p: *GcObject = gc_object_of(prev)
+        (*(p)).next = next
+    } else {
+        gc_head = next
+    }
+    if (next as i64) != 0 {
+        let n: *GcObject = gc_object_of(next)
+        (*(n)).prev = prev
+    }
+}
+
+// gc_free_object releases the children of a dead owner, then the object.
+pub fn gc_free_object(obj: *GcObject) {
+    let n: i64 = gc_child_count(obj)
+    let i: i64 = 0
+    while i < n {
+        let child: *u8 = gc_child(obj, i)
+        if (child as i64) != 0 {
+            kova_release(child)
+        }
+        i = i + 1
+    }
+    gc_table_remove(gc_payload(obj as *u8))
+    gc_unlink(obj)
+    gc_live_bytes_total = gc_live_bytes_total - (*(obj)).size
+    gc_freed_bytes_total = gc_freed_bytes_total + (*(obj)).size
+    gc_frees = gc_frees + 1
+    free(obj as *u8)
+}
+
+// gc_mark_live marks `obj` and everything reachable from it as live.
+pub fn gc_mark_live_from(obj: *GcObject) {
+    if (obj as i64) == 0 {
+        return
+    }
+    let m: i32 = (*(obj)).marked
+    if m == gc_mark_live || m == gc_mark_dead {
+        return
+    }
+    (*(obj)).marked = gc_mark_live
+    let n: i64 = gc_child_count(obj)
+    let i: i64 = 0
+    while i < n {
+        let child: *GcObject = gc_lookup(gc_child(obj, i))
+        if (child as i64) != 0 {
+            gc_mark_live_from(child)
+        }
+        i = i + 1
+    }
+}
+
+// ---- The ABI the emitter and the rest of the runtime call ----
+
+// kova_gc_alloc: allocate `size` bytes of managed memory with no children.
+pub extern "C" fn kova_gc_alloc(size: i64) -> *u8 {
+    return gc_alloc(size, 0)
+}
+
+// kova_gc_alloc_owned: allocate a buffer the emitter hands to a
+// program-visible value, so the value owns exactly one reference from birth.
+//
+// A boxing coercion (a concrete value stored behind a `dyn Trait` fat pointer,
+// a closure's `{ fn_ptr, env_ptr }` pair behind an `Fn` object) has to produce
+// something whose count starts at 1: `kova_gc_alloc` returns count 0, which by
+// design is never freed, so a box built that way could not be reclaimed when the
+// last copy of the fat pointer dies.
+pub extern "C" fn kova_gc_alloc_owned(size: i64) -> *u8 {
+    return gc_alloc_owned(size)
+}
+
+// kova_gc_alloc_strided: allocate an array of `stride`-byte elements whose
+// first word is a heap pointer (a Vec's backing buffer of heap values).
+pub extern "C" fn kova_gc_alloc_strided(size: i64, stride: i64) -> *u8 {
+    return gc_alloc(size, stride)
+}
+
+// kova_gc_alloc_owned_strided is the owned form the rest of the runtime uses
+// when it grows a Vec's backing buffer: the buffer is handed to a descriptor
+// that owns it, so its count starts at 1 and its element layout is known.
+pub extern "C" fn kova_gc_alloc_owned_strided(size: i64, stride: i64) -> *u8 {
+    return gc_alloc_owned_strided(size, stride)
+}
+
+// kova_gc_set_children records the child layout of an existing allocation.
+//
+// Codegen knows the element type of the Vec it is building and calls this once
+// the first element has allocated the backing buffer. A later request for a
+// different stride is ignored: the layout of a buffer is a property of its
+// first allocation, and a caller that disagrees has the wrong type.
+pub extern "C" fn kova_gc_set_children(p: *u8, stride: i64) {
+    kova_gc_set_children_at(p, stride, 0)
+}
+
+// kova_gc_set_children_at is as kova_gc_set_children, for elements whose heap
+// pointer is not their first word.
+//
+// A `dyn Trait` element is a { vtable, data } fat pointer: the vtable is a
+// global and the data word is the allocation that owns the value, so a
+// `Vec[dyn Trait]` buffer can only be walked correctly with stride 16 and an
+// offset of 8. Without the offset the buffer would either not release its
+// elements (a leak) or release a vtable as if it were an allocation.
+pub extern "C" fn kova_gc_set_children_at(p: *u8, stride: i64, off: i64) {
+    let obj: *GcObject = gc_lookup(p)
+    if (obj as i64) == 0 {
+        return
+    }
+    if (*(obj)).kind != gc_kind_none {
+        return
+    }
+    if stride < 8 {
+        return
+    }
+    if off < 0 || off + 8 > stride {
+        return
+    }
+    (*(obj)).kind = gc_kind_stride
+    (*(obj)).stride = stride
+    (*(obj)).child_off = off
+}
+
+// kova_retain records one more owned reference to `p` and returns `p`, so the
+// emitter can wrap a value where it is produced. A pointer that names no live
+// object is ignored: a redundant retain must not corrupt anything.
+pub extern "C" fn kova_retain(p: *u8) -> *u8 {
+    let obj: *GcObject = gc_lookup(p)
+    if (obj as i64) != 0 {
+        (*(obj)).rc = (*(obj)).rc + 1
+    }
+    return p
+}
+
+// kova_release drops one owned reference to `p`, freeing it when the count
+// reaches zero. A pointer that names no live object is ignored, and an object
+// no owner ever claimed (rc == 0) is not freed: see the header comment.
+pub extern "C" fn kova_release(p: *u8) {
+    let obj: *GcObject = gc_lookup(p)
+    if (obj as i64) == 0 {
+        return
+    }
+    if (*(obj)).rc <= 0 {
+        return
+    }
+    (*(obj)).rc = (*(obj)).rc - 1
+    if (*(obj)).rc == 0 {
+        gc_free_object(obj)
+    }
+}
+
+// kova_gc_rc: the reference count of the object `p` names, or 0.
+pub extern "C" fn kova_gc_rc(p: *u8) -> i64 {
+    let obj: *GcObject = gc_lookup(p)
+    if (obj as i64) == 0 {
+        return 0
+    }
+    return (*(obj)).rc
+}
+
+// kova_gc_stride_of: the child stride recorded for `p` (0 when it has none).
+// The Vec growth path needs it so a grown buffer keeps the layout of the
+// buffer it replaces.
+pub extern "C" fn kova_gc_stride_of(p: *u8) -> i64 {
+    let obj: *GcObject = gc_lookup(p)
+    if (obj as i64) == 0 {
+        return 0
+    }
+    return (*(obj)).stride
+}
+
+pub extern "C" fn kova_gc_live_bytes() -> i64 {
+    return gc_live_bytes_total
+}
+
+pub extern "C" fn kova_gc_freed_bytes() -> i64 {
+    return gc_freed_bytes_total
+}
+
+pub extern "C" fn kova_gc_alloc_count() -> i64 {
+    return gc_allocations
+}
+
+pub extern "C" fn kova_gc_free_count() -> i64 {
+    return gc_frees
+}
+
+pub extern "C" fn kova_gc_collect_count() -> i64 {
+    return gc_collections
+}
+
+// kova_gc_collect reclaims reference cycles, and nothing else.
+//
+// Acyclic garbage is already gone - every release freed at the moment its last
+// owner died - so a collection only has work when objects keep each other
+// alive. The algorithm is trial deletion:
+//
+//   1. copy each object's count into `trial`;
+//   2. subtract one from `trial` for every reference that comes from inside
+//      the heap (the child layout recorded at allocation time makes this
+//      exact, not a guess);
+//   3. any object whose `trial` is still positive is referenced from outside
+//      the heap - from a live frame - and is therefore a root: mark it and
+//      everything it reaches as live;
+//   4. everything that is still a candidate is unreachable, so it is a cycle:
+//      free it.
+//
+// Objects with `rc == 0` take no part in any phase.
+//
+// Returns the number of bytes reclaimed.
+pub extern "C" fn kova_gc_collect() -> i64 {
+    gc_collections = gc_collections + 1
+    let reclaimed: i64 = 0
+    let o: *u8 = gc_head
+    while (o as i64) != 0 {
+        let obj: *GcObject = gc_object_of(o)
+        (*(obj)).trial = (*(obj)).rc
+        if (*(obj)).rc > 0 {
+            (*(obj)).marked = gc_mark_candidate
+        } else {
+            (*(obj)).marked = gc_mark_unowned
+        }
+        o = (*(obj)).next
+    }
+    // Phase 1: trial deletion - subtract every reference from inside the heap.
+    o = gc_head
+    while (o as i64) != 0 {
+        let obj: *GcObject = gc_object_of(o)
+        let n: i64 = gc_child_count(obj)
+        let i: i64 = 0
+        while i < n {
+            let child: *GcObject = gc_lookup(gc_child(obj, i))
+            if (child as i64) != 0 {
+                (*(child)).trial = (*(child)).trial - 1
+            }
+            i = i + 1
+        }
+        o = (*(obj)).next
+    }
+    // Phase 2: mark from the objects that are referenced from outside.
+    o = gc_head
+    while (o as i64) != 0 {
+        let obj: *GcObject = gc_object_of(o)
+        if (*(obj)).marked == gc_mark_candidate && (*(obj)).trial > 0 {
+            gc_mark_live_from(obj)
+        }
+        o = (*(obj)).next
+    }
+    // Phase 3: what is still a candidate is an unreachable cycle.
+    o = gc_head
+    while (o as i64) != 0 {
+        let obj: *GcObject = gc_object_of(o)
+        if (*(obj)).marked == gc_mark_candidate {
+            (*(obj)).marked = gc_mark_dead
+        }
+        o = (*(obj)).next
+    }
+    // Phase 4: free the garbage.
+    //
+    // Nothing is released here, and that is deliberate rather than an
+    // omission. Every child of a dead object falls into one of three cases:
+    // it is dead too, in which case it is freed in the sweep below and a
+    // release would double-free it; it is live, which means its count was
+    // positive after trial deletion, i.e. some frame outside the garbage still
+    // owns it, and dropping that owner's count here would free memory still in
+    // use; or it has rc == 0, which `kova_release` refuses to free by design.
+    // So the sweep below is the whole of phase 4.
+    let cur: *u8 = gc_head
+    while (cur as i64) != 0 {
+        let obj: *GcObject = gc_object_of(cur)
+        let next: *u8 = (*(obj)).next
+        if (*(obj)).marked == gc_mark_dead {
+            gc_unlink(obj)
+            gc_unlink_dead_for_collect(obj)
+            gc_live_bytes_total = gc_live_bytes_total - (*(obj)).size
+            gc_freed_bytes_total = gc_freed_bytes_total + (*(obj)).size
+            gc_frees = gc_frees + 1
+            reclaimed = reclaimed + (*(obj)).size
+            gc_release_memory(cur)
+        }
+        cur = next
+    }
+    return reclaimed
+}
+
+// gc_unlink_dead_for_collect and gc_release_memory are the two operations the
+// collector performs on a dead object, behind names of their own so the
+// collection body reads as one step per line.
+pub fn gc_unlink_dead_for_collect(obj: *GcObject) {
+    gc_table_remove(gc_payload(obj as *u8))
+}
+
+pub fn gc_release_memory(block: *u8) {
+    free(block)
+}

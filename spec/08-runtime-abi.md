@@ -368,8 +368,19 @@ the byte-level group (`kova_bytes_cmp`, `_eq`, `_copy`, `_fill`, `_find_byte`,
 `_count_byte`), the UTF-8 group (`kova_char_to_utf8`, `kova_str_is_ascii`,
 `kova_is_valid_utf8`, `kova_utf8_decode_at`, `kova_utf8_char_count`) and the
 string predicates and offsets (`kova_str_len`, `kova_str_cmp`,
-`kova_str_trim_start`, `kova_str_trim_end`); every other symbol in the table
-above is still C.
+`kova_str_trim_start`, `kova_str_trim_end`), and the whole managed heap
+(`kova_gc_alloc`, `_owned`, `_strided`, `_owned_strided`, `kova_gc_set_children`,
+`_at`, `kova_gc_stride_of`, `kova_retain`, `kova_release`, `kova_gc_rc`,
+`kova_gc_collect`, and the five counter queries) in `std/runtime/gc.kova`; every
+other symbol in the table above is still C.
+
+The heap is the tranche that matters most, because everything that allocates sat
+behind it: once the allocator, the counts and the collector are Kova, a C
+function that needs managed storage calls `kova_gc_alloc_owned` across the C ABI
+and never touches a header. Two spellings the port needed are worth recording:
+every top-level item the runtime calls must be `pub` (a private `fn` is not
+resolvable even inside its own module), and an `extern "C" fn ...;` declaration
+must be `pub` for the same reason.
 
 Each move is checked against the C function it replaces, not against a
 re-reading of it: a fixture that drives the builtins behind the symbol is run
@@ -387,8 +398,8 @@ currently a parse error (`E-PARSE-016`). Loop counters and offsets are annotated
 
 ## 6. Memory management at run time
 
-The runtime's collector is described in chapter 07 §7. From the ABI's point of
-view:
+The collector is a Kova function (`kova_gc_collect` in `std/runtime/gc.kova`); it
+is described in chapter 07 §7. From the ABI's point of view:
 
 - every managed allocation returns a pointer whose preceding header is private
   to the collector;

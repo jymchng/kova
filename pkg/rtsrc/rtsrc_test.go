@@ -117,9 +117,9 @@ func TestRuntimeHasKovaSources(t *testing.T) {
 	}
 }
 
-// TestPortedSymbolsAreKova is the concrete instance of the invariant: the three
-// tranches that have moved (byte-level, UTF-8, and the string predicates and
-// trim offsets) must be Kova and must be gone from the C file.
+// TestPortedSymbolsAreKova is the concrete instance of the invariant: the four
+// tranches that have moved (byte-level, UTF-8, the string predicates and trim
+// offsets, and the managed heap) must be Kova and must be gone from the C file.
 func TestPortedSymbolsAreKova(t *testing.T) {
 	ported := map[string]bool{}
 	for _, s := range kovaRuntimeSymbols(t) {
@@ -132,6 +132,12 @@ func TestPortedSymbolsAreKova(t *testing.T) {
 		"kova_char_to_utf8", "kova_str_is_ascii", "kova_is_valid_utf8",
 		"kova_utf8_decode_at", "kova_utf8_char_count",
 		"kova_str_len", "kova_str_cmp", "kova_str_trim_start", "kova_str_trim_end",
+		"kova_gc_alloc", "kova_gc_alloc_owned", "kova_gc_alloc_strided",
+		"kova_gc_alloc_owned_strided", "kova_gc_set_children",
+		"kova_gc_set_children_at", "kova_gc_stride_of", "kova_retain",
+		"kova_release", "kova_gc_rc", "kova_gc_collect",
+		"kova_gc_live_bytes", "kova_gc_freed_bytes", "kova_gc_alloc_count",
+		"kova_gc_free_count", "kova_gc_collect_count",
 	} {
 		if !ported[s] {
 			t.Errorf("%s is not defined in std/runtime/*.kova", s)

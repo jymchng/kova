@@ -281,8 +281,15 @@ func TestWithLoweringHasNoGuardAllocation(t *testing.T) {
 	if !r.HasIR {
 		t.Fatal("expected IR")
 	}
+	// Scope the scan to the program's own functions: the module carries the
+	// runtime, and the runtime's allocator calls malloc by definition. What
+	// must not allocate is the `with` lowering itself.
+	body := irFunc(r.LLVMIR, "__kova_main")
+	if body == "" {
+		t.Fatalf("no __kova_main in the IR:\n%s", r.LLVMIR)
+	}
 	allocs := regexp.MustCompile(`call\s+[^@]*@(kova_alloc|malloc|calloc|realloc)\(`)
-	if m := allocs.FindAllString(r.LLVMIR, -1); len(m) > 0 {
+	if m := allocs.FindAllString(body, -1); len(m) > 0 {
 		t.Errorf("`with` must lower to direct cleanup calls with no heap allocation, found %v", m)
 	}
 }

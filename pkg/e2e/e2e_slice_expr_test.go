@@ -55,12 +55,17 @@ fn main() -> i32 {
 		!strings.Contains(ir, "insertvalue { i8*, i64 } ") {
 		t.Errorf("the slice is not built as a `{ i8*, i64 }` fat pointer:\n%s", ir)
 	}
-	// No allocation on the slicing path: a view never copies.
-	// The runtime declarations always name these symbols, so look for a call,
-	// not for the declaration.
+	// No allocation on the slicing path: a view never copies. The scan has to
+	// look at the program's own functions rather than the whole module, because
+	// the module now carries the runtime - whose allocator *does* call malloc -
+	// and the slicing path is what must be free of it.
+	body := irFunc(ir, "__kova_main") + "\n" + irFunc(ir, "take")
+	if body == "\n" {
+		t.Fatalf("no program functions in the IR:\n%s", ir)
+	}
 	for _, forbidden := range []string{"call i8* @malloc(", "call i8* @calloc(", "call i8* @realloc(", "call i8* @kova_gc_alloc("} {
-		if strings.Contains(ir, forbidden) {
-			t.Errorf("slicing must not allocate, but the IR calls %s:\n%s", forbidden, ir)
+		if strings.Contains(body, forbidden) {
+			t.Errorf("slicing must not allocate, but the program's IR calls %s:\n%s", forbidden, body)
 		}
 	}
 }

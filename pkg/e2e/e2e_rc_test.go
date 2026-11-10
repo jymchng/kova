@@ -186,8 +186,15 @@ fn main() {
 				forbidden, ir)
 		}
 	}
-	// The collector that is left is still reachable, and it is the only one.
-	if !strings.Contains(ir, "declare i64 @kova_gc_collect()") {
-		t.Errorf("`gc_collect()` is not declared, so cycle collection is unreachable:\n%s", ir)
+	// The collector that is left is still reachable, and it is the only one. It
+	// is a Kova definition now (std/runtime/gc.kova), so the module carries a
+	// `define`; a `declare` would mean the collector had gone back to being
+	// external code, and neither may appear twice.
+	if !strings.Contains(ir, "define i64 @kova_gc_collect()") {
+		t.Errorf("`gc_collect()` is not defined in the emitted module, so cycle "+
+			"collection is unreachable:\n%s", ir)
+	}
+	if strings.Contains(ir, "declare i64 @kova_gc_collect()") {
+		t.Errorf("`gc_collect()` is still declared next to its Kova definition:\n%s", ir)
 	}
 }

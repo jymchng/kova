@@ -275,9 +275,6 @@ func (e *Emitter) emitRuntimeDecls() {
 	e.declare("declare i64 @strlen(i8*)\n")
 	e.declare("declare i64 @write(i32, i8*, i64)\n")
 	// Kova runtime helpers
-	e.declare("declare i8* @kova_gc_alloc(i64)\n")
-	e.declare("declare i8* @kova_gc_alloc_owned(i64)\n")
-	e.declare("declare void @kova_gc_set_children_at(i8*, i64, i64)\n")
 	e.declare("declare void @kova_panic(i8*)\n")
 	e.declare("declare void @kova_print_str(i8*, i64)\n")
 	e.declare("declare void @kova_print_int(i64)\n")
@@ -302,17 +299,9 @@ func (e *Emitter) emitRuntimeDecls() {
 	e.declare("declare void @kova_spawn_future({ i8* (i8*, i32*)*, i8* })\n")
 	e.declare("declare { i8* (i8*, i32*)*, i8* } @kova_make_ready_future(i8*)\n")
 	// GC runtime
-	e.declare("declare i64 @kova_gc_collect()\n")
 	// Reference counting: retain at a copy point, release when an owner dies,
 	// record a buffer's child layout for the cycle collector, and expose the
 	// counters the memory fixtures assert on. See emitter_rc.go.
-	e.declare("declare i8* @kova_retain(i8*)\n")
-	e.declare("declare void @kova_release(i8*)\n")
-	e.declare("declare void @kova_gc_set_children(i8*, i64)\n")
-	e.declare("declare i64 @kova_gc_live_bytes()\n")
-	e.declare("declare i64 @kova_gc_freed_bytes()\n")
-	e.declare("declare i64 @kova_gc_alloc_count()\n")
-	e.declare("declare i64 @kova_gc_free_count()\n")
 	// Vec runtime
 	e.declare("declare i8* @kova_vec_new()\n")
 	e.declare("declare i8* @kova_vec_push(i8*, i64*, i64*, i64, i8*)\n")
