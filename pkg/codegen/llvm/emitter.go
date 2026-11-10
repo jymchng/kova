@@ -177,6 +177,9 @@ func (e *Emitter) Emit() string {
 	e.emitDebugMetadata()
 	// Emit vtable globals for all impl Trait for Type declarations
 	e.emitVtables()
+	// Emit module-level storage for `static` items: one address for the whole
+	// run, which is what a runtime written in Kova keeps its state in.
+	e.emitStatics()
 	e.out.WriteString("\n")
 
 	// Emit each module

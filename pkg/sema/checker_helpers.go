@@ -10,10 +10,9 @@ import (
         "github.com/kova/kova-compiler/pkg/diagnostics"
 )
 
-func (c *checker) checkStatic(s *Static) {
-        // Type & initializer resolution deferred to v2.
-        _ = s
-}
+// checkStatic lives in checker_static.go: a `static` is storage with one
+// address for the whole run, its initializer must be a constant expression, and
+// a use of the name lowers to a load of the module-level global.
 
 // Static doesn't have Decl field; this method is a placeholder
 // to ensure the field exists. We need to track the AST decl too.

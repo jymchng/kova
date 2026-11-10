@@ -1789,9 +1789,16 @@ func (c *checker) checkIdent(v *ast.Ident) Expr {
 		case SymFunction:
 			return c.makeFunctionRef(sym.Func, v.S)
 		case SymStatic:
-			// Build a VarExpr-like node referencing the static
-			return &VarExpr{SpanV: v.S, Var: &LocalVar{Name: name, Type: sym.Static.Type, IsMut: sym.Static.IsMut}}
+			// A static is storage: the reference names the global, and the
+			// emitter loads or stores it. It has no stack slot, which is why
+			// the *Static travels on the var reference.
+			return staticRef(sym.Static, v.S)
 		}
+	}
+	// A `static` is not a lexical binding, so the scope lookup above does not
+	// see it; it is a module item with one address for the whole run.
+	if s := c.lookupStatic(v.Path); s != nil {
+		return staticRef(s, v.S)
 	}
 	// If the path has multiple segments, look up by qualified path. The
 	// spelling is relative to the module the expression is written in, so a

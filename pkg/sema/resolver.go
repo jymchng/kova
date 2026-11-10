@@ -565,7 +565,8 @@ func (r *resolver) resolveConst(m *Module, cd *ast.ConstDecl) {
 
 func (r *resolver) resolveStatic(m *Module, sd *ast.StaticDecl) {
         path := mangleName(m, sd.Name)
-        s := &Static{Name: sd.Name, Path: path, IsMut: sd.IsMut, Span: sd.S, Decl: sd}
+        s := &Static{Name: sd.Name, Path: path, IsMut: sd.IsMut, Span: sd.S, Decl: sd,
+                LLVMName: mangleLLVM(m, sd.Name)}
         m.Statics = append(m.Statics, s)
         r.prog.Symbols.Statics[s.Name] = s
 }

@@ -214,6 +214,12 @@ func (e *Emitter) lowerExprInner(ex sema.Expr) string {
 	case *sema.UnitLit:
 		return "undef"
 	case *sema.VarExpr:
+		// A read of a `static` is a load of its module-level storage. The
+		// reference carries the *Static precisely so this check can happen
+		// before the frame's slot table is consulted: a static has no slot.
+		if v.Var != nil && v.Var.Static != nil {
+			return e.staticLoad(v.Var.Static)
+		}
 		// In async mode, varSlots maps to "field:N" — get the address
 		// from the state struct and load.
 		if e.cur.isAsync {

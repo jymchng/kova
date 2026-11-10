@@ -447,10 +447,31 @@ resolves. A user trait's associated constant is parsed but not accessible
 static     = [ "pub" ] { "@" attribute } "static" [ "mut" ] IDENT ":" type "=" expr ";"? ;
 ```
 
-`static` declares a global variable. The syntax is accepted, but the reference
-implementation does not implement statics: the initializer is not checked, no
-storage is emitted, and a use of the name is `E-TYPE-035` ("undefined name").
-Conforming programs MUST NOT use `static` (chapter 11).
+`static` declares a global variable: one address for the whole run, written by
+one function and read by another, which is what a runtime keeps its state in (a
+collector's object-list head, its counters, its allocation threshold, an input
+buffer).
+
+```kova
+static mut COUNT: i64 = 0
+static mut HEAD: *Node = 0 as *Node      // the null a list head starts as
+static GREETING: &str = "static"         // {pointer, length} over .rodata
+```
+
+The initializer is a **constant expression** - a literal, a `&str` literal, or a
+cast or negation of one - because the storage exists before `main` runs, so
+there is no moment at which a computed initializer could execute. Anything else
+is `E-CONST-UNSUPPORTED`.
+
+A static may not have an owned heap type (`String`, `Vec`, `Set`, `HashMap`,
+`char`-independent closure environment, or a boxed `dyn Trait`): a global is an
+owner whose scope never ends, so such a value would never be released. The same
+code is reported, and the fix it names is the one a runtime uses: keep a raw
+pointer and allocate into it.
+
+Reading a static loads its storage and writing one stores to it, so a write in
+one function is visible to every other. As with `let`, `mut` is not enforced by
+the reference implementation (chapter 11 records that deviation for locals too).
 
 ## 9. Type aliases
 

@@ -1,0 +1,11 @@
+// A static may not hold an owned heap object.
+//
+// A global is an owner whose scope never ends, so a String (or Vec, Set,
+// HashMap, closure environment, boxed trait object) stored there would never be
+// released - the compiler would be inviting a leak. A raw pointer to an
+// allocation is allowed instead, which is what a runtime stores.
+static NAME: String = "leaked"
+
+fn main() {
+    println(NAME)
+}

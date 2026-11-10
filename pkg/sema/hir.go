@@ -67,6 +67,11 @@ type LocalVar struct {
         IsComptime bool
         Index   int // slot number for codegen
         Span    diagnostics.Span
+        // Static is the `static` item this reference names, when it names one.
+        // A static has no stack slot: the emitter loads and stores the
+        // module-level global of that name instead, which is why the reference
+        // travels here rather than in the frame's varSlots.
+        Static *Static
         // NeedsHeapSlot records that some closure captures this local by
         // reference, so the closure's environment stores its *address*. A
         // stack slot dies with the frame, and nothing checks that the closure
@@ -88,6 +93,10 @@ type Static struct {
         IsComptime bool
         Span     diagnostics.Span
         Decl     *ast.StaticDecl
+        // LLVMName is the symbol the storage is emitted as. It is fixed at
+        // resolve time so a use lowered in another module still names the same
+        // global.
+        LLVMName string
 }
 
 // Const is a compile-time-only constant.

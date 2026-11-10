@@ -161,7 +161,7 @@ whole family exists; the family is listed in §4.
 | `async fn`, `extern fn`, `comptime fn` | Supported (with limits) | `test_async_*`, `test_comptime_*`, `TestExternFn`, `TestParseExternFunction` |
 | Structs, enums, traits, impls | Supported | `test_generic_struct_*`, `test_enum_*`, `test_trait_*` |
 | Constants and const evaluation | Supported | `test_const_items`, `test_const_item_*`, `test_const_generic*` |
-| Statics | Parsed, unimplemented | `static` uses are `E-TYPE-035`; chapter 05 §16 |
+| Statics | Supported (constant initializer, no owned heap type) | `test_static_state`, `test_static_owned_rejected`; chapter 05 §8 |
 | Macros and metaprogramming | Supported | `test_macro_*`, `test_func_macro`, `test_attr_macro*`, `test_proc_macro*` |
 | Decorators | Supported | `test_decorator_*`, `ergonomics_decorators` |
 | Derives | Supported | `test_derive_*` |
@@ -347,7 +347,7 @@ fix a deviation only by updating the affected chapter and this list.
     value.
 29. A missing `main`, or a `main` with parameters, is not diagnosed by
     `check`; the failure appears at link time.
-30. `static` is parsed but unimplemented; uses are undefined names.
+30. `static` is implemented for constant initializers; a static may not hold an owned heap type, because a global owner would never be released.
 31. Associated constants are not readable (`T::N` is undefined); only
     `MAX`/`MIN` on primitive integer types work.
 32. Duplicate function definitions are not rejected by `check`; the backend

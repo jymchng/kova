@@ -1,0 +1,58 @@
+// A `static` is storage: one address for the whole run.
+//
+// This is the shape a runtime written in Kova keeps its state in, and before
+// this the language could not express it at all - `static` was parsed and
+// ignored, so every use reported "undefined name" and a collector had nowhere
+// to put its object-list head, its counters or its threshold.
+//
+// Three things are pinned, and each is something a local cannot do:
+//
+//   - COUNT is written in one call and read in another, so it outlives the
+//     frame that changed it (a local would be 0 again);
+//   - HEAD is a *raw pointer* global: it starts as `0 as *i64` (the null a
+//     collector's list head begins as), is assigned an address from malloc,
+//     and the value stored through that address is read back through the
+//     global. The initializer is a constant expression, which is what makes
+//     the storage exist before `main` runs;
+//   - GREETING is a `&str`: its initializer is a literal whose bytes live in
+//     .rodata, so the global is a {pointer, length} pair and reading it costs
+//     no allocation.
+//
+// The write to COUNT goes through a helper that takes no arguments and returns
+// nothing, so the only way the caller can observe the change is the module
+// state itself.
+static mut COUNT: i64 = 0
+static mut HEAD: *i64 = 0 as *i64
+static GREETING: &str = "static"
+
+extern "C" fn malloc(n: usize) -> *u8;
+
+// bump mutates module state and returns nothing.
+fn bump() {
+    COUNT = COUNT + 1
+}
+
+fn main() {
+    // A local with the same name proves the two are different storage.
+    let count = 100
+    bump()
+    bump()
+    bump()
+    println(COUNT)
+    println(count)
+
+    // A pointer global: null, then an allocation, then the value behind it.
+    println(HEAD as usize)
+    let p = malloc(8 as usize) as *i64
+    (*p) = 42
+    HEAD = p
+    println(*(HEAD))
+
+    // A &str static reads its bytes and its length from the global.
+    println(GREETING)
+    println(byte_len(GREETING))
+
+    // The counter survives a second round of calls.
+    bump()
+    println(COUNT)
+}

@@ -419,7 +419,14 @@ func (c *checker) checkModule(m *Module) {
 	// site a different type than the declaration promises (see
 	// validateTraitImpls in checker_traitimpl.go).
 	c.validateTraitImpls()
-	// Finally type-check function bodies and static initializers.
+	// Types must be complete for the functions below to read a static's type,
+	// so every static is resolved and its initializer lowered *before* any
+	// body. This mirrors `const`: an initializer is a constant expression, so
+	// it cannot depend on a body being checked first.
+	for _, s := range m.Statics {
+		c.checkStatic(s)
+	}
+	// Finally type-check function bodies.
 	for _, f := range m.Functions {
 		c.checkFunction(f)
 	}
@@ -428,9 +435,6 @@ func (c *checker) checkModule(m *Module) {
 		for _, f := range im.Methods {
 			c.checkFunction(f)
 		}
-	}
-	for _, s := range m.Statics {
-		c.checkStatic(s)
 	}
 	// Constants are lowered by checkModuleConsts before any body is checked,
 	// because a body folds them at the use site (see checker_const.go).

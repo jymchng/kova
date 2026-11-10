@@ -919,6 +919,12 @@ func (e *Emitter) lowerAddr(ex sema.Expr) string {
                 }
                 return reg
         case *sema.VarExpr:
+                // A `static` names storage, not a stack slot: its address is
+                // the module-level global, which is what a store to it and a
+                // `&STATIC` both want.
+                if v.Var != nil && v.Var.Static != nil {
+                        return e.staticAddr(v.Var.Static)
+                }
                 // In async mode, var lives in the state struct.
                 if e.cur.isAsync {
                         if addr, ok := e.asyncVarAddr(v.Var); ok {

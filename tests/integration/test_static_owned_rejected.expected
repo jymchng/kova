@@ -1,0 +1,1 @@
+error[E-CONST-UNSUPPORTED]: a `static` may not hold String: a global is an owner that never goes out of scope, so the value would never be released; store a raw pointer and allocate into it instead
