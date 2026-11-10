@@ -391,7 +391,7 @@ byte-identical apart from the prefix.
 | ✅ | **`async fn`** — full state-machine lowering: each async fn becomes a state struct + init function + poll function; `await` polls the sub-future and suspends on Pending. Both spellings are accepted and lower to the same node — postfix `f().await` (the form PRD p4-01 section 7 writes) and prefix `await f()` — and the two conditions of PRD section 12 that a program can spell are reported instead of being silently accepted: `E-ASYNC-CTX` (`await` in a body that cannot suspend: a plain `fn`, a non-`async` closure, a `const` initializer, a `comptime` evaluation) and `E-ASYNC-TYPE` (`await` on something that is not a `Future<T>`, including the call of a sync-downgraded async fn). `E-ASYNC-POLL` and `E-ASYNC-FFI` are deliberately unregistered — no source program can produce them — see PRD p4-01 section 21. Not yet: real resume points (the poll switch's `resume_N` blocks re-enter the body from the start) and asynchronous `spawn` — see [Roadmap](#roadmap) |
 | ✅ | **Async runtime** — `block_on(future)`, `spawn(future)`, `make_future(value)` builtins; runtime executor with poll loop |
 | ✅ | **`comptime let` / `comptime fn`** — compile-time evaluation skeleton |
-| ✅ | **Built-ins**: `print`, `println`, `eprint`, `eprintln`, `len`, `panic`, `block_on`, `spawn`, `make_future` |
+| ✅ | **Built-ins**: `print`, `println`, `eprint`, `eprintln`, `len`, `panic`, `block_on`, `spawn`, `make_future`, `arg_count`, `arg` |
 | ✅ | **Macros** (skeleton): `vec!`, `println!`, `format!` |
 | ✅ | **Explicit generic constructors** — `Ok[i32, String](42)` and the `Ok::<i32, String>(42)` spelling parse into the same explicit type-argument list, which is validated (count, known type names, payload compatibility) and honoured rather than discarded — see [Generic constructors](#generic-constructors) |
 | ✅ | **Reference-counted memory with cycle collection** — the compiler emits `kova_retain`/`kova_release` around every copy and every dead owner, so an acyclic object is freed the moment its last owner goes; `gc_collect()` (and an automatic collection at a 1 MiB threshold that doubles) reclaims the cycles a count cannot, by trial deletion. There is no borrow checker, no ownership pass, and no `free` for a program to call |
@@ -5508,15 +5508,59 @@ so that path is unreachable rather than proven.
 | `block_on(fut)` | `Future<T> -> T` | Drives the future to completion synchronously |
 | `spawn(fut)` | `Future<T> -> ()` | Schedules the future on the runtime (v1: runs sync) |
 | `make_future(v)` | `T -> Future<T>` | Wraps a value in an immediately-Ready future (useful for testing) |
+| `arg_count()` | `() -> usize` | Number of command-line arguments, the program's own name included at index 0 |
+| `arg(i)` | `usize -> String` | The `i`-th command-line argument, or `""` when `i` is out of range |
 
-### Runtime (`runtime/kova.c`)
+The first three are the async builtins this chapter is about; `arg_count` and
+`arg` are covered in [Command-line arguments](#command-line-arguments) below.
 
-The C runtime provides:
-- `kova_block_on(future)` — poll loop until Ready
-- `kova_spawn_future(future)` — schedule (v1: same as block_on)
-- `kova_make_ready_future(result_ptr)` — wraps a heap-allocated value
-- `kova_ready_poll(state, status_out)` — poll fn for ready futures
-- `kova_gc_alloc(size)` — bump-pointer allocator for state structs
+### Command-line arguments
+
+A Kova `main` takes no parameters, so a program reads its arguments through two
+builtins instead of an `argc, argv` signature:
+
+```kova
+fn main() {
+    // index 0 is the program's own name, exactly as the kernel reports it
+    let mut i: usize = 0
+    while i < arg_count() {
+        println(arg(i))
+        i = i + 1
+    }
+    println("[", arg(9999), "]")   // out of range prints nothing: ""
+}
+```
+
+The compiler emits the platform entry point itself — `main(i32 argc, i8** argv)`
+— and its first act is to record the arguments, so user code never spells them.
+Two consequences are worth knowing:
+
+- `arg(i)` is a *value* at every index: out of range yields the empty string
+  rather than reading past the end of the array, so a computed index is safe;
+- a module that declares its own `arg` or `arg_count` keeps it — the builtin is
+  consulted only when no user function matches, which is why
+  `tests/integration/test_if_value_dyn_trait.kova` (it declares
+  `fn arg(n: i32) -> i32`) calls its own function.
+
+The arguments themselves are the process's, untouched: a word containing spaces
+stays one argument. `tests/integration/test_argv_builtins.kova` and
+`test_argv_builtin_shadowing.kova` are the fixtures, `spec/08-runtime-abi.md`
+§5.2 is the mechanism.
+
+### Runtime
+
+The runtime is Kova source under `std/runtime/` (`runtime.kova`, `strings.kova`,
+`gc.kova`, `collections.kova`, `format.kova`, `io.kova`, `fs.kova`, `args.kova`),
+compiled into every program's module. There is no C runtime file and no C
+compiler in the build path. The functions behind this chapter's builtins:
+
+- `__ready_poll(state, status_out)` — the poll function `make_future` names; it
+  always reports Ready with the value it was given;
+- driving a future to completion is emitted as a three-block loop
+  (`pkg/codegen/llvm/emitter_async.go`, `lowerDriveFuture`), so there is no
+  `kova_block_on` entry point any more;
+- `arg_count`/`arg` are lowered to `kova_arg_count`/`kova_arg` in
+  `std/runtime/args.kova`.
 
 ---
 

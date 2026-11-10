@@ -1,0 +1,28 @@
+// test_argv_builtin_shadowing.kova - positive test.
+//
+// A module's own declaration wins over a built-in of the same name. This is not
+// a nicety: tests/integration/test_if_value_dyn_trait.kova declares
+//
+//	fn arg(n: i32) -> i32 { .. }
+//
+// and calls `arg(0)`. While the built-in was consulted before user declarations,
+// that fixture compiled and printed the executable's own path where it expected
+// 12 - a shipped program silently running code its author never wrote.
+//
+// `arg_count` is shadowed in the same module for the same reason, and `arg` is
+// declared *after* main on purpose: resolution must depend on which module
+// declares the name, not on the order the items appear in.
+
+fn main() {
+    println("user arg(0): ", arg(0))
+    println("user arg(4): ", arg(4))
+    println("user arg_count(): ", arg_count())
+}
+
+fn arg(n: i32) -> i32 {
+    return n * 4 + 1
+}
+
+fn arg_count() -> i32 {
+    return 7
+}

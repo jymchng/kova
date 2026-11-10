@@ -1,0 +1,46 @@
+// test_argv_builtins.kova - positive test.
+//
+// A Kova `main` takes no parameters, so the command-line arguments reach a
+// program through two builtins:
+//
+//	arg_count() -> usize          how many arguments, the program's own name
+//	                              included at index 0
+//	arg(i: usize) -> String       the i-th argument; "" when i is out of range
+//
+// The compiler's `@main` wrapper is `main(argc, argv)` and its first act is the
+// runtime call that records them (std/runtime/args.kova), so these assertions
+// describe a process the integration harness starts with no arguments at all:
+// even then the kernel hands a program its own name, so the count is at least
+// one and index 0 is a non-empty string. What a *value* looks like is checked in
+// pkg/harness/argv_test.go, which runs a real binary with real arguments, and the
+// emitted IR is pinned in pkg/e2e/e2e_argv_test.go.
+//
+// The neighbouring fixture test_argv_builtin_shadowing.kova covers the other half
+// of the rule - a module that declares its own `arg` keeps it - because a single
+// module cannot have both.
+
+fn main() {
+    // A hosted process is always given at least its own name.
+    let n = arg_count()
+    println("count at least one: ", n >= 1)
+
+    // Index 0 is the program's own name, which is never empty.
+    let name = arg(0)
+    println("arg(0) non-empty: ", name.len_bytes() > 0)
+
+    // Out of range is a value, not undefined behaviour: the empty string, with a
+    // length of zero and a String's equality, so it can be used like any other.
+    println("arg(9999) length: ", arg(9999).len_bytes())
+    let empty = arg(9999)
+    println("arg(9999) as string: [", empty, "]")
+    println("out of range equals empty string: ", empty == "")
+
+    // The index is a usize, so a computed index works and is the runtime's job to
+    // bound, not the caller's.
+    let mut i: usize = 0
+    while i < arg_count() {
+        i = i + 1
+    }
+    println("counted ", i, " arguments")
+    println("past the end is empty: ", arg(i).len_bytes() == 0)
+}

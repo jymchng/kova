@@ -1,0 +1,13 @@
+// test_argv_arity.kova - negative test.
+//
+// `arg_count()` takes no arguments, and `arg(i)` takes exactly one. Both are
+// builtins, so there is no declaration for the checker to compare a call against;
+// the arity has to be enforced where the builtin is recognized, or a wrong call
+// would compile and the extra argument would be silently dropped.
+//
+// This fixture pins that the diagnostic reaches the command line (the code and
+// the message), not merely that some test in pkg/e2e sees it.
+
+fn main() {
+    println(arg_count(1))
+}

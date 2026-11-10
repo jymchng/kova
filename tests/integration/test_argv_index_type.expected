@@ -1,0 +1,1 @@
+error[E-CALL-091]: arg() index must be an integer, but got &str

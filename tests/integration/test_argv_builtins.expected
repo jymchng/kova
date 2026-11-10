@@ -1,0 +1,7 @@
+count at least one: true
+arg(0) non-empty: true
+arg(9999) length: 0
+arg(9999) as string: []
+out of range equals empty string: true
+counted 1 arguments
+past the end is empty: true

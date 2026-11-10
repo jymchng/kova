@@ -1,0 +1,9 @@
+// test_argv_index_type.kova - negative test.
+//
+// The index of `arg(i)` is used to walk the recorded `argv`, so it has to be an
+// integer: `arg("zero")` is rejected rather than lowered to a call that would
+// interpret a string's pointer as an index.
+
+fn main() {
+    println(arg("zero"))
+}
