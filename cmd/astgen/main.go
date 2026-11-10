@@ -1,0 +1,870 @@
+// Command astgen generates the Kova mirror of stage-0's AST.
+//
+// The Kova front end has to produce byte-identical AST dumps to stage-0, so
+// its node types must mirror pkg/ast field-for-field: same fields, same order,
+// same kinds. Hand-writing that is guaranteed to drift, so the types are
+// generated straight out of the Go source and every field that cannot be
+// mapped is a hard error rather than a silent omission.
+//
+// Kova rejects by-value recursive types (E-TYPE-027), so every indirection in
+// the Go AST (pointer, slice, interface) becomes a Vec in the Kova mirror.
+// A Vec of length 0 is the Go nil pointer; a Vec of length 1 is the pointee.
+// That keeps the shape printable without needing a recursive layout.
+//
+// Usage:
+//
+//	go run ./cmd/astgen            # write compiler/ast.kova + compiler/ast.shape
+//	go run ./cmd/astgen -check     # verify the committed files are up to date
+package main
+
+import (
+	"flag"
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+// ---------------------------------------------------------------------------
+// intermediate representation
+// ---------------------------------------------------------------------------
+
+type kind int
+
+const (
+	kScalar kind = iota // string, bool, int
+	kSpan               // diagnostics.Span (formatted inline by the dumper)
+	kPos                // diagnostics.Position
+	kStruct             // a generated struct
+	kIface              // a generated enum (Go interface with a marker method)
+	kNamed              // a named Go integer type, mirrored as a Kova alias
+)
+
+func (k kind) String() string {
+	switch k {
+	case kScalar:
+		return "scalar"
+	case kSpan:
+		return "span"
+	case kPos:
+		return "position"
+	case kStruct:
+		return "struct"
+	case kIface:
+		return "iface"
+	case kNamed:
+		return "named"
+	}
+	return "?"
+}
+
+// ref is one mapped Go type.
+type ref struct {
+	Kind   kind
+	Name   string // struct/iface/alias name, or the Kova scalar type
+	Slice  bool   // Go []T
+	Ptr    bool   // Go *T
+	GoText string // the Go spelling, for the manifest
+}
+
+type field struct {
+	Go     string // Go field name, printed verbatim by the dumper
+	Kova   string // Kova field name (snake_case)
+	Ref    ref
+	Embed  bool
+	Doc    string
+}
+
+type structT struct {
+	Name   string
+	Fields []field
+}
+
+type ifaceT struct {
+	Name     string
+	Marker   string
+	Variants []string
+}
+
+type constDecl struct {
+	Name string
+	Val  string // literal spelling, ready to paste into Kova
+}
+
+type aliasT struct {
+	Name   string
+	Base   string
+	Consts []constDecl
+}
+
+type model struct {
+	Structs []*structT
+	Ifaces  []*ifaceT
+	Aliases []*aliasT
+	byName  map[string]any
+}
+
+// ---------------------------------------------------------------------------
+// parsing
+// ---------------------------------------------------------------------------
+
+type parserState struct {
+	m        *model
+	order    []string
+	methods  map[string][]string // struct -> marker methods
+	aliases  map[string]string   // named type -> underlying Go scalar
+	decls    map[string]ast.Expr // type name -> underlying type expression
+	files    []*ast.File
+	warnings []string
+}
+
+func newParser() *parserState {
+	return &parserState{
+		m:       &model{byName: map[string]any{}},
+		methods: map[string][]string{},
+		aliases: map[string]string{},
+		decls:   map[string]ast.Expr{},
+	}
+}
+
+// addFile parses one Go file and records its declarations. Nothing is mapped
+// yet: a struct may reference a type declared further down the file, so the
+// names have to be known before any field type is resolved.
+func (ps *parserState) addFile(path string) error {
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, path, nil, parser.ParseComments|parser.SkipObjectResolution)
+	if err != nil {
+		return err
+	}
+	ps.files = append(ps.files, f)
+	return nil
+}
+
+// addDir parses every non-test Go file in dir, in name order so the generated
+// output is stable.
+func (ps *parserState) addDir(dir string) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	var names []string
+	for _, e := range entries {
+		n := e.Name()
+		if e.IsDir() || !strings.HasSuffix(n, ".go") || strings.HasSuffix(n, "_test.go") {
+			continue
+		}
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		if err := ps.addFile(filepath.Join(dir, n)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// build resolves the recorded files into the model. It must run after every
+// file has been added.
+func (ps *parserState) build() {
+	// pass 0: declare every type name first so forward references resolve
+	for _, f := range ps.files {
+		for _, decl := range f.Decls {
+			gd, ok := decl.(*ast.GenDecl)
+			if !ok || gd.Tok != token.TYPE {
+				continue
+			}
+			for _, spec := range gd.Specs {
+				ts, ok := spec.(*ast.TypeSpec)
+				if !ok {
+					continue
+				}
+				ps.decls[ts.Name.Name] = ts.Type
+			}
+		}
+	}
+	for _, f := range ps.files {
+		for _, decl := range f.Decls {
+			gd, ok := decl.(*ast.GenDecl)
+			if !ok {
+				continue
+			}
+			switch gd.Tok {
+			case token.TYPE:
+				for _, spec := range gd.Specs {
+					ts, ok := spec.(*ast.TypeSpec)
+					if !ok {
+						continue
+					}
+					ps.addType(ts)
+				}
+			case token.CONST:
+				ps.addConsts(gd)
+			}
+		}
+	}
+
+	// pass 2: marker methods (they decide enum membership)
+	for _, f := range ps.files {
+		for _, decl := range f.Decls {
+			fd, ok := decl.(*ast.FuncDecl)
+			if !ok || fd.Recv == nil || len(fd.Recv.List) == 0 || len(fd.Body.List) != 0 {
+				continue
+			}
+			recv, ok := fd.Recv.List[0].Type.(*ast.StarExpr)
+			if !ok {
+				continue
+			}
+			id, ok := recv.X.(*ast.Ident)
+			if !ok {
+				continue
+			}
+			ps.methods[id.Name] = append(ps.methods[id.Name], fd.Name.Name)
+		}
+	}
+}
+
+func (ps *parserState) addType(ts *ast.TypeSpec) {
+	name := ts.Name.Name
+	switch t := ts.Type.(type) {
+	case *ast.StructType:
+		st := &structT{Name: name}
+		for _, fl := range t.Fields.List {
+			if len(fl.Names) == 0 {
+				// embedded field
+				base := embeddedName(fl.Type)
+				st.Fields = append(st.Fields, field{
+					Go:    base,
+					Kova:  kovaField(base),
+					Ref:   ref{Kind: kStruct, Name: base, GoText: base},
+					Embed: true,
+				})
+				continue
+			}
+			for _, n := range fl.Names {
+				if !n.IsExported() {
+					ps.warnings = append(ps.warnings,
+						fmt.Sprintf("unexported field kept out of the mirror: %s.%s (frontdump skips it)", name, n.Name))
+					continue
+				}
+				r := ps.mapType(name+"."+n.Name, fl.Type)
+				st.Fields = append(st.Fields, field{
+					Go:   n.Name,
+					Kova: kovaField(n.Name),
+					Ref:  r,
+				})
+			}
+		}
+		ps.m.Structs = append(ps.m.Structs, st)
+		ps.m.byName[name] = st
+		ps.order = append(ps.order, name)
+	case *ast.InterfaceType:
+		it := &ifaceT{Name: name}
+		for _, fl := range t.Methods.List {
+			if len(fl.Names) == 0 {
+				continue // embedded interface
+			}
+			m := fl.Names[0].Name
+			if m == "Span" {
+				continue
+			}
+			if it.Marker == "" {
+				it.Marker = m
+			}
+		}
+		ps.m.Ifaces = append(ps.m.Ifaces, it)
+		ps.m.byName[name] = it
+		ps.order = append(ps.order, name)
+	case *ast.Ident:
+		ps.aliases[name] = t.Name
+		ps.m.byName[name] = &aliasT{Name: name, Base: t.Name}
+		ps.order = append(ps.order, name)
+	default:
+		ps.warnings = append(ps.warnings,
+			fmt.Sprintf("unsupported type declaration %s: %T", name, ts.Type))
+	}
+}
+
+func (ps *parserState) addConsts(gd *ast.GenDecl) {
+	var lastType string
+	iotaVal := int64(-1)
+	for _, spec := range gd.Specs {
+		vs, ok := spec.(*ast.ValueSpec)
+		if !ok {
+			continue
+		}
+		iotaVal++
+		if vs.Type != nil {
+			lastType = typeName(vs.Type)
+		}
+		if lastType == "" {
+			continue
+		}
+		al, ok := ps.m.byName[lastType].(*aliasT)
+		if !ok {
+			continue
+		}
+		for i, n := range vs.Names {
+			val := strconv.FormatInt(iotaVal, 10)
+			if i < len(vs.Values) {
+				v, ok := constValue(vs.Values[i], iotaVal)
+				if !ok {
+					ps.warnings = append(ps.warnings,
+						fmt.Sprintf("const %s: cannot evaluate %T, falling back to the iota index", n.Name, vs.Values[i]))
+				}
+				val = v
+			}
+			al.Consts = append(al.Consts, constDecl{Name: n.Name, Val: val})
+		}
+	}
+}
+
+// constValue renders a constant's value as a literal Kova can paste in.
+// String literals (diagnostic codes) and integer iota expressions are the only
+// shapes pkg/diagnostics and pkg/ast use.
+func constValue(e ast.Expr, iotaVal int64) (string, bool) {
+	switch v := e.(type) {
+	case *ast.BasicLit:
+		switch v.Kind {
+		case token.INT:
+			if _, err := strconv.ParseInt(v.Value, 0, 64); err == nil {
+				return v.Value, true
+			}
+		case token.STRING:
+			return v.Value, true
+		}
+	case *ast.Ident:
+		if v.Name == "iota" {
+			return strconv.FormatInt(iotaVal, 10), true
+		}
+	case *ast.BinaryExpr:
+		return intBin(v, iotaVal)
+	case *ast.UnaryExpr:
+		if v.Op == token.SUB {
+			if x, ok := intValue(v.X, iotaVal); ok {
+				return strconv.FormatInt(-x, 10), true
+			}
+		}
+	}
+	return "", false
+}
+
+func intBin(v *ast.BinaryExpr, iotaVal int64) (string, bool) {
+	x, ok1 := intValue(v.X, iotaVal)
+	y, ok2 := intValue(v.Y, iotaVal)
+	if !ok1 || !ok2 {
+		return "", false
+	}
+	switch v.Op {
+	case token.ADD:
+		return strconv.FormatInt(x+y, 10), true
+	case token.SUB:
+		return strconv.FormatInt(x-y, 10), true
+	case token.MUL:
+		return strconv.FormatInt(x*y, 10), true
+	case token.SHL:
+		return strconv.FormatInt(x<<uint(y), 10), true
+	}
+	return "", false
+}
+
+func intValue(e ast.Expr, iotaVal int64) (int64, bool) {
+	switch v := e.(type) {
+	case *ast.BasicLit:
+		if v.Kind == token.INT {
+			n, err := strconv.ParseInt(v.Value, 0, 64)
+			return n, err == nil
+		}
+	case *ast.Ident:
+		if v.Name == "iota" {
+			return iotaVal, true
+		}
+	case *ast.BinaryExpr:
+		s, ok := intBin(v, iotaVal)
+		if !ok {
+			return 0, false
+		}
+		n, err := strconv.ParseInt(s, 10, 64)
+		return n, err == nil
+	case *ast.UnaryExpr:
+		if v.Op == token.SUB {
+			if x, ok := intValue(v.X, iotaVal); ok {
+				return -x, true
+			}
+		}
+	}
+	return 0, false
+}
+
+func embeddedName(e ast.Expr) string {
+	switch t := e.(type) {
+	case *ast.StarExpr:
+		return embeddedName(t.X)
+	case *ast.Ident:
+		return t.Name
+	case *ast.SelectorExpr:
+		return t.Sel.Name
+	}
+	return "?"
+}
+
+func typeName(e ast.Expr) string {
+	switch t := e.(type) {
+	case *ast.Ident:
+		return t.Name
+	case *ast.SelectorExpr:
+		return t.Sel.Name
+	case *ast.StarExpr:
+		return typeName(t.X)
+	}
+	return ""
+}
+
+// mapType converts a Go type expression into a ref.
+func (ps *parserState) mapType(where string, e ast.Expr) ref {
+	switch t := e.(type) {
+	case *ast.StarExpr:
+		r := ps.mapType(where, t.X)
+		r.Ptr = true
+		r.GoText = "*" + r.GoText
+		return r
+	case *ast.ArrayType:
+		if t.Len != nil {
+			panic(fmt.Sprintf("%s: fixed-size array types are not mirrored: %s", where, exprString(t)))
+		}
+		r := ps.mapType(where, t.Elt)
+		r.Slice = true
+		r.GoText = "[]" + r.GoText
+		return r
+	case *ast.MapType:
+		panic(fmt.Sprintf("%s: map types are not mirrored: %s", where, exprString(t)))
+	case *ast.InterfaceType:
+		if t.Methods != nil && len(t.Methods.List) > 0 {
+			panic(fmt.Sprintf("%s: anonymous non-empty interface is not mirrored", where))
+		}
+		return ref{Kind: kIface, Name: "Node", GoText: "any"}
+	case *ast.SelectorExpr:
+		pkg := typeName(t.X)
+		switch {
+		case pkg == "diagnostics" && t.Sel.Name == "Span":
+			return ref{Kind: kSpan, Name: "Span", GoText: "diagnostics.Span"}
+		case pkg == "diagnostics" && t.Sel.Name == "Position":
+			return ref{Kind: kPos, Name: "Position", GoText: "diagnostics.Position"}
+		}
+		panic(fmt.Sprintf("%s: external type %s.%s has no mirror", where, pkg, t.Sel.Name))
+	case *ast.Ident:
+		switch t.Name {
+		case "string":
+			return ref{Kind: kScalar, Name: "String", GoText: "string"}
+		case "bool":
+			return ref{Kind: kScalar, Name: "bool", GoText: "bool"}
+		case "int", "int64":
+			return ref{Kind: kScalar, Name: "i64", GoText: t.Name}
+		case "int32", "rune":
+			return ref{Kind: kScalar, Name: "i32", GoText: t.Name}
+		case "int16":
+			return ref{Kind: kScalar, Name: "i16", GoText: t.Name}
+		case "int8":
+			return ref{Kind: kScalar, Name: "i8", GoText: t.Name}
+		case "uint8", "byte":
+			return ref{Kind: kScalar, Name: "u8", GoText: t.Name}
+		case "uint16":
+			return ref{Kind: kScalar, Name: "u16", GoText: t.Name}
+		case "uint32":
+			return ref{Kind: kScalar, Name: "u32", GoText: t.Name}
+		case "uint", "uint64":
+			return ref{Kind: kScalar, Name: "u64", GoText: t.Name}
+		case "float64":
+			return ref{Kind: kScalar, Name: "f64", GoText: t.Name}
+		case "float32":
+			return ref{Kind: kScalar, Name: "f32", GoText: t.Name}
+		}
+		// a name declared in one of the parsed files
+		if decl, ok := ps.decls[t.Name]; ok {
+			switch d := decl.(type) {
+			case *ast.StructType:
+				return ref{Kind: kStruct, Name: t.Name, GoText: t.Name}
+			case *ast.InterfaceType:
+				return ref{Kind: kIface, Name: t.Name, GoText: t.Name}
+			case *ast.Ident:
+				if base, ok := scalarName(d.Name); ok {
+					_ = base
+					return ref{Kind: kNamed, Name: t.Name, GoText: t.Name}
+				}
+			}
+		}
+		panic(fmt.Sprintf("%s: unknown type %s", where, t.Name))
+	}
+	panic(fmt.Sprintf("%s: unsupported type expression %T", where, e))
+}
+
+func exprString(e ast.Expr) string {
+	return fmt.Sprintf("%T", e)
+}
+
+// resolve turns forward references into struct vs iface, and attaches enum
+// variants to their interfaces.
+func (ps *parserState) resolve() {
+	fix := func(r *ref) {
+		if r.Kind != kStruct {
+			return
+		}
+		if it, ok := ps.m.byName[r.Name].(*ifaceT); ok {
+			r.Kind = kIface
+			_ = it
+		}
+	}
+	for _, st := range ps.m.Structs {
+		for i := range st.Fields {
+			fix(&st.Fields[i].Ref)
+		}
+	}
+	for _, it := range ps.m.Ifaces {
+		ps.m.byName[it.Name] = it
+	}
+
+	for _, it := range ps.m.Ifaces {
+		if it.Name == "Node" {
+			// every node struct carries Base and therefore implements Node
+			for _, st := range ps.m.Structs {
+				for _, f := range st.Fields {
+					if f.Embed && f.Go == "Base" {
+						it.Variants = append(it.Variants, st.Name)
+					}
+				}
+			}
+			continue
+		}
+		if it.Marker == "" {
+			continue
+		}
+		for _, st := range ps.m.Structs {
+			for _, m := range ps.methods[st.Name] {
+				if m == it.Marker {
+					it.Variants = append(it.Variants, st.Name)
+					break
+				}
+			}
+		}
+	}
+
+	// aliases pick up their constants
+	for _, al := range ps.m.Aliases {
+		if a, ok := ps.m.byName[al.Name].(*aliasT); ok {
+			al.Consts = a.Consts
+		}
+	}
+}
+
+// ---------------------------------------------------------------------------
+// naming
+// ---------------------------------------------------------------------------
+
+var kovaReserved = map[string]bool{
+	"as": true, "break": true, "const": true, "continue": true, "copy": true,
+	"drop": true, "else": true, "enum": true, "false": true, "fn": true,
+	"for": true, "if": true, "impl": true, "in": true, "let": true, "loop": true,
+	"match": true, "mod": true, "move": true, "mut": true, "pub": true,
+	"ref": true, "return": true, "self": true, "struct": true, "trait": true,
+	"true": true, "type": true, "use": true, "var": true, "while": true,
+	"span": true, "Self": true,
+}
+
+// snake converts a Go exported identifier into Kova's snake_case convention.
+func snake(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= 'A' && c <= 'Z' {
+			prevLower := i > 0 && s[i-1] >= 'a' && s[i-1] <= 'z'
+			nextLower := i+1 < len(s) && s[i+1] >= 'a' && s[i+1] <= 'z'
+			if i > 0 && (prevLower || (nextLower && s[i-1] >= 'A' && s[i-1] <= 'Z')) {
+				b.WriteByte('_')
+			}
+			b.WriteByte(c + 32)
+			continue
+		}
+		b.WriteByte(c)
+	}
+	return b.String()
+}
+
+func kovaField(goName string) string {
+	n := snake(goName)
+	if kovaReserved[n] || n == "" {
+		n += "_"
+	}
+	if n[0] >= '0' && n[0] <= '9' {
+		n = "f_" + n
+	}
+	return n
+}
+
+// kovaType renders a ref as a Kova type, wrapping each indirection in a Vec.
+func kovaType(r ref) string {
+	var t string
+	switch r.Kind {
+	case kSpan, kPos:
+		t = r.Name
+	case kStruct, kIface, kNamed:
+		t = r.Name
+	case kScalar:
+		t = r.Name
+	}
+	if r.Ptr {
+		t = "Vec<" + t + ">"
+	}
+	if r.Slice {
+		t = "Vec<" + t + ">"
+	}
+	return t
+}
+
+// ---------------------------------------------------------------------------
+// emission
+// ---------------------------------------------------------------------------
+
+const header = `// Code generated by cmd/astgen. DO NOT EDIT.
+//
+// This file mirrors stage-0's pkg/ast field for field so that both front ends
+// can print the same dump. Field order is significant: the dumper walks fields
+// in declaration order, so a reordered field is a dump mismatch.
+//
+// Kova has no by-value recursive types (E-TYPE-027), so every Go pointer,
+// slice and interface is mirrored as a Vec:
+//
+//   *T       -> Vec<T>   empty Vec == nil pointer, one element == pointee
+//   []T      -> Vec<T>   element order preserved
+//   Node     -> the Node/Item/... enum below
+`
+
+func generate(m *model) string {
+	var b strings.Builder
+	b.WriteString(header)
+
+	// positions first: Span/Position are referenced by everything else.
+	if p, ok := m.byName["Position"].(*structT); ok {
+		writeStruct(&b, p)
+	}
+	if s, ok := m.byName["Span"].(*structT); ok {
+		writeStruct(&b, s)
+	}
+
+	for _, name := range typeOrder(m) {
+		switch t := m.byName[name].(type) {
+		case *structT:
+			if t.Name == "Position" || t.Name == "Span" {
+				continue
+			}
+			writeStruct(&b, t)
+		case *ifaceT:
+			writeIface(&b, t)
+		case *aliasT:
+			writeAlias(&b, t)
+		}
+	}
+	return b.String()
+}
+
+func typeOrder(m *model) []string {
+	var out []string
+	for _, st := range m.Structs {
+		out = append(out, st.Name)
+	}
+	for _, it := range m.Ifaces {
+		out = append(out, it.Name)
+	}
+	for _, al := range m.Aliases {
+		out = append(out, al.Name)
+	}
+	return out
+}
+
+func writeStruct(b *strings.Builder, st *structT) {
+	fmt.Fprintf(b, "pub struct %s {\n", st.Name)
+	for _, f := range st.Fields {
+		fmt.Fprintf(b, "    %s: %s, // Go: %s\n", f.Kova, kovaType(f.Ref), f.Ref.GoText)
+	}
+	b.WriteString("}\n\n")
+}
+
+func writeIface(b *strings.Builder, it *ifaceT) {
+	if len(it.Variants) == 0 {
+		fmt.Fprintf(b, "// %s has no implementing node in pkg/ast\n\n", it.Name)
+		return
+	}
+	fmt.Fprintf(b, "pub enum %s {\n", it.Name)
+	for _, v := range it.Variants {
+		fmt.Fprintf(b, "    %s(%s),\n", v, v)
+	}
+	b.WriteString("}\n\n")
+}
+
+func scalarName(goName string) (string, bool) {
+	r := scalarByGoName(goName)
+	if r == "" {
+		return "", false
+	}
+	return r, true
+}
+
+func scalarByGoName(goName string) string {
+	switch goName {
+	case "string":
+		return "String"
+	case "bool":
+		return "bool"
+	case "int", "int64":
+		return "i64"
+	case "int32", "rune":
+		return "i32"
+	case "int16":
+		return "i16"
+	case "int8":
+		return "i8"
+	case "uint8", "byte":
+		return "u8"
+	case "uint16":
+		return "u16"
+	case "uint32":
+		return "u32"
+	case "uint", "uint64":
+		return "u64"
+	case "float64":
+		return "f64"
+	case "float32":
+		return "f32"
+	}
+	return ""
+}
+
+func writeAlias(b *strings.Builder, al *aliasT) {
+	base := al.Base
+	if s := scalarByGoName(al.Base); s != "" {
+		base = s
+	}
+	switch base {
+	case "int", "int64":
+		base = "i64"
+	case "int32":
+		base = "i32"
+	case "int16":
+		base = "i16"
+	case "int8":
+		base = "i8"
+	case "uint8":
+		base = "u8"
+	case "uint16":
+		base = "u16"
+	case "uint32":
+		base = "u32"
+	case "uint", "uint64":
+		base = "u64"
+	}
+	fmt.Fprintf(b, "pub type %s = %s\n", al.Name, base)
+	for _, c := range al.Consts {
+		fmt.Fprintf(b, "pub const %s: %s = %s\n", c.Name, al.Name, c.Val)
+	}
+	b.WriteString("\n")
+}
+
+// manifest is the verification surface: one line per (struct, field) in
+// declaration order, so a dropped or reordered field is a text diff.
+func manifest(m *model) string {
+	var b strings.Builder
+	b.WriteString("# generated by cmd/astgen; one line per field, declaration order\n")
+	for _, st := range m.Structs {
+		for i, f := range st.Fields {
+			embed := ""
+			if f.Embed {
+				embed = "\tembedded"
+			}
+			fmt.Fprintf(&b, "struct\t%s\t%d\t%s\t%s\t%s\t%s%s\n",
+				st.Name, i, f.Kova, f.Go, f.Ref.Kind, kovaType(f.Ref), embed)
+		}
+	}
+	for _, it := range m.Ifaces {
+		fmt.Fprintf(&b, "enum\t%s\tmarker=%s\tvariants=%s\n", it.Name, it.Marker, strings.Join(it.Variants, ","))
+	}
+	for _, al := range m.Aliases {
+		names := make([]string, 0, len(al.Consts))
+		for _, c := range al.Consts {
+			names = append(names, fmt.Sprintf("%s=%s", c.Name, c.Val))
+		}
+		fmt.Fprintf(&b, "alias\t%s\t%s\t%s\n", al.Name, al.Base, strings.Join(names, ","))
+	}
+	return b.String()
+}
+
+// ---------------------------------------------------------------------------
+// main
+// ---------------------------------------------------------------------------
+
+func main() {
+	var (
+		check = flag.Bool("check", false, "verify the generated files are up to date")
+		out   = flag.String("out", "compiler", "output directory")
+	)
+	flag.Parse()
+
+	ps := newParser()
+	for _, dir := range []string{"pkg/diagnostics", "pkg/ast"} {
+		if err := ps.addDir(dir); err != nil {
+			fmt.Fprintf(os.Stderr, "astgen: %v\n", err)
+			os.Exit(1)
+		}
+	}
+	ps.build()
+	// diagnostics.Position / diagnostics.Span are mirrored as Kova structs too.
+	ps.resolve()
+
+	for _, w := range ps.warnings {
+		fmt.Fprintf(os.Stderr, "astgen: note: %s\n", w)
+	}
+
+	astSrc := generate(ps.m)
+	man := manifest(ps.m)
+
+	files := map[string]string{
+		filepath.Join(*out, "ast.kova"):   astSrc,
+		filepath.Join(*out, "ast.shape"):  man,
+	}
+	names := make([]string, 0, len(files))
+	for n := range files {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+
+	if *check {
+		stale := false
+		for _, n := range names {
+			old, err := os.ReadFile(n)
+			if err != nil || string(old) != files[n] {
+				fmt.Fprintf(os.Stderr, "astgen: %s is stale\n", n)
+				stale = true
+			}
+		}
+		if stale {
+			os.Exit(1)
+		}
+		fmt.Println("astgen: generated files are up to date")
+		return
+	}
+
+	for _, n := range names {
+		if err := os.MkdirAll(filepath.Dir(n), 0o755); err != nil {
+			fmt.Fprintf(os.Stderr, "astgen: %v\n", err)
+			os.Exit(1)
+		}
+		if err := os.WriteFile(n, []byte(files[n]), 0o644); err != nil {
+			fmt.Fprintf(os.Stderr, "astgen: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("astgen: wrote %s\n", n)
+	}
+}
