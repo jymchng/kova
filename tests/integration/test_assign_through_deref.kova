@@ -1,0 +1,46 @@
+// Writing through a raw pointer, unparenthesised.
+//
+// `*p = v` is the spelling a runtime written in Kova needs for every header
+// store: the pointer is the only expression that names heap storage, and
+// wrapping it in parentheses (`(*p) = v`) was a workaround for a parser that
+// read the leading `*` as the multiplication of the statement above it. Every
+// store below is written without those parentheses and, except where a `;`
+// matters for a different reason, without a terminator either - the statement
+// boundary is the newline, and `*` no longer swallows it.
+//
+// The last store is the case that used to be a *silent no-op* in the other
+// direction: `*p = v` parsed, but a target that is not a place at all
+// (`*p + 1 = v`) was accepted by the checker too, so the store went to a
+// temporary and the program ran as if the statement had never been written.
+// That shape is now E-TYPE-001; this fixture pins the writes that do happen.
+
+struct Header {
+    magic: u32
+    len: u32
+}
+
+fn main() {
+    let p: *u8 = malloc(16)
+    *p = 65u8
+    println((*p) as i32)
+
+    *(p + 1) = 66u8
+    println((*(p + 1)) as i32)
+
+    // A pointer to a pointer: two dereferences, no parentheses.
+    let mut q: *u8 = p
+    let pp: **u8 = (&q) as **u8
+    **pp = 67u8
+    println((*q) as i32)
+
+    // A header written field by field, then as a whole.
+    let h: *Header = p as *Header
+    (*h).magic = 1u32
+    (*h).len = 2u32
+    println((*h).magic as i64)
+    println((*h).len as i64)
+
+    *h = Header { magic: 7u32, len: 8u32 }
+    println((*h).magic as i64)
+    println((*h).len as i64)
+}

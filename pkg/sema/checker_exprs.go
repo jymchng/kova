@@ -315,6 +315,19 @@ func (c *checker) checkStmt(s ast.Stmt) Stmt {
 		if target != nil {
 			targetTy = target.Type()
 		}
+		// The target must be a place a store can write through. Nothing checked
+		// this before: only the destructuring form below validated its targets,
+		// so `*p + 1 = v` type-checked, the store went to a temporary that was
+		// never read again, and the program ran as if the statement were not
+		// there. A dereference *is* such a place - `*p = v` writes the storage
+		// the pointer names - which is why the raw-pointer escape hatch needs no
+		// parentheses on the left of `=`.
+		if target != nil && !isAssignablePlace(target) {
+			c.bag.Error(diagnostics.EType001, v.Target.Span(),
+				"cannot assign to this expression: an assignment target must be a local, a field, an element or a dereference (`*p`), and `%s` is none of them",
+				exprText(target))
+			return nil
+		}
 		// An assignment target is a declared type, exactly like a `let`
 		// annotation, so the value gets the same treatment: it is checked
 		// against the target (a match on the right-hand side unifies its arms

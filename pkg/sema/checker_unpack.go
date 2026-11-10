@@ -405,7 +405,12 @@ func isDiscardTarget(t ast.Expr) bool {
 }
 
 // isAssignablePlace reports whether a checked expression is something a store can
-// write through: a local, a field of one, or an element of one.
+// write through: a local, a field of one, an element of one, or a dereference.
+//
+// A dereference is a place whatever its operand is. `*p` names the storage the
+// pointer points at, so `*(next_slot()) = v` and `(*h).magic = v` both write
+// through it; the operand is not required to be a place itself, any more than
+// the index of an element need be.
 func isAssignablePlace(e Expr) bool {
 	switch v := e.(type) {
 	case *VarExpr:
@@ -414,6 +419,8 @@ func isAssignablePlace(e Expr) bool {
 		return isAssignablePlace(v.Recv)
 	case *IndexExpr:
 		return isAssignablePlace(v.Recv)
+	case *DerefExpr:
+		return true
 	}
 	return false
 }
@@ -460,6 +467,24 @@ func exprText(e Expr) string {
 		if lit, ok := v.Idx.(*IntLit); ok {
 			return fmt.Sprintf("%s[%d]", exprText(v.Recv), lit.Val)
 		}
+	case *DerefExpr:
+		// A dereference is a place on its own, but it can appear inside a
+		// target that is *not* one (`*p + 1 = v`), and naming it is what makes
+		// that diagnostic readable.
+		return "*" + exprText(v.Inner)
+	case *BinaryExpr:
+		return exprText(v.L) + " " + v.Op + " " + exprText(v.R)
+	case *IntLit:
+		return fmt.Sprintf("%d", v.Val)
+	case *CallExpr:
+		name := v.BuiltinName
+		if v.Callee != nil {
+			name = v.Callee.Name
+		}
+		if name == "" {
+			return "a call result"
+		}
+		return name + "(...)"
 	}
 	return "this place"
 }

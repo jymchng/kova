@@ -692,8 +692,14 @@ place       = IDENT | place "." IDENT | place "[" expr "]" | "*" expr ;
 
 The target MUST be a local binding, a field projection, an index, or a
 dereference. Any other target is `E-TYPE-001` ("cannot assign to this
-expression"). The value is checked against the target's type with the same
-conversions and literal-fit rules as a `let` annotation.
+expression"), which names the offending expression - `*p + 1 = v` is
+rejected because a sum names no storage, even though `*p` alone does. The
+value is checked against the target's type with the same conversions and
+literal-fit rules as a `let` annotation.
+
+A dereference needs no parentheses: `*p = v` is the spelling, not
+`(*p) = v`. Both parse, but only the first was ever intended; chapter 03
+4.5 records why the second used to be the only one that worked.
 
 A compound assignment `place op= value` reads the place, applies `op`, and writes
 the result back. The place is evaluated once.
@@ -723,6 +729,20 @@ discarded. The semicolon may be omitted at the end of a block, in which case the
 expression is the block's value. A non-trailing expression without a semicolon is
 still a statement; the parser uses the line and block structure of chapter 02 to
 decide where the expression ends.
+
+The one ambiguity a line break has to settle is a statement that begins with
+`*`, because `*` can continue the expression above it as a multiplication. A
+`*` that starts a line begins a new statement - a dereference target - when the
+rest of that line carries an assignment operator; otherwise it continues the
+expression, so a product split over two lines is still a product:
+
+```kova
+let p: *u8 = malloc(16)
+*p = 1u8                  // a store through p: two statements, not one product
+
+let area = width
+    * height              // no assignment on the line: one product
+```
 
 ### 12.5 `return`
 

@@ -1,0 +1,16 @@
+// An assignment target that is not a place is rejected, not silently dropped.
+//
+// `*p + 1` parses as an assignment target (the statement parser's job is the
+// syntax), but it names no storage: the checker used to accept it and codegen
+// stored into a temporary nothing read again, so the statement was a no-op that
+// left no trace. A dereference *is* a place, which is what makes `*p = v` legal;
+// a sum of one is not.
+
+extern "C" fn malloc(n: usize) -> *u8;
+
+fn main() {
+    let p: *u8 = malloc(8)
+    *p = 1u8
+    *p + 1 = 2u8
+    println((*p) as i32)
+}

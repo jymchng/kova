@@ -218,6 +218,9 @@ func (p *Parser) parseAdd() ast.Expr {
 func (p *Parser) parseMul() ast.Expr {
         left := p.parseUnary()
         for p.check(lexer.OpStar) || p.check(lexer.OpSlash) || p.check(lexer.OpPercent) {
+                if p.check(lexer.OpStar) && p.starStartsAssignmentStatement() {
+                        break
+                }
                 op := "*"
                 switch p.peek().Kind {
                 case lexer.OpSlash:
@@ -230,6 +233,57 @@ func (p *Parser) parseMul() ast.Expr {
                 left = &ast.BinaryExpr{Base: ast.Base{S: p.spanFromExpr(left)}, Op: op, L: left, R: right}
         }
         return left
+}
+
+// starStartsAssignmentStatement reports whether the `*` the multiplication loop
+// is about to consume actually begins the next statement - `*p = v`, `*h = H
+// { .. }`, `**pp = v` - writing through a raw pointer, instead of continuing
+// the expression on the previous line with a multiplication.
+//
+// Newlines do not end a statement in Kova: a statement ends where the next
+// token cannot continue it. `*` can always continue one, because it is the
+// multiplication operator, so a dereference statement written without a
+// terminating `;` was glued to the statement above it and then failed at its
+// `=`:
+//
+//        let p: *u8 = malloc(16)
+//        *p = 1u8          // read as `malloc(16) * p`, then E-PARSE-016 at '='
+//
+// The parenthesised spelling escaped this only because a line that starts with
+// `(` after a `}` or a `;` has no left operand to continue - which is why the
+// ported runtime writes `(*status) = first` in that position, and why spec/03
+// 4.5 recorded the wart.
+//
+// The rule is confined to a `*` that *starts a line*, and it decides in favour
+// of the statement reading only when the rest of that line carries an
+// assignment operator before the statement ends. Every other case stays an
+// ordinary multiplication, so a product whose `*` was moved to the next line
+// (`let x = a` newline `* b`) still parses as a product.
+func (p *Parser) starStartsAssignmentStatement() bool {
+        star := p.peek()
+        if p.pos == 0 {
+                return false
+        }
+        // A `*` on the same line as the token before it is an ordinary
+        // multiplication: a statement cannot end in the middle of a line
+        // without a `;`.
+        if star.Span.Start.Line == p.tokens[p.pos-1].Span.End.Line {
+                return false
+        }
+        line := star.Span.Start.Line
+        for i := p.pos; i < len(p.tokens); i++ {
+                t := p.tokens[i]
+                // The lookahead stops at the end of the input, at the end of the
+                // line, and at a `;`: a `;` terminates the statement before any
+                // assignment can appear, so this `*` is a multiplication.
+                if t.Kind == lexer.TokenEOF || t.Kind == lexer.OpSemi || t.Span.Start.Line != line {
+                        return false
+                }
+                if isAssignOp(t.Kind) {
+                        return true
+                }
+        }
+        return false
 }
 
 func (p *Parser) parseUnary() ast.Expr {

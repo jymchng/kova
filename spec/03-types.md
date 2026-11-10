@@ -306,10 +306,20 @@ There is no `null` value of pointer type in the conforming language. The token
 undefined name (chapter 11). An allocation result is tested against zero
 through `p as usize == 0`.
 
-On the left of a plain `=` a dereference must be parenthesized - `(*p) = v`,
-not `*p = v`; the statement parser reads a leading `*` as an unwritten
-multiplicand. `*p += v` is accepted, and `(*p).field = v` is the form used for
-a header.
+A dereference is an assignment target like any other place, so the plain
+spelling is the one to use: `*p = v`, `*h = H { magic: 1, len: 2 }`, `**pp = v`
+and `*p += v` all write the storage the pointer names, and `(*h).field = v`
+names a header field.
+
+No parentheses are needed on the left of `=`. They never were a style choice:
+without a terminating `;` the statement parser read a line-leading `*` as the
+multiplication of the statement above it, so `(*p) = v` was the only spelling
+that reached the assignment and `*p = v` was `E-PARSE-016` ("expected
+expression, found ="). A `*` that begins a line now begins a dereference
+statement whenever that line carries an assignment operator, so both spellings
+work and the unparenthesised one is preferred; chapter 05 12.3 and 12.4 state
+the rule, and a product whose `*` was moved to the next line still parses as a
+product.
 
 ### 4.6 Function types
 
