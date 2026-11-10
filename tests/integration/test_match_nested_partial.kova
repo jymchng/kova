@@ -1,0 +1,16 @@
+// test_match_nested_partial.kova - a variant covered only by a *refutable*
+// payload pattern is not covered.
+//
+// `Some(Some(v))` matches `Some(Some(..))`; `Some(None)` falls through. Before
+// the nested coverage pass the match was accepted and the program exited 255
+// with no output, because the emitter's fall-off-the-end trap was reachable.
+fn unwrap_twice(o: Option[Option[i32]]) -> i32 {
+    match o {
+        Some(Some(v)) => return v,
+        None => return 0 - 2,
+    }
+}
+
+fn main() {
+    println(f"{unwrap_twice(Some(None))}")
+}

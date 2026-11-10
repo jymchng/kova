@@ -1,0 +1,45 @@
+// test_enum_value_shadows_builtin.kova - `enum Value` is a user type.
+//
+// `Value` used to be on the parser's list of unshadowable primitive names, so
+// an annotation `v: Value` resolved to the built-in heterogeneous `Value`
+// struct while `Value::P(..)` resolved to the user enum. Matching the enum then
+// reported `E-ENUM-012: pattern is an enum variant, but the scrutinee has type
+// struct` against correct code. A name a program can declare is resolved like
+// any other name.
+struct Point { x: i32, y: i32 }
+
+enum Value {
+    Point(Point),
+    Pair(String, i32),
+    Empty,
+}
+
+fn describe(v: Value) -> String {
+    match v {
+        Value::Point(p) => return f"point {p.x},{p.y}",
+        Value::Pair(s, n) => return f"pair {s} {n}",
+        Value::Empty => return "empty",
+    }
+}
+
+fn annotated(v: Value) -> i32 {
+    match v {
+        Value::Point(p) => return p.x + p.y,
+        Value::Pair(_s, n) => return n,
+        Value::Empty => return 0,
+    }
+}
+
+fn main() {
+    let a = Value::Point(Point { x: 3, y: 4 })
+    let b = Value::Pair("hi", 9)
+    let c = Value::Empty
+    println(describe(a))
+    println(describe(b))
+    println(describe(c))
+    let point = Value::Point(Point { x: 1, y: 2 })
+    println(f"sum = {annotated(point)}")
+    let pair = Value::Pair("x", 5)
+    println(f"n = {annotated(pair)}")
+    println(f"empty = {annotated(Value::Empty)}")
+}

@@ -1,0 +1,58 @@
+// tests/acceptance/program1_generic_constructors_angle/main.kova
+//
+// Acceptance Program 1 (angle spelling) - explicit generic enum constructors
+// written as `Ok::<i32, String>(42)`.
+//
+// Kova's own turbofish is the bracket form (`Ok[i32, String](42)`), which
+// program1_generic_constructors exercises. The `::<...>` spelling is the same
+// declaration in the grammar people arrive with from Rust, and it must be
+// honoured rather than dropped: every line below reads the payload back, so a
+// compiler that discarded the written types builds a value it cannot unwrap.
+//
+// Rejections: program1_generic_constructors_angle_arity.
+
+use std::io
+
+fn from_function() -> Result[Option[i32], String] {
+    // Explicit arguments on both constructors, nested.
+    return Ok::<Option<i32>, String>(Some::<i32>(11))
+}
+
+fn show_result(label: &str, r: Result[i32, String]) {
+    match r {
+        Ok(v) => io::println(f"{label}: ok {v}"),
+        Err(m) => io::println(f"{label}: err {m}"),
+    }
+}
+
+fn main() {
+    let explicit_ok: Result[i32, String] = Ok::<i32, String>(42)
+    let explicit_err: Result[i32, String] = Err::<i32, String>("bad")
+    let explicit_some: Option[i32] = Some::<i32>(7)
+    let explicit_none: Option[i32] = None::<i32>
+
+    show_result("explicit ok", explicit_ok)
+    show_result("explicit err", explicit_err)
+
+    match explicit_some {
+        Some(v) => io::println(f"explicit some: some {v}"),
+        None => io::println("explicit some: none"),
+    }
+    match explicit_none {
+        Some(v) => io::println(f"explicit none: some {v}"),
+        None => io::println("explicit none: none"),
+    }
+
+    // The written arguments decide the type, so the payload reads back as the
+    // type the program named - not as a default.
+    let payload: i32 = explicit_ok.unwrap()
+    io::println(f"payload: {payload}")
+
+    match from_function() {
+        Ok(o) => match o {
+            Some(v) => io::println(f"from function: ok some {v}"),
+            None => io::println("from function: ok none"),
+        },
+        Err(m) => io::println(f"from function: err {m}"),
+    }
+}

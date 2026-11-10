@@ -1,0 +1,26 @@
+// test_generic_ctor_angle_style.kova - the `::<...>` spelling of explicit type
+// arguments on a variant constructor.
+//
+// Kova already accepted the bracket spelling (`Ok[i32, String](42)`). The
+// angle spelling is the same declaration in the grammar Rust users reach for,
+// and it must not be silently dropped: the arguments are parsed into the same
+// two AST fields the bracket form fills, so the argument-count check, the
+// "that is not a type" check and monomorphization all see one list.
+//
+// Every line below asserts on the *honoured* arguments: a compiler that
+// discarded them would build `Result<_, _>` and fail to unwrap an i32.
+fn main() {
+    let a = Ok::<i32, String>(42)
+    let b = Err::<i32, String>("bad input")
+    let c = Some::<i32>(7)
+    let d = None::<i32>
+
+    println(f"ok payload = {a.unwrap()}")
+    println(f"some payload = {c.unwrap()}")
+    println(f"none default = {d.unwrap_or(0 - 1)}")
+
+    match b {
+        Ok(v) => println(f"unexpected ok {v}"),
+        Err(m) => println(f"err payload = {m}"),
+    }
+}

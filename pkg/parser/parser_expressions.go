@@ -691,6 +691,56 @@ func (p *Parser) parseTurbofishMaybe(path []string) ([]string, []ast.Type, []ast
         return path, nil, nil
 }
 
+// parseAngleTypeArgs parses the explicit type-argument list of the
+// angle-bracket turbofish: the `<Type, ...>` of `Ok::<i32, String>(42)`.
+//
+// It produces the same (types, raw args) pair parseTurbofishMaybe produces for
+// `Ok[i32, String](42)`, so everything downstream - argument-count checking,
+// "the type argument is not a type" checking, monomorphization, codegen - sees
+// one representation however the program spelled the list.
+//
+// A `>>` token closes the list: the lexer merges two adjacent `>` characters,
+// and the only way to get one here is a nested angle list whose outer closing
+// `>` was merged. Consuming it closes this list, which is the right reading for
+// `Foo::<Bar<i32>>` - the inner list belongs to `Bar<i32>` and was already
+// consumed by parseType.
+func (p *Parser) parseAngleTypeArgs() ([]ast.Type, []ast.TurbofishArg) {
+        p.expect(lexer.OpLT, "'<'")
+        var args []ast.Type
+        var rawArgs []ast.TurbofishArg
+        for !p.check(lexer.OpGT) && !p.check(lexer.OpShr) && !p.atEnd() {
+                argTok := p.peek()
+                if p.check(lexer.TokenIntLit) || p.check(lexer.TokenBoolLit) || p.check(lexer.TokenStringLit) || p.check(lexer.OpMinus) {
+                        valExpr := p.parseExpr()
+                        rawArgs = append(rawArgs, ast.TurbofishArg{Span: argTok.Span, IsType: false, Expr: valExpr})
+                } else {
+                        ty := p.parseType()
+                        if ty == nil {
+                                break
+                        }
+                        args = append(args, ty)
+                        rawArgs = append(rawArgs, ast.TurbofishArg{Span: argTok.Span, IsType: true, Type: ty})
+                }
+                if !p.accept(lexer.OpComma) {
+                        break
+                }
+        }
+        closed := p.accept(lexer.OpGT)
+        if !closed && p.check(lexer.OpShr) {
+                p.advance()
+                closed = true
+        }
+        if !closed {
+                p.expect(lexer.OpGT, "'>'")
+                return args, rawArgs
+        }
+        if len(rawArgs) == 0 {
+                p.errorf(diagnostics.EParse021, p.peek().Span,
+                        "an explicit type-argument list cannot be empty; write the types, as `Ok::<i32, String>(..)`, or omit `::<>` and let inference determine them")
+        }
+        return args, rawArgs
+}
+
 func (p *Parser) parsePrimary() ast.Expr {
         startTok := p.peek()
         switch p.peek().Kind {
@@ -710,11 +760,43 @@ func (p *Parser) parsePrimary() ast.Expr {
                 headTok := p.peek()
                 path := []string{p.advance().Value}
                 p.rejectPathPrefix(path[0], headTok.Span)
+                // `Name::<Type, ...>` - the angle-bracket spelling of the same
+                // explicit type arguments `Name[Type, ...]` carries. It is
+                // parsed here, inside the path loop, because the list sits
+                // exactly where a path segment would: `Ok::<i32, String>(42)`
+                // is the path `Ok`, then `::`, then the type list, then the
+                // call. A `::` followed by `<` cannot be anything else, so no
+                // lookahead is needed and `a < b` is untouched.
+                var angleArgs []ast.Type
+                var angleRaw []ast.TurbofishArg
+        pathSegments:
                 for p.accept(lexer.OpDoubleColon) {
+                        if p.check(lexer.OpLT) {
+                                angleArgs, angleRaw = p.parseAngleTypeArgs()
+                                // `Enum::<T>::Variant` keeps consuming the path
+                                // segments that follow the type list.
+                                for p.accept(lexer.OpDoubleColon) {
+                                        tok := p.expect(lexer.TokenIdent, "path segment")
+                                        path = append(path, tok.Value)
+                                }
+                                break pathSegments
+                        }
                         tok := p.expect(lexer.TokenIdent, "path segment")
                         path = append(path, tok.Value)
                 }
                 path, turbofishArgs, rawTurbofishArgs := p.parseTurbofishMaybe(path)
+                if angleArgs != nil {
+                        if turbofishArgs != nil {
+                                // `Foo[i32]::<i32>`: two explicit lists for one
+                                // constructor. Keep the first and say so, rather
+                                // than silently preferring one of them.
+                                p.errorf(diagnostics.EParse021, headTok.Span,
+                                        "`%s` has two explicit type-argument lists; write one, as `%s[i32]` or `%s::<i32>`",
+                                        headTok.Value, headTok.Value, headTok.Value)
+                        } else {
+                                turbofishArgs, rawTurbofishArgs = angleArgs, angleRaw
+                        }
+                }
                 // Struct literal: Path { field: value, ... }  (only when it looks like one)
                 if p.check(lexer.OpLBrace) && p.looksLikeStructLit() {
                         return p.parseStructLitBody(startTok, path, turbofishArgs, rawTurbofishArgs)

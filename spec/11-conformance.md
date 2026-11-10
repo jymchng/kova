@@ -123,6 +123,9 @@ whole family exists; the family is listed in §4.
 | Arrays and fixed lengths | Supported (length unchecked) | `test_array_*`, `test_array_repeat*` |
 | Structs, fields, defaults | Supported | `archetype_*`, `test_generic_struct_*`, `test_struct_pattern_*` |
 | Enums and variants | Supported | `test_enum_payload_*`, `test_enum_struct_variant*`, `test_exhaustive_*` |
+| Explicit constructor type arguments, bracket and angle spelling | Supported | `program1_generic_constructors*`, `test_generic_ctor_angle_style*`, `pkg/parser/parser_angle_turbofish_test.go` |
+| Nested payload coverage in exhaustiveness | Supported | `program3_nested_*`, `test_match_nested_*`, `pkg/sema/checker_exhaustive_nested.go` |
+| A user type named `Value` | Supported | `program2_user_enums_value_shadowing`, `test_enum_value_shadows_builtin` |
 | Traits, impls, static and vtable dispatch | Supported (no default bodies) | `test_trait_*`, `test_dyn_*`, `test_fn_trait_*` |
 | Generic functions, structs, enums, methods | Supported | `test_generic_*`, `test_turbofish*` |
 | `where` clauses and bounds | Supported (function/method bounds) | `test_where_*`, `test_generic_with_trait` |
@@ -174,6 +177,7 @@ whole family exists; the family is listed in §4.
 | `use` trees, groups, aliases, re-exports | Supported | `test_use*`, `program5_use_tree`, `program5_use_path_prefixes` |
 | Path prefixes (`nova::`, `super::`, `self::`) | Supported | `program5_use_path_prefixes`, `pkg/sema/use_tree_test.go` |
 | Cycles and missing modules | Supported | `program5_cycle_*`, `test_module_import_unknown_std` |
+| Shared dependencies (a diamond, not a cycle) | Supported | `program5_imports_shared`, `test_import_shared_dependency` |
 | Visibility | Partial | `private_type_xmod`, `pub_type_xmod`; chapter 06 §12 |
 | Flat walk mode | Supported | `pkg/modloader` walk tests; chapter 06 §8 |
 | Standard-library loading | Supported | `test_module_import_fs`, `test_module_import_io`, `e2e_nested_std_module` |
@@ -277,6 +281,7 @@ The package tests add evidence the integration runner cannot express:
 | Memory and references | Complete for the specified rules | No borrow checker: assignment, arguments and projections never invalidate a source; overlapping references are accepted; captured locals are moved onto the managed heap. |
 | Modules and imports | Complete for the specified rules | Visibility is partial; glob imports disabled; flat walk does not follow `mod`. |
 | Runtime and ABI | Complete for x86-64 Linux | Native only; C ABI only; synchronous futures. |
+| `std::convert::From` for user-defined error conversion | Supported | `program4_error_conversion_std`, `test_from_std_conversion` |
 | Standard library | Partial | `std::result` is empty; `tcp` and `sha256` are placeholders; no env/process/time/math. |
 | Diagnostics | Complete for the registered set | Registry is stable; messages are not. |
 

@@ -1,0 +1,18 @@
+// tests/acceptance/program3_nested_partial.kova
+//
+// Acceptance Program 3 (rejecting half) - a payload pattern that is not
+// irrefutable does not cover its variant.
+//
+// `Some(Some(v))` leaves `Some(None)` open. The program used to be accepted and
+// then exited 255 with no output, because the emitter's fall-off-the-end trap
+// was reachable. The diagnostic names the missing path.
+fn unwrap_twice(o: Option[Option[i32]]) -> i32 {
+    match o {
+        Some(Some(v)) => return v,
+        None => return 0 - 1,
+    }
+}
+
+fn main() {
+    println(f"{unwrap_twice(Some(None))}")
+}

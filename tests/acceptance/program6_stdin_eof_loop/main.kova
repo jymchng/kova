@@ -1,0 +1,48 @@
+// tests/acceptance/program6_stdin_eof_loop/main.kova
+//
+// Acceptance Program 6 (EOF half) - the canonical line loop built on
+// `io::read_line_result()`, with the nested `Option` inside the `Result` matched
+// exhaustively.
+//
+// The three outcomes are distinct and none of them is inferred from a formatted
+// string: a blank line is a line (`Ok(Some(""))`), end of input is `Ok(None)`
+// and it stays `Ok(None)` on later calls, and a failed read is `Err(code)`.
+use std::io
+
+fn main() {
+    let mut lines = 0
+    let mut empty = 0
+    loop {
+        let next = io::read_line_result()
+        match next {
+            Ok(payload) => match payload {
+                Some(text) => {
+                    lines = lines + 1
+                    if byte_len(text) == 0 {
+                        empty = empty + 1
+                        io::println(f"{lines}: <blank>")
+                    } else {
+                        io::println(f"{lines}: {text}")
+                    }
+                },
+                None => { break },
+            },
+            Err(code) => {
+                io::println(f"read error {code}")
+                break
+            },
+        }
+    }
+    io::println(f"lines {lines}")
+    io::println(f"blank {empty}")
+
+    // EOF is stable: reading again still reports Ok(None), not an error and not
+    // a second empty line.
+    match io::read_line_result() {
+        Ok(o) => match o {
+            Some(_s) => io::println("after eof: line"),
+            None => io::println("after eof: eof"),
+        },
+        Err(_c) => io::println("after eof: error"),
+    }
+}

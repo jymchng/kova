@@ -1,0 +1,65 @@
+// tests/acceptance/program4_error_conversion_std/main.kova
+//
+// Acceptance Program 4 (standard-library trait) - user-defined error
+// conversion with `From` imported from `std::convert`.
+//
+// program4_error_conversion declares the trait in the program itself, which is
+// how the mechanism was specified before the library shipped it. A program
+// should not have to: the trait is part of the standard library now, and the
+// conversion still comes from the program's own `impl`, so the caller sees the
+// application error the impl chose.
+//
+// Companion case: program4_error_conversion_std_missing, where the trait is in
+// scope but no impl exists for the pair.
+
+use std::convert::From
+use std::io
+
+enum FileError {
+    Missing,
+    Denied,
+}
+
+enum AppError {
+    File(FileError),
+    Bad(String),
+}
+
+impl From[FileError] for AppError {
+    fn from(e: FileError) -> AppError {
+        return AppError::File(e)
+    }
+}
+
+fn read_file(ok: bool) -> Result[String, FileError] {
+    if ok {
+        return Ok("contents")
+    }
+    return Err(FileError::Missing)
+}
+
+fn read_config(ok: bool) -> Result[String, AppError] {
+    let text = read_file(ok)?
+    return Ok(text)
+}
+
+fn describe(e: AppError) -> &str {
+    match e {
+        AppError::File(f) => return match f {
+            FileError::Missing => "file missing",
+            FileError::Denied => "file denied",
+        },
+        AppError::Bad(_s) => return "bad request",
+    }
+}
+
+fn main() {
+    match read_config(true) {
+        Ok(t) => io::println(f"ok {t}"),
+        Err(e) => io::println(f"err {describe(e)}"),
+    }
+    match read_config(false) {
+        Ok(t) => io::println(f"ok {t}"),
+        Err(e) => io::println(f"err {describe(e)}"),
+    }
+}

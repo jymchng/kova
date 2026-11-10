@@ -1,0 +1,5 @@
+mod common
+
+pub fn left_value() -> i32 {
+    return common::twice(3)
+}

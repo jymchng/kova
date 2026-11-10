@@ -1,0 +1,71 @@
+// std/convert.kova - Kova standard library: value and error conversion.
+//
+// The `?` operator propagates an error out of the enclosing function, and the
+// propagating function's error type is usually not the error type of the call it
+// is applied to. Kova bridges the two with a declared conversion rather than an
+// implicit one, so a program says exactly which failure becomes which:
+//
+//     use std::convert::From;
+//
+//     enum FileError { Missing, Denied }
+//     enum AppError  { File(FileError), Bad(String) }
+//
+//     impl From[FileError] for AppError {
+//         fn from(e: FileError) -> AppError {
+//             return AppError::File(e)
+//         }
+//     }
+//
+//     fn read_file() -> Result[String, FileError] {
+//         return Err(FileError::Missing)
+//     }
+//
+//     fn read_config() -> Result[String, AppError] {
+//         let text = read_file()?        // Err(FileError) becomes Err(AppError)
+//         return Ok(text)
+//     }
+//
+// Why a declared conversion, and not an implicit one:
+//
+//   - The caller of `read_config` sees AppError, and can match on the variant
+//     that says the failure came from the file layer. An implicit conversion
+//     (boxing the error, or widening it to a string) would lose that, and the
+//     caller would have to parse a message to find out what happened.
+//   - Two error types that both convert into the same application error stay
+//     distinguishable: `AppError::File(..)` and `AppError::Net(..)` are different
+//     constructors, chosen by the impl, not by the compiler.
+//   - A program that forgets the impl gets a compile error at the `?` instead of
+//     a conversion it did not choose.
+//
+// The trait is deliberately tiny: one method, taking the source value and
+// returning the destination. The `Self` return type is what makes the trait
+// usable for any destination type without listing them, and the checker reads
+// the impl's owner type as the destination. An `impl[T] From[T] for AppError`
+// block is allowed too: the `?` site instantiates it with the concrete source
+// type it actually sees, so one generic impl can absorb a whole family of
+// errors.
+//
+// Declaring `trait From[T] { fn from(v: T) -> Self; }` in a program is still
+// accepted - that is how the mechanism was specified before this module existed,
+// and the checker recognises the trait by this name and this method - but a
+// program that imports it from here does not have to. Import it when the
+// destination type lives in a different module, or simply to make the
+// conversion explicit at the top of the file.
+
+// From is the conversion the `?` operator uses when the error type of the
+// call cannot be propagated as it is.
+//
+// Implement it with the destination type as the impl's owner:
+//
+//	impl From[FileError] for AppError {
+//	    fn from(e: FileError) -> AppError {
+//	        return AppError::File(e)
+//	    }
+//	}
+//
+// `from` is called by the `?` operator, not by user code: the value it receives
+// is the `Err` payload of the inner Result, and the value it returns becomes the
+// `Err` payload of the outer one.
+pub trait From[T] {
+    fn from(v: T) -> Self;
+}

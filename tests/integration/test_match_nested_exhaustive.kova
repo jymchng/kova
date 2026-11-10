@@ -1,0 +1,15 @@
+// test_match_nested_exhaustive.kova - the same shape, written out in full, is
+// accepted and selects the right arm for every nested case.
+fn unwrap_twice(o: Option[Option[i32]]) -> i32 {
+    match o {
+        Some(Some(v)) => return v,
+        Some(None) => return 0 - 1,
+        None => return 0 - 2,
+    }
+}
+
+fn main() {
+    println(f"{unwrap_twice(Some(Some(4)))}")
+    println(f"{unwrap_twice(Some(None))}")
+    println(f"{unwrap_twice(None)}")
+}

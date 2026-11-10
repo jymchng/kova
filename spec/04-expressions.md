@@ -368,10 +368,31 @@ discards its value.
 
 A `match` over an enum, `Option`, or `Result` MUST cover every variant unless an
 arm is irrefutable (`_`, a binding, or a nested irrefutable pattern); a missing
-variant is `E-MATCH-*` and names the missing variants. A `match` over a type
-without a finite variant set is not required to be exhaustive; if no arm matches
-at run time, the program panics with a non-exhaustive-match message. Unreachable
-arms produce warnings.
+variant is `E-MATCH-*` and names the missing variants.
+
+Coverage is judged on the **patterns**, not only on the variant names. An arm
+whose payload pattern is refutable covers only the payloads that pattern matches,
+so a variant is covered when one arm's payload pattern is irrefutable for it or
+when the arms together cover every sub-variant of an enumerable payload. This
+applies recursively: over `Option[Option[i32]]`, `Some(Some(v))` with `None`
+leaves `Some(None)` uncovered, and the diagnostic names it:
+
+```kova
+fn unwrap_twice(o: Option[Option[i32]]) -> i32 {
+    match o {
+        Some(Some(v)) => return v,      // error[E-MATCH-003]: non-exhaustive match
+        None => return 0 - 1,           // on Option: missing variant `Some(None)`
+    }
+}
+```
+
+Coverage recursion stops at payloads that are not enumerable (an integer, a
+string, a struct): a literal pattern there (`Some(0)`) is judged at the
+constructor level, exactly like a `match` over an integer is, because deciding
+whether a set of literals covers a type is not something this compiler does. A
+`match` over a type without a finite variant set is not required to be
+exhaustive; if no arm matches at run time, the program panics with a
+non-exhaustive-match message. Unreachable arms produce warnings.
 
 `match` is an expression and a statement; the same node serves both positions.
 

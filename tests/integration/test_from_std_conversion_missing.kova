@@ -1,0 +1,22 @@
+// test_from_std_conversion_missing.kova - the trait being in scope is not an
+// implicit conversion: without an impl for the pair, the `?` is rejected.
+use std::convert::From
+
+enum FileError { Missing }
+enum AppError { File(FileError) }
+
+fn read_file() -> Result[String, FileError] {
+    return Err(FileError::Missing)
+}
+
+fn read_config() -> Result[String, AppError] {
+    let text = read_file()?
+    return Ok(text)
+}
+
+fn main() {
+    match read_config() {
+        Ok(t) => println(f"ok {t}"),
+        Err(_e) => println("err"),
+    }
+}

@@ -1,0 +1,4 @@
+ok payload = 42
+some payload = 7
+none default = -1
+err payload = bad input

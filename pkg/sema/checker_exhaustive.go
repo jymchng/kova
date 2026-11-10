@@ -455,6 +455,14 @@ func (c *checker) checkMatchExhaustive(span diagnostics.Span, scrutTy *Type, arm
 			missing = append(missing, v)
 		}
 	}
+	// A variant can be named by an arm that only matches part of its payload
+	// (`Some(Some(v))` leaves `Some(None)` open). Those paths are missing cases
+	// too, and naming them is what makes the diagnostic actionable - see
+	// checker_exhaustive_nested.go.
+	missing = append(missing, c.nestedMissingVariants(arms, scrutTy, dom, covered)...)
+	if len(missing) == 0 {
+		return true
+	}
 	if len(missing) == 0 {
 		return true
 	}

@@ -1,0 +1,11 @@
+// tests/acceptance/program5_imports_shared/common.kova
+//
+// The shared dependency of a diamond: imported by `left`, by `right` and by the
+// entry module. One module, one set of declarations, no cycle.
+pub fn twice(n: i32) -> i32 {
+    return n * 2
+}
+
+pub fn label() -> &str {
+    return "common"
+}

@@ -392,6 +392,7 @@ byte-identical apart from the prefix.
 | ✅ | **`comptime let` / `comptime fn`** — compile-time evaluation skeleton |
 | ✅ | **Built-ins**: `print`, `println`, `eprint`, `eprintln`, `len`, `panic`, `block_on`, `spawn`, `make_future` |
 | ✅ | **Macros** (skeleton): `vec!`, `println!`, `format!` |
+| ✅ | **Explicit generic constructors** — `Ok[i32, String](42)` and the `Ok::<i32, String>(42)` spelling parse into the same explicit type-argument list, which is validated (count, known type names, payload compatibility) and honoured rather than discarded — see [Generic constructors](#generic-constructors) |
 | ✅ | **Garbage-collected memory** — every heap allocation is owned by a mark-and-sweep collector (conservative stack and register roots, interior-pointer tracing, a 1 MiB threshold that doubles, `gc_collect()`); there is no borrow checker, no ownership pass, and no `free` for a program to call |
 | ✅ | **Standard library: Vec\<T\>** — growable heap-backed array with `push`, `pop`, `get`, `len`, `is_empty`, and `Vec::new[T]()` turbofish construction; runtime-backed dynamic allocation with automatic growth |
 | ✅ | **Standard library: HashMap\<K,V\>** — hash table with `insert`, `get`, `contains`, `remove`, `len`, `is_empty`; FNV-1a hashing, open addressing with linear probing, automatic resize at 75% load factor |
@@ -2378,7 +2379,8 @@ claim is exercised by an executable acceptance program under
 
 The built-in constructors `Ok`, `Err`, `Some`, and `None` accept an optional
 explicit type-argument list — the same `[T, …]` turbofish used for generic
-functions and `Vec::new[T]()`:
+functions and `Vec::new[T]()`. The `::<…>` spelling is the same construct and
+parses into the same list:
 
 ```kova
 let a: Result<i32, String>         = Ok[i32, String](42)
@@ -2388,6 +2390,24 @@ let d: Option<i32>                 = None[i32]
 let e: Result<Option<i32>, String> = Ok[Option<i32>, String](Some[i32](5))
 let f: Result<String, String>      = Ok[String, String]("owned")
 ```
+
+```kova
+let g: Result<i32, String>         = Ok::<i32, String>(42)
+let h: Result<i32, String>         = Err::<i32, String>("bad")
+let i: Option<i32>                 = Some::<i32>(7)
+let j: Option<i32>                 = None::<i32>
+let k: Result<Option<i32>, String> = Ok::<Option<i32>, String>(Some::<i32>(5))
+```
+
+The two spellings are interchangeable — the parser fills the same two AST fields,
+so the checks, the monomorphization and the emitted code are identical. A list
+that is empty (`Ok::<>(1)`) and a second list on one constructor
+(`Ok[i32]::<i32>`) are both errors rather than a silent choice:
+
+| Program | Diagnostic |
+| --- | --- |
+| `Ok::<>(1)` | `an explicit type-argument list cannot be empty; write the types, as Ok::<i32, String>(..), or omit ::<> and let inference determine them` |
+| `Ok[i32]::<i32>` | `` `Ok` has two explicit type-argument lists; write one, as `Ok[i32]` or `Ok::<i32>` `` |
 
 The written arguments **describe the value that is built and are validated** —
 they are not discarded:
@@ -2448,6 +2468,19 @@ match Outer::Wrap(Inner::Two(3)) {         // nested payload pattern tests the
 
 let g = Maybe[i32]::Just(21)               // generic: turbofish on the enum *type*
 ```
+
+#### A program may name a type `Value`
+
+`Value` reads like a compiler-provided name, but it is not a keyword and it is
+not reserved: `enum Value { .. }` or `struct Value { .. }` shadows the built-in
+heterogeneous `Value` exactly as any other declaration shadows a prelude name,
+and an annotation `v: Value` then names the program's type. This used to fail in
+a way that looked like a payload bug — the annotation resolved to the built-in
+`Value` struct while `Value::Point(..)` resolved to the enum, so a correct match
+was rejected with `pattern Value::Point is an enum variant, but the scrutinee has
+type struct`. `test_enum_value_shadows_builtin` and
+`program2_user_enums_value_shadowing` are that program, with a struct payload, a
+`(String, i32)` payload and a unit variant.
 
 A generic variant constructor carries its type arguments explicitly. Write them
 on the enum path (`Maybe[i32]::Just(21)`) or on the variant
@@ -2784,13 +2817,44 @@ binding, or a nested irrefutable pattern):
 | every variant written out | accepted; the arm is really selected at run time |
 | `_`, or a binding such as `any =>`, catch-all | a partial match is legal |
 | a variant omitted and no catch-all | **error** naming every missing variant |
+| a variant named only by a *refutable* payload pattern | **error** naming the payload path that is left open |
 
 ```
 error: non-exhaustive match on Shape: missing variant `Empty`
 error: non-exhaustive match on Option: missing variant `None`
 error: non-exhaustive match on Result: missing variant `Err`
 error: non-exhaustive match on E: missing variants `B`, `C`, `D`; add the missing arm(s) or a wildcard (`_`) arm
+error[E-MATCH-003]: non-exhaustive match on Option: missing variant `Some(None)`
 ```
+
+#### Nested payload coverage
+
+Coverage is judged on the patterns, not only on the variant names. An arm whose
+payload pattern is refutable covers only the payloads that pattern matches, so
+`Some(Some(v))` leaves `Some(None)` open, and the diagnostic says so:
+
+```kova
+fn unwrap_twice(o: Option[Option[i32]]) -> i32 {
+    match o {
+        Some(Some(v)) => return v,      // error[E-MATCH-003]: non-exhaustive match
+        None => return 0 - 1,           // on Option: missing variant `Some(None)`
+    }
+}
+```
+
+The check recurses through enumerable payloads (a user enum, `Option`,
+`Result`), and an arm that binds its payload, or a `_`, covers the whole thing.
+`match r { Ok(Ok(v)) => .., Err(e) => .. }` over
+`Result[Result[i32, String], String]` is `missing variant Ok(Err)`. Coverage
+stops where the compiler's knowledge stops: a payload that is not enumerable (an
+`i32`, a `String`, a struct) is judged at the constructor level, so `Some(0)`
+plus `Some(_)` is accepted the way a `match` over an integer is. A guarded arm
+never establishes coverage, at any depth.
+
+Before this, the outer variant's arm was enough: the program compiled and then
+exited 255 with no output, because the emitter's fall-off-the-end trap was
+reachable. `test_match_nested_partial` and `program3_nested_partial` are that
+program; `test_match_nested_result` covers the `Result` and user-enum shapes.
 
 Scrutinees without a finite variant set (`i32`, `bool`, `&str`, …) are **not**
 required to be exhaustive. This is a deliberate deviation from PRD p1-05
@@ -3306,11 +3370,12 @@ returned. Two conversions exist, applied in this order:
 
 1. **Built-in coercions** — `&str` → `String`, including the same rebuild
    inside a nested `Result`/`Option` payload.
-2. **A declared `From` impl** — the program writes the trait and the conversion,
-   and it is *that* function the compiler calls:
+2. **A declared `From` impl** — the conversion is a function the program writes,
+   and it is *that* function the compiler calls. The trait ships in
+   `std::convert`, so a program imports it instead of re-declaring it:
 
 ```kova
-trait From[T] { fn from(v: T) -> Self; }
+use std::convert::From
 
 struct ParseErr { code: i32 }
 struct AppErr   { code: i32 }
@@ -3332,6 +3397,16 @@ fn double(spec: i32) -> Result<i32, AppErr> {
 One source error type may convert into several **targets**; each `?` site
 selects the conversion matching its own function's declared error type
 (`tests/acceptance/program4_error_conversion_multi/`).
+
+`use std::convert::From` is all a program needs: the trait is
+`pub trait From[T] { fn from(v: T) -> Self; }`, declared in
+`std/convert.kova` and documented in chapter 10. Importing it does **not** make
+any pair convertible — the `impl` still decides which failure becomes which, and
+a pair without one is still `E-CONV-002`. Declaring the trait in the program
+keeps working exactly as before, because the checker recognises it by name and
+by the `from` method; that is the spelling the older programs and
+`program4_error_conversion` use. `program4_error_conversion_std` and
+`test_from_std_conversion` are the imported version end to end.
 
 | Program | Diagnostic |
 | --- | --- |
@@ -6084,6 +6159,16 @@ error[E-MOD-CYCLE]: import cycle detected: a.kova -> b.kova -> a.kova
 The chain names every file on the cycle, starting and ending at the same file,
 so the import to break is visible without instrumenting the loader.
 
+A **diamond is not a cycle**: two modules that both import a third one, and an
+entry module that imports all three, load that third module once and every
+importer sees the same declarations. That is the shape most programs have, so
+the loader keys on the module path and the *chain being loaded*, not on "has this
+file been visited". `program5_imports_shared` and
+`test_import_shared_dependency` are the diamond; `program5_cycle_mutual`,
+`_self`, `_three` and the `test_import_cycle_*` fixtures are the real cycles, and
+each one is also a hanging-detector case: the loader reports the cycle instead of
+recursing until a per-test wall-clock limit fires.
+
 ### Flat walk mode
 
 For a directory of loose files with no `mod` declarations, `kova check <dir>` and
@@ -7134,6 +7219,21 @@ and in the `std::io` / `std::result` sections below.
 ---
 
 ## Roadmap
+
+### Formerly reported limitations
+
+Six behaviours were reported as limitations. Each one is implemented now, and
+each is pinned by an acceptance program and an integration fixture that fails
+without the implementation:
+
+| Reported limitation | What it does now | Proof |
+| --- | --- | --- |
+| Explicit generic enum constructors (`Ok::<i32, String>(42)`) were not accepted | The angle spelling parses into the same explicit type-argument list as the bracket spelling, and that list is validated (count, known types, payload compatibility) and honoured | `program1_generic_constructors_angle`, `test_generic_ctor_angle_style*`, `pkg/parser/parser_angle_turbofish_test.go` |
+| User-defined enum payload bindings failed | `enum Value { Point(Point), Pair(String, i32), Empty }` binds a struct payload, a mixed two-field payload and a unit variant; the failure was the name `Value` being treated as unshadowable, not the binding | `program2_user_enums_value_shadowing`, `test_enum_value_shadows_builtin`, `pkg/sema/checker_exhaustive_nested_test.go` |
+| Match exhaustiveness accepted a partially covered payload | Coverage recurses through enumerable payloads, so `Some(Some(v))` with `None` is `missing variant Some(None)` instead of a program that exits 255 at run time | `program3_nested_partial`, `program3_nested_full`, `test_match_nested_*`, `pkg/sema/checker_exhaustive_nested.go` |
+| User-defined error conversion needed the program to declare `From` | `std::convert` declares the trait; `use std::convert::From` plus an `impl From[A] for B` is all a program writes, and `?` calls that impl | `program4_error_conversion_std`, `test_from_std_conversion`, `std/convert.kova` |
+| Import cycles were not detected | A cycle is `E-MOD-CYCLE` with the whole chain, and a diamond is accepted (one module, one set of declarations) | `program5_cycle_mutual/_self/_three`, `program5_imports_shared`, `test_import_cycle_*`, `test_import_shared_dependency` |
+| EOF handling was unreliable | `io::read_line_result()` returns `Ok(Some(line))` for a blank line, `Ok(None)` at EOF (stable on later calls) and `Err(errno)` for a failed read | `program6_stdin_eof_loop`, `e2e_io_rlr_*`, `test_io_eof_nested_match` |
 
 The compiler is now feature-complete for v1. Remaining work for future versions:
 

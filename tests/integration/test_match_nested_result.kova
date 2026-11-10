@@ -1,0 +1,36 @@
+// test_match_nested_result.kova - nested coverage over Result, and over a
+// user enum payload, both written out in full.
+enum Inner { A(i32), B(i32) }
+enum Outer { Wrap(Inner), Plain }
+
+fn inner_sum(i: Inner) -> i32 {
+    match i {
+        Inner::A(n) => return n,
+        Inner::B(n) => return n * 10,
+    }
+}
+
+fn outer_sum(o: Outer) -> i32 {
+    match o {
+        Outer::Wrap(Inner::A(n)) => return n,
+        Outer::Wrap(Inner::B(n)) => return n * 100,
+        Outer::Plain => return 0 - 1,
+    }
+}
+
+fn nested_result(r: Result[Result[i32, String], String]) -> i32 {
+    match r {
+        Ok(Ok(v)) => return v,
+        Ok(Err(_m)) => return 0 - 1,
+        Err(_m) => return 0 - 2,
+    }
+}
+
+fn main() {
+    println(f"{inner_sum(Inner::B(3))}")
+    println(f"{outer_sum(Outer::Wrap(Inner::B(2)))}")
+    println(f"{outer_sum(Outer::Plain)}")
+    println(f"{nested_result(Ok(Ok(9)))}")
+    println(f"{nested_result(Ok(Err(\"inner\")))}")
+    println(f"{nested_result(Err(\"outer\"))}")
+}

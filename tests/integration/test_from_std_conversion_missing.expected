@@ -1,0 +1,1 @@
+error[E-CONV-002]: ? operator error type .::FileError does not match the enclosing function's error type .::AppError

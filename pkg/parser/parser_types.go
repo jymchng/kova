@@ -263,12 +263,24 @@ func (p *Parser) parseTypePrec(_ int) ast.Type {
         return &ast.UnitType{Base: ast.Base{S: p.spanFrom(startTok)}}
 }
 
+// isPrimitiveName reports whether s is a type name the parser turns into a
+// primitive type node without consulting the type environment.
+//
+// `Value` used to be on this list, and that made it unshadowable: a program
+// that declared `enum Value { .. }` had its annotations resolved to the
+// built-in heterogeneous `Value` struct while its own constructors and patterns
+// resolved to the enum, so `match v { Value::P(p) => .. }` reported
+// `E-ENUM-012: pattern is an enum variant, but the scrutinee has type struct`
+// against correct code. Every other built-in name on the list is a keyword-like
+// name no program can declare; `Value` is not, so it is resolved like any other
+// type name and only falls back to the built-in when nothing declares it
+// (sema.resolveNamed).
 func isPrimitiveName(s string) bool {
         switch s {
         case "i8", "i16", "i32", "i64", "i128", "isize",
                 "u8", "u16", "u32", "u64", "u128", "usize",
                 "f16", "f32", "f64", "f128",
-                "bool", "char", "str", "unit", "Value":
+                "bool", "char", "str", "unit":
                 return true
         }
         return false

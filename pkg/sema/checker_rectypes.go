@@ -333,7 +333,7 @@ func (c *checker) inlineRefs(t ast.Type, env []map[string]ast.Type, idx map[stri
 		name := v.Path[len(v.Path)-1]
 		switch name {
 		case "Vec", "HashMap", "Set", "String", "str", "Box", "Rc", "Arc",
-			"Value", "Never", "unit", "bool", "char":
+			"Never", "unit", "bool", "char":
 			// Heap-backed or scalar builtins: the payload is a pointer/int,
 			// not an inline copy of the element type.
 			return nil

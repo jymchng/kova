@@ -38,6 +38,7 @@ The modules currently shipped are:
 | --- | --- |
 | `std::collections` | `reverse_i32`, `sum`, `max`, `min` |
 | `std::context` | the `ContextManager` trait |
+| `std::convert` | the `From` trait used by `?` for user-defined error conversion |
 | `std::crypto::hash::sha256` | placeholder `block_size`, `output_size` |
 | `std::fs` | file read/write/append, existence, size, removal, directory creation, rename |
 | `std::io` | standard-stream printing, line reading, whole-input reading, EOF probe |
@@ -455,6 +456,48 @@ fn main() {
 the `with` block exits, on every exit edge. Multiple resources are released in
 reverse acquisition order. The full protocol, including `E-WITH-ESCAPE`,
 `E-WITH-TRAIT`, and `W-WITH-UNUSED`, is in chapter 07 §8.1.
+
+## 5a. `std::convert`
+
+`std::convert` declares the conversion the `?` operator uses when the error type
+of the call does not match the error type of the enclosing function:
+
+```kova
+pub trait From[T] {
+    fn from(v: T) -> Self;
+}
+```
+
+A program implements the trait for the pair it wants to convert, and `?` calls
+that method:
+
+```kova
+use std::convert::From
+
+enum FileError { Missing }
+enum AppError  { File(FileError) }
+
+impl From[FileError] for AppError {
+    fn from(e: FileError) -> AppError {
+        return AppError::File(e)
+    }
+}
+
+fn read() -> Result[String, FileError] { return Err(FileError::Missing) }
+
+fn config() -> Result[String, AppError] {
+    let text = read()?          // Err(FileError) becomes Err(AppError)
+    return Ok(text)
+}
+```
+
+The conversion is never implicit: importing the trait makes no pair convertible
+by itself. Without an `impl` for the pair, the `?` is `E-CONV-002`, and an
+ambiguous set of possible targets is `E-CONV-001`. The destination type is the
+`impl`'s owner, so two error types can be converted into the same application
+error without losing which layer failed. A program may also declare the trait
+itself; the checker recognises it by name (`From`) and method (`from`), which is
+how the mechanism worked before this module existed.
 
 ## 6. `std::result`
 

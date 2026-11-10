@@ -1,0 +1,11 @@
+// test_import_shared_dependency/main.kova - the diamond resolves once per
+// module and the values stay consistent.
+mod common
+mod left
+mod right
+
+fn main() {
+    println(f"left = {left::left_value()}")
+    println(f"right = {right::right_value()}")
+    println(f"direct = {common::twice(5)}")
+}

@@ -1,0 +1,58 @@
+// tests/acceptance/program3_nested_full/main.kova
+//
+// Acceptance Program 3 (positive half) - nested payload patterns written out in
+// full, over Option, Result and a user enum payload.
+//
+// The rejecting halves are program3_nested_partial (Option) and
+// program3_missing_variant / program3_missing_option / program3_missing_result
+// (one level up).
+
+use std::io
+
+enum Inner {
+    One(i32),
+    Two(i32),
+}
+
+enum Outer {
+    Wrap(Inner),
+    Plain,
+}
+
+fn option_depth(o: Option[Option[i32]]) -> i32 {
+    match o {
+        Some(Some(v)) => return v,
+        Some(None) => return 0 - 1,
+        None => return 0 - 2,
+    }
+}
+
+fn result_depth(r: Result[Result[i32, String], String]) -> i32 {
+    match r {
+        Ok(Ok(v)) => return v,
+        Ok(Err(_m)) => return 0 - 1,
+        Err(_m) => return 0 - 2,
+    }
+}
+
+fn enum_depth(o: Outer) -> i32 {
+    match o {
+        Outer::Wrap(Inner::One(n)) => return n,
+        Outer::Wrap(Inner::Two(n)) => return n * 10,
+        Outer::Plain => return 0 - 1,
+    }
+}
+
+fn main() {
+    io::println(f"option some some {option_depth(Some(Some(4)))}")
+    io::println(f"option some none {option_depth(Some(None))}")
+    io::println(f"option none {option_depth(None)}")
+
+    io::println(f"result ok ok {result_depth(Ok(Ok(9)))}")
+    io::println(f"result ok err {result_depth(Ok(Err(\"inner\")))}")
+    io::println(f"result err {result_depth(Err(\"outer\"))}")
+
+    io::println(f"enum one {enum_depth(Outer::Wrap(Inner::One(3)))}")
+    io::println(f"enum two {enum_depth(Outer::Wrap(Inner::Two(3)))}")
+    io::println(f"enum plain {enum_depth(Outer::Plain)}")
+}

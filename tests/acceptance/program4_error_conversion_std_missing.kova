@@ -1,0 +1,30 @@
+// tests/acceptance/program4_error_conversion_std_missing.kova
+//
+// Importing the trait is not a conversion: without an `impl From[A] for B`, the
+// `?` is rejected. This is the difference between a declared conversion and an
+// implicit one, and the diagnostic says so.
+use std::convert::From
+
+enum FileError {
+    Missing,
+}
+
+enum AppError {
+    File(FileError),
+}
+
+fn read_file() -> Result[String, FileError] {
+    return Err(FileError::Missing)
+}
+
+fn read_config() -> Result[String, AppError] {
+    let text = read_file()?
+    return Ok(text)
+}
+
+fn main() {
+    match read_config() {
+        Ok(t) => println(f"ok {t}"),
+        Err(_e) => println("err"),
+    }
+}

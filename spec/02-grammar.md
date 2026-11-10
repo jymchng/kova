@@ -524,6 +524,7 @@ statement, or an expression.
 
 ```ebnf
 turbofish   ::= "[" [ turbofish_arg { "," turbofish_arg } [ "," ] ] "]"
+             |  "::" "<" type { "," type } [ "," ] ">"
 
 turbofish_arg ::= type
                 | INT_LIT
@@ -538,8 +539,13 @@ field_init  ::= IDENT ( ":" | ":=" ) expr
 
 A path expression may carry explicit generic arguments: `id[i32](1)`,
 `Vec::new[i32]()`, `Ok[i32, String](42)`. The bracket spelling is the primary
-turbofish. Angle brackets are not accepted after a path in expression position;
-`f::<T>()` is not a Kova spelling.
+turbofish, and the angle spelling `Ok::<i32, String>(42)` is accepted for the
+same construct: the `::<` form parses into exactly the same arguments, so the
+two spellings are interchangeable and neither is preferred by the language. In
+expression position the angle form is only recognized after `::`, which is why
+`a < b` stays a comparison and needs no lookahead. A list may not be empty
+(`Ok::<>(1)` is an error), and two lists on one constructor (`Ok[i32]::<i32>`)
+are an error rather than a silent choice between them.
 
 The parser commits a `[` to a turbofish only when the bracket contains
 type-like tokens and is followed by `(`, or when the path's last segment starts

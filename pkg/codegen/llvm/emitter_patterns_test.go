@@ -47,12 +47,20 @@ fn main() {
 // sub-patterns are tested recursively: `Ok(Some(1))` must test the outer
 // discriminant, the inner discriminant and the inner literal, which shows up
 // as two nested conjunctions.
+//
+// The match is written out in full (`Ok(None)` included) because nested payload
+// coverage is judged on the patterns: `Ok(Some(..))` plus `Err(..)` leaves
+// `Ok(None)` open, which is E-MATCH-003 (see
+// pkg/sema/checker_exhaustive_nested.go). What this test pins is the lowering of
+// the nested sub-patterns, so the coverage has to be complete for it to reach
+// codegen at all.
 func TestEmitBuiltinPatternNestedSubpatterns(t *testing.T) {
 	ir, _ := compileToIR(t, `
 fn f(r: Result<Option<i32>, String>) -> i32 {
     return match r {
         Ok(Some(1)) => 100,
         Ok(Some(n)) => n,
+        Ok(None) => 200,
         Err(_) => 300,
     }
 }

@@ -1,0 +1,9 @@
+mod common
+
+pub fn left_value() -> i32 {
+    return common::twice(3)
+}
+
+pub fn left_label() -> &str {
+    return common::label()
+}

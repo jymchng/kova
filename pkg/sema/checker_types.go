@@ -455,6 +455,13 @@ func (c *checker) resolveNamed(name string, args []ast.Type) *Type {
 	if nt := c.lookupNamedType([]string{name}); nt != nil {
 		return c.namedWithArgs(nt, args)
 	}
+	// `Value` is the one built-in type a program may also declare: a user
+	// `enum Value` or `struct Value` shadows it, and the built-in is only the
+	// fallback when nothing declares the name. Every other built-in name is a
+	// keyword-like name that cannot be declared (isPrimitiveTypeName, Never).
+	if name == "Value" {
+		return c.resolvePrimitive("Value")
+	}
 	// Unknown type - error but recover
 	c.bag.Error(diagnostics.EType039, diagnostics.Span{}, "unknown type %s (env depth=%d)", name, len(c.typeEnv))
 	return c.prog.Types.Unit

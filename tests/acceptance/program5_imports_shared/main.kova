@@ -1,0 +1,24 @@
+// tests/acceptance/program5_imports_shared/main.kova
+//
+// Acceptance Program 5 (valid half) - a diamond import graph.
+//
+// `main`, `left` and `right` all import `common`. That is not a cycle: the
+// module is loaded once and every importer sees the same declarations, which is
+// what the two labels prove (both read `common::label()`).
+//
+// The invalid halves live in program5_cycle_mutual / _self / _three: a real
+// cycle is reported with the path that forms it, and never hangs.
+use std::io
+
+mod common
+mod left
+mod right
+
+fn main() {
+    io::println(f"left value {left::left_value()}")
+    io::println(f"right value {right::right_value()}")
+    io::println(f"direct value {common::twice(5)}")
+    io::println(f"left label {left::left_label()}")
+    io::println(f"right label {right::right_label()}")
+    io::println(f"direct label {common::label()}")
+}

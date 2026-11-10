@@ -1,0 +1,19 @@
+// test_generic_ctor_angle_style_nested.kova - a nested generic payload written
+// with the angle spelling on both constructors.
+//
+// The inner list closes before the outer one, which is where a parser that
+// stops at the first `>` produces a type of the wrong shape instead of an
+// error - so the assertions here are about the *types*, not only the values.
+fn nested() -> Result[Option[i32], String] {
+    return Ok::<Option<i32>, String>(Some::<i32>(5))
+}
+
+fn main() {
+    match nested() {
+        Ok(o) => match o {
+            Some(v) => println(f"nested = {v}"),
+            None => println("nested = none"),
+        },
+        Err(m) => println(f"nested err {m}"),
+    }
+}

@@ -1,0 +1,7 @@
+// test_generic_ctor_angle_style_arity.kova - the angle spelling is checked, not
+// dropped: one type argument where `Ok` needs two is the same E-CTOR-003 the
+// bracket spelling reports.
+fn main() {
+    let a = Ok::<i32>(1)
+    println(f"{a.unwrap()}")
+}

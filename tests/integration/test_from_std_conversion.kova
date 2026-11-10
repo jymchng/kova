@@ -1,0 +1,47 @@
+// test_from_std_conversion.kova - user-defined error conversion with the trait
+// imported from the standard library.
+//
+// A program used to have to declare `trait From[T] { fn from(v: T) -> Self; }`
+// itself. std::convert ships it, so the conversion is a library facility and
+// the `?` site still calls the program's own impl.
+use std::convert::From
+
+enum FileError { Missing, Denied }
+enum AppError { File(FileError), Bad(String) }
+
+impl From[FileError] for AppError {
+    fn from(e: FileError) -> AppError {
+        return AppError::File(e)
+    }
+}
+
+fn read_file(ok: bool) -> Result[String, FileError] {
+    if ok { return Ok("contents") }
+    return Err(FileError::Missing)
+}
+
+fn read_config(ok: bool) -> Result[String, AppError] {
+    let text = read_file(ok)?
+    return Ok(text)
+}
+
+fn describe(e: AppError) -> &str {
+    match e {
+        AppError::File(f) => return match f {
+            FileError::Missing => "file missing",
+            FileError::Denied => "file denied",
+        },
+        AppError::Bad(_s) => return "bad",
+    }
+}
+
+fn main() {
+    match read_config(true) {
+        Ok(t) => println(f"ok {t}"),
+        Err(e) => println(f"err {describe(e)}"),
+    }
+    match read_config(false) {
+        Ok(t) => println(f"ok {t}"),
+        Err(e) => println(f"err {describe(e)}"),
+    }
+}

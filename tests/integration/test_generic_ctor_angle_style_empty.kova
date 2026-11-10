@@ -1,0 +1,6 @@
+// test_generic_ctor_angle_style_empty.kova - `::<>` is rejected rather than
+// read as "no explicit arguments", which would silently discard the intent.
+fn main() {
+    let a = Ok::<>(1)
+    println(f"{a.unwrap()}")
+}

@@ -1,0 +1,8 @@
+// tests/acceptance/program1_generic_constructors_angle_arity.kova
+//
+// The angle spelling is checked exactly like the bracket spelling: one type
+// argument for `Ok` is the same error, at the same place, with the same code.
+fn main() {
+    let a = Ok::<i32>(1)
+    println(f"{a.unwrap()}")
+}

@@ -1,0 +1,9 @@
+option some some 4
+option some none -1
+option none -2
+result ok ok 9
+result ok err -1
+result err -2
+enum one 3
+enum two 30
+enum plain -1

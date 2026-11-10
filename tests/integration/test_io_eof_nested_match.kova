@@ -1,0 +1,25 @@
+// test_io_eof_nested_match.kova - the canonical EOF loop: read_line_result()
+// returning Ok(None) ends the loop, a blank line is a line, and the nested
+// Option inside the Result is matched exhaustively.
+use std::io
+
+fn main() {
+    let mut count = 0
+    loop {
+        let line = io::read_line_result()
+        match line {
+            Ok(payload) => match payload {
+                Some(text) => {
+                    count = count + 1
+                    println(f"{count}: [{text}]")
+                },
+                None => { break },
+            },
+            Err(code) => {
+                println(f"read error {code}")
+                break
+            },
+        }
+    }
+    println(f"lines = {count}")
+}

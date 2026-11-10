@@ -1,0 +1,9 @@
+// test_import_shared_dependency/common.kova - one module imported by two
+// others and by the entry module. A diamond is not a cycle.
+pub fn twice(n: i32) -> i32 {
+    return n * 2
+}
+
+pub struct Label {
+    pub text: &str,
+}

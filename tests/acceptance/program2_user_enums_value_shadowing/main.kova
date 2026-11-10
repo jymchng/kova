@@ -1,0 +1,61 @@
+// tests/acceptance/program2_user_enums_value_shadowing/main.kova
+//
+// Acceptance Program 2 (name shadowing) - a user-defined `enum Value`.
+//
+// `Value` is a name a program may declare, so it must resolve to the
+// declaration. It used to be on the parser's list of unshadowable built-in
+// names: `v: Value` resolved to the compiler's own heterogeneous `Value`
+// struct while `Value::Point(..)` resolved to the enum, and the match was
+// rejected with `E-ENUM-012: the scrutinee has type struct` against correct
+// code.
+//
+// Every variant carries a payload the match binds: a struct, a two-field
+// payload mixing a String with a scalar, and a unit variant.
+
+use std::io
+
+struct Point {
+    x: i32,
+    y: i32,
+}
+
+enum Value {
+    Point(Point),
+    Pair(String, i32),
+    Empty,
+}
+
+fn describe(v: Value) -> String {
+    match v {
+        Value::Point(p) => return f"point {p.x},{p.y}",
+        Value::Pair(s, n) => return f"pair {s} {n}",
+        Value::Empty => return "empty",
+    }
+}
+
+fn weight(v: Value) -> i32 {
+    match v {
+        Value::Point(p) => return p.x + p.y,
+        Value::Pair(_s, n) => return n,
+        Value::Empty => return 0,
+    }
+}
+
+fn main() {
+    let point = Value::Point(Point { x: 3, y: 4 })
+    let pair = Value::Pair("hi", 9)
+    let empty = Value::Empty
+
+    io::println(describe(point))
+    io::println(describe(pair))
+    io::println(describe(empty))
+
+    io::println(f"weight {weight(point)}")
+    io::println(f"weight {weight(pair)}")
+    io::println(f"weight {weight(empty)}")
+
+    // The annotation resolves to the user enum, so a `Value` can be stored,
+    // passed and returned like any other value.
+    let stored: Value = Value::Pair("kept", 2)
+    io::println(describe(stored))
+}
