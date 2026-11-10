@@ -21,11 +21,10 @@
 // difference between reference counting and the mark-and-sweep collector this
 // replaced.
 //
-// The live-byte total is deliberately NOT asserted here. An unowned temporary -
-// the copy `&str -> String` makes for a literal passed as a `String` argument -
-// is never claimed by an owner, so it is never released; spec/07-memory.md
-// records that as the price of a language with no borrow checker. Asserting on
-// it would pin that limit instead of the property this case is about, so the
+// The live-byte total is not asserted *here*: this case is about a scope-owned
+// handle, and the argument temporaries it builds are the subject of
+// `test_rc_call_arg_temp.kova`, which pins their release on its own. Asserting
+// on them here as well would make one failure report two causes, so the
 // counters used are the ones that only move when a release actually frees.
 fn join(a: String, b: String) -> String {
     return a + b

@@ -92,6 +92,12 @@ type funcCtx struct {
 	// rcUninit holds the slots of `let` bindings without an initializer, so
 	// the first assignment to one does not release uninitialised storage.
 	rcUninit map[string]bool
+	// exprTemps holds the owned handles built while lowering the arguments of
+	// a call, which no local, field, element or return owns: a `&str` view
+	// copied into a `String` to satisfy a parameter type, or the result of an
+	// inner call handed straight to an outer one. They are released once that
+	// call returns - see releaseTempsSince in emitter_rc.go.
+	exprTemps []exprTemp
 
 	// ---- Loop context (for break/continue) ----
 	// loopStack is a stack of (continueLabel, breakLabel) pairs, one

@@ -1,0 +1,43 @@
+// A handle built while lowering a call's *argument* is released once the call
+// returns, even though no local ever names it.
+//
+// `width(label(i))` passes the string `label` builds straight into a second
+// call. Nothing owns that buffer: no `let` slot, no field, no element, and no
+// return value takes it over, and a callee borrows its parameters -- the
+// emitter calls `ownHandleSlot` for `let` bindings and assignments, never for a
+// parameter slot, so the callee emits no release for one. Before this case
+// existed the buffer was simply abandoned: 1 000 iterations of this loop left
+// 7 890 bytes alive with 0 frees recorded, and `gc_collect()` never reclaimed
+// them either, because a leaked count-1 object is not a cycle.
+//
+// What is pinned here is that the count comes back down without the collector's
+// help. The arguments are deltas, not absolute numbers, because how much heap
+// the rest of the program touches is not a property of this case:
+//
+//   - live bytes must not grow across the loop;
+//   - at least one release per iteration must have freed an object;
+//   - the program must still compute the right total, so the release is emitted
+//     *after* the call that reads the value rather than before it.
+fn label(n: i32) -> String {
+    return "row-" + n.to_string()
+}
+
+fn width(s: String) -> i64 {
+    return s.len()
+}
+
+fn main() {
+    let live_before = gc_live_bytes()
+    let freed_before = gc_free_count()
+    let mut i: i32 = 0
+    let mut total: i64 = 0
+    while i < 1000 {
+        total = total + width(label(i))
+        i = i + 1
+    }
+    // A temporary nobody owns must not accumulate.
+    println(gc_live_bytes() - live_before == 0)
+    // Each iteration's buffer was freed by a release, not by a collection.
+    println(gc_free_count() - freed_before >= 1000)
+    println(total)
+}

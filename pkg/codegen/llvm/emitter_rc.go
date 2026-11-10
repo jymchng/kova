@@ -204,6 +204,74 @@ func (e *Emitter) tagVecBuffer(dataPtr string, elemTy *sema.Type, elemSize int64
 	e.emitf("call void @kova_gc_set_children_at(i8* %s, i64 %d, i64 %d)", dataPtr, elemSize, off)
 }
 
+// ---- Temporaries built while lowering a call's arguments ----
+
+// exprTemp is one owned handle built while lowering an argument expression.
+//
+// It is owned by nothing else: no local slot holds it, no field, element or
+// return value takes it over, and a callee borrows its parameters instead of
+// owning them - ownHandleSlot is called for `let` bindings and assignments, not
+// for parameter slots, so nothing in the callee releases them. The caller
+// therefore drops the reference the moment the call returns, which is what
+// releaseTempsSince does.
+type exprTemp struct {
+	val string
+	ty  *sema.Type
+}
+
+// tempMark records where the current argument's temporaries start. A call site
+// takes the mark before it lowers its first argument and passes it to
+// releaseTempsSince once the call has been emitted, so nested calls release
+// their own temporaries innermost first.
+func (e *Emitter) tempMark() int {
+	if e.cur == nil {
+		return 0
+	}
+	return len(e.cur.exprTemps)
+}
+
+// noteCallTemp records that lowering argument `a` produced `val`, when that
+// value is an owned handle the argument expression built (rule 1: a call
+// result, a method result, a concatenation, a comprehension, a closure). A
+// *copy* of an existing handle is not recorded: the copy borrows the owner's
+// reference for the duration of the call and the owner still releases it.
+func (e *Emitter) noteCallTemp(a sema.Expr, val string) {
+	if e.cur == nil || a == nil || val == "" {
+		return
+	}
+	ty := a.Type()
+	if !isHandleType(ty) || !isFreshHandleRef(a) {
+		return
+	}
+	e.cur.exprTemps = append(e.cur.exprTemps, exprTemp{val: val, ty: ty})
+}
+
+// releaseTempsSince releases the argument temporaries recorded since `mark`,
+// newest first, and forgets them.
+//
+// It emits nothing once the current block is terminated: the release would be
+// unreachable IR and the leak it leaves is bounded by the frame that is
+// returning - the same trade releaseSlots makes.
+func (e *Emitter) releaseTempsSince(mark int) {
+	if e.cur == nil {
+		return
+	}
+	if mark < 0 {
+		mark = 0
+	}
+	if mark > len(e.cur.exprTemps) {
+		mark = len(e.cur.exprTemps)
+	}
+	temps := e.cur.exprTemps[mark:]
+	e.cur.exprTemps = e.cur.exprTemps[:mark]
+	if e.cur.curBB == nil || e.cur.curBB.terminated {
+		return
+	}
+	for i := len(temps) - 1; i >= 0; i-- {
+		e.emitRelease(temps[i].val, temps[i].ty)
+	}
+}
+
 // ---- Tracking a `let` with no initializer ----
 
 // rcMarkUninitialised records that `slot` has never held a value, so an

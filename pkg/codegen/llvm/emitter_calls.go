@@ -175,9 +175,16 @@ func (e *Emitter) lowerCall(v *sema.CallExpr) string {
         if v.Callee.IsAsync && v.Callee.HasAwaits {
                 name = name + "_create"
         }
+        // A handle built while lowering an argument - the result of an inner
+        // call, or a view copied to satisfy a parameter type - is owned by the
+        // argument expression alone: the callee borrows its parameters rather
+        // than owning them (nothing releases a parameter slot), so unless the
+        // caller drops the reference once the call returns, nothing ever does.
+        mark := e.tempMark()
         var args []string
         for _, a := range v.Args {
                 val := e.lowerExpr(a)
+                e.noteCallTemp(a, val)
                 args = append(args, e.llvmType(a.Type())+" "+val)
         }
         // If the callee is a method and async, the receiver is the first arg.
@@ -191,9 +198,11 @@ func (e *Emitter) lowerCall(v *sema.CallExpr) string {
         reg := e.fresh("call")
         if retTy == "void" {
                 e.emitf("call void @%s(%s)", name, strings.Join(args, ", "))
+                e.releaseTempsSince(mark)
                 return ""
         }
         e.emitf("%s = call %s @%s(%s)", reg, retTy, name, strings.Join(args, ", "))
+        e.releaseTempsSince(mark)
         return reg
 }
 
@@ -220,11 +229,16 @@ func (e *Emitter) lowerCallThroughValue(v *sema.CallExpr) string {
 	calleeVal := e.lowerExpr(v.CalleeExpr)
 	argVals := make([]string, 0, len(v.Args))
 	argTys := make([]*sema.Type, 0, len(v.Args))
+	mark := e.tempMark()
 	for _, a := range v.Args {
-		argVals = append(argVals, e.lowerExpr(a))
+		val := e.lowerExpr(a)
+		e.noteCallTemp(a, val)
+		argVals = append(argVals, val)
 		argTys = append(argTys, a.Type())
 	}
-	return e.emitClosureCall(calleeVal, calleeTy, argVals, argTys, v.Ty)
+	reg := e.emitClosureCall(calleeVal, calleeTy, argVals, argTys, v.Ty)
+	e.releaseTempsSince(mark)
+	return reg
 }
 
 func (e *Emitter) lowerMethodCall(v *sema.MethodCallExpr) string {
@@ -1604,8 +1618,10 @@ func (e *Emitter) lowerMethodCall(v *sema.MethodCallExpr) string {
         var args []string
         // First arg is receiver (passed by value for v1)
         args = append(args, e.llvmType(v.Recv.Type())+" "+recv)
+        mark := e.tempMark()
         for _, a := range v.Args {
                 val := e.lowerExpr(a)
+                e.noteCallTemp(a, val)
                 args = append(args, e.llvmType(a.Type())+" "+val)
         }
         retTy := e.llvmType(v.Ty)
@@ -1615,8 +1631,10 @@ func (e *Emitter) lowerMethodCall(v *sema.MethodCallExpr) string {
         reg := e.fresh("mcall")
         if retTy == "void" {
                 e.emitf("call void @%s(%s)", name, strings.Join(args, ", "))
+                e.releaseTempsSince(mark)
                 return ""
         }
         e.emitf("%s = call %s @%s(%s)", reg, retTy, name, strings.Join(args, ", "))
+        e.releaseTempsSince(mark)
         return reg
 }
