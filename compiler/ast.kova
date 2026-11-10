@@ -9,7 +9,15 @@
 //
 //   *T       -> Vec<T>   empty Vec == nil pointer, one element == pointee
 //   []T      -> Vec<T>   element order preserved
+//   T        -> Vec<T>   when T is an interface (a Go interface value is a
+//                        pointer, and an inline enum field would close a size
+//                        cycle: IfStmt.else_, ArrayLit.repeat_val, RefType.inner)
 //   Node     -> the Node/Item/... enum below
+//
+// A named Go string type whose values are literals (pkg/diagnostics.Code) is
+// mirrored as a borrowed str rather than an owned String: a Kova constant
+// cannot allocate, so an owned String value cannot be a const, while the
+// borrowed view can.
 pub struct Position {
     file: String, // Go: string
     line: i64, // Go: int
@@ -66,7 +74,7 @@ pub struct Attribute {
 pub struct KeyValue {
     span_: Span, // Go: diagnostics.Span
     key: String, // Go: string
-    value: Expr, // Go: Expr
+    value: Vec<Expr>, // Go: Expr
 }
 
 pub struct FnDecl {
@@ -79,7 +87,7 @@ pub struct FnDecl {
     name: String, // Go: string
     generics: Vec<GenericParam>, // Go: []GenericParam
     params: Vec<Param>, // Go: []Param
-    ret_type: Type, // Go: Type
+    ret_type: Vec<Type>, // Go: Type
     body: Vec<Block>, // Go: *Block
     where_clauses: Vec<WhereClause>, // Go: []WhereClause
 }
@@ -88,10 +96,10 @@ pub struct GenericParam {
     span_: Span, // Go: diagnostics.Span
     name: String, // Go: string
     bounds: Vec<Type>, // Go: []Type
-    default: Type, // Go: Type
+    default: Vec<Type>, // Go: Type
     is_comptime_value: bool, // Go: bool
-    value_type: Type, // Go: Type
-    default_expr: Expr, // Go: Expr
+    value_type: Vec<Type>, // Go: Type
+    default_expr: Vec<Expr>, // Go: Expr
     infer_only: bool, // Go: bool
     is_variadic: bool, // Go: bool
 }
@@ -99,8 +107,8 @@ pub struct GenericParam {
 pub struct Param {
     span_: Span, // Go: diagnostics.Span
     name: String, // Go: string
-    type_: Type, // Go: Type
-    default: Expr, // Go: Expr
+    type_: Vec<Type>, // Go: Type
+    default: Vec<Expr>, // Go: Expr
     is_self: bool, // Go: bool
     is_ref_self: bool, // Go: bool
     is_mut_self: bool, // Go: bool
@@ -108,9 +116,9 @@ pub struct Param {
 
 pub struct WhereClause {
     span_: Span, // Go: diagnostics.Span
-    target: Type, // Go: Type
+    target: Vec<Type>, // Go: Type
     bounds: Vec<Type>, // Go: []Type
-    predicate: Expr, // Go: Expr
+    predicate: Vec<Expr>, // Go: Expr
     is_predicate: bool, // Go: bool
 }
 
@@ -128,8 +136,8 @@ pub struct StructDecl {
 pub struct FieldDecl {
     span_: Span, // Go: diagnostics.Span
     name: String, // Go: string
-    type_: Type, // Go: Type
-    default: Expr, // Go: Expr
+    type_: Vec<Type>, // Go: Type
+    default: Vec<Expr>, // Go: Expr
     attrs: Vec<Attribute>, // Go: []Attribute
     is_pub: bool, // Go: bool
 }
@@ -150,7 +158,7 @@ pub struct EnumVariant {
     fields: Vec<FieldDecl>, // Go: []FieldDecl
     is_tuple: bool, // Go: bool
     is_unit: bool, // Go: bool
-    discrim: Expr, // Go: Expr
+    discrim: Vec<Expr>, // Go: Expr
 }
 
 pub struct TraitDecl {
@@ -162,23 +170,23 @@ pub struct TraitDecl {
     supertraits: Vec<Type>, // Go: []Type
     members: Vec<TraitMember>, // Go: []TraitMember
     where_clauses: Vec<WhereClause>, // Go: []WhereClause
-    assoc_types: Vec<Vec<TypeAliasDecl>>, // Go: []*TypeAliasDecl
+    assoc_types: Vec<TypeAliasDecl>, // Go: []*TypeAliasDecl
 }
 
 pub struct TraitMember {
-    node: Node, // Go: Node
+    node: Vec<Node>, // Go: Node
 }
 
 pub struct ImplDecl {
     base: Base, // Go: Base
     visibility: Visibility, // Go: Visibility
     attrs: Vec<Attribute>, // Go: []Attribute
-    trait_: Type, // Go: Type
-    type_: Type, // Go: Type
+    trait_: Vec<Type>, // Go: Type
+    type_: Vec<Type>, // Go: Type
     generics: Vec<GenericParam>, // Go: []GenericParam
-    methods: Vec<Vec<FnDecl>>, // Go: []*FnDecl
+    methods: Vec<FnDecl>, // Go: []*FnDecl
     where_clauses: Vec<WhereClause>, // Go: []WhereClause
-    assoc_types: Vec<Vec<TypeAliasDecl>>, // Go: []*TypeAliasDecl
+    assoc_types: Vec<TypeAliasDecl>, // Go: []*TypeAliasDecl
 }
 
 pub struct ModDecl {
@@ -211,8 +219,8 @@ pub struct ConstDecl {
     is_comptime: bool, // Go: bool
     attrs: Vec<Attribute>, // Go: []Attribute
     name: String, // Go: string
-    type_: Type, // Go: Type
-    value: Expr, // Go: Expr
+    type_: Vec<Type>, // Go: Type
+    value: Vec<Expr>, // Go: Expr
 }
 
 pub struct StaticDecl {
@@ -221,8 +229,8 @@ pub struct StaticDecl {
     is_mut: bool, // Go: bool
     attrs: Vec<Attribute>, // Go: []Attribute
     name: String, // Go: string
-    type_: Type, // Go: Type
-    value: Expr, // Go: Expr
+    type_: Vec<Type>, // Go: Type
+    value: Vec<Expr>, // Go: Expr
 }
 
 pub struct TypeAliasDecl {
@@ -231,7 +239,7 @@ pub struct TypeAliasDecl {
     attrs: Vec<Attribute>, // Go: []Attribute
     name: String, // Go: string
     generics: Vec<GenericParam>, // Go: []GenericParam
-    type_: Type, // Go: Type
+    type_: Vec<Type>, // Go: Type
     bounds: Vec<Type>, // Go: []Type
 }
 
@@ -248,26 +256,26 @@ pub struct PrimitiveType {
 
 pub struct RefType {
     base: Base, // Go: Base
-    inner: Type, // Go: Type
+    inner: Vec<Type>, // Go: Type
     is_mut: bool, // Go: bool
     lifetime: String, // Go: string
 }
 
 pub struct PtrType {
     base: Base, // Go: Base
-    inner: Type, // Go: Type
+    inner: Vec<Type>, // Go: Type
     is_mut: bool, // Go: bool
 }
 
 pub struct ArrayType {
     base: Base, // Go: Base
-    elem: Type, // Go: Type
-    len: Expr, // Go: Expr
+    elem: Vec<Type>, // Go: Type
+    len: Vec<Expr>, // Go: Expr
 }
 
 pub struct SliceType {
     base: Base, // Go: Base
-    elem: Type, // Go: Type
+    elem: Vec<Type>, // Go: Type
 }
 
 pub struct TupleType {
@@ -278,7 +286,7 @@ pub struct TupleType {
 pub struct FnType {
     base: Base, // Go: Base
     params: Vec<Type>, // Go: []Type
-    ret: Type, // Go: Type
+    ret: Vec<Type>, // Go: Type
     is_async: bool, // Go: bool
 }
 
@@ -286,7 +294,7 @@ pub struct FnTraitType {
     base: Base, // Go: Base
     kind: String, // Go: string
     params: Vec<Type>, // Go: []Type
-    ret: Type, // Go: Type
+    ret: Vec<Type>, // Go: Type
 }
 
 pub struct GenericTypeParam {
@@ -304,12 +312,12 @@ pub struct UnitType {
 
 pub struct ComptimeTypeArg {
     base: Base, // Go: Base
-    expr: Expr, // Go: Expr
+    expr: Vec<Expr>, // Go: Expr
 }
 
 pub struct ProjectionType {
     base: Base, // Go: Base
-    qualifier: Type, // Go: Type
+    qualifier: Vec<Type>, // Go: Type
     qualifier_name: String, // Go: string
     trait_: String, // Go: string
     name: String, // Go: string
@@ -324,25 +332,25 @@ pub struct LetStmt {
     base: Base, // Go: Base
     is_mut: bool, // Go: bool
     is_comptime: bool, // Go: bool
-    pattern: Pattern, // Go: Pattern
-    type_: Type, // Go: Type
-    init: Expr, // Go: Expr
+    pattern: Vec<Pattern>, // Go: Pattern
+    type_: Vec<Type>, // Go: Type
+    init: Vec<Expr>, // Go: Expr
 }
 
 pub struct ExprStmt {
     base: Base, // Go: Base
-    x: Expr, // Go: Expr
+    x: Vec<Expr>, // Go: Expr
     semi: bool, // Go: bool
 }
 
 pub struct ReturnStmt {
     base: Base, // Go: Base
-    value: Expr, // Go: Expr
+    value: Vec<Expr>, // Go: Expr
 }
 
 pub struct BreakStmt {
     base: Base, // Go: Base
-    value: Expr, // Go: Expr
+    value: Vec<Expr>, // Go: Expr
     label: String, // Go: string
 }
 
@@ -353,14 +361,14 @@ pub struct ContinueStmt {
 
 pub struct AssignStmt {
     base: Base, // Go: Base
-    target: Expr, // Go: Expr
+    target: Vec<Expr>, // Go: Expr
     op: String, // Go: string
-    value: Expr, // Go: Expr
+    value: Vec<Expr>, // Go: Expr
 }
 
 pub struct WhileStmt {
     base: Base, // Go: Base
-    cond: Expr, // Go: Expr
+    cond: Vec<Expr>, // Go: Expr
     body: Vec<Block>, // Go: *Block
     label: String, // Go: string
 }
@@ -373,45 +381,45 @@ pub struct LoopStmt {
 
 pub struct ForStmt {
     base: Base, // Go: Base
-    pattern: Pattern, // Go: Pattern
-    iter: Expr, // Go: Expr
+    pattern: Vec<Pattern>, // Go: Pattern
+    iter: Vec<Expr>, // Go: Expr
     body: Vec<Block>, // Go: *Block
     label: String, // Go: string
 }
 
 pub struct IfStmt {
     base: Base, // Go: Base
-    cond: Expr, // Go: Expr
+    cond: Vec<Expr>, // Go: Expr
     then: Vec<Block>, // Go: *Block
-    else_: Stmt, // Go: Stmt
+    else_: Vec<Stmt>, // Go: Stmt
 }
 
 pub struct ComptimeIfStmt {
     base: Base, // Go: Base
-    cond: Expr, // Go: Expr
+    cond: Vec<Expr>, // Go: Expr
     then: Vec<Block>, // Go: *Block
-    else_: Stmt, // Go: Stmt
+    else_: Vec<Stmt>, // Go: Stmt
 }
 
 pub struct ComptimeForStmt {
     base: Base, // Go: Base
     var_name: String, // Go: string
-    lo: Expr, // Go: Expr
-    hi: Expr, // Go: Expr
-    step: Expr, // Go: Expr
+    lo: Vec<Expr>, // Go: Expr
+    hi: Vec<Expr>, // Go: Expr
+    step: Vec<Expr>, // Go: Expr
     body: Vec<Block>, // Go: *Block
 }
 
 pub struct MatchStmt {
     base: Base, // Go: Base
-    scrutinee: Expr, // Go: Expr
+    scrutinee: Vec<Expr>, // Go: Expr
     arms: Vec<MatchArm>, // Go: []MatchArm
 }
 
 pub struct MatchArm {
     span_: Span, // Go: diagnostics.Span
-    pattern: Pattern, // Go: Pattern
-    guard: Expr, // Go: Expr
+    pattern: Vec<Pattern>, // Go: Pattern
+    guard: Vec<Expr>, // Go: Expr
     body: Vec<Block>, // Go: *Block
     origin: ArmOrigin, // Go: ArmOrigin
 }
@@ -426,7 +434,7 @@ pub struct IdentPattern {
 
 pub struct LitPattern {
     base: Base, // Go: Base
-    value: Expr, // Go: Expr
+    value: Vec<Expr>, // Go: Expr
 }
 
 pub struct TuplePattern {
@@ -454,7 +462,7 @@ pub struct StructPattern {
 pub struct StructPatternField {
     span_: Span, // Go: diagnostics.Span
     name: String, // Go: string
-    sub: Pattern, // Go: Pattern
+    sub: Vec<Pattern>, // Go: Pattern
     is_shorthand: bool, // Go: bool
 }
 
@@ -481,8 +489,8 @@ pub struct OrPattern {
 
 pub struct RangePattern {
     base: Base, // Go: Base
-    lo: Expr, // Go: Expr
-    hi: Expr, // Go: Expr
+    lo: Vec<Expr>, // Go: Expr
+    hi: Vec<Expr>, // Go: Expr
     inclusive: bool, // Go: bool
 }
 
@@ -496,8 +504,8 @@ pub struct Ident {
 pub struct TurbofishArg {
     span_: Span, // Go: diagnostics.Span
     is_type: bool, // Go: bool
-    type_: Type, // Go: Type
-    expr: Expr, // Go: Expr
+    type_: Vec<Type>, // Go: Type
+    expr: Vec<Expr>, // Go: Expr
 }
 
 pub struct IntLit {
@@ -533,7 +541,7 @@ pub struct InterpPart {
     span_: Span, // Go: diagnostics.Span
     is_expr: bool, // Go: bool
     text: String, // Go: string
-    expr: Expr, // Go: Expr
+    expr: Vec<Expr>, // Go: Expr
     format: String, // Go: string
     format_span: Span, // Go: diagnostics.Span
 }
@@ -555,8 +563,8 @@ pub struct UnitLit {
 pub struct ArrayLit {
     base: Base, // Go: Base
     elems: Vec<Expr>, // Go: []Expr
-    repeat_val: Expr, // Go: Expr
-    repeat_cnt: Expr, // Go: Expr
+    repeat_val: Vec<Expr>, // Go: Expr
+    repeat_cnt: Vec<Expr>, // Go: Expr
 }
 
 pub struct TupleLit {
@@ -567,30 +575,30 @@ pub struct TupleLit {
 pub struct BinaryExpr {
     base: Base, // Go: Base
     op: String, // Go: string
-    l: Expr, // Go: Expr
-    r: Expr, // Go: Expr
+    l: Vec<Expr>, // Go: Expr
+    r: Vec<Expr>, // Go: Expr
 }
 
 pub struct UnaryExpr {
     base: Base, // Go: Base
     op: String, // Go: string
-    x: Expr, // Go: Expr
+    x: Vec<Expr>, // Go: Expr
 }
 
 pub struct RefExpr {
     base: Base, // Go: Base
-    inner: Expr, // Go: Expr
+    inner: Vec<Expr>, // Go: Expr
     is_mut: bool, // Go: bool
 }
 
 pub struct DerefExpr {
     base: Base, // Go: Base
-    inner: Expr, // Go: Expr
+    inner: Vec<Expr>, // Go: Expr
 }
 
 pub struct CallExpr {
     base: Base, // Go: Base
-    callee: Expr, // Go: Expr
+    callee: Vec<Expr>, // Go: Expr
     args: Vec<Expr>, // Go: []Expr
     raw_args: Vec<CallArg>, // Go: []CallArg
 }
@@ -598,12 +606,12 @@ pub struct CallExpr {
 pub struct CallArg {
     span_: Span, // Go: diagnostics.Span
     name: String, // Go: string
-    expr: Expr, // Go: Expr
+    expr: Vec<Expr>, // Go: Expr
 }
 
 pub struct MethodCallExpr {
     base: Base, // Go: Base
-    recv: Expr, // Go: Expr
+    recv: Vec<Expr>, // Go: Expr
     method: String, // Go: string
     args: Vec<Expr>, // Go: []Expr
     raw_args: Vec<CallArg>, // Go: []CallArg
@@ -612,35 +620,35 @@ pub struct MethodCallExpr {
 
 pub struct FieldExpr {
     base: Base, // Go: Base
-    recv: Expr, // Go: Expr
+    recv: Vec<Expr>, // Go: Expr
     field: String, // Go: string
 }
 
 pub struct IndexExpr {
     base: Base, // Go: Base
-    recv: Expr, // Go: Expr
-    idx: Expr, // Go: Expr
+    recv: Vec<Expr>, // Go: Expr
+    idx: Vec<Expr>, // Go: Expr
 }
 
 pub struct SliceExpr {
     base: Base, // Go: Base
-    recv: Expr, // Go: Expr
-    lo: Expr, // Go: Expr
-    hi: Expr, // Go: Expr
+    recv: Vec<Expr>, // Go: Expr
+    lo: Vec<Expr>, // Go: Expr
+    hi: Vec<Expr>, // Go: Expr
     inclusive: bool, // Go: bool
-    step: Expr, // Go: Expr
+    step: Vec<Expr>, // Go: Expr
 }
 
 pub struct IfExpr {
     base: Base, // Go: Base
-    cond: Expr, // Go: Expr
+    cond: Vec<Expr>, // Go: Expr
     then: Vec<Block>, // Go: *Block
     else_: Vec<Block>, // Go: *Block
 }
 
 pub struct MatchExpr {
     base: Base, // Go: Base
-    scrutinee: Expr, // Go: Expr
+    scrutinee: Vec<Expr>, // Go: Expr
     arms: Vec<MatchArm>, // Go: []MatchArm
 }
 
@@ -651,35 +659,35 @@ pub struct BlockExpr {
 
 pub struct ForExpr {
     base: Base, // Go: Base
-    pattern: Pattern, // Go: Pattern
-    iter: Expr, // Go: Expr
+    pattern: Vec<Pattern>, // Go: Pattern
+    iter: Vec<Expr>, // Go: Expr
     body: Vec<Block>, // Go: *Block
 }
 
 pub struct ClosureExpr {
     base: Base, // Go: Base
     params: Vec<Param>, // Go: []Param
-    ret: Type, // Go: Type
-    body: Expr, // Go: Expr
+    ret: Vec<Type>, // Go: Type
+    body: Vec<Expr>, // Go: Expr
     is_move: bool, // Go: bool
     is_async: bool, // Go: bool
 }
 
 pub struct AwaitExpr {
     base: Base, // Go: Base
-    inner: Expr, // Go: Expr
+    inner: Vec<Expr>, // Go: Expr
 }
 
 pub struct TryExpr {
     base: Base, // Go: Base
-    inner: Expr, // Go: Expr
+    inner: Vec<Expr>, // Go: Expr
 }
 
 pub struct CatchClause {
     base: Base, // Go: Base
     binding: String, // Go: string
     bind_span: Span, // Go: diagnostics.Span
-    err_type: Type, // Go: Type
+    err_type: Vec<Type>, // Go: Type
     body: Vec<Block>, // Go: *Block
 }
 
@@ -694,7 +702,7 @@ pub struct WithBinding {
     base: Base, // Go: Base
     name: String, // Go: string
     is_mut: bool, // Go: bool
-    value: Expr, // Go: Expr
+    value: Vec<Expr>, // Go: Expr
 }
 
 pub struct WithStmt {
@@ -705,33 +713,33 @@ pub struct WithStmt {
 
 pub struct MoveExpr {
     base: Base, // Go: Base
-    inner: Expr, // Go: Expr
+    inner: Vec<Expr>, // Go: Expr
 }
 
 pub struct CastExpr {
     base: Base, // Go: Base
-    x: Expr, // Go: Expr
-    type_: Type, // Go: Type
+    x: Vec<Expr>, // Go: Expr
+    type_: Vec<Type>, // Go: Type
 }
 
 pub struct AssignExpr {
     base: Base, // Go: Base
-    target: Expr, // Go: Expr
+    target: Vec<Expr>, // Go: Expr
     op: String, // Go: string
-    value: Expr, // Go: Expr
+    value: Vec<Expr>, // Go: Expr
 }
 
 pub struct RangeExpr {
     base: Base, // Go: Base
-    lo: Expr, // Go: Expr
-    hi: Expr, // Go: Expr
+    lo: Vec<Expr>, // Go: Expr
+    hi: Vec<Expr>, // Go: Expr
     inclusive: bool, // Go: bool
-    step: Expr, // Go: Expr
+    step: Vec<Expr>, // Go: Expr
 }
 
 pub struct TupleFieldExpr {
     base: Base, // Go: Base
-    recv: Expr, // Go: Expr
+    recv: Vec<Expr>, // Go: Expr
     idx: i64, // Go: int
 }
 
@@ -746,7 +754,7 @@ pub struct StructLit {
 pub struct StructLitField {
     span_: Span, // Go: diagnostics.Span
     name: String, // Go: string
-    value: Expr, // Go: Expr
+    value: Vec<Expr>, // Go: Expr
 }
 
 pub struct MacroDef {
@@ -775,26 +783,26 @@ pub struct MacroRepeatExpr {
     base: Base, // Go: Base
     var: String, // Go: string
     separator: String, // Go: string
-    body: Expr, // Go: Expr
+    body: Vec<Expr>, // Go: Expr
 }
 
 pub struct PanicExpr {
     base: Base, // Go: Base
-    msg: Expr, // Go: Expr
+    msg: Vec<Expr>, // Go: Expr
 }
 
 pub struct ComprehensionClause {
-    pattern: Pattern, // Go: Pattern
-    iter: Expr, // Go: Expr
+    pattern: Vec<Pattern>, // Go: Pattern
+    iter: Vec<Expr>, // Go: Expr
     filters: Vec<Expr>, // Go: []Expr
 }
 
 pub struct ComprehensionExpr {
     base: Base, // Go: Base
     kind: ComprehensionKind, // Go: ComprehensionKind
-    key: Expr, // Go: Expr
-    expr: Expr, // Go: Expr
-    clauses: Vec<Vec<ComprehensionClause>>, // Go: []*ComprehensionClause
+    key: Vec<Expr>, // Go: Expr
+    expr: Vec<Expr>, // Go: Expr
+    clauses: Vec<ComprehensionClause>, // Go: []*ComprehensionClause
 }
 
 pub enum Node {
@@ -993,4 +1001,368 @@ pub enum Expr {
     PanicExpr(PanicExpr),
     ComprehensionExpr(ComprehensionExpr),
 }
+
+pub type Code = &str
+pub const ETraitMethod: Code = "E-TRAIT-METHOD"
+pub const ETraitImpl: Code = "E-TRAIT-IMPL"
+pub const ETraitDefault: Code = "E-TRAIT-DEFAULT"
+pub const ETraitObject: Code = "E-TRAIT-OBJECT"
+pub const ECall001: Code = "E-CALL-001"
+pub const ECall002: Code = "E-CALL-002"
+pub const ECall003: Code = "E-CALL-003"
+pub const ECall004: Code = "E-CALL-004"
+pub const ECall005: Code = "E-CALL-005"
+pub const ECall006: Code = "E-CALL-006"
+pub const ECall007: Code = "E-CALL-007"
+pub const ECall008: Code = "E-CALL-008"
+pub const ECall009: Code = "E-CALL-009"
+pub const ECall010: Code = "E-CALL-010"
+pub const ECall011: Code = "E-CALL-011"
+pub const ECall012: Code = "E-CALL-012"
+pub const ECall013: Code = "E-CALL-013"
+pub const ECall014: Code = "E-CALL-014"
+pub const ECall015: Code = "E-CALL-015"
+pub const ECall016: Code = "E-CALL-016"
+pub const ECall017: Code = "E-CALL-017"
+pub const ECall018: Code = "E-CALL-018"
+pub const ECall019: Code = "E-CALL-019"
+pub const ECall020: Code = "E-CALL-020"
+pub const ECall021: Code = "E-CALL-021"
+pub const ECall022: Code = "E-CALL-022"
+pub const ECall023: Code = "E-CALL-023"
+pub const ECall024: Code = "E-CALL-024"
+pub const ECall025: Code = "E-CALL-025"
+pub const ECall026: Code = "E-CALL-026"
+pub const ECall027: Code = "E-CALL-027"
+pub const ECall028: Code = "E-CALL-028"
+pub const ECall029: Code = "E-CALL-029"
+pub const ECall030: Code = "E-CALL-030"
+pub const ECall031: Code = "E-CALL-031"
+pub const ECall032: Code = "E-CALL-032"
+pub const ECall033: Code = "E-CALL-033"
+pub const ECall034: Code = "E-CALL-034"
+pub const ECall035: Code = "E-CALL-035"
+pub const ECall036: Code = "E-CALL-036"
+pub const ECall037: Code = "E-CALL-037"
+pub const ECall038: Code = "E-CALL-038"
+pub const ECall039: Code = "E-CALL-039"
+pub const ECall040: Code = "E-CALL-040"
+pub const ECall041: Code = "E-CALL-041"
+pub const ECall042: Code = "E-CALL-042"
+pub const ECall043: Code = "E-CALL-043"
+pub const ECall044: Code = "E-CALL-044"
+pub const ECall045: Code = "E-CALL-045"
+pub const ECall046: Code = "E-CALL-046"
+pub const ECall047: Code = "E-CALL-047"
+pub const ECall048: Code = "E-CALL-048"
+pub const ECall049: Code = "E-CALL-049"
+pub const ECall050: Code = "E-CALL-050"
+pub const ECall051: Code = "E-CALL-051"
+pub const ECall052: Code = "E-CALL-052"
+pub const ECall053: Code = "E-CALL-053"
+pub const ECall054: Code = "E-CALL-054"
+pub const ECall055: Code = "E-CALL-055"
+pub const ECall056: Code = "E-CALL-056"
+pub const ECall057: Code = "E-CALL-057"
+pub const ECall058: Code = "E-CALL-058"
+pub const ECall059: Code = "E-CALL-059"
+pub const ECall060: Code = "E-CALL-060"
+pub const ECall061: Code = "E-CALL-061"
+pub const ECall062: Code = "E-CALL-062"
+pub const ECall063: Code = "E-CALL-063"
+pub const ECall064: Code = "E-CALL-064"
+pub const ECall065: Code = "E-CALL-065"
+pub const ECall066: Code = "E-CALL-066"
+pub const ECall067: Code = "E-CALL-067"
+pub const ECall068: Code = "E-CALL-068"
+pub const ECall069: Code = "E-CALL-069"
+pub const ECall070: Code = "E-CALL-070"
+pub const ECall071: Code = "E-CALL-071"
+pub const ECall072: Code = "E-CALL-072"
+pub const ECall073: Code = "E-CALL-073"
+pub const ECall074: Code = "E-CALL-074"
+pub const ECall075: Code = "E-CALL-075"
+pub const ECall076: Code = "E-CALL-076"
+pub const ECall077: Code = "E-CALL-077"
+pub const ECall078: Code = "E-CALL-078"
+pub const ECall079: Code = "E-CALL-079"
+pub const ECall080: Code = "E-CALL-080"
+pub const ECall081: Code = "E-CALL-081"
+pub const ECall082: Code = "E-CALL-082"
+pub const ECall083: Code = "E-CALL-083"
+pub const ECall084: Code = "E-CALL-084"
+pub const ECall085: Code = "E-CALL-085"
+pub const ECall086: Code = "E-CALL-086"
+pub const ECall087: Code = "E-CALL-087"
+pub const ECall088: Code = "E-CALL-088"
+pub const ECall089: Code = "E-CALL-089"
+pub const ECall091: Code = "E-CALL-091"
+pub const ECall092: Code = "E-CALL-092"
+pub const ECall093: Code = "E-CALL-093"
+pub const ECall094: Code = "E-CALL-094"
+pub const ECall095: Code = "E-CALL-095"
+pub const ECall096: Code = "E-CALL-096"
+pub const ECall097: Code = "E-CALL-097"
+pub const ECall098: Code = "E-CALL-098"
+pub const ECall099: Code = "E-CALL-099"
+pub const ECall100: Code = "E-CALL-100"
+pub const ECall101: Code = "E-CALL-101"
+pub const ECall102: Code = "E-CALL-102"
+pub const ECall103: Code = "E-CALL-103"
+pub const ECall104: Code = "E-CALL-104"
+pub const ECall105: Code = "E-CALL-105"
+pub const ECall106: Code = "E-CALL-106"
+pub const ECall107: Code = "E-CALL-107"
+pub const ECall108: Code = "E-CALL-108"
+pub const ECall109: Code = "E-CALL-109"
+pub const ECall110: Code = "E-CALL-110"
+pub const ECall111: Code = "E-CALL-111"
+pub const ECall112: Code = "E-CALL-112"
+pub const ECall113: Code = "E-CALL-113"
+pub const ECall114: Code = "E-CALL-114"
+pub const ECall115: Code = "E-CALL-115"
+pub const ECall116: Code = "E-CALL-116"
+pub const ECall117: Code = "E-CALL-117"
+pub const ECall118: Code = "E-CALL-118"
+pub const ECall119: Code = "E-CALL-119"
+pub const ECall120: Code = "E-CALL-120"
+pub const ECliInput: Code = "E-CLI-001"
+pub const ECliInputRead: Code = "E-CLI-002"
+pub const ECliModuleLoad: Code = "E-CLI-003"
+pub const ECliOutput: Code = "E-CLI-006"
+pub const ECliRun: Code = "E-CLI-005"
+pub const ECliToolchain: Code = "E-CLI-004"
+pub const EConst001: Code = "E-CONST-001"
+pub const EConst002: Code = "E-CONST-002"
+pub const EConst004: Code = "E-CONST-004"
+pub const EConst005: Code = "E-CONST-005"
+pub const EConst006: Code = "E-CONST-006"
+pub const EConstEval: Code = "E-CONST-EVAL"
+pub const EConstMismatch: Code = "E-CONST-MISMATCH"
+pub const EConstRange: Code = "E-CONST-RANGE"
+pub const EConstType: Code = "E-CONST-TYPE"
+pub const EConstUnsupported: Code = "E-CONST-UNSUPPORTED"
+pub const EConv001: Code = "E-CONV-001"
+pub const EConv002: Code = "E-CONV-002"
+pub const EConv003: Code = "E-CONV-003"
+pub const EConv004: Code = "E-CONV-004"
+pub const EConv005: Code = "E-CONV-005"
+pub const EConv006: Code = "E-CONV-006"
+pub const EConv007: Code = "E-CONV-007"
+pub const EConv008: Code = "E-CONV-008"
+pub const EConv009: Code = "E-CONV-009"
+pub const EConv010: Code = "E-CONV-010"
+pub const EConv011: Code = "E-CONV-011"
+pub const EConv012: Code = "E-CONV-012"
+pub const EConv013: Code = "E-CONV-013"
+pub const ECtor001: Code = "E-CTOR-001"
+pub const ECtor002: Code = "E-CTOR-002"
+pub const ECtor003: Code = "E-CTOR-003"
+pub const ECtor004: Code = "E-CTOR-004"
+pub const ECtor005: Code = "E-CTOR-005"
+pub const EDiagDup: Code = "E-DIAG-DUP"
+pub const EDiagFmt: Code = "E-DIAG-FMT"
+pub const EDiagUnreg: Code = "E-DIAG-UNREG"
+pub const EEnum001: Code = "E-ENUM-001"
+pub const EEnum002: Code = "E-ENUM-002"
+pub const EEnum003: Code = "E-ENUM-003"
+pub const EEnum004: Code = "E-ENUM-004"
+pub const EEnum005: Code = "E-ENUM-005"
+pub const EEnum006: Code = "E-ENUM-006"
+pub const EEnum007: Code = "E-ENUM-007"
+pub const EEnum008: Code = "E-ENUM-008"
+pub const EEnum009: Code = "E-ENUM-009"
+pub const EEnum010: Code = "E-ENUM-010"
+pub const EEnum011: Code = "E-ENUM-011"
+pub const EEnum012: Code = "E-ENUM-012"
+pub const EEnum013: Code = "E-ENUM-013"
+pub const EEnum014: Code = "E-ENUM-014"
+pub const EEnum015: Code = "E-ENUM-015"
+pub const EEnum016: Code = "E-ENUM-016"
+pub const EFmtBrace: Code = "E-FMT-BRACE"
+pub const EFmtDisplay: Code = "E-FMT-DISPLAY"
+pub const EFmtSpec: Code = "E-FMT-SPEC"
+pub const EGenericArity: Code = "E-GENERIC-ARITY"
+pub const ELex001: Code = "E-LEX-001"
+pub const ELex002: Code = "E-LEX-002"
+pub const ELex003: Code = "E-LEX-003"
+pub const ELex004: Code = "E-LEX-004"
+pub const ELex005: Code = "E-LEX-005"
+pub const ELex006: Code = "E-LEX-006"
+pub const ELex007: Code = "E-LEX-007"
+pub const ELex008: Code = "E-LEX-008"
+pub const ELex009: Code = "E-LEX-009"
+pub const ELex010: Code = "E-LEX-010"
+pub const ELex011: Code = "E-LEX-011"
+pub const EMatch001: Code = "E-MATCH-001"
+pub const EMatch002: Code = "E-MATCH-002"
+pub const EMatch003: Code = "E-MATCH-003"
+pub const EMatch004: Code = "E-MATCH-004"
+pub const EMeta001: Code = "E-META-001"
+pub const EMeta002: Code = "E-META-002"
+pub const EMeta003: Code = "E-META-003"
+pub const EMeta004: Code = "E-META-004"
+pub const EMeta005: Code = "E-META-005"
+pub const EMeta006: Code = "E-META-006"
+pub const EMeta007: Code = "E-META-007"
+pub const EMeta008: Code = "E-META-008"
+pub const EMeta009: Code = "E-META-009"
+pub const EMeta010: Code = "E-META-010"
+pub const EMeta011: Code = "E-META-011"
+pub const EMeta012: Code = "E-META-012"
+pub const EMeta013: Code = "E-META-013"
+pub const EMod001: Code = "E-MOD-001"
+pub const EMod002: Code = "E-MOD-002"
+pub const EModCycle: Code = "E-MOD-CYCLE"
+pub const EModDup: Code = "E-MOD-DUP"
+pub const EModNotFound: Code = "E-MOD-NOTFOUND"
+pub const EUsePrivate: Code = "E-USE-PRIVATE"
+pub const EUseUnresolved: Code = "E-USE-UNRESOLVED"
+pub const EUseDup: Code = "E-USE-DUP"
+pub const EUseVis: Code = "E-USE-VIS"
+pub const EUseCycle: Code = "E-USE-CYCLE"
+pub const EUseGlob: Code = "E-USE-GLOB"
+pub const EName001: Code = "E-NAME-001"
+pub const EName002: Code = "E-NAME-002"
+pub const EName003: Code = "E-NAME-003"
+pub const EName004: Code = "E-NAME-004"
+pub const EName005: Code = "E-NAME-005"
+pub const EName006: Code = "E-NAME-006"
+pub const EName007: Code = "E-NAME-007"
+pub const EName008: Code = "E-NAME-008"
+pub const EParse002: Code = "E-PARSE-002"
+pub const EParse003: Code = "E-PARSE-003"
+pub const EParse004: Code = "E-PARSE-004"
+pub const EParse005: Code = "E-PARSE-005"
+pub const EParse006: Code = "E-PARSE-006"
+pub const EParse007: Code = "E-PARSE-007"
+pub const EParse008: Code = "E-PARSE-008"
+pub const EParse009: Code = "E-PARSE-009"
+pub const EParse010: Code = "E-PARSE-010"
+pub const EParse011: Code = "E-PARSE-011"
+pub const EParse012: Code = "E-PARSE-012"
+pub const EParse013: Code = "E-PARSE-013"
+pub const EParse014: Code = "E-PARSE-014"
+pub const EParse015: Code = "E-PARSE-015"
+pub const EParse016: Code = "E-PARSE-016"
+pub const EParse017: Code = "E-PARSE-017"
+pub const EParse018: Code = "E-PARSE-018"
+pub const EParse019: Code = "E-PARSE-019"
+pub const EParse020: Code = "E-PARSE-020"
+pub const EParse021: Code = "E-PARSE-021"
+pub const EParse022: Code = "E-PARSE-022"
+pub const EParse023: Code = "E-PARSE-023"
+pub const EParse024: Code = "E-PARSE-024"
+pub const EParse025: Code = "E-PARSE-025"
+pub const EParse026: Code = "E-PARSE-026"
+pub const EParse027: Code = "E-PARSE-027"
+pub const EParse028: Code = "E-PARSE-028"
+pub const EPatOr: Code = "E-PAT-OR"
+pub const ESliceBound: Code = "E-SLICE-BOUND"
+pub const ESliceOrder: Code = "E-SLICE-ORDER"
+pub const ESliceStep: Code = "E-SLICE-STEP"
+pub const ESliceUTF8: Code = "E-SLICE-UTF8"
+pub const EType001: Code = "E-TYPE-001"
+pub const EType002: Code = "E-TYPE-002"
+pub const ETryFinally: Code = "E-TRY-FINALLY"
+pub const WTryNoErr: Code = "W-TRY-NOERR"
+pub const ETryType: Code = "E-TRY-TYPE"
+pub const ETryUnreach: Code = "E-TRY-UNREACH"
+pub const EWithTrait: Code = "E-WITH-TRAIT"
+pub const EWithEscape: Code = "E-WITH-ESCAPE"
+pub const EWithAsync: Code = "E-WITH-ASYNC"
+pub const EWithParse: Code = "E-WITH-PARSE"
+pub const WWithUnused: Code = "W-WITH-UNUSED"
+pub const EDecUnknown: Code = "E-DEC-UNKNOWN"
+pub const EDecArg: Code = "E-DEC-ARG"
+pub const EDecSig: Code = "E-DEC-SIG"
+pub const EDecCycle: Code = "E-DEC-CYCLE"
+pub const EArchField: Code = "E-ARCH-FIELD"
+pub const EArchMissing: Code = "E-ARCH-MISSING"
+pub const EArchDefault: Code = "E-ARCH-DEFAULT"
+pub const EAsyncCtx: Code = "E-ASYNC-CTX"
+pub const EAsyncType: Code = "E-ASYNC-TYPE"
+pub const EType003: Code = "E-TYPE-003"
+pub const EType004: Code = "E-TYPE-004"
+pub const EType005: Code = "E-TYPE-005"
+pub const EType006: Code = "E-TYPE-006"
+pub const EType007: Code = "E-TYPE-007"
+pub const EType008: Code = "E-TYPE-008"
+pub const EType009: Code = "E-TYPE-009"
+pub const EType010: Code = "E-TYPE-010"
+pub const EType011: Code = "E-TYPE-011"
+pub const EType012: Code = "E-TYPE-012"
+pub const EType013: Code = "E-TYPE-013"
+pub const EType014: Code = "E-TYPE-014"
+pub const EType015: Code = "E-TYPE-015"
+pub const EType016: Code = "E-TYPE-016"
+pub const EType017: Code = "E-TYPE-017"
+pub const EType018: Code = "E-TYPE-018"
+pub const EType020: Code = "E-TYPE-020"
+pub const EType021: Code = "E-TYPE-021"
+pub const EType022: Code = "E-TYPE-022"
+pub const EType023: Code = "E-TYPE-023"
+pub const EType024: Code = "E-TYPE-024"
+pub const EType025: Code = "E-TYPE-025"
+pub const EType026: Code = "E-TYPE-026"
+pub const EType027: Code = "E-TYPE-027"
+pub const EType028: Code = "E-TYPE-028"
+pub const EType029: Code = "E-TYPE-029"
+pub const EType030: Code = "E-TYPE-030"
+pub const EType031: Code = "E-TYPE-031"
+pub const EType032: Code = "E-TYPE-032"
+pub const EType033: Code = "E-TYPE-033"
+pub const EType034: Code = "E-TYPE-034"
+pub const EType035: Code = "E-TYPE-035"
+pub const EType036: Code = "E-TYPE-036"
+pub const EType037: Code = "E-TYPE-037"
+pub const EType038: Code = "E-TYPE-038"
+pub const EType039: Code = "E-TYPE-039"
+pub const EType040: Code = "E-TYPE-040"
+pub const EType041: Code = "E-TYPE-041"
+pub const EType042: Code = "E-TYPE-042"
+pub const WCall001: Code = "W-CALL-001"
+pub const WDiagUnused: Code = "W-DIAG-UNUSED"
+pub const WMatch001: Code = "W-MATCH-001"
+pub const WMatch002: Code = "W-MATCH-002"
+pub const WLetExhaust: Code = "W-LET-EXHAUST"
+pub const EUnpackArity: Code = "E-UNPACK-ARITY"
+pub const EUnpackDup: Code = "E-UNPACK-DUP"
+pub const EUnpackField: Code = "E-UNPACK-FIELD"
+pub const EUnpackRest: Code = "E-UNPACK-REST"
+pub const EExprEmpty: Code = "E-EXPR-EMPTY"
+pub const EExprBreak: Code = "E-EXPR-BREAK"
+pub const EWhereParse: Code = "E-WHERE-PARSE"
+pub const EWhereUnknown: Code = "E-WHERE-UNKNOWN"
+pub const EWhereBound: Code = "E-WHERE-BOUND"
+pub const EWhereDup: Code = "E-WHERE-DUP"
+pub const EAssocMissing: Code = "E-ASSOC-MISSING"
+pub const EAssocDup: Code = "E-ASSOC-DUP"
+pub const EAssocUnknown: Code = "E-ASSOC-UNKNOWN"
+pub const EAssocBound: Code = "E-ASSOC-BOUND"
+pub const EAssocProject: Code = "E-ASSOC-PROJECT"
+pub const EAssocObject: Code = "E-ASSOC-OBJECT"
+pub const EStrRawTerm: Code = "E-STR-RAWTERM"
+pub const EStrDelim: Code = "E-STR-DELIM"
+pub const EBytesType: Code = "E-BYTES-TYPE"
+
+pub type Severity = i64
+pub const SeverityError: Severity = 0
+pub const SeverityWarning: Severity = 1
+pub const SeverityNote: Severity = 2
+
+pub type Visibility = i64
+pub const VisPrivate: Visibility = 0
+pub const VisPub: Visibility = 1
+
+pub type ArmOrigin = u8
+pub const ArmWritten: ArmOrigin = 0
+pub const ArmLetElse: ArmOrigin = 1
+pub const ArmLetFallthrough: ArmOrigin = 2
+
+pub type ComprehensionKind = i64
+pub const CompList: ComprehensionKind = 0
+pub const CompSet: ComprehensionKind = 1
+pub const CompMap: ComprehensionKind = 2
+pub const CompTuple: ComprehensionKind = 3
 

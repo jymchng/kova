@@ -1,0 +1,147 @@
+// Proves compiler/ast.kova is usable, not merely parseable.
+//
+// The mirror is generated from stage-0's Go AST, so its shape is only ever
+// checked by a compiler running over it. This program is that check: it builds
+// nodes the way a Kova front end will have to (an `Expr` inside a `Vec`, the
+// interface payload of an enum, a tuple, an absent child), reads them back by
+// pattern matching, and panics on the first value that does not survive the
+// round trip. Its printed report is compared verbatim by
+// pkg/harness/ast_mirror_test.go, so a field that silently changes meaning
+// fails the build.
+mod ast;
+
+fn pos(line: i64) -> ast::Position {
+    return ast::Position { file: "ast_selftest.kova", line: line, column: 1, offset: 0 };
+}
+
+fn span(line: i64) -> ast::Span {
+    return ast::Span { start: pos(line), end: pos(line) };
+}
+
+fn base(line: i64) -> ast::Base {
+    return ast::Base { s: span(line) };
+}
+
+// ident builds `name` as an expression node: an enum variant holding a struct.
+fn ident(line: i64, name: String) -> ast::Expr {
+    let mut path: Vec<String> = Vec::new[String]();
+    path.push(name);
+    let n = ast::Ident {
+        base: base(line),
+        path: path,
+        turbofish_type_args: Vec::new[ast::Type](),
+        turbofish_args: Vec::new[ast::TurbofishArg](),
+    };
+    return ast::Expr::Ident(n);
+}
+
+fn int(line: i64, v: i64) -> ast::Expr {
+    let n = ast::IntLit { base: base(line), raw: "0", value: v, u_val: 0, big: false };
+    return ast::Expr::IntLit(n);
+}
+
+fn expect(cond: bool, what: String) {
+    if !cond {
+        panic(what);
+    }
+}
+
+fn main() {
+    // An `Expr` inside a `Vec`: BinaryExpr keeps its operands as *Expr in Go,
+    // which the mirror indirects as a Vec, so this is the shape a real tree has.
+    let mut left: Vec<ast::Expr> = Vec::new[ast::Expr]();
+    left.push(ident(1, "a"));
+    let mut right: Vec<ast::Expr> = Vec::new[ast::Expr]();
+    right.push(int(1, 2));
+    let bin = ast::BinaryExpr { base: base(1), op: "+", l: left, r: right };
+    let e = ast::Expr::BinaryExpr(bin);
+
+    // Matching an enum variant by hand is what the dumper will do for every
+    // node, so the variant tag and the payload must both survive.
+    let mut op: String = String::new();
+    match e {
+        ast::Expr::BinaryExpr(b) => {
+            op = b.op;
+            println(f"op={b.op}");
+            println(f"l.len={b.l.len()}");
+            match b.l.get(0) {
+                ast::Expr::Ident(id) => {
+                    println(f"l.name={id.path.get(0)}");
+                }
+                _ => {
+                    panic("left operand is not an Ident");
+                }
+            }
+            match b.r.get(0) {
+                ast::Expr::IntLit(n) => {
+                    println(f"r.value={n.value}");
+                    expect(n.value == 2, "right operand value changed");
+                }
+                _ => {
+                    panic("right operand is not an IntLit");
+                }
+            }
+        }
+        _ => {
+            panic("node is not a BinaryExpr");
+        }
+    }
+    expect(op == "+", "operator text changed");
+
+    // A tuple: fixed length, order preserved, and it is its own node kind.
+    let mut elems: Vec<ast::Expr> = Vec::new[ast::Expr]();
+    elems.push(int(2, 7));
+    elems.push(ident(2, "b"));
+    let tup = ast::TupleLit { base: base(2), elems: elems };
+    println(f"tuple.len={tup.elems.len()}");
+    expect(tup.elems.len() == 2, "tuple arity changed");
+    match tup.elems.get(0) {
+        ast::Expr::IntLit(n) => {
+            println(f"tuple.0={n.value}");
+        }
+        _ => {
+            panic("tuple element 0 is not an IntLit");
+        }
+    }
+    match tup.elems.get(1) {
+        ast::Expr::Ident(id) => {
+            println(f"tuple.1={id.path.get(0)}");
+        }
+        _ => {
+            panic("tuple element 1 is not an Ident");
+        }
+    }
+
+    // A nil pointer: Go's absent *Type is the empty Vec, which is how the
+    // mirror spells nil. Reading through it must be a length check, not a
+    // dereference.
+    let p = ast::Param {
+        span_: span(3),
+        name: "x",
+        type_: Vec::new[ast::Type](),
+        default: Vec::new[ast::Expr](),
+        is_self: false,
+        is_ref_self: false,
+        is_mut_self: false,
+    };
+    println(f"param.type.len={p.type_.len()}");
+    expect(p.type_.len() == 0, "absent type is not the empty Vec");
+
+    // The two named types pkg/diagnostics contributes: a code is text and a
+    // severity is an integer, and both are constant-initialised. `Code` mirrors
+    // as `&str` rather than `String` because a Kova constant cannot allocate.
+    let d = ast::Diagnostic {
+        severity: ast::SeverityWarning,
+        code: ast::ECall001,
+        span_: span(4),
+        message: "undefined function `f`",
+        notes: Vec::new[String](),
+        related: Vec::new[ast::Span](),
+        related_note: "",
+    };
+    println(f"diag.code={d.code}");
+    println(f"diag.severity={d.severity}");
+    expect(d.code == "E-CALL-001", "diagnostic code text changed");
+    expect(d.severity == ast::SeverityWarning, "severity constant changed");
+    println("ast mirror ok");
+}
