@@ -731,8 +731,8 @@ value is checked against the target's type with the same conversions and
 literal-fit rules as a `let` annotation.
 
 A dereference needs no parentheses: `*p = v` is the spelling, not
-`(*p) = v`. Both parse, but only the first was ever intended; chapter 03
-4.5 records why the second used to be the only one that worked.
+`(*p) = v`. Both parse, but only the first was ever intended; chapter 03 §4.5
+records why the second used to be the only one that worked.
 
 A compound assignment `place op= value` reads the place, applies `op`, and writes
 the result back. The place is evaluated once.
