@@ -1048,14 +1048,26 @@ func (e *Emitter) lowerBinary(v *sema.BinaryExpr) string {
 			e.emitf("%s = lshr %s %s, %s", reg, lt, l, r)
 		}
 	case "==":
-		if ty.IsInteger() {
-			e.emitf("%s = icmp eq %s %s, %s", reg, lt, l, r)
-		} else if ty.IsBool() {
+		switch {
+		case ty.IsFloat():
+			// A float is compared in the float domain. `oeq` is the ordered
+			// comparison, so NaN != NaN answers false, which is what `==` means;
+			// `icmp eq double %a, %b` is not a typo llc forgives, it is invalid
+			// IR ("icmp requires integer operands"), so every `f32 == f32` used
+			// to fail at link time.
+			e.emitf("%s = fcmp oeq %s %s, %s", reg, lt, l, r)
+		case ty.IsBool():
 			e.emitf("%s = icmp eq i1 %s, %s", reg, l, r)
-		} else {
+		default:
 			e.emitf("%s = icmp eq %s %s, %s", reg, lt, l, r)
 		}
 	case "!=":
+		if ty.IsFloat() {
+			// `une` is "unordered or not equal": a NaN is not equal to anything,
+			// itself included, so it answers true here and `one` would not.
+			e.emitf("%s = fcmp une %s %s, %s", reg, lt, l, r)
+			break
+		}
 		e.emitf("%s = icmp ne %s %s, %s", reg, lt, l, r)
 	case "<":
 		if ty.IsSigned() || ty.Kind == sema.TypeChar {

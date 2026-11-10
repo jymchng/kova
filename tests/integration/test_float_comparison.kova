@@ -1,0 +1,51 @@
+// test_float_comparison.kova - `==` and `!=` on floats, at every width.
+//
+// A float is compared in the float domain. Both operators used to lower to
+// `icmp`, which is not a comparison llc accepts on a float at all: every one of
+// the programs below failed at link time with
+//
+//     llc: error: icmp requires integer operands
+//          %tmp.8 = icmp eq double %ld.7, 1.5
+//
+// so float equality was effectively unimplemented, and the `<`, `>`, `<=`, `>=`
+// operators (which already emitted `fcmp`) were the only ones that worked.
+//
+// The lines are chosen so the IEEE answers are visible and a signed-integer
+// comparison would disagree:
+//
+//   - -0.0 == 0.0 is true, and -0.0 < 0.0 is false, while a bit-pattern
+//     comparison says the opposite for both;
+//   - NaN == NaN is false and NaN != NaN is true, which is what the ordered
+//     (`oeq`) and unordered-or-unequal (`une`) predicates mean and what `one`
+//     would get wrong;
+//   - a f16 compares at its own width, so 0.5 survives and 0.5 + a large value
+//     rounds before it is ever compared.
+fn main() {
+    // f64: the width a bare float literal has.
+    let a: f64 = 1.5;
+    println(f"{a == 1.5} {a != 1.5} {a == 2.5} {a != 2.5}");
+    println(f"{a < 2.0} {a > 1.0} {a <= 1.5} {a >= 1.5}");
+
+    // f32: same answers at half the width.
+    let b: f32 = 1.5 as f32;
+    println(f"{b == 1.5 as f32} {b != 2.5 as f32}");
+
+    // f16: the width that had no comparison at all before the fix.
+    let c: f16 = 0.5 as f16;
+    println(f"{c == 0.5 as f16} {c != 0.5 as f16} {c < 1.0 as f16} {c > 1.0 as f16}");
+
+    // Signed zero: equal to zero, not less than it.
+    let neg_zero: f64 = -0.0;
+    let zero: f64 = 0.0;
+    println(f"{neg_zero == zero} {neg_zero != zero} {neg_zero < zero}");
+
+    // NaN: equal to nothing, itself included.
+    let nan: f64 = zero / zero;
+    println(f"{nan == nan} {nan != nan} {nan == 0.0} {nan != 0.0}");
+
+    // Integers are untouched by the change: `==` on i32 is still an integer
+    // comparison, so 1 == 1 and 1 != 2 answer in the integer domain.
+    let i: i32 = 1;
+    let j: i32 = 2;
+    println(f"{i == 1} {i != j} {i < j}");
+}
