@@ -4,7 +4,8 @@
 # Unlike the integration suite (which probes one behaviour per file), every
 # case under tests/acceptance/ is a complete program written the way a user
 # would write it, and it is compiled and *executed* with the real compiler,
-# LLVM backend, C runtime and standard library. The runner is the integration
+# LLVM backend, runtime (std/runtime/*.kova, emitted into the program) and
+# standard library. The runner is the integration
 # harness with TEST_DIR pointed at tests/acceptance, so all of its conventions
 # apply unchanged:
 #

@@ -17,9 +17,11 @@
 #
 # Standard input for a positive test:
 #   - <test>.stdin         : piped into the program's stdin
-#   - <test>.link_no_runtime : link the object alone, with no runtime/kova.c,
-#                              for a program whose outside calls are all
-#                              `extern "C"` libc declarations
+#   - <test>.link_no_runtime : historical marker. Every test now links the
+#                              object alone (the runtime is Kova source emitted
+#                              into the same object), so the marker no longer
+#                              changes anything; it is kept so the fixtures that
+#                              carry it - the libc-only programs - stay labelled.
 #   - <test>.stdin_closed  : the program runs with stdin closed (0<&-), which
 #                            is how the std::io error path is exercised
 #                            (read_line_result() must return Err, not EOF)
@@ -450,17 +452,6 @@ if [ ./kova -ot "$BUILD_STAMP" ]; then
 fi
 rm -f "$BUILD_STAMP"
 
-# Compile the runtime once. A failure here would make every positive test fail
-# with a confusing link error, so report it clearly instead.
-RT_OBJ=$(mktemp)
-if ! gcc -c -O2 -fPIC runtime/kova.c -o "$RT_OBJ" 2> "$RT_OBJ.log"; then
-    echo "ERROR: failed to compile the C runtime (runtime/kova.c) -- cannot run tests." >&2
-    cat "$RT_OBJ.log" >&2
-    rm -f "$RT_OBJ" "$RT_OBJ.log"
-    exit 2
-fi
-rm -f "$RT_OBJ.log"
-
 PASS=0
 FAIL=0
 SKIP=0
@@ -618,7 +609,7 @@ run_test() {
             rm -rf "$tmpdir"
             return
         fi
-        timed gcc -o "$tmpdir/exe" "$tmpdir/out.o" "$RT_OBJ"
+        timed gcc -o "$tmpdir/exe" "$tmpdir/out.o"
         if [ "$TIMED_STATUS" -ne 0 ]; then
             fail_step "$test_name" "link" "$TIMED_STATUS"
             [ -n "$TIMED_OUTPUT" ] && printf '%s\n' "$TIMED_OUTPUT" | head -5
@@ -740,17 +731,13 @@ run_test() {
         return
     fi
 
-    # Link. A `link_no_runtime` marker beside the test links the object alone,
-    # with no runtime/kova.c in the link line: that is how a libc-only program
-    # is checked, and it is the only way "the C runtime is not involved" can be
-    # a fact rather than a promise. A program that still referenced a kova_*
-    # symbol would fail here with an undefined reference, so a successful link
-    # is itself the assertion.
-    local LINK_INPUTS=("$tmpdir/out.o")
-    if [ ! -f "${test_file%.kova}.link_no_runtime" ]; then
-        LINK_INPUTS+=("$RT_OBJ")
-    fi
-    timed gcc -o "$tmpdir/exe" "${LINK_INPUTS[@]}"
+    # Link. The link line is the object alone: the runtime is Kova source
+    # emitted into that object (std/runtime/*.kova), so nothing else is needed
+    # but libc. There is no runtime archive and no C runtime object to add, and
+    # a program that still referenced a symbol only a C runtime could define
+    # would fail here with an undefined reference -- a successful link is
+    # therefore the assertion that the C runtime is gone.
+    timed gcc -o "$tmpdir/exe" "$tmpdir/out.o"
     if [ "$TIMED_STATUS" -ne 0 ]; then
         fail_step "$test_name" "link" "$TIMED_STATUS"
         [ -n "$TIMED_OUTPUT" ] && printf '%s\n' "$TIMED_OUTPUT" | head -5
@@ -843,7 +830,6 @@ else
 fi
 
 # Clean up
-rm -f "$RT_OBJ"
 
 echo ""
 echo "========================================="

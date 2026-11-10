@@ -231,7 +231,6 @@ func newHangingCompilerProject(t *testing.T, caseFiles map[string]string) string
 			"trap '' TERM\n"+
 			"exec sleep 600\n")
 	repo := repoRoot(t)
-	writeFixtureRuntime(t, root)
 	copyFile(t, filepath.Join(repo, "tests", "run_integration.sh"),
 		filepath.Join(root, "tests", "run_integration.sh"), 0o755)
 	for rel, content := range caseFiles {
@@ -240,20 +239,12 @@ func newHangingCompilerProject(t *testing.T, caseFiles map[string]string) string
 	return root
 }
 
-// writeFixtureRuntime writes the runtime/kova.c that tests/run_integration.sh
-// compiles unconditionally. The projects below all run a *fake* program -- hand
-// written IR, or a compiler that never gets that far -- so the runtime is never
-// called: it only has to exist and compile. Writing a stub instead of copying the
-// real runtime/kova.c keeps these fixtures independent of how far the runtime
-// port has got, which matters because a program built by the real compiler
-// carries std/runtime and these hand-built ones do not.
-func writeFixtureRuntime(t *testing.T, root string) {
-	t.Helper()
-	mustWrite(t, filepath.Join(root, "runtime", "kova.c"),
-		"/* Stub runtime: the fake program these fixtures build calls libc only. */\n"+
-			"typedef long long kova_i64;\n"+
-			"kova_i64 kova_fixture_stub(void) { return 0; }\n")
-}
+// The fixtures here used to write a stub runtime/kova.c because
+// tests/run_integration.sh compiled one unconditionally. The harness links the
+// program's object alone now - the runtime is std/runtime/*.kova, emitted into
+// that object - so there is nothing to stub. The explanation stays because the
+// absence is deliberate: a fixture that started compiling a C runtime again
+// would be a regression, not a convenience.
 
 // newFakeCompilerProgramProject builds a project whose fake compiler succeeds --
 // it reports success for `check` and hands out IR for `ir -o <file>` -- so the
@@ -287,7 +278,6 @@ func newFakeCompilerProgramProject(t *testing.T, buildIR func(root string) strin
 			"\t@cp hang-program.sh kova\n"+
 			"\t@chmod +x kova\n")
 	repo := repoRoot(t)
-	writeFixtureRuntime(t, root)
 	copyFile(t, filepath.Join(repo, "tests", "run_integration.sh"),
 		filepath.Join(root, "tests", "run_integration.sh"), 0o755)
 	for rel, content := range caseFiles {
@@ -577,7 +567,7 @@ func TestHarnessBuildsAndRunsFromExtractedCopy(t *testing.T) {
 	}
 	proj := filepath.Join(root, "proj")
 	src := repoRoot(t)
-	for _, entry := range []string{"Makefile", "go.mod", "cmd", "pkg", "runtime", "std", "tests"} {
+	for _, entry := range []string{"Makefile", "go.mod", "cmd", "pkg", "std", "tests"} {
 		copyTree(t, filepath.Join(src, entry), filepath.Join(proj, entry))
 	}
 
@@ -630,7 +620,6 @@ func newRunnableFakeProject(t *testing.T, caseFiles map[string]string) string {
 			"trap '' TERM\n"+
 			"exec sleep 600\n")
 	repo := repoRoot(t)
-	writeFixtureRuntime(t, root)
 	copyFile(t, filepath.Join(repo, "tests", "run_integration.sh"),
 		filepath.Join(root, "tests", "run_integration.sh"), 0o755)
 	for rel, content := range caseFiles {

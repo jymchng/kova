@@ -278,9 +278,16 @@ func (e *Emitter) emitRuntimeDecls() {
 	e.declare("declare i32 @putchar(i32)\n")
 	e.declare("declare i32 @fputc(i32, i8*)\n")
 	// Async runtime
-	e.declare("declare i8* @kova_block_on({ i8* (i8*, i32*)*, i8* })\n")
-	e.declare("declare void @kova_spawn_future({ i8* (i8*, i32*)*, i8* })\n")
-	e.declare("declare { i8* (i8*, i32*)*, i8* } @kova_make_ready_future(i8*)\n")
+	//
+	// There is nothing to declare here. The driver that polls a future to
+	// completion is emitted inline (lowerDriveFuture in emitter_async.go) and
+	// the poll function of a `make_future(x)` future is @__ready_poll, which
+	// std/runtime/runtime.kova defines - so both are part of the compiled
+	// module. The three `kova_block_on`/`_spawn_future`/`_make_ready_future`
+	// declarations that used to sit here went with the C bodies behind them: the
+	// point of the port is that no runtime function has to be linked in from
+	// outside the module any more.
+	e.declare("declare void @abort()\n")
 	// GC runtime
 	// Reference counting: retain at a copy point, release when an owner dies,
 	// record a buffer's child layout for the cycle collector, and expose the

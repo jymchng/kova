@@ -43,7 +43,7 @@ const (
 // `{n:02x}` both printed the bare number because nothing read the spec at all.
 //
 // The runtime helpers take the decoded fields (see the encoding comment in
-// runtime/kova.c), so the grammar is implemented exactly once -- here.
+// std/runtime/format.kova), so the grammar is implemented exactly once -- here.
 type FormatSpec struct {
 	// Fill is the padding byte, ' ' unless the spec names one, as in `{n:*>8}`.
 	Fill byte
@@ -246,7 +246,7 @@ func (s FormatSpec) Describe() string {
 }
 
 // FormatFields are the integers codegen passes to the runtime helper, in the
-// encoding documented in runtime/kova.c. They exist so the compile-time meaning
+// encoding documented in std/runtime/format.kova. They exist so the compile-time meaning
 // of a spec and the runtime's behaviour cannot drift: both are derived from
 // this one parsed value.
 type FormatFields struct {

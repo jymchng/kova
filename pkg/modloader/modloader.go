@@ -549,7 +549,7 @@ func (l *Loader) loadStdUseLeaf(leaf stdUseLeaf) {
 
 // buildRoot is the project root at *build* time, injected by the Makefile with
 //
-//	go build -ldflags "-X main.buildRuntimeDir=$(ROOT_DIR)"
+//	go build -ldflags "-X main.buildRootDir=$(ROOT_DIR)"
 //
 // and forwarded here by cmd/kova through SetBuildRoot. It is what keeps a
 // *relocated* compiler able to find `<root>/std`: unlike the candidates derived

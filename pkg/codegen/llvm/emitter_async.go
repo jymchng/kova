@@ -453,6 +453,82 @@ func (e *Emitter) asyncVarAddr(lv *sema.LocalVar) (string, bool) {
 	return addr, true
 }
 
+// lowerDriveFuture emits the loop that polls a `{ poll, state }` future until it
+// reports Ready, and returns the register holding the result pointer.
+//
+// This loop used to be the C function `kova_block_on`, and later a Kova one, but
+// it was the last thing the emitted module needed from outside itself and all it
+// did was this: call the poll function stored in the future, read the status the
+// future wrote back (0 = Pending, 1 = Ready) and repeat until Ready. Emitting it
+// here means a future needs no runtime entry point at all - the protocol is the
+// struct layout, which the emitter already owns.
+//
+// The iteration bound is the C version's, and so are the message and the abort:
+// a future that never becomes Ready is a bug in the program, and hanging is the
+// one outcome that leaves the user nothing to read.
+func (e *Emitter) lowerDriveFuture(futReg, futLL, prefix string) string {
+	pollFn := e.fresh(prefix + ".poll")
+	e.emitf("%s = extractvalue %s %s, 0", pollFn, futLL, futReg)
+	state := e.fresh(prefix + ".state")
+	e.emitf("%s = extractvalue %s %s, 1", state, futLL, futReg)
+	// The status out-parameter. An alloca, so it is hoisted to the entry block
+	// (see emitf) and one slot serves every iteration.
+	statusSlot := e.fresh(prefix + ".status")
+	e.emitf("%s = alloca i32", statusSlot)
+	e.emitf("store i32 0, i32* %s", statusSlot)
+	itersSlot := e.fresh(prefix + ".iters")
+	e.emitf("%s = alloca i32", itersSlot)
+	e.emitf("store i32 0, i32* %s", itersSlot)
+
+	// Labels get numeric suffixes from freshId, like the assert lowering, so two
+	// drivers in one function cannot collide.
+	e.freshId++
+	pollLabel := fmt.Sprintf("%s_poll%d", prefix, e.freshId)
+	e.freshId++
+	againLabel := fmt.Sprintf("%s_again%d", prefix, e.freshId)
+	e.freshId++
+	readyLabel := fmt.Sprintf("%s_ready%d", prefix, e.freshId)
+	e.freshId++
+	stuckLabel := fmt.Sprintf("%s_stuck%d", prefix, e.freshId)
+
+	e.emitf("br label %%%s", pollLabel)
+	e.cur.curBB.terminated = true
+
+	e.newBB(pollLabel)
+	res := e.fresh(prefix + ".res")
+	e.emitf("%s = call i8* %s(i8* %s, i32* %s)", res, pollFn, state, statusSlot)
+	status := e.fresh(prefix + ".sv")
+	e.emitf("%s = load i32, i32* %s", status, statusSlot)
+	ready := e.fresh(prefix + ".ready")
+	e.emitf("%s = icmp eq i32 %s, 1", ready, status)
+	e.emitf("br i1 %s, label %%%s, label %%%s", ready, readyLabel, againLabel)
+	e.cur.curBB.terminated = true
+
+	// A Pending future is polled again, but only so many times: the bound turns a
+	// future that never completes into a diagnostic instead of a hang.
+	e.newBB(againLabel)
+	n := e.fresh(prefix + ".n")
+	e.emitf("%s = load i32, i32* %s", n, itersSlot)
+	n1 := e.fresh(prefix + ".n1")
+	e.emitf("%s = add i32 %s, 1", n1, n)
+	e.emitf("store i32 %s, i32* %s", n1, itersSlot)
+	inBound := e.fresh(prefix + ".bound")
+	e.emitf("%s = icmp slt i32 %s, 1000000", inBound, n1)
+	e.emitf("br i1 %s, label %%%s, label %%%s", inBound, pollLabel, stuckLabel)
+	e.cur.curBB.terminated = true
+
+	e.newBB(stuckLabel)
+	msg := "kova: block_on exceeded iteration bound\n"
+	msgPtr := e.internTrapString(msg)
+	e.emitf("call i64 @write(i32 2, i8* %s, i64 %d)", msgPtr, len(msg))
+	e.emitf("call void @abort()")
+	e.emitf("unreachable")
+	e.cur.curBB.terminated = true
+
+	e.newBB(readyLabel)
+	return res
+}
+
 // awaitPoint promotes an await expression to a state-machine transition.
 // Returns the LLVM register holding the awaited value (when Ready).
 // On Pending, the current poll function returns NULL with status=0.

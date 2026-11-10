@@ -774,7 +774,7 @@ type InterpPart struct {
         // non-empty.
         HasSpec bool
         // SpecFields is the validated spec decoded into the integers the runtime
-        // helpers take (see FormatSpec.Fields and runtime/kova.c).
+        // helpers take (see FormatSpec.Fields and std/runtime/format.kova).
         SpecFields FormatFields
 }
 

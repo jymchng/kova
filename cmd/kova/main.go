@@ -8,7 +8,13 @@
 //	kova ir   <file.kova> [-o out.ll]
 //
 // The driver orchestrates: lex -> parse -> sema -> LLVM IR emit ->
-// (optional) opt -> llc -> link with libkova.a -> executable.
+// (optional) opt -> llc -> link the object alone -> executable.
+//
+// There is no runtime archive to link. The runtime is Kova source under
+// std/runtime/*.kova (see pkg/rtsrc): its functions are `extern "C" fn` with
+// bodies, so they are type-checked by this compiler and emitted into the same
+// module as the user's program. The object file therefore needs nothing but
+// libc, which is what the link step below links against.
 package main
 
 import (
@@ -71,13 +77,9 @@ Options:
   -v         Verbose output
   --keep-ll  Keep intermediate .ll file
   --keep-o   Keep intermediate .o file
-  --no-runtime
-             Link without runtime/kova.c, for a program whose outside calls are
-             all extern "C" fn declarations of libc functions
 
 Environment:
-  KOVA_RUNTIME      Path to runtime/kova.c (or its directory); overrides the search
-  KOVA_RUNTIME_DIR  Directory holding runtime/kova.c`)
+  KOVA_STD   Path to the standard library (std/), which holds std/runtime/*.kova`)
 }
 
 type opts struct {
@@ -86,11 +88,6 @@ type opts struct {
 	verbose  bool
 	keepLL   bool
 	keepO    bool
-	// noRuntime links the program without runtime/kova.c, for a program whose
-	// only outside calls are libc functions it declares itself with `extern`.
-	// The flag is what makes "no C runtime" a checkable property rather than a
-	// claim: the link line either contains the runtime source or it does not.
-	noRuntime bool
 }
 
 func parseFlags(args []string, fileArgExpected bool) ([]string, *opts) {
@@ -115,8 +112,6 @@ func parseFlags(args []string, fileArgExpected bool) ([]string, *opts) {
 			o.keepLL = true
 		case "--keep-o":
 			o.keepO = true
-		case "--no-runtime":
-			o.noRuntime = true
 		default:
 			if strings.HasPrefix(a, "-") {
 				fmt.Fprintln(os.Stderr, diagnostics.Line(diagnostics.ECliInput, "unknown flag: %s", a))
@@ -149,9 +144,11 @@ func compileToIR(files []string, o *opts) (string, *diagnostics.Bag) {
 
 	// The standard-library search is independent of the working directory: the
 	// module loader looks beside the running executable itself, and the project
-	// root baked in at build time (the same -ldflags value the C-runtime lookup
-	// uses) is forwarded so a relocated binary still finds `<root>/std`.
-	modloader.SetBuildRoot(buildRuntimeDir)
+	// root baked in at build time (-ldflags, set by `make build`) is forwarded
+	// so a relocated binary still finds `<root>/std` - which is where the Kova
+	// runtime (std/runtime/*.kova) is read from, since there is no runtime
+	// archive to find any more.
+	modloader.SetBuildRoot(buildRootDir)
 
 	// Discover and load modules. If the input is a single file, try
 	// module-based loading first (honoring `mod` declarations). If the
@@ -363,6 +360,13 @@ func cmdRun(args []string) {
 }
 
 // buildExe orchestrates the full native build pipeline.
+//
+// The link line is one object file and nothing else: the runtime is part of the
+// object (it is emitted into the module from std/runtime/*.kova), so the only
+// outside symbols left are libc's, which the linker driver brings in. A program
+// that still referenced a symbol only a C runtime could define would fail here
+// with an undefined reference - a link that succeeds is the assertion that the
+// runtime is gone.
 func buildExe(files []string, out string, o *opts) {
 	llPath, bag := compileToIR(files, o)
 	if bag.HasErrors() {
@@ -373,44 +377,7 @@ func buildExe(files []string, out string, o *opts) {
 			os.Remove(llPath)
 		}
 	}()
-	// A program that declares every outside symbol itself (`extern "C" fn
-	// write(...)`) needs nothing but libc, so --no-runtime links the object
-	// alone. This is the substrate the no-C runtime port builds on: it proves a
-	// program can reach libc without the runtime in the link line at all.
-	if o.noRuntime {
-		objPath := strings.TrimSuffix(llPath, ".ll") + ".o"
-		if err := llcToObj(llPath, objPath, o); err != nil {
-			fail(diagnostics.ECliToolchain, "%v", err)
-			os.Exit(1)
-		}
-		if !o.keepO {
-			defer os.Remove(objPath)
-		}
-		if err := linkExe([]string{objPath}, out); err != nil {
-			fail(diagnostics.ECliToolchain, "%v", err)
-			os.Exit(1)
-		}
-		if o.verbose {
-			fmt.Fprintf(os.Stderr, "wrote executable (no runtime): %s\n", out)
-		}
-		return
-	}
-	rtSrc, err := findRuntime()
-	if err != nil {
-		// findRuntime already enumerated every path it tried; the gcc
-		// failure this replaces ("cc1: fatal error: runtime/kova.c: No
-		// such file or directory") named neither the paths nor the fix.
-		fail(diagnostics.ECliToolchain, "%v", err)
-		os.Exit(1)
-	}
-	// 1. Compile runtime C to .o
-	rtObj, err := compileRuntime(rtSrc)
-	if err != nil {
-		fail(diagnostics.ECliToolchain, "%v", err)
-		os.Exit(1)
-	}
-	defer os.Remove(rtObj)
-	// 2. Compile .ll to .o via llc or clang
+	// 1. Compile .ll to .o via llc or clang
 	objPath := strings.TrimSuffix(llPath, ".ll") + ".o"
 	if err := llcToObj(llPath, objPath, o); err != nil {
 		fail(diagnostics.ECliToolchain, "%v", err)
@@ -419,235 +386,14 @@ func buildExe(files []string, out string, o *opts) {
 	if !o.keepO {
 		defer os.Remove(objPath)
 	}
-	// 3. Link into native executable
-	if err := linkExe([]string{objPath, rtObj}, out); err != nil {
+	// 2. Link into native executable
+	if err := linkExe([]string{objPath}, out); err != nil {
 		fail(diagnostics.ECliToolchain, "%v", err)
 		os.Exit(1)
 	}
 	if o.verbose {
 		fmt.Fprintf(os.Stderr, "wrote executable: %s\n", out)
 	}
-}
-
-// ---------------------------------------------------------------------------
-// Runtime lookup
-//
-// Every native build links the C runtime (runtime/kova.c) into the produced
-// executable, so the compiler has to locate that source file no matter which
-// directory it was invoked from. The historical implementation only tried
-// "runtime/kova.c" relative to the *current working directory* first, so
-// `kova run`/`build` worked from the repository root and failed everywhere
-// else with a gcc error naming a path the user never chose:
-//
-//	error: compile runtime (gcc): exit status 1
-//	cc1: fatal error: runtime/kova.c: No such file or directory
-//
-// The runtime is now resolved relative to the running *executable* (both the
-// in-tree layout and the `<prefix>/bin` install layout), with a build-time
-// fallback baked in by the Makefile, an explicit environment override, and a
-// diagnostic that lists every path that was tried.
-// ---------------------------------------------------------------------------
-
-// Environment overrides for the runtime search.
-const (
-	// runtimeEnvVar names the runtime source file itself (or the directory
-	// that holds it). Because it is an explicit instruction it is used as
-	// given: if it does not resolve, that is reported instead of silently
-	// falling back to a different runtime.
-	runtimeEnvVar = "KOVA_RUNTIME"
-	// runtimeDirEnvVar names a directory holding runtime/kova.c.
-	runtimeDirEnvVar = "KOVA_RUNTIME_DIR"
-	// runtimeRelPath is the runtime's location relative to a Kova root.
-	runtimeRelPath = "runtime/kova.c"
-)
-
-// buildRuntimeDir is the project root at *build* time. The Makefile injects it
-// with
-//
-//	go build -ldflags "-X main.buildRuntimeDir=$(ROOT_DIR)"
-//
-// and it is the fallback that keeps a *relocated* binary working: unlike the
-// candidates derived from the executable's own path it still names the tree the
-// binary was compiled in (for example after `make install`). Without the linker
-// flag it is empty and simply skipped.
-//
-// The same root is forwarded to the module loader (modloader.SetBuildRoot) so
-// the standard library is found at `<root>/std` under the same conditions: the
-// C runtime and `std/` live in the tree the binary was built in, and both
-// lookups have to work from any working directory.
-var buildRuntimeDir string
-
-// executableDirs returns the directories to treat as "next to the binary".
-// os.Executable() is preferred because it resolves the real path of the running
-// program (a PATH lookup, a symlink, /proc/self/exe), so a binary invoked as
-// `kova` still finds a runtime that sits beside it; os.Args[0] is a fallback for
-// platforms where os.Executable fails.
-func executableDirs() []string {
-	var dirs []string
-	add := func(p string) {
-		if p == "" {
-			return
-		}
-		d := filepath.Dir(p)
-		if d == "" {
-			return
-		}
-		for _, e := range dirs {
-			if e == d {
-				return
-			}
-		}
-		dirs = append(dirs, d)
-	}
-	if exe, err := os.Executable(); err == nil {
-		add(exe)
-	}
-	if len(os.Args) > 0 {
-		add(os.Args[0])
-	}
-	return dirs
-}
-
-// runtimeCandidates lists the paths to try, in priority order.
-//
-// The directory holding the running executable comes first, so both supported
-// layouts work from any working directory:
-//
-//   - in-tree:   make build puts ./kova next to ./runtime/kova.c
-//   - installed: <prefix>/bin/kova with the runtime under <prefix> (either
-//     <prefix>/runtime/kova.c or <prefix>/share/kova/runtime/kova.c)
-//
-// The build-time root, the current working directory and the historical
-// /usr/local/share path follow as fallbacks for relocated or hand-copied
-// binaries; in particular the cwd candidate preserves the old behaviour for
-// anyone who relied on it. Unlike before, the cwd is no longer consulted
-// first, which is exactly what broke `kova run` outside the repository root.
-func runtimeCandidates(binDirs []string, bakedDir, cwd string) []string {
-	var out []string
-	seen := map[string]bool{}
-	add := func(p string) {
-		if p == "" || seen[p] {
-			return
-		}
-		seen[p] = true
-		out = append(out, p)
-	}
-	for _, d := range binDirs {
-		add(filepath.Join(d, "runtime", "kova.c"))
-		add(filepath.Join(d, "..", "runtime", "kova.c"))
-		add(filepath.Join(d, "..", "share", "kova", "runtime", "kova.c"))
-	}
-	if bakedDir != "" {
-		add(filepath.Join(bakedDir, "runtime", "kova.c"))
-	}
-	if cwd != "" {
-		add(filepath.Join(cwd, "runtime", "kova.c"))
-	}
-	add("/usr/local/share/kova/runtime/kova.c")
-	return out
-}
-
-// searchRuntime returns the first candidate that names an existing file, as an
-// absolute path. When nothing matches it reports every path it tried, so the
-// user can see which locations were consulted instead of reading a gcc error.
-func searchRuntime(paths []string) (string, error) {
-	for _, p := range paths {
-		if fi, err := os.Stat(p); err == nil && !fi.IsDir() {
-			return absPath(p), nil
-		}
-	}
-	return "", fmt.Errorf(
-		"cannot find the Kova C runtime (%s)\nsearched:\n  %s\nhint: set %s=/path/to/%s (or %s=/path/to/runtime) to point at it explicitly",
-		runtimeRelPath, strings.Join(paths, "\n  "),
-		runtimeEnvVar, runtimeRelPath, runtimeDirEnvVar)
-}
-
-// runtimeInDir resolves runtime/kova.c (or kova.c) inside dir.
-func runtimeInDir(dir string) (string, bool) {
-	for _, p := range []string{
-		filepath.Join(dir, "runtime", "kova.c"),
-		filepath.Join(dir, "kova.c"),
-	} {
-		if fi, err := os.Stat(p); err == nil && !fi.IsDir() {
-			return absPath(p), true
-		}
-	}
-	return "", false
-}
-
-// findRuntime resolves the path to the C runtime source (runtime/kova.c).
-//
-// Resolution order:
-//  1. $KOVA_RUNTIME      - explicit file (or directory); an absent path is an
-//     error, because the user asked for that runtime specifically.
-//  2. $KOVA_RUNTIME_DIR  - explicit directory holding the runtime.
-//  3. paths derived from the executable's directory, then the build-time root,
-//     then the current working directory (see runtimeCandidates).
-func findRuntime() (string, error) {
-	if v := strings.TrimSpace(os.Getenv(runtimeEnvVar)); v != "" {
-		if fi, err := os.Stat(v); err == nil {
-			if fi.IsDir() {
-				if p, ok := runtimeInDir(v); ok {
-					return p, nil
-				}
-				return "", fmt.Errorf("%s=%s does not contain %s", runtimeEnvVar, v, runtimeRelPath)
-			}
-			return absPath(v), nil
-		}
-		return "", fmt.Errorf("%s=%s: no such file or directory", runtimeEnvVar, v)
-	}
-	if v := strings.TrimSpace(os.Getenv(runtimeDirEnvVar)); v != "" {
-		if p, ok := runtimeInDir(v); ok {
-			return p, nil
-		}
-		return "", fmt.Errorf("%s=%s does not contain %s", runtimeDirEnvVar, v, runtimeRelPath)
-	}
-	cwd, _ := os.Getwd()
-	return searchRuntime(runtimeCandidates(executableDirs(), buildRuntimeDir, cwd))
-}
-
-// absPath returns the absolute form of p, falling back to p itself when the
-// current directory cannot be determined.
-func absPath(p string) string {
-	if abs, err := filepath.Abs(p); err == nil {
-		return abs
-	}
-	return p
-}
-
-// compileRuntime compiles the Kova C runtime to an object file.
-func compileRuntime(csrc string) (string, error) {
-	obj, err := ioutil.TempFile("", "kova-rt-*.o")
-	if err != nil {
-		return "", err
-	}
-	obj.Close()
-	objPath := obj.Name()
-	// Prefer gcc for the runtime C compilation (clang in the build env
-	// may be missing libclang-cpp shared library).
-	if path, err := exec.LookPath("gcc"); err == nil {
-		cmd := exec.Command(path, "-c", "-O2", "-fPIC", csrc, "-o", objPath)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			return "", fmt.Errorf("compile runtime (gcc): %w\n%s", err, out)
-		}
-		return objPath, nil
-	}
-	if path, err := exec.LookPath("cc"); err == nil {
-		cmd := exec.Command(path, "-c", "-O2", "-fPIC", csrc, "-o", objPath)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			return "", fmt.Errorf("compile runtime (cc): %w\n%s", err, out)
-		}
-		return objPath, nil
-	}
-	for _, tool := range []string{"clang", "clang-19"} {
-		if path, err := exec.LookPath(tool); err == nil {
-			cmd := exec.Command(path, "-c", "-O2", "-fPIC", csrc, "-o", objPath)
-			if _, err := cmd.CombinedOutput(); err == nil {
-				return objPath, nil
-			}
-		}
-	}
-	return "", fmt.Errorf("no C compiler found (tried gcc, cc, clang, clang-19)")
 }
 
 // llcToObj compiles LLVM IR to an object file. Uses llc-19, llc, or
@@ -707,3 +453,15 @@ func linkExe(objs []string, out string) error {
 
 // flag import (suppress unused warning if --keep-ll is the only flag used)
 var _ = flag.CommandLine
+
+// buildRootDir is the project root at *build* time. The Makefile injects it
+// with
+//
+//	go build -ldflags "-X main.buildRootDir=$(ROOT_DIR)"
+//
+// and it is forwarded to the module loader (modloader.SetBuildRoot), which is
+// how a *relocated* binary still finds the standard library at `<root>/std`:
+// the runtime is std/runtime/*.kova, compiled into every program, so `<root>/std`
+// is the one place the compiler has to locate. Without the linker flag it is
+// empty and simply skipped.
+var buildRootDir string

@@ -46,7 +46,7 @@ func buildProject(t *testing.T) (proj, bin string) {
 	t.Helper()
 	proj = filepath.Join(t.TempDir(), "proj")
 	src := repoRoot(t)
-	for _, entry := range []string{"Makefile", "go.mod", "cmd", "pkg", "runtime", "std"} {
+	for _, entry := range []string{"Makefile", "go.mod", "cmd", "pkg", "std"} {
 		copyTree(t, filepath.Join(src, entry), filepath.Join(proj, entry))
 	}
 	if out, err := runIn(t, proj, cleanEnv(), "make", "build"); err != nil {
@@ -119,8 +119,8 @@ func TestCLIFindsStdBesideItsOwnBinary(t *testing.T) {
 	binDir := filepath.Join(root, "bin")
 	bin := filepath.Join(binDir, "kova")
 	buildCLI(t, bin, false)
-	// The compiler needs both halves of its tree: the C runtime and std/.
-	copyTree(t, filepath.Join(repoRoot(t), "runtime"), filepath.Join(binDir, "runtime"))
+	// std/ is the whole runtime now (std/runtime/*.kova), so it is the only
+	// thing the compiler needs beside itself; there is no C runtime to copy.
 	copyTree(t, filepath.Join(repoRoot(t), "std"), filepath.Join(binDir, "std"))
 
 	work := filepath.Join(root, "work")

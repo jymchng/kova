@@ -3,7 +3,6 @@
 # Typical workflow:
 #   make	    # builds the `kova` binary
 #   make test	# runs all Go unit tests
-#   make runtime     # builds runtime/libkova.a (linked into native binaries)
 #   make examples    # builds & runs every example program under examples/
 #   make package     # rebuilds the release archive kova-compiler.zip
 #   make install     # copies the `kova` binary into /usr/local/bin
@@ -22,30 +21,29 @@ GCC ?= gcc
 LLC ?= llc-19
 
 # Directory of this Makefile. It is baked into the compiler with
-# `-X main.buildRuntimeDir=$(ROOT_DIR)` (see `build` below) so that a relocated
-# binary can still find the C runtime (runtime/kova.c) it was compiled with --
-# `kova` resolves the runtime next to itself first, so the baked-in root is only
-# a fallback (after `make install`, for example). The same root is what lets a
-# relocated binary find the standard library (std/): the module loader looks
-# beside the running executable first and then falls back to <root>/std.
+# `-X main.buildRootDir=$(ROOT_DIR)` (see `build` below) so that a relocated
+# binary can still find the standard library (std/): the module loader looks
+# beside the running executable first and then falls back to <root>/std. There
+# is no runtime archive to locate any more -- the runtime is std/runtime/*.kova,
+# compiled into every program (pkg/rtsrc).
 ROOT_DIR := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 
 # Prefix for `make install`.
 PREFIX ?= /usr/local
 
-.PHONY: all build test clean examples install runtime fmt vet coverage test-integration test-acceptance package
+.PHONY: all build test clean examples install fmt vet coverage test-integration test-acceptance package
 
 all: build
 
 # build: compile the kova CLI binary into the project root.
 #
-# -X main.buildRuntimeDir bakes this directory in as a fallback for locating
-# runtime/kova.c. The compiler looks for the runtime beside the running
-# executable first (which is why `./kova run` works from any working directory),
-# but a copy installed elsewhere -- `make install` -- is no longer sitting next
-# to the runtime, so it falls back to this path.
+# -X main.buildRootDir bakes this directory in as a fallback for locating the
+# standard library. The compiler looks for std/ beside the running executable
+# first (which is why `./kova run` works from any working directory), but a copy
+# installed elsewhere -- `make install` -- is no longer sitting next to std/, so
+# it falls back to this path.
 build:
-	$(GO) build $(GOFLAGS) -ldflags "-X main.buildRuntimeDir=$(ROOT_DIR)" -o kova ./cmd/kova
+	$(GO) build $(GOFLAGS) -ldflags "-X main.buildRootDir=$(ROOT_DIR)" -o kova ./cmd/kova
 
 # test: run the full Go test suite (lexer, parser, sema, etc.).
 test:
@@ -74,29 +72,19 @@ vet:
 fmt:
 	$(GO) fmt ./...
 
-# runtime: compile the C runtime into a static archive `runtime/libkova.a`.
-# The compiler links this archive into every native executable so that
-# built-in print/println, string allocation, and the bump-pointer GC are
-# available to every Kova program.
-runtime:
-	$(GCC) -c -O2 -fPIC runtime/kova.c -o runtime/kova.o
-	ar rcs runtime/libkova.a runtime/kova.o
-
 # install: copy the freshly-built `kova` binary into $(PREFIX)/bin and install
-# the C runtime source next to it under $(PREFIX)/share/kova/runtime.
+# the standard library next to it under $(PREFIX)/share/kova/std.
 #
-# The runtime has to be installed too: the compiler locates runtime/kova.c to
-# link it into every native binary, and an installed compiler is no longer next
-# to the source tree. `$(PREFIX)/share/kova/runtime/kova.c` is exactly the
-# system-wide location `findRuntime` looks in, so `make install` alone produces a
-# usable compiler (not only the baked-in build directory, which stops being
-# valid as soon as the source tree moves).
-# This may require elevated privileges (sudo make install).
+# The standard library has to be installed too: std/runtime/*.kova is the
+# runtime (there is no C runtime to install any more), and the module loader
+# looks for std/ beside the binary first and falls back to the build-time root
+# (see `build`), so an installed compiler needs its own copy. This may require
+# elevated privileges (sudo make install).
 install: build
 	install -d "$(DESTDIR)$(PREFIX)/bin"
 	install -m 0755 kova "$(DESTDIR)$(PREFIX)/bin/kova"
-	install -d "$(DESTDIR)$(PREFIX)/share/kova/runtime"
-	install -m 0644 runtime/kova.c runtime/kova.h "$(DESTDIR)$(PREFIX)/share/kova/runtime/"
+	install -d "$(DESTDIR)$(PREFIX)/share/kova/std"
+	cp -R std/. "$(DESTDIR)$(PREFIX)/share/kova/std/"
 
 # examples: build & run every example program under examples/ to verify they
 # still work end-to-end.
@@ -135,8 +123,8 @@ examples: build
 # and install it at the deliverable locations (the repository's parent directory
 # and /home/z/my-project/download).
 #
-# The archive is source only: `make build`'s ./kova and the runtime objects are
-# never packaged, so this target needs no compiler toolchain beyond python3 and
+# The archive is source only: `make build`'s ./kova and the object files it
+# writes are never packaged, so this target needs no compiler toolchain beyond python3 and
 # `unzip`. It is *reproducible* - two runs over an unchanged tree produce
 # byte-identical archives, which is what lets the archive that was verified be
 # the archive that is shipped. See scripts/package.sh for the procedure and
@@ -153,5 +141,4 @@ package:
 # compiler driver (.ll, .o, a.out). The `kova` binary itself is also removed.
 clean:
 	rm -f kova *.o *.ll a.out
-	rm -f runtime/kova.o runtime/libkova.a
 	rm -f out.ll

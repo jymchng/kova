@@ -15,7 +15,8 @@ import (
 //	"An async fn compiles to init/poll"   -> *_create and *_poll symbols
 //	"Await suspends and resumes"          -> the state discriminator switch and
 //	                                         the resume_N blocks it targets
-//	"block_on completes a future"         -> kova_block_on call from main
+//	"block_on completes a future"         -> the inline poll loop at the
+//	                                         block_on call site in main
 //	"Chained futures poll correctly"      -> two async fns, both state machines,
 //	                                         joined by an awaited sub-future call
 //
@@ -113,9 +114,12 @@ fn main() {
 	}
 }
 
-// TestBlockOnDrivesFuture: `block_on` reaches the runtime helper rather than
-// being inlined into a direct call to the poll function, so the poll loop (and
-// its Pending handling) stays in one place.
+// TestBlockOnDrivesFuture: `block_on` polls the future it is given through the
+// poll function stored in the future itself, in an inline loop that reads the
+// status the poll writes back. The loop used to be a runtime function
+// (`kova_block_on`), which is why the symbol is asserted *absent*: driving a
+// future is emitter work now, so the module needs nothing from a runtime
+// library to complete one.
 func TestBlockOnDrivesFuture(t *testing.T) {
 	r := CompileOK(t, `
 async fn one() -> i32 {
@@ -126,17 +130,25 @@ fn main() {
     println(block_on(one()))
 }
 `, true)
-	if !strings.Contains(r.LLVMIR, "kova_block_on") {
-		t.Errorf("expected a kova_block_on call in the IR")
+	for _, want := range []string{
+		"= call i8* %bo.poll.",  // indirect call through the future's poll field
+		"icmp eq i32 %bo.sv.",   // the Ready test on the status out-parameter
+		"@__ready_poll",         // the poll function of a `make_future` future
+	} {
+		if !strings.Contains(r.LLVMIR, want) {
+			t.Errorf("expected %q in the IR for block_on", want)
+		}
+	}
+	if strings.Contains(r.LLVMIR, "@kova_block_on") {
+		t.Error("block_on must be driven inline now, not by a runtime function")
 	}
 }
 
-// TestSpawnReachesRuntime: `spawn` lowers to the runtime's scheduler entry
-// point. v1 runs the future synchronously there (PRD section 21 records it),
-// but the call has to be the runtime's, not a discarded direct poll, or the
-// synchronous behaviour would be an accident of the emitter rather than of the
-// runtime.
-func TestSpawnReachesRuntime(t *testing.T) {
+// TestSpawnDrivesFuture: `spawn` runs the future to completion in v1 (PRD
+// section 21 records the missing executor), which is the same drive the
+// `block_on` lowering emits - so it must reach the poll function through the
+// future struct, and must not call a runtime scheduler.
+func TestSpawnDrivesFuture(t *testing.T) {
 	r := CompileOK(t, `
 async fn compute() -> i32 {
     let v = await make_future(42)
@@ -147,8 +159,11 @@ fn main() {
     println("done")
 }
 `, true)
-	if !strings.Contains(r.LLVMIR, "kova_spawn_future") {
-		t.Errorf("expected a kova_spawn_future call in the IR")
+	if !strings.Contains(r.LLVMIR, "= call i8* %sp.poll.") {
+		t.Error("expected spawn to poll the future through its poll field")
+	}
+	if strings.Contains(r.LLVMIR, "@kova_spawn_future") {
+		t.Error("spawn must drive the future inline now, not via a runtime scheduler")
 	}
 }
 

@@ -17,8 +17,9 @@
 #     while silently testing less. The "Verify the toolchain" step below turns
 #     that silent skip into a hard failure: it asserts every tool the suites
 #     look for is on PATH before any test runs.
-#   * gcc — the compiler driver links every Kova binary by first compiling
-#     runtime/kova.c with gcc and then linking with gcc, so a missing C compiler
+#   * gcc — the compiler driver links every Kova binary with gcc (there is no
+#     runtime archive to compile any more; the runtime is std/runtime/*.kova and
+#     is emitted into the program's own object), so a missing C compiler still
 #     breaks every end-to-end test rather than one corner.
 #   * python3 — spec/check.sh extracts and compares the specification's marked
 #     programs with it.

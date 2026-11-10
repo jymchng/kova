@@ -121,8 +121,9 @@ func (e *Emitter) lowerBuiltin(v *sema.BuiltinExpr) string {
                 return "0"
         case "block_on":
                 // block_on(future) -> T
-                // Calls kova_block_on({poll, state}) which returns i8* result pointer.
-                // We then load the result (or NULL for unit).
+                // Drives the future to completion with the inline poll loop
+                // (lowerDriveFuture) and loads the result the Ready poll left
+                // behind, or nothing for a unit-returning future.
                 if len(v.Args) == 0 {
                         return "undef"
                 }
@@ -131,10 +132,7 @@ func (e *Emitter) lowerBuiltin(v *sema.BuiltinExpr) string {
                 if futTy == nil || !futTy.IsFuture() {
                         return "undef"
                 }
-                // Call kova_block_on
-                resPtr := e.fresh("bo.res")
-                e.emitf("%s = call i8* @kova_block_on({ i8* (i8*, i32*)*, i8* } %s)",
-                        resPtr, futReg)
+                resPtr := e.lowerDriveFuture(futReg, e.llvmType(futTy), "bo")
                 outTy := v.Ty
                 if outTy == nil || outTy.Kind == sema.TypeUnit {
                         return "undef" // no payload to load
@@ -148,18 +146,27 @@ func (e *Emitter) lowerBuiltin(v *sema.BuiltinExpr) string {
                 return valReg
         case "spawn":
                 // spawn(future) -> ()
-                // Calls kova_spawn_future({poll, state}).
+                // v1 runs the future to completion immediately (there is no
+                // executor), which is exactly what driving it does - the result
+                // is discarded.
                 if len(v.Args) == 0 {
                         return ""
                 }
                 futReg := e.lowerExpr(v.Args[0])
-                e.emitf("call void @kova_spawn_future({ i8* (i8*, i32*)*, i8* } %s)", futReg)
+                futTy := v.Args[0].Type()
+                if futTy == nil || !futTy.IsFuture() {
+                        return ""
+                }
+                e.lowerDriveFuture(futReg, e.llvmType(futTy), "sp")
                 return ""
         case "make_future":
                 // make_future(value: T) -> Future<T>
-                // Heap-allocates a slot, stores the value, and wraps it in a Ready
-                // future via kova_make_ready_future. The poll function (kova_ready_poll)
-                // always returns Ready with the stored pointer.
+                // Heap-allocates a slot, stores the value in it, and builds the
+                // { poll, state } pair by hand: the state pointer *is* the slot,
+                // and the poll function is @__ready_poll, which reports Ready and
+                // returns its state pointer unchanged (defined in
+                // std/runtime/runtime.kova, so the module needs nothing linked
+                // in).
                 if len(v.Args) == 0 {
                         return "undef"
                 }
@@ -181,10 +188,15 @@ func (e *Emitter) lowerBuiltin(v *sema.BuiltinExpr) string {
                 castReg := e.fresh("mf.cast")
                 e.emitf("%s = bitcast i8* %s to %s*", castReg, slot, lt)
                 e.emitf("store %s %s, %s* %s", lt, val, lt, castReg)
-                // Build the Future<T> via the runtime helper.
+                // Build the { poll, state } pair. struct Future<T> is
+                // { i8* (i8*, i32*)*, i8* } and @__ready_poll has exactly that
+                // signature, so the function is stored as a plain constant - no
+                // call, and no runtime helper to link.
                 futReg := e.fresh("mf.fut")
-                e.emitf("%s = call { i8* (i8*, i32*)*, i8* } @kova_make_ready_future(i8* %s)", futReg, slot)
-                return futReg
+                e.emitf("%s = insertvalue { i8* (i8*, i32*)*, i8* } undef, i8* (i8*, i32*)* @__ready_poll, 0", futReg)
+                futDone := e.fresh("mf.fut2")
+                e.emitf("%s = insertvalue { i8* (i8*, i32*)*, i8* } %s, i8* %s, 1", futDone, futReg, slot)
+                return futDone
         case "vec_new":
                 // Vec::new[T]() -> Vec<T> = { null, 0, 0 }
                 reg := e.fresh("vn")
@@ -1248,7 +1260,7 @@ func (e *Emitter) isBoolConst(_ sema.Expr) bool { return false }
 // fill byte and the `0` flag -- so the runtime never parses spec text and the
 // compiler never formats digits. The one implementation of the grammar is
 // sema.ParseFormatSpec and the one implementation of the digits is
-// runtime/kova.c.
+// std/runtime/format.kova.
 func (e *Emitter) lowerFormattedNumber(num string, ty *sema.Type, f sema.FormatFields) (string, string) {
         lenSlot := e.fresh("fmtlen")
         e.emitf("%s = alloca i64", lenSlot)

@@ -480,3 +480,22 @@ pub extern "C" fn kova_str_trim_end(s: *u8, len: i64) -> i64 {
     }
     return i
 }
+
+// ---- Async futures ----
+//
+// A `Future<T>` is `{ poll, state }`: a poll function with the C signature
+// `i8* (*)(i8*, i32*)` and an opaque state pointer. The emitter drives a future
+// itself now (lowerDriveFuture in pkg/codegen/llvm/emitter_async.go) - the loop
+// that polls until Ready is three basic blocks of IR, so it does not need a
+// runtime entry point - but it still has to name the poll function of the
+// future built by `make_future(x)`, and that is this one.
+//
+// It is spelled outside the `kova_` namespace on purpose: it is not an entry
+// point the emitter calls by name, it is a function whose *address* goes into
+// the future struct, so the only contract is the signature above. The state
+// pointer is the heap slot holding the already-computed result (see the
+// make_future lowering), so polling always reports Ready with that pointer.
+pub extern "C" fn __ready_poll(state: *u8, status_out: *i32) -> *u8 {
+    (*status_out) = 1
+    return state
+}

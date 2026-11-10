@@ -6,7 +6,7 @@ import (
 
 // Reference counting in emitted code.
 //
-// The runtime counts references (see the memory section of runtime/kova.c);
+// The runtime counts references (std/runtime/gc.kova);
 // this file is where the compiler says *when* a count changes. Codegen emits
 // exactly two calls:
 //
