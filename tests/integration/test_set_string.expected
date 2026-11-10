@@ -1,0 +1,9 @@
+len = 2
+contains(apple) = true
+contains(apricot) = true
+contains(app) = false
+remove(apple) = true
+contains(apple) = false
+contains(apricot) = true
+len = 1
+is_empty = false

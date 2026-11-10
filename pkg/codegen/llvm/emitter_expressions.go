@@ -1021,6 +1021,34 @@ func (e *Emitter) emitStrIndexBoundsCheck(idx, lenReg string, span diagnostics.S
 	e.newBB(okLabel)
 }
 
+// emitNullTrap branches to a loud runtime failure when ptr is null and continues
+// in a fresh block otherwise, leaving the non-null pointer for the caller to use.
+//
+// A runtime helper that reports "absent" by returning a null pointer (rather
+// than by a value the caller can test) must not be dereferenced unchecked: the
+// emitter used to load straight through the pointer, so a `HashMap.get` of a
+// key the map does not contain died with SIGSEGV, exit 255 and no output at
+// all. The message names the rule and the call site, so the failure reads as a
+// program error instead of a crash.
+func (e *Emitter) emitNullTrap(ptr string, span diagnostics.Span, format string, args ...any) {
+	if e.cur == nil || e.cur.curBB == nil {
+		return
+	}
+	e.freshId++
+	failLabel := fmt.Sprintf("null_fail%d", e.freshId)
+	e.freshId++
+	okLabel := fmt.Sprintf("null_ok%d", e.freshId)
+	isNull := e.fresh("null.is")
+	e.emitf("%s = icmp eq i8* %s, null", isNull, ptr)
+	e.emitf("br i1 %s, label %%%s, label %%%s", isNull, failLabel, okLabel)
+	e.newBB(failLabel)
+	msg := e.internTrapString(fmt.Sprintf(format, args...))
+	e.emitf("call void @kova_panic(i8* %s)", msg)
+	e.emitf("call void @exit(i32 1) noreturn")
+	e.emitf("unreachable")
+	e.newBB(okLabel)
+}
+
 func (e *Emitter) lowerBinary(v *sema.BinaryExpr) string {
 	lty := v.L.Type()
 	rty := v.R.Type()

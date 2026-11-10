@@ -1,0 +1,22 @@
+// test_set_string.kova - a Set keyed by String.
+//
+// The set is the map with val_size 0, so a String member is identified by its
+// text exactly like a String key: inserting "apple" twice leaves one member,
+// and "apricot"/"app" are different members from "apple" even though the
+// buffers share a prefix.
+fn main() {
+    let mut s: Set[String] = Set::new[String]()
+    s.insert("apple")
+    s.insert("apricot")
+    s.insert("apple")
+    println(f"len = {s.len()}")
+    println(f"contains(apple) = {s.contains("apple")}")
+    println(f"contains(apricot) = {s.contains("apricot")}")
+    println(f"contains(app) = {s.contains("app")}")
+    let removed = s.remove("apple")
+    println(f"remove(apple) = {removed}")
+    println(f"contains(apple) = {s.contains("apple")}")
+    println(f"contains(apricot) = {s.contains("apricot")}")
+    println(f"len = {s.len()}")
+    println(f"is_empty = {s.is_empty()}")
+}

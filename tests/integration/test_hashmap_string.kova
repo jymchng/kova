@@ -1,0 +1,39 @@
+// test_hashmap_string.kova - a HashMap keyed by String.
+//
+// A String key is a handle ({ ptr, len, cap }), so two keys that spell the same
+// text live at different addresses. The table must identify a key by its bytes:
+// before that, the insert lowering stored a { ptr, i64 } view where the slot is
+// a { ptr, i64, i64 } handle and the program did not even compile, and with the
+// handle stored the probe compared the buffer address, so a lookup found the
+// entry only when the allocator happened to reuse the same block.
+fn main() {
+    let mut m: HashMap[String, i32] = HashMap::new[String, i32]()
+    let mut i: i32 = 0
+    while i < 12 {
+        m.insert(f"key{i}", i * 2)
+        i = i + 1
+    }
+    println(f"len = {m.len()}")
+    // Overwrite: the same text built from a different buffer.
+    m.insert("key3", 99)
+    println(f"get(key3) = {m.get("key3")}")
+    println(f"get(key11) = {m.get("key11")}")
+    println(f"get(key0) = {m.get("key0")}")
+    let existed = m.remove("key3")
+    println(f"remove(key3) = {existed}")
+    println(f"contains(key3) = {m.contains("key3")}")
+    println(f"len = {m.len()}")
+
+    // Keys that share a prefix must stay distinct: the probe compares the whole
+    // text, not a truncated one.
+    let mut p: HashMap[String, i32] = HashMap::new[String, i32]()
+    p.insert("ab", 1)
+    p.insert("abc", 2)
+    p.insert("abd", 3)
+    p.insert("a", 4)
+    println(f"ab = {p.get("ab")}")
+    println(f"abc = {p.get("abc")}")
+    println(f"abd = {p.get("abd")}")
+    println(f"a = {p.get("a")}")
+    println(f"len = {p.len()}")
+}

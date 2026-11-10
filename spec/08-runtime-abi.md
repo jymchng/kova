@@ -313,7 +313,17 @@ Runtime entry points that generated code calls directly include:
 | `kova_fmt_int` / `kova_fmt_uint` / `kova_fmt_f64` / `kova_fmt_str` | formatting helpers | f-string formatting |
 | `kova_vec_new` / `kova_vec_push` / `kova_vec_get` / `kova_vec_pop` | Vec storage | growable array |
 | `kova_hashmap_new` / `kova_hashmap_insert` / `kova_hashmap_get` / `kova_hashmap_contains` / `kova_hashmap_remove` | hash table | map storage |
+| `kova_hashmap_insert_str` / `_get_str` / `_contains_str` / `_remove_str` | hash table, text keys | map storage keyed by `String`/`&str` |
 | `kova_set_new` / `kova_set_insert` / `kova_set_contains` / `kova_set_remove` | hash set | set storage |
+| `kova_set_insert_str` / `_contains_str` / `_remove_str` | hash set, text members | set storage for `Set[String]`/`Set[&str]` |
+
+The `_str` spellings take exactly the same arguments as their blob counterparts
+and keep the same descriptor and slot layout; they differ only in what the table
+hashes and compares. A key is a handle (`{ ptr, len, cap }` for a `String`,
+`{ ptr, len }` for a `&str`), so the generic spelling would identify it by the
+address of its buffer. `kova_key_hash`/`kova_key_eq` in
+`std/runtime/collections.kova` select the identity from the handle's first two
+words, and the emitter picks the spelling from the map's declared key type.
 | `kova_block_on` | `void *(kova_future)` | drive a future to completion |
 | `kova_spawn_future` | `void (kova_future)` | run a future |
 | `kova_make_ready_future` | `kova_future (void *)` | wrap a value in a Ready future |

@@ -148,7 +148,69 @@ extern "C" fn kova_hashmap_new() -> *u8 {
 // It grows at a 75% load factor (`len * 4 >= cap * 3`), which is the point at
 // which linear probing starts to degrade; a rehash copies whole slots, so the
 // per-entry work is one hash plus one probe walk.
-pub extern "C" fn kova_hashmap_insert(buckets_in: *u8, len: *i64, cap: *i64, key_size: i64, val_size: i64, key: *u8, val: *u8) -> *u8 {
+// ---- key identity: blob keys and text keys ----
+//
+// A key is stored in its bucket slot as `key_size` bytes and the generic probe
+// compares those bytes, which is exactly right for a scalar or an aggregate
+// key: its representation *is* its value. It is wrong for a text key.
+//
+// A `String` (or `&str`) key is a handle - `{ ptr, len, cap }` for a String,
+// `{ ptr, len }` for a &str - so the blob it occupies is the address of the
+// buffer, its length and its capacity, and two independently built `"apple"`
+// keys differ in the first word. Comparing blobs therefore made a
+// String-keyed map match only when the allocator happened to hand the copy the
+// same block, which is why `m.insert(f"key{i}", ...)` followed by
+// `m.get("key11")` found nothing even though the key was in the table.
+//
+// A text key is compared by the bytes it points at. Both handles begin with
+// the pointer and the length, so one pair of helpers serves String and &str;
+// `key_size` still decides how many bytes a slot holds, so the layout and the
+// descriptor are untouched. The `kind` argument of the internal functions
+// below selects the identity: 0 compares the blob, 1 compares the text.
+
+// kova_key_hash hashes the key at `key` the way `kind` says it identifies.
+extern "C" fn kova_key_hash(key: *u8, key_size: i64, kind: i32) -> i64 {
+    if key_size < 16 {
+        // Nothing smaller than a handle can be a text key.
+        return kova_hash(key, key_size)
+    }
+    if kind != 1 {
+        return kova_hash(key, key_size)
+    }
+    let pcell: **u8 = key as **u8
+    let ptr: *u8 = *(pcell)
+    let lcell: *i64 = (key + 8) as *i64
+    let len: i64 = *(lcell)
+    return kova_hash(ptr, len)
+}
+
+// kova_key_eq reports whether the key stored in a slot (`stored`) is the same
+// key as the probe `key`, the way `kind` says it identifies.
+extern "C" fn kova_key_eq(stored: *u8, key: *u8, key_size: i64, kind: i32) -> i32 {
+    if key_size < 16 {
+        return kova_bytes_eq(stored, key_size, key, key_size)
+    }
+    if kind != 1 {
+        return kova_bytes_eq(stored, key_size, key, key_size)
+    }
+    let spcell: **u8 = stored as **u8
+    let sptr: *u8 = *(spcell)
+    let slcell: *i64 = (stored + 8) as *i64
+    let slen: i64 = *(slcell)
+    let kpcell: **u8 = key as **u8
+    let kptr: *u8 = *(kpcell)
+    let klcell: *i64 = (key + 8) as *i64
+    let klen: i64 = *(klcell)
+    if slen != klen {
+        return 0
+    }
+    return kova_bytes_eq(sptr, slen, kptr, klen)
+}
+
+// kova_map_insert is the table's insert with the key identity left to `kind`.
+// The public entry points below fix it: kova_hashmap_insert/kova_set_insert
+// compare the blob, ..._str the text.
+extern "C" fn kova_map_insert(buckets_in: *u8, len: *i64, cap: *i64, key_size: i64, val_size: i64, key: *u8, val: *u8, kind: i32) -> *u8 {
     let slot_size: i64 = 1 + key_size + val_size
     let buckets: *u8 = buckets_in
     let cur_cap: i64 = *(cap)
@@ -167,7 +229,7 @@ pub extern "C" fn kova_hashmap_insert(buckets_in: *u8, len: *i64, cap: *i64, key
             let slot: *u8 = buckets + i * slot_size
             if *(slot) != 0 {
                 let old_key: *u8 = slot + 1
-                let h: i64 = kova_hash(old_key, key_size)
+                let h: i64 = kova_key_hash(old_key, key_size, kind)
                 let idx: i64 = (h & 9223372036854775807) % new_cap
                 let placed: bool = false
                 while placed == false {
@@ -190,7 +252,7 @@ pub extern "C" fn kova_hashmap_insert(buckets_in: *u8, len: *i64, cap: *i64, key
         cur_cap = new_cap
         (*(cap)) = cur_cap
     }
-    let h: i64 = kova_hash(key, key_size)
+    let h: i64 = kova_key_hash(key, key_size, kind)
     let idx: i64 = (h & 9223372036854775807) % cur_cap
     let done: bool = false
     while done == false {
@@ -202,7 +264,7 @@ pub extern "C" fn kova_hashmap_insert(buckets_in: *u8, len: *i64, cap: *i64, key
             (*(len)) = (*(len)) + 1
             done = true
         } else {
-            if kova_bytes_eq(slot + 1, key_size, key, key_size) == 1 {
+            if kova_key_eq(slot + 1, key, key_size, kind) == 1 {
                 kova_bytes_copy(slot + 1 + key_size, val, val_size)
                 done = true
             } else {
@@ -213,16 +275,14 @@ pub extern "C" fn kova_hashmap_insert(buckets_in: *u8, len: *i64, cap: *i64, key
     return buckets
 }
 
-// kova_hashmap_get returns a pointer to the stored value for `key`, or null when
-// the key is absent. The emitter copies the value out when the pointer is
-// non-null, so the pointer must stay valid for the length of one expression -
-// it points into the bucket array, which the descriptor owns.
-pub extern "C" fn kova_hashmap_get(buckets: *u8, cap: i64, key_size: i64, val_size: i64, key: *u8) -> *u8 {
+// kova_map_get returns a pointer to the value stored under `key`, or null when
+// the key is absent. `kind` selects the key identity (see kova_key_hash).
+extern "C" fn kova_map_get(buckets: *u8, cap: i64, key_size: i64, val_size: i64, key: *u8, kind: i32) -> *u8 {
     if (buckets as i64) == 0 || cap == 0 {
         return 0 as *u8
     }
     let slot_size: i64 = 1 + key_size + val_size
-    let h: i64 = kova_hash(key, key_size)
+    let h: i64 = kova_key_hash(key, key_size, kind)
     let idx: i64 = (h & 9223372036854775807) % cap
     let i: i64 = 0
     while i < cap {
@@ -232,7 +292,7 @@ pub extern "C" fn kova_hashmap_get(buckets: *u8, cap: i64, key_size: i64, val_si
         if *(slot) == 0 {
             return 0 as *u8
         }
-        if kova_bytes_eq(slot + 1, key_size, key, key_size) == 1 {
+        if kova_key_eq(slot + 1, key, key_size, kind) == 1 {
             return slot + 1 + key_size
         }
         idx = (idx + 1) % cap
@@ -241,27 +301,18 @@ pub extern "C" fn kova_hashmap_get(buckets: *u8, cap: i64, key_size: i64, val_si
     return 0 as *u8
 }
 
-// kova_hashmap_contains is `get` reduced to the C int the emitter tests.
-pub extern "C" fn kova_hashmap_contains(buckets: *u8, cap: i64, key_size: i64, val_size: i64, key: *u8) -> i32 {
-    let p: *u8 = kova_hashmap_get(buckets, cap, key_size, val_size, key)
-    if (p as i64) != 0 {
-        return 1
-    }
-    return 0
-}
-
-// kova_hashmap_remove clears the key's slot and decrements the length. It never
+// kova_map_remove clears the key's slot and decrements the length. It never
 // shrinks the table, and it does not tombstone: the flag byte goes back to 0,
 // which is only safe because remove is not followed by a probe past the hole in
 // the same table - the C version made the same trade, and the fixtures that
 // remove then look up the removed key still work, because the chain is rebuilt
 // from the key's own hash on the next lookup.
-pub extern "C" fn kova_hashmap_remove(buckets: *u8, cap: i64, key_size: i64, val_size: i64, key: *u8, len: *i64) -> i32 {
+extern "C" fn kova_map_remove(buckets: *u8, cap: i64, key_size: i64, val_size: i64, key: *u8, len: *i64, kind: i32) -> i32 {
     if (buckets as i64) == 0 || cap == 0 {
         return 0
     }
     let slot_size: i64 = 1 + key_size + val_size
-    let h: i64 = kova_hash(key, key_size)
+    let h: i64 = kova_key_hash(key, key_size, kind)
     let idx: i64 = (h & 9223372036854775807) % cap
     let i: i64 = 0
     while i < cap {
@@ -269,7 +320,7 @@ pub extern "C" fn kova_hashmap_remove(buckets: *u8, cap: i64, key_size: i64, val
         if *(slot) == 0 {
             return 0
         }
-        if kova_bytes_eq(slot + 1, key_size, key, key_size) == 1 {
+        if kova_key_eq(slot + 1, key, key_size, kind) == 1 {
             (*(slot)) = 0
             (*(len)) = (*(len)) - 1
             return 1
@@ -278,6 +329,59 @@ pub extern "C" fn kova_hashmap_remove(buckets: *u8, cap: i64, key_size: i64, val
         i = i + 1
     }
     return 0
+}
+
+// kova_hashmap_insert stores `val` under `key`, comparing the key's storage
+// blob.
+pub extern "C" fn kova_hashmap_insert(buckets_in: *u8, len: *i64, cap: *i64, key_size: i64, val_size: i64, key: *u8, val: *u8) -> *u8 {
+    return kova_map_insert(buckets_in, len, cap, key_size, val_size, key, val, 0)
+}
+
+// kova_hashmap_insert_str stores `val` under the text `key` names: two keys are
+// the same key when they spell the same bytes, whatever buffer holds them.
+pub extern "C" fn kova_hashmap_insert_str(buckets_in: *u8, len: *i64, cap: *i64, key_size: i64, val_size: i64, key: *u8, val: *u8) -> *u8 {
+    return kova_map_insert(buckets_in, len, cap, key_size, val_size, key, val, 1)
+}
+
+// kova_hashmap_get returns a pointer to the stored value for `key`, or null when
+// the key is absent. The emitter copies the value out when the pointer is
+// non-null, so the pointer must stay valid for the length of one expression -
+// it points into the bucket array, which the descriptor owns.
+pub extern "C" fn kova_hashmap_get(buckets: *u8, cap: i64, key_size: i64, val_size: i64, key: *u8) -> *u8 {
+    return kova_map_get(buckets, cap, key_size, val_size, key, 0)
+}
+
+// kova_hashmap_get_str is kova_hashmap_get for a text key.
+pub extern "C" fn kova_hashmap_get_str(buckets: *u8, cap: i64, key_size: i64, val_size: i64, key: *u8) -> *u8 {
+    return kova_map_get(buckets, cap, key_size, val_size, key, 1)
+}
+
+// kova_hashmap_contains is `get` reduced to the C int the emitter tests.
+pub extern "C" fn kova_hashmap_contains(buckets: *u8, cap: i64, key_size: i64, val_size: i64, key: *u8) -> i32 {
+    return kova_map_contains(buckets, cap, key_size, val_size, key, 0)
+}
+
+// kova_hashmap_contains_str is kova_hashmap_contains for a text key.
+pub extern "C" fn kova_hashmap_contains_str(buckets: *u8, cap: i64, key_size: i64, val_size: i64, key: *u8) -> i32 {
+    return kova_map_contains(buckets, cap, key_size, val_size, key, 1)
+}
+
+extern "C" fn kova_map_contains(buckets: *u8, cap: i64, key_size: i64, val_size: i64, key: *u8, kind: i32) -> i32 {
+    let p: *u8 = kova_map_get(buckets, cap, key_size, val_size, key, kind)
+    if (p as i64) != 0 {
+        return 1
+    }
+    return 0
+}
+
+// kova_hashmap_remove clears the key's slot and reports whether it held one.
+pub extern "C" fn kova_hashmap_remove(buckets: *u8, cap: i64, key_size: i64, val_size: i64, key: *u8, len: *i64) -> i32 {
+    return kova_map_remove(buckets, cap, key_size, val_size, key, len, 0)
+}
+
+// kova_hashmap_remove_str is kova_hashmap_remove for a text key.
+pub extern "C" fn kova_hashmap_remove_str(buckets: *u8, cap: i64, key_size: i64, val_size: i64, key: *u8, len: *i64) -> i32 {
+    return kova_map_remove(buckets, cap, key_size, val_size, key, len, 1)
 }
 
 extern "C" fn kova_hashmap_len(len: i64) -> i64 {
@@ -303,15 +407,30 @@ extern "C" fn kova_set_new() -> *u8 {
 }
 
 pub extern "C" fn kova_set_insert(buckets: *u8, len: *i64, cap: *i64, key_size: i64, key: *u8) -> *u8 {
-    return kova_hashmap_insert(buckets, len, cap, key_size, 0, key, 0 as *u8)
+    return kova_map_insert(buckets, len, cap, key_size, 0, key, 0 as *u8, 0)
+}
+
+// kova_set_insert_str is kova_set_insert for a text member.
+pub extern "C" fn kova_set_insert_str(buckets: *u8, len: *i64, cap: *i64, key_size: i64, key: *u8) -> *u8 {
+    return kova_map_insert(buckets, len, cap, key_size, 0, key, 0 as *u8, 1)
 }
 
 pub extern "C" fn kova_set_contains(buckets: *u8, cap: i64, key_size: i64, key: *u8) -> i32 {
-    return kova_hashmap_contains(buckets, cap, key_size, 0, key)
+    return kova_map_contains(buckets, cap, key_size, 0, key, 0)
+}
+
+// kova_set_contains_str is kova_set_contains for a text member.
+pub extern "C" fn kova_set_contains_str(buckets: *u8, cap: i64, key_size: i64, key: *u8) -> i32 {
+    return kova_map_contains(buckets, cap, key_size, 0, key, 1)
 }
 
 pub extern "C" fn kova_set_remove(buckets: *u8, cap: i64, key_size: i64, key: *u8, len: *i64) -> i32 {
-    return kova_hashmap_remove(buckets, cap, key_size, 0, key, len)
+    return kova_map_remove(buckets, cap, key_size, 0, key, len, 0)
+}
+
+// kova_set_remove_str is kova_set_remove for a text member.
+pub extern "C" fn kova_set_remove_str(buckets: *u8, cap: i64, key_size: i64, key: *u8, len: *i64) -> i32 {
+    return kova_map_remove(buckets, cap, key_size, 0, key, len, 1)
 }
 
 // ---- Vec search ----

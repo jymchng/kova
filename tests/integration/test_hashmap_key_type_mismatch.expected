@@ -1,0 +1,1 @@
+error[E-CALL-112]: type mismatch in call to `HashMap.insert`: argument 1 has type i32, but the parameter has type String

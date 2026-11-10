@@ -1,0 +1,10 @@
+// test_hashmap_key_type_mismatch.kova - a key of the wrong type.
+//
+// The map's key type is fixed by the receiver, and the emitter stores the
+// argument into a slot of that type, so a mismatched key is not convertible and
+// must be a diagnostic. It used to be passed through and produced invalid LLVM
+// IR (or, for a same-sized type, silently wrong lookups).
+fn main() {
+    let mut m: HashMap[String, i32] = HashMap::new[String, i32]()
+    m.insert(1, 2)
+}

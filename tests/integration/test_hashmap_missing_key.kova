@@ -1,0 +1,11 @@
+// test_hashmap_missing_key.kova - reading a key the map does not contain.
+//
+// The runtime reports an absent key with a null pointer, and the emitter used
+// to load the value through it: the program died with SIGSEGV, exit 255 and no
+// output, which said nothing about what went wrong. It now names the rule and
+// the call site and exits through kova_panic.
+fn main() {
+    let mut m: HashMap[i32, i32] = HashMap::new[i32, i32]()
+    m.insert(1, 10)
+    println(m.get(42))
+}

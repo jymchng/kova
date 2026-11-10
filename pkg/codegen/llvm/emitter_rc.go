@@ -171,6 +171,27 @@ func (e *Emitter) emitRelease(val string, t *sema.Type) {
 	e.emitf("call void @kova_release(i8* %s)", ptr)
 }
 
+// isTextHandle reports whether t is a text handle - `String` or `&str` - whose
+// identity as a map key or a set member is the bytes it points at rather than
+// the handle's own storage.
+func isTextHandle(t *sema.Type) bool {
+	if t == nil {
+		return false
+	}
+	return t.Kind == sema.TypeString || t.Kind == sema.TypeStrRef
+}
+
+// keyedSymbol picks the runtime entry point for a map or set operation: the
+// text-keyed spelling when the key is a text handle, the blob spelling
+// otherwise. The two differ only in what the runtime hashes and compares (see
+// std/runtime/collections.kova), never in the descriptor or the slot layout.
+func keyedSymbol(base string, keyTy *sema.Type) string {
+	if isTextHandle(keyTy) {
+		return base + "_str"
+	}
+	return base
+}
+
 // retainStore retains `val` before it is stored into a heap-owning field,
 // element or payload slot, so the aggregate names the object with a reference
 // of its own. `fresh` says whether the value already carries an owned

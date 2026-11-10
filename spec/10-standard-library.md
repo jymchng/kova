@@ -273,9 +273,18 @@ type's zero value; it is not an error.
 
 `HashMap[K, V]` is an owning hash table with the layout
 `{ buckets: *u8, len: i64, cap: i64 }`. `HashMap::new[K, V]()` returns an empty
-map; both type arguments are required (`E-CALL-004`). Keys are compared and
-hashed by their raw bytes, using FNV-1a and linear probing. The table grows when
-its load factor exceeds 75%.
+map; both type arguments are required (`E-CALL-004`). Keys are identified by
+their bytes, hashed with FNV-1a and placed by linear probing. The table grows
+when its load factor exceeds 75%.
+
+A key of type `String` or `&str` is a **handle**, and its identity is the text
+it points at, not the address of the buffer: `m.insert(f"key{i}", v)` followed
+by `m.get("key11")` finds the entry even though the two keys were built in
+different buffers. Every other key type is identified by its storage bytes
+(`i32`, a struct, a tuple), which is the same thing for a value that *is* its
+representation. The two behaviours are the blob and text spellings of the same
+runtime table (`std/runtime/collections.kova`), selected by the emitter from the
+declared key type.
 
 | Method | Result | Behavior |
 | --- | --- | --- |
@@ -286,23 +295,30 @@ its load factor exceeds 75%.
 | `.len()` | `usize` | number of entries |
 | `.is_empty()` | `bool` | true when there are no entries |
 
-`.get` returns `V`, **not** `Option[V]`. A missing key returns a null pointer
-from the runtime, and the generated code does not test it; the result is
-undefined and typically crashes. Conforming programs MUST call `.contains(k)`
-before `.get(k)` when the key may be absent (chapter 11).
+`.get` returns `V`, **not** `Option[V]`. A missing key makes the runtime return
+a null pointer, and the generated code tests it: the program stops with
 
-The checker does not validate the key or value argument types of these methods.
-A `HashMap[String, V]` inserted with a `&str` literal (`m.insert("a", 1)`)
-passes `check` but fails in the LLVM backend because `&str` and `String` have
-different layouts. Conforming programs MUST pass a value of the declared key
-type (chapter 11).
+```
+kova: panic: hashmap key not found at prog.kova:4:14: `HashMap.get` was given a key the map does not contain, so there is no value to return; check `contains` first
+```
+
+and exits with status 1. The failure is defined - it names the rule and the call
+site - but it is still a failure: a program that may look up an absent key MUST
+call `.contains(k)` first (chapter 11).
+
+The key and value arguments are checked against the receiver's type arguments,
+with the same coercions a declared parameter gets: `m.insert("a", 1)` on a
+`HashMap[String, V]` converts the `&str` literal to an owned `String`, and a key
+of an unrelated type is `E-CALL-112` naming the method, the argument position
+and the two types. The emitter stores the argument into a slot of the declared
+type, so a value of another type cannot be passed through.
 
 ### 3.4 `Set[T]`
 
 `Set[T]` is an owning hash set with the layout
-`{ buckets: *u8, len: i64, cap: i64 }`. It is a `HashMap[T, ()]`; keys are
-hashed and compared by their raw bytes. `Set::new[T]()` requires the turbofish
-(`E-CALL-052`).
+`{ buckets: *u8, len: i64, cap: i64 }`. It is a `HashMap[T, ()]`, so a member is
+identified exactly like a map key: by its text for `String`/`&str`, by its
+storage bytes otherwise. `Set::new[T]()` requires the turbofish (`E-CALL-052`).
 
 | Method | Result | Behavior |
 | --- | --- | --- |
@@ -636,15 +652,16 @@ of those names is `E-CALL-116`.
    items.
 2. **`std::net::tcp` and `std::crypto::hash::sha256` are placeholders**, not
    real networking or hashing.
-3. **`HashMap.get` returns `V`, not `Option[V]`.** A missing key is undefined
-   and typically crashes; check `.contains` first.
+3. **`HashMap.get` returns `V`, not `Option[V]`.** A missing key panics with a
+   message naming the call site; check `.contains` first.
 4. **`Vec.get` is not bounds-checked.** An out-of-bounds index reads arbitrary
    memory or crashes.
 5. **`Vec.pop` on an empty vector returns the element type's zero value**, not
    an `Option`.
 6. **Built-in method argument types are largely unchecked.** The checker
-   validates closure shapes and some defaults, but many methods accept
-   mismatched argument types that fail in the backend or at run time.
+   validates closure shapes, some defaults, and the key/value arguments of
+   `HashMap`/`Set`, but many methods still accept mismatched argument types that
+   fail in the backend or at run time.
 7. **String methods are accepted on `&str`**, including mutating methods such
    as `push_str`; only a `String` has storage to mutate.
 8. **`HashMap`/`Set` have no iteration API.**

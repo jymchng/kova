@@ -176,8 +176,8 @@ func (e *Emitter) insertSetElem(slot string, elemTy *sema.Type, val string) {
 	elemCast := e.fresh("sc.kc")
 	e.emitf("%s = bitcast %s* %s to i8*", elemCast, elemLL, elemSlot)
 	grown := e.fresh("sc.nb")
-	e.emitf("%s = call i8* @kova_set_insert(i8* %s, i64* %s, i64* %s, i64 %d, i8* %s)",
-		grown, buckets, lAddr, cAddr, size, elemCast)
+	e.emitf("%s = call i8* @%s(i8* %s, i64* %s, i64* %s, i64 %d, i8* %s)",
+		grown, keyedSymbol("kova_set_insert", elemTy), buckets, lAddr, cAddr, size, elemCast)
 	e.emitf("store i8* %s, i8** %s", grown, bAddr)
 }
 
@@ -224,8 +224,8 @@ func (e *Emitter) insertMapEntry(slot string, keyTy, valTy *sema.Type, key, val 
 	valCast := e.fresh("mc.vc")
 	e.emitf("%s = bitcast %s* %s to i8*", valCast, valLL, valSlot)
 	grown := e.fresh("mc.nb")
-	e.emitf("%s = call i8* @kova_hashmap_insert(i8* %s, i64* %s, i64* %s, i64 %d, i64 %d, i8* %s, i8* %s)",
-		grown, buckets, lAddr, cAddr, keySize, valSize, keyCast, valCast)
+	e.emitf("%s = call i8* @%s(i8* %s, i64* %s, i64* %s, i64 %d, i64 %d, i8* %s, i8* %s)",
+		grown, keyedSymbol("kova_hashmap_insert", keyTy), buckets, lAddr, cAddr, keySize, valSize, keyCast, valCast)
 	e.emitf("store i8* %s, i8** %s", grown, bAddr)
 }
 

@@ -1370,8 +1370,8 @@ func (e *Emitter) lowerMethodCallInner(v *sema.MethodCallExpr) string {
                         e.emitf("%s = bitcast %s* %s to i8*", valCast, valTy, valSlot)
                         // Call insert
                         newBuckets := e.fresh("hi.nb")
-                        e.emitf("%s = call i8* @kova_hashmap_insert(i8* %s, i64* %s, i64* %s, i64 %d, i64 %d, i8* %s, i8* %s)",
-                                newBuckets, bVal, lAddr, cAddr, keySize, valSize, keyCast, valCast)
+                        e.emitf("%s = call i8* @%s(i8* %s, i64* %s, i64* %s, i64 %d, i64 %d, i8* %s, i8* %s)",
+                                newBuckets, keyedSymbol("kova_hashmap_insert", mapTy.Elem), bVal, lAddr, cAddr, keySize, valSize, keyCast, valCast)
                         e.emitf("store i8* %s, i8** %s", newBuckets, bAddr)
                         return ""
                 case "hashmap_get":
@@ -1407,8 +1407,16 @@ func (e *Emitter) lowerMethodCallInner(v *sema.MethodCallExpr) string {
                         e.emitf("%s = bitcast %s* %s to i8*", keyCast, keyTy, keySlot)
                         // Call get
                         ptrReg := e.fresh("hg.p")
-                        e.emitf("%s = call i8* @kova_hashmap_get(i8* %s, i64 %s, i64 %d, i64 %d, i8* %s)",
-                                ptrReg, bVal, cVal, keySize, valSize, keyCast)
+                        e.emitf("%s = call i8* @%s(i8* %s, i64 %s, i64 %d, i64 %d, i8* %s)",
+                                ptrReg, keyedSymbol("kova_hashmap_get", mapTy.Elem), bVal, cVal, keySize, valSize, keyCast)
+                        // A key that is not in the map makes the runtime return
+                        // null, and loading through null killed the program with
+                        // a segfault and no output at all. Fail loudly instead,
+                        // in the same shape the emitter already uses for a
+                        // non-exhaustive match and `unwrap` on None/Err.
+                        e.emitNullTrap(ptrReg, v.Span(),
+                                "hashmap key not found at %s: `HashMap.get` was given a key the map does not contain, so there is no value to return; check `contains` first",
+                                formatTrapSpan(v.Span()))
                         // Cast and load
                         castReg := e.fresh("hg.vc")
                         e.emitf("%s = bitcast i8* %s to %s*", castReg, ptrReg, valTy)
@@ -1446,8 +1454,8 @@ func (e *Emitter) lowerMethodCallInner(v *sema.MethodCallExpr) string {
                         keyCast := e.fresh("hc.kc")
                         e.emitf("%s = bitcast %s* %s to i8*", keyCast, keyTy, keySlot)
                         reg := e.fresh("hc.r")
-                        e.emitf("%s = call i32 @kova_hashmap_contains(i8* %s, i64 %s, i64 %d, i64 %d, i8* %s)",
-                                reg, bVal, cVal, keySize, valSize, keyCast)
+                        e.emitf("%s = call i32 @%s(i8* %s, i64 %s, i64 %d, i64 %d, i8* %s)",
+                                reg, keyedSymbol("kova_hashmap_contains", mapTy.Elem), bVal, cVal, keySize, valSize, keyCast)
                         cmpReg := e.fresh("hc.b")
                         e.emitf("%s = icmp ne i32 %s, 0", cmpReg, reg)
                         return cmpReg
@@ -1498,8 +1506,8 @@ func (e *Emitter) lowerMethodCallInner(v *sema.MethodCallExpr) string {
                         keyCast := e.fresh("hr.kc")
                         e.emitf("%s = bitcast %s* %s to i8*", keyCast, keyTy, keySlot)
                         reg := e.fresh("hr.r")
-                        e.emitf("%s = call i32 @kova_hashmap_remove(i8* %s, i64 %s, i64 %d, i64 %d, i8* %s, i64* %s)",
-                                reg, bVal, cVal, keySize, valSize, keyCast, lAddr)
+                        e.emitf("%s = call i32 @%s(i8* %s, i64 %s, i64 %d, i64 %d, i8* %s, i64* %s)",
+                                reg, keyedSymbol("kova_hashmap_remove", mapTy.Elem), bVal, cVal, keySize, valSize, keyCast, lAddr)
                         cmpReg := e.fresh("hr.b")
                         e.emitf("%s = icmp ne i32 %s, 0", cmpReg, reg)
                         return cmpReg
@@ -1535,8 +1543,8 @@ func (e *Emitter) lowerMethodCallInner(v *sema.MethodCallExpr) string {
                         keyCast := e.fresh("si.kc")
                         e.emitf("%s = bitcast %s* %s to i8*", keyCast, keyTy, keySlot)
                         newBuckets := e.fresh("si.nb")
-                        e.emitf("%s = call i8* @kova_set_insert(i8* %s, i64* %s, i64* %s, i64 %d, i8* %s)",
-                                newBuckets, bVal, lAddr, cAddr, keySize, keyCast)
+                        e.emitf("%s = call i8* @%s(i8* %s, i64* %s, i64* %s, i64 %d, i8* %s)",
+                                newBuckets, keyedSymbol("kova_set_insert", setTy.Elem), bVal, lAddr, cAddr, keySize, keyCast)
                         e.emitf("store i8* %s, i8** %s", newBuckets, bAddr)
                         return ""
                 case "set_contains":
@@ -1565,8 +1573,8 @@ func (e *Emitter) lowerMethodCallInner(v *sema.MethodCallExpr) string {
                         keyCast := e.fresh("sc.kc")
                         e.emitf("%s = bitcast %s* %s to i8*", keyCast, keyTy, keySlot)
                         reg := e.fresh("sc.r")
-                        e.emitf("%s = call i32 @kova_set_contains(i8* %s, i64 %s, i64 %d, i8* %s)",
-                                reg, bVal, cVal, keySize, keyCast)
+                        e.emitf("%s = call i32 @%s(i8* %s, i64 %s, i64 %d, i8* %s)",
+                                reg, keyedSymbol("kova_set_contains", setTy.Elem), bVal, cVal, keySize, keyCast)
                         cmpReg := e.fresh("sc.b")
                         e.emitf("%s = icmp ne i32 %s, 0", cmpReg, reg)
                         return cmpReg
@@ -1602,8 +1610,8 @@ func (e *Emitter) lowerMethodCallInner(v *sema.MethodCallExpr) string {
                         keyCast := e.fresh("sr.kc")
                         e.emitf("%s = bitcast %s* %s to i8*", keyCast, keyTy, keySlot)
                         reg := e.fresh("sr.r")
-                        e.emitf("%s = call i32 @kova_set_remove(i8* %s, i64 %s, i64 %d, i8* %s, i64* %s)",
-                                reg, bVal, cVal, keySize, keyCast, lAddr)
+                        e.emitf("%s = call i32 @%s(i8* %s, i64 %s, i64 %d, i8* %s, i64* %s)",
+                                reg, keyedSymbol("kova_set_remove", setTy.Elem), bVal, cVal, keySize, keyCast, lAddr)
                         cmpReg := e.fresh("sr.b")
                         e.emitf("%s = icmp ne i32 %s, 0", cmpReg, reg)
                         return cmpReg

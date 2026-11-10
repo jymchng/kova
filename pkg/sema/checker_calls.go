@@ -994,6 +994,30 @@ func (c *checker) checkArgValue(callee string, arg Expr, pt *Type, pos int) {
 		callee, pos, at, pt)
 }
 
+// checkMethodArgs checks the arguments of a built-in method whose parameter
+// types are fixed by the receiver (`HashMap.insert`, `HashMap.get`,
+// `Set.contains`, ...). `params` lists those parameter types in order; an
+// argument beyond the list is left as checked.
+//
+// It does what a declared signature would do: the same coercions checkArgs
+// applies for a real declaration (so a `&str` literal key becomes the owned
+// `String` that a `HashMap[String, V]` bucket slot holds) and the same
+// E-CALL-112 mismatch when the argument cannot be converted at all. The
+// emitter stores the argument into a slot of the declared type, so a value of
+// another type is not convertible by construction - it used to be passed
+// through and produced invalid IR instead of a diagnostic.
+func (c *checker) checkMethodArgs(callee string, args []ast.Expr, params ...*Type) []Expr {
+	out := c.checkArgs(args, nil)
+	for i := range out {
+		if i >= len(params) || params[i] == nil {
+			continue
+		}
+		out[i] = c.tryCoerce(out[i], params[i])
+		c.checkArgValue(callee, out[i], params[i], i+1)
+	}
+	return out
+}
+
 // compositeArgCompatible reports whether an argument of type `at` can be passed
 // at a *composite* parameter of type `pt`.
 //
@@ -1864,19 +1888,28 @@ func (c *checker) checkMethodCall(v *ast.MethodCallExpr) Expr {
 		}
 	}
 	// Built-in methods for HashMap<K,V>
+	//
+	// The key and value types are fixed by the receiver, so the arguments are
+	// checked against them exactly as a declared parameter would be: without
+	// that, `m.insert("apple", 1)` on a `HashMap[String, i32]` kept the `&str`
+	// view for the key (a { i8*, i64 } value) while the emitter stores a
+	// `String` (a { i8*, i64, i64 }) into the bucket slot, which llc rejects -
+	// the String-keyed map could not be compiled at all - and a plainly wrong
+	// key type produced garbage instead of a diagnostic.
 	if recv.Type() != nil && recv.Type().IsHashMap() {
+		mapTy := recv.Type()
 		switch v.Method {
 		case "insert":
-			args := c.checkArgs(v.Args, nil)
+			args := c.checkMethodArgs("HashMap.insert", v.Args, mapTy.Elem, mapTy.Output)
 			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: args, Ty: c.prog.Types.Unit, IsBuiltin: true, BuiltinName: "hashmap_insert"}
 		case "get":
-			args := c.checkArgs(v.Args, nil)
+			args := c.checkMethodArgs("HashMap.get", v.Args, mapTy.Elem)
 			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: args, Ty: recv.Type().Output, IsBuiltin: true, BuiltinName: "hashmap_get"}
 		case "contains":
-			args := c.checkArgs(v.Args, nil)
+			args := c.checkMethodArgs("HashMap.contains", v.Args, mapTy.Elem)
 			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: args, Ty: c.prog.Types.Bool, IsBuiltin: true, BuiltinName: "hashmap_contains"}
 		case "remove":
-			args := c.checkArgs(v.Args, nil)
+			args := c.checkMethodArgs("HashMap.remove", v.Args, mapTy.Elem)
 			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: args, Ty: c.prog.Types.Bool, IsBuiltin: true, BuiltinName: "hashmap_remove"}
 		case "len":
 			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: nil, Ty: c.prog.Types.USize, IsBuiltin: true, BuiltinName: "hashmap_len"}
@@ -1886,15 +1919,16 @@ func (c *checker) checkMethodCall(v *ast.MethodCallExpr) Expr {
 	}
 	// Built-in methods for Set<T>
 	if recv.Type() != nil && recv.Type().IsSet() {
+		setTy := recv.Type()
 		switch v.Method {
 		case "insert":
-			args := c.checkArgs(v.Args, nil)
+			args := c.checkMethodArgs("Set.insert", v.Args, setTy.Elem)
 			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: args, Ty: c.prog.Types.Unit, IsBuiltin: true, BuiltinName: "set_insert"}
 		case "contains":
-			args := c.checkArgs(v.Args, nil)
+			args := c.checkMethodArgs("Set.contains", v.Args, setTy.Elem)
 			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: args, Ty: c.prog.Types.Bool, IsBuiltin: true, BuiltinName: "set_contains"}
 		case "remove":
-			args := c.checkArgs(v.Args, nil)
+			args := c.checkMethodArgs("Set.remove", v.Args, setTy.Elem)
 			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: args, Ty: c.prog.Types.Bool, IsBuiltin: true, BuiltinName: "set_remove"}
 		case "len":
 			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: nil, Ty: c.prog.Types.USize, IsBuiltin: true, BuiltinName: "hashmap_len"}

@@ -1,0 +1,12 @@
+len = 12
+get(key3) = 99
+get(key11) = 22
+get(key0) = 0
+remove(key3) = true
+contains(key3) = false
+len = 11
+ab = 1
+abc = 2
+abd = 3
+a = 4
+len = 4
