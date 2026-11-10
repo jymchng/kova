@@ -1,0 +1,162 @@
+# Release workflow for the Kova compiler.
+#
+# Triggered by pushing a version tag (`v*`). A tag is the only trigger on
+# purpose: a release is a statement about one specific commit, and a branch push
+# names a commit that can move.
+#
+# The artifact set is NOT assembled here. `scripts/release.sh` builds it, writes
+# SHA256SUMS, generates the release notes and calls `gh release create`, and this
+# workflow runs that same script. The reason is testability: YAML can only be
+# exercised by pushing a tag, so a workflow that builds artifacts inline makes
+# the first release its first test. `scripts/release.sh --dry-run` produces the
+# identical artifacts and checksums locally, so what this job publishes is what
+# was built and verified before the tag was cut.
+#
+# The job runs the suites before publishing. A release is the one artifact users
+# download, so it must not be the first build of a commit that never passed:
+# `make test`, `make test-integration`, `make test-acceptance` and
+# `spec/check.sh` run here even though CI already ran them on the branch, because
+# a tag can point at a commit that was never pushed to a branch.
+#
+# On the compiler stages in the release: `scripts/release.sh` ships the stage-0
+# (Go) compiler always, and additionally the self-hosted stage-1/stage-2 binaries
+# when `compiler/main.kova` exists, running `scripts/bootstrap.sh` to produce
+# them. The notes it generates state which stages are present, so a release
+# containing only the bootstrap compiler says so in its own description instead of
+# inheriting a claim from the README.
+
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+# `contents: write` is what `gh release create` and the asset upload need. The
+# workflow reads the repository and writes only the release, so nothing broader
+# is requested.
+permissions:
+  contents: write
+
+# Two runs must never race for the same tag.
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  # tests/run_integration.sh invokes llc-19 by name; the Makefile defaults LLC to
+  # the same name. Set once here so `make` and the scripts stay in step.
+  LLC: llc-19
+
+jobs:
+  release:
+    name: build, verify and publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+
+    steps:
+      - name: Check out the tagged commit
+        uses: actions/checkout@v5
+        with:
+          # The release notes are generated from the commit log since the
+          # previous tag, and `scripts/release.sh` insists the tag points at HEAD,
+          # so the tags and the full history must be present. A shallow clone has
+          # neither.
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          # Read the version from go.mod so this file cannot drift from it.
+          go-version-file: go.mod
+          # No dependencies, so there is no go.sum to hash; leave the cache off
+          # as ci.yml does.
+          cache: false
+
+      - name: Install LLVM 19
+        run: |
+          set -euo pipefail
+          # Ubuntu 24.04's own archive carries LLVM 19 (19.1.1), so no
+          # third-party repository is needed.
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends llvm-19
+          if ! command -v llc-19 >/dev/null; then
+            bindir="$(llvm-config-19 --bindir)"
+            echo "llc-19 wrapper missing; linking it from $bindir/llc"
+            sudo ln -sf "$bindir/llc" /usr/local/bin/llc-19
+          fi
+
+      - name: Verify the toolchain
+        # The suites skip a test when a tool is missing, which would turn this
+        # release into a publish of a commit that was never really tested. Fail
+        # here instead, before anything is built.
+        run: |
+          set -euo pipefail
+          missing=0
+          for tool in go gcc make bash python3 cp sha256sum tar unzip llc-19 gh; do
+            if command -v "$tool" >/dev/null 2>&1; then
+              printf 'found  %-8s %s\n' "$tool" "$(command -v "$tool")"
+            else
+              printf 'MISSING %s\n' "$tool" >&2
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            echo "A release must not be built with a toolchain the suites cannot use." >&2
+            exit 1
+          fi
+          go version
+          llc-19 --version
+
+      - name: Build the compiler
+        run: make build
+
+      - name: Unit tests
+        run: make test
+
+      - name: Integration tests
+        run: make test-integration
+
+      - name: Acceptance tests
+        run: make test-acceptance
+
+      - name: Specification examples and suites
+        run: spec/check.sh
+
+      - name: Build the artifacts, checksum and publish
+        # One step, because `scripts/release.sh` builds, checksums, verifies its
+        # own SHA256SUMS and only then uploads: a failure anywhere before the
+        # upload leaves no release behind. GH_TOKEN is the workflow's own token,
+        # scoped to this repository by `permissions` above.
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: ./scripts/release.sh --version "$GITHUB_REF_NAME" --dist dist --publish
+
+      - name: Read the published release back from the API
+        # The published state is measured, not inferred from the upload's exit
+        # status: the release is read back, every asset is downloaded into a clean
+        # directory and the published SHA256SUMS is checked against those bytes.
+        # That is the difference between "the upload returned 0" and "the bytes a
+        # user downloads are the bytes that were built".
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh release view "$GITHUB_REF_NAME"
+          gh release view "$GITHUB_REF_NAME" --json name,tagName,assets \
+            --jq '(.name + " " + .tagName), (.assets[] | "  " + .name + " (" + (.size|tostring) + " bytes)")'
+          rm -rf published && mkdir published
+          gh release download "$GITHUB_REF_NAME" --dir published \
+            --pattern 'SHA256SUMS' --pattern '*.tar.gz'
+          ( cd published && sha256sum -c SHA256SUMS )
+
+      - name: Keep the artifacts and the logs for inspection
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ github.ref_name }}
+          path: |
+            dist/*.tar.gz
+            dist/SHA256SUMS
+            dist/release-notes.md
+          retention-days: 30

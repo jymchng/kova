@@ -31,7 +31,7 @@ ROOT_DIR := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 # Prefix for `make install`.
 PREFIX ?= /usr/local
 
-.PHONY: all build test clean examples install fmt vet coverage test-integration test-acceptance package
+.PHONY: all build test clean examples install fmt vet coverage test-integration test-acceptance package release release-dry-run
 
 all: build
 
@@ -136,6 +136,20 @@ examples: build
 #   make package PACKAGE_ARGS="-o /tmp/kova-compiler.zip /tmp/dest"
 package:
 	@scripts/package.sh $(PACKAGE_ARGS)
+
+# release: build the release artifacts for a version tag and publish them.
+#
+# The whole procedure lives in scripts/release.sh, which is also what the
+# tag-triggered workflow (.github/workflows/release.yml) runs -- so the artifacts
+# a release contains can be produced, inspected and checksummed locally before
+# the tag exists. `make release VERSION=v1.2.3` publishes; `make release-dry-run`
+# only builds and checksums. Both accept RELEASE_ARGS, e.g.
+#   make release-dry-run VERSION=v0.1.0 RELEASE_ARGS="--dist /tmp/dist"
+release:
+	@scripts/release.sh $(if $(VERSION),--version $(VERSION),) $(RELEASE_ARGS)
+
+release-dry-run:
+	@scripts/release.sh --dry-run $(if $(VERSION),--version $(VERSION),) $(RELEASE_ARGS)
 
 # clean: remove build artifacts and stray intermediate files emitted by the
 # compiler driver (.ll, .o, a.out). The `kova` binary itself is also removed.
