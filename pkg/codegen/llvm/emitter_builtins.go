@@ -225,6 +225,29 @@ func (e *Emitter) lowerBuiltin(v *sema.BuiltinExpr) string {
                 reg := e.fresh("gcnt")
                 e.emitf("%s = call i64 @kova_%s()", reg, v.Name)
                 return reg
+        case "arg_count":
+                // arg_count() -> usize: how many arguments the program was given,
+                // including its own name at index 0. @kova_arg_count is *defined*
+                // in std/runtime/args.kova, which is compiled into every program,
+                // so there is no `declare` for it - a symbol both declared and
+                // defined in one module is rejected by llc.
+                reg := e.fresh("argc")
+                e.emitf("%s = call i64 @kova_arg_count()", reg)
+                return reg
+        case "arg":
+                // arg(i: usize) -> String: the i-th argument, or the empty string
+                // when i is out of range. @kova_arg hands back the { i8*, i64 }
+                // slice and buildString wraps it in the owned String the type
+                // says, so arg()'s result is reference-counted like any other
+                // String the program holds.
+                idx := e.lowerExpr(v.Args[0])
+                pair := e.fresh("argpair")
+                e.emitf("%s = call { i8*, i64 } @kova_arg(i64 %s)", pair, idx)
+                ptr := e.fresh("arg.p")
+                e.emitf("%s = extractvalue { i8*, i64 } %s, 0", ptr, pair)
+                ln := e.fresh("arg.l")
+                e.emitf("%s = extractvalue { i8*, i64 } %s, 1", ln, pair)
+                return e.buildString(ptr, ln)
         // ---- std.fs built-in lowering ----
         case "fs_read_file":
                 // Returns String { i8* ptr, i64 len, i64 cap }

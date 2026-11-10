@@ -69,6 +69,15 @@ func (c *checker) qualifiedCandidates(path []string) []string {
 	return append(out, joined)
 }
 
+// userDeclaresFunction reports whether the module declares a function under
+// this path. Built-ins consult it so that a user declaration of the same name
+// wins: a name a module declares is that module's name, and a built-in that
+// silently replaced it would run code the reader never wrote (see the
+// arg_count()/arg(i) built-ins in checkCall).
+func (c *checker) userDeclaresFunction(path []string) bool {
+	return c.lookupQualifiedFunction(path) != nil
+}
+
 // lookupQualifiedFunction resolves a multi-segment function path against the
 // spellings qualifiedCandidates produces and returns the first match, or nil
 // when the path names no declared function.

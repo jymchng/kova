@@ -190,6 +190,37 @@ func (c *checker) checkCall(v *ast.CallExpr) Expr {
 		if name == "gc_collect" {
 			return &BuiltinExpr{SpanV: v.S, Name: "gc_collect", Args: nil, Ty: c.prog.Types.I64}
 		}
+		// arg_count() -> usize and arg(i: usize) -> String: the program's
+		// command-line arguments, recorded by the `@main` wrapper before user
+		// code runs (see emitMainWrapper and std/runtime/args.kova). Index 0 is
+		// the program's own name; an out-of-range index yields "".
+		//
+		// A user declaration wins over the built-in. Without that rule
+		// tests/integration/test_if_value_dyn_trait.kova - which declares its own
+		// `fn arg(n: i32) -> i32` and calls `arg(0)`/`arg(1)` - silently ran the
+		// built-in and printed the executable's own path instead of 12 and 9, so
+		// the fall-through below is a correctness rule, not a nicety.
+		if !c.userDeclaresFunction(id.Path) {
+			if name == "arg_count" {
+				if len(v.Args) != 0 {
+					c.bag.Error(diagnostics.ECall092, v.S, "arg_count() takes no arguments")
+					return &UnitLit{SpanV: v.S}
+				}
+				return &BuiltinExpr{SpanV: v.S, Name: "arg_count", Args: nil, Ty: c.prog.Types.USize}
+			}
+			if name == "arg" {
+				if len(v.Args) != 1 {
+					c.bag.Error(diagnostics.ECall092, v.S, "arg(i) takes exactly one argument")
+					return &UnitLit{SpanV: v.S}
+				}
+				idx := c.checkExpr(v.Args[0])
+				if t := idx.Type(); t != nil && !t.IsInteger() {
+					c.bag.Error(diagnostics.ECall091, v.S, "arg() index must be an integer, but got %s", t)
+					return &UnitLit{SpanV: v.S}
+				}
+				return &BuiltinExpr{SpanV: v.S, Name: "arg", Args: []Expr{idx}, Ty: c.prog.Types.String}
+			}
+		}
 		// Reference-counting counters, so a program (and the memory fixtures)
 		// can observe reclamation instead of trusting it:
 		//   gc_live_bytes()  bytes currently held by managed allocations

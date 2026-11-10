@@ -331,8 +331,14 @@ func (e *Emitter) emitRuntimeDecls() {
 }
 
 func (e *Emitter) emitMainWrapper() {
-	e.out.WriteString("define i32 @main() {\n")
+	// The platform entry point takes argc/argv and hands them to the runtime
+	// before user code runs, so `arg_count()`/`arg(i)` can read the program's
+	// arguments without the user's `main` having to declare a signature.
+	// @kova_set_args is *defined* in std/runtime/args.kova, which is compiled
+	// into every program, so it is called rather than declared here.
+	e.out.WriteString("define i32 @main(i32 %argc, i8** %argv) {\n")
 	e.out.WriteString("entry:\n")
+	e.out.WriteString("  call void @kova_set_args(i32 %argc, i8** %argv)\n")
 	e.out.WriteString("  %r = call i32 @__kova_main()\n")
 	e.out.WriteString("  ret i32 %r\n")
 	e.out.WriteString("}\n\n")

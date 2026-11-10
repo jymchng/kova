@@ -273,11 +273,11 @@ version; variadic parameters are parsed but have no variadic semantics
 
 ## 5. The runtime library
 
-Every native build links `runtime/kova.c`, compiled to an object with the system
-C compiler. **This is being replaced**: the runtime is moving into Kova source
-under `std/runtime/`, one symbol at a time, and the C file shrinks by exactly the
-symbols that move. §5.1 describes the mechanism; the list below is the set of
-operations either form must provide.
+The runtime is Kova source under `std/runtime/`. There is no C runtime file, no C
+compiler in the build path, and no runtime archive on the link line: `pkg/rtsrc`
+compiles `std/runtime/*.kova` into the same module as the program, so every
+native build is one self-contained object. §5.1 describes the mechanism; the list
+below is the set of operations that runtime provides.
 
 - the garbage-collected allocator and collector (§6);
 - string construction, comparison, conversion, search, trim, case conversion,
@@ -316,9 +316,12 @@ Runtime entry points that generated code calls directly include:
 | `kova_block_on` | `void *(kova_future)` | drive a future to completion |
 | `kova_spawn_future` | `void (kova_future)` | run a future |
 | `kova_make_ready_future` | `kova_future (void *)` | wrap a value in a Ready future |
+| `kova_set_args` | `void (int32_t, char **)` | record the process arguments (§5.2) |
+| `kova_arg_count` | `int64_t(void)` | number of recorded arguments |
+| `kova_arg` | `{i8*, i64} (int64_t)` | the `i`-th argument as pointer/length, `""` out of range |
 
-The exact C signatures are in `runtime/kova.h`. The header is the normative
-interface between generated code and the runtime.
+§4 gives the ABI those signatures follow. It is the normative interface between
+generated code and the runtime.
 
 ### 5.1 Runtime functions written in Kova
 
@@ -363,16 +366,19 @@ an archive. Three rules follow, and each is enforced by a test:
 3. The signature is the C one: `i32` for a boolean, `i64` for a size, `*u8` for
    a `char *`, and a null pointer is `0 as *u8`.
 
-The port moves one group of symbols at a time. The Kova side currently defines
-the byte-level group (`kova_bytes_cmp`, `_eq`, `_copy`, `_fill`, `_find_byte`,
-`_count_byte`), the UTF-8 group (`kova_char_to_utf8`, `kova_str_is_ascii`,
-`kova_is_valid_utf8`, `kova_utf8_decode_at`, `kova_utf8_char_count`) and the
-string predicates and offsets (`kova_str_len`, `kova_str_cmp`,
-`kova_str_trim_start`, `kova_str_trim_end`), and the whole managed heap
-(`kova_gc_alloc`, `_owned`, `_strided`, `_owned_strided`, `kova_gc_set_children`,
-`_at`, `kova_gc_stride_of`, `kova_retain`, `kova_release`, `kova_gc_rc`,
-`kova_gc_collect`, and the five counter queries) in `std/runtime/gc.kova`; every
-other symbol in the table above is still C.
+The port is complete: every symbol in the table above is defined by
+`std/runtime/*.kova` and `runtime/` no longer exists. The tranches landed in this
+order — the byte-level group (`kova_bytes_cmp`, `_eq`, `_copy`, `_fill`,
+`_find_byte`, `_count_byte`), the UTF-8 group (`kova_char_to_utf8`,
+`kova_str_is_ascii`, `kova_is_valid_utf8`, `kova_utf8_decode_at`,
+`kova_utf8_char_count`), the string predicates and offsets (`kova_str_len`,
+`kova_str_cmp`, `kova_str_trim_start`, `kova_str_trim_end`), the whole managed
+heap (`kova_gc_alloc`, `_owned`, `_strided`, `_owned_strided`,
+`kova_gc_set_children`, `_at`, `kova_gc_stride_of`, `kova_retain`,
+`kova_release`, `kova_gc_rc`, `kova_gc_collect`, and the five counter queries) in
+`std/runtime/gc.kova`, then printing and formatting, `Vec`/`HashMap`/`Set`
+storage, file I/O and stdin, and finally the future executor and the argument
+entry points of §5.2.
 
 The heap is the tranche that matters most, because everything that allocates sat
 behind it: once the allocator, the counts and the collector are Kova, a C
@@ -386,15 +392,52 @@ Each move is checked against the C function it replaces, not against a
 re-reading of it: a fixture that drives the builtins behind the symbol is run
 once on the commit before the move and once after, and the two outputs are
 compared byte for byte. That is what catches a sign flip in an ordering or an
-off-by-one in a trim offset, both of which produce plausible-looking output. A C function may keep *calling* a symbol
-that has moved: both definitions end up in the same binary under the same name
-with the same C ABI, so `runtime/kova.c` declares the moved symbol and the link
-resolves it against the Kova definition.
+off-by-one in a trim offset, both of which produce plausible-looking output.
+
+Because the runtime is now one Kova module inside the program's own module, rule 2
+is what keeps the build honest: a symbol the runtime defines must not also be
+`declare`d by the emitter, so a symbol's `declare` in `emitRuntimeDecls` is
+deleted in the same change that moves its body. That list now carries only the
+libc entry points (`malloc`, `write`, `fopen`, …) that Kova source cannot define.
 
 Two spellings are worth knowing while writing this code. Assignment *through* a
 pointer has to be parenthesised - `(*(buf + i)) = v` - because `*p = v` is
 currently a parse error (`E-PARSE-016`). Loop counters and offsets are annotated
 `i64` rather than inferred, so the arithmetic matches the C ABI's `int64_t`.
+
+### 5.2 Command-line arguments
+
+A Kova `main` takes no parameters (chapter 05), and the arguments still have to
+reach the program. The compiler therefore emits the platform entry point itself:
+
+```llvm
+define i32 @main(i32 %argc, i8** %argv) {
+entry:
+  call void @kova_set_args(i32 %argc, i8** %argv)
+  %r = call i32 @__kova_main()
+  ret i32 %r
+}
+```
+
+`@__kova_main` is the user's `main` under its mangled name, so its signature stays
+`i32(void)` whatever the platform entry point looks like. The two functions
+behind the builtins live in `std/runtime/args.kova` (§5.1) and obey three rules:
+
+- the raw `argv` pointer is stored, not copied: it lives for the whole process,
+  and copying it would allocate before `main` runs;
+- `arg(i)` reports `""` for any index outside `[0, arg_count())` instead of
+  reading past the end of the array, so an out-of-range index is a value, not
+  undefined behaviour;
+- `arg(i)` returns an *owned* `String` (it allocates through
+  `kova_string_from_utf8`), because the emitter wraps the returned
+  `{pointer, length}` in the `String` the type says, and that value is reference
+  counted like any other.
+
+Because `arg_count()` and `arg(i)` are builtins resolved by name, a module that
+declares its own function under either name keeps it: the built-in is consulted
+only when no user function matches (chapter 10 §4). Without that rule a fixture
+with `fn arg(n: i32) -> i32` would silently run the built-in and print the
+executable's own path instead of its result.
 
 ## 6. Memory management at run time
 
@@ -426,6 +469,8 @@ function or standard-library module instead.
 | `assert(cond[, message])` | `()` | panic if `cond` is false |
 | `debug_assert(cond[, message])` | `()` | same as `assert` in v1 |
 | `gc_collect()` | `i64` | run a collection, return bytes freed |
+| `arg_count()` | `usize` | number of command-line arguments, the program's own name included |
+| `arg(i)` | `String` | the `i`-th command-line argument; `""` out of range |
 | `block_on(future)` | `T` | drive `Future[T]` to completion and return its value |
 | `spawn(future)` | `()` | run `Future[T]`; v1 runs it synchronously to completion |
 | `make_future(value)` | `Future[T]` | wrap an already-computed value in a Ready future |

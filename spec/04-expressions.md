@@ -255,6 +255,9 @@ documented in chapter 10; the expression-level rules are:
 - `panic(msg)` returns `Never` and aborts;
 - `assert(cond)` and `debug_assert(cond)` require `bool`;
 - `exit(code)` returns `Never`;
+- `arg_count()` returns `usize` and `arg(i)` returns `String`: the program's
+  command-line arguments, with the program's own name at index 0 and `""` for an
+  out-of-range index (chapter 08 §5.2);
 - `block_on(future)`, `spawn(future)`, and `make_future(value)` are the async
   builtins of §9;
 - `Some`, `None`, `Ok`, and `Err` are constructors, not ordinary functions.

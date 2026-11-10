@@ -1,0 +1,81 @@
+// args.kova - the program's command-line arguments, in Kova.
+//
+// A Kova program's `main` takes no parameters, so the arguments have to be
+// handed over before it runs: the compiler's `@main` wrapper is emitted as
+//
+//     define i32 @main(i32 %argc, i8** %argv)
+//       call void @kova_set_args(i32 %argc, i8** %argv)
+//       %r = call i32 @__kova_main()
+//
+// and this file is where they land. That keeps the user's `fn main()` signature
+// untouched, which is the point - a language whose entry point has to spell
+// `argc, argv` to read its own arguments is a language where every beginner's
+// first program has two parameters it does not use.
+//
+// The two built-ins that read the arguments are `arg_count()` and `arg(i)`;
+// both are lowered to calls to the functions below (pkg/codegen/llvm/
+// emitter_builtins.go), so the values a program sees are the bytes the kernel
+// gave the process, in order, with the program's own name at index 0.
+//
+// Conventions inherited from the rest of the runtime:
+//
+//   - the symbols keep the exact names and C ABI the emitter calls, so they are
+//     `extern "C"` and never mangled;
+//   - argv is stored as a raw `**u8`, not copied at startup: it lives for the
+//     whole process, and copying it would allocate before `main` runs;
+//   - `arg(i)` returns an *owned* Kova string (`kova_string_from_utf8`
+//     allocates it), because the emitter turns the returned {pointer, length}
+//     into a String that the program's reference counting will release.
+
+// kova_saved_argc is how many arguments the process was given, including the
+// program's own name at index 0. A `static` and not a local because the wrapper
+// writes it before `main` and every later call has to see the same value.
+static mut kova_saved_argc: i64 = 0
+
+// kova_saved_argv is the vector of argument strings. It is a raw pointer
+// because it points at the kernel-provided block; a `[..]`-typed static would
+// have to own a copy, and the static-storage rule (spec/03-types.md) only
+// admits scalars and `&str`.
+static mut kova_saved_argv: **u8 = 0 as **u8
+
+// kova_set_args records the process arguments. The `@main` wrapper calls it
+// once, before user code runs; it is not part of the language surface, so there
+// is no built-in for it and no program should call it.
+pub extern "C" fn kova_set_args(argc: i32, argv: **u8) {
+    kova_saved_argc = argc as i64
+    kova_saved_argv = argv
+}
+
+// kova_arg_count is the lower half of `arg_count()`: the number of arguments,
+// never negative, and 0 only if the process really was given none (a hosted
+// process is given at least its own name).
+pub extern "C" fn kova_arg_count() -> i64 {
+    return kova_saved_argc
+}
+
+// kova_arg_strlen is the length of a NUL-terminated C string, which is what an
+// argv entry is. It stops at the terminator rather than trusting a length,
+// because the kernel gives a pointer and no length.
+pub fn kova_arg_strlen(s: *u8) -> i64 {
+    let n: i64 = 0
+    while *(s + n) != 0 {
+        n = n + 1
+    }
+    return n
+}
+
+// kova_arg is the lower half of `arg(i)`: the i-th argument as an owned string,
+// or the empty string when i is out of range. Out of range includes any
+// negative index, which `arg(i: usize)` cannot produce but a raw call could.
+pub extern "C" fn kova_arg(i: i64) -> KovaStrSlice {
+    if i < 0 || i >= kova_saved_argc {
+        let none: *u8 = 0 as *u8
+        return kova_string_from_utf8(none, 0)
+    }
+    let s: *u8 = *(kova_saved_argv + i)
+    if (s as i64) == 0 {
+        let none: *u8 = 0 as *u8
+        return kova_string_from_utf8(none, 0)
+    }
+    return kova_string_from_utf8(s, kova_arg_strlen(s))
+}

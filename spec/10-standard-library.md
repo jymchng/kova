@@ -301,6 +301,8 @@ function instead.
 | `assert(cond[, message])` | `()` | panics when `cond` is false |
 | `debug_assert(cond[, message])` | `()` | same as `assert` in v1 |
 | `gc_collect()` | `i64` | runs a collection; returns bytes freed |
+| `arg_count()` | `usize` | number of command-line arguments, including the program's own name at index 0 |
+| `arg(i)` | `String` | the `i`-th command-line argument; `""` when `i` is out of range |
 | `block_on(future)` | `T` | drives `Future[T]` to completion |
 | `spawn(future)` | `()` | runs a `Future[T]`; v1 runs it synchronously |
 | `make_future(value)` | `Future[T]` | wraps a computed value in a Ready future |
@@ -311,6 +313,16 @@ program that wants a separator writes it explicitly.
 
 `len(x)` is a builtin rather than a method; `len(x)` is the only spelling for
 arrays and slices. `String`, `Vec`, `HashMap`, and `Set` also have `.len()`.
+
+`arg_count()` and `arg(i)` read the process's command-line arguments. A Kova
+`main` takes no parameters, so the arguments are recorded before user code runs:
+the compiler emits the platform entry point as `main(argc, argv)`, and its first
+act is the runtime call that saves them (chapter 08 §5.2). The observable
+consequences are that `arg(0)` is the program's own name, `arg(i)` is `""` for
+any `i >= arg_count()`, and the argument words are passed through exactly as the
+process received them — a word containing spaces stays one argument. `arg(i)`
+allocates the `String` it returns, so the result is reference counted like any
+other.
 
 `assert` and `debug_assert` require a `bool` condition (`E-CALL-073`,
 `E-CALL-081`) and accept an optional message. A failed assertion with no
