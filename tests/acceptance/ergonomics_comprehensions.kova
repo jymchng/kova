@@ -45,4 +45,13 @@ fn main() {
 
     // A comprehension that keeps nothing still yields a readable vector.
     println(f"none {temps.len() - [t for t in temps if t > 99].len()}");
+
+    // The brace and paren forms carry the same clauses, filters and walk, and
+    // collect into the collection their bracket names.
+    let parity = {t % 2 for t in temps};
+    println(f"parity {len(parity)} {parity.contains(0)} {parity.contains(1)}");
+    let by_parity = {t % 2: t for t in temps};
+    println(f"by_parity {len(by_parity)} {by_parity.get(0)} {by_parity.get(1)}");
+    let threes = (t * 2 for t in [1, 2, 3]);
+    println(f"threes {threes.0} {threes.1} {threes.2}");
 }

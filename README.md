@@ -397,7 +397,7 @@ byte-identical apart from the prefix.
 | ✅ | **Standard library: Vec\<T\>** — growable heap-backed array with `push`, `pop`, `get`, `len`, `is_empty`, and `Vec::new[T]()` turbofish construction; runtime-backed dynamic allocation with automatic growth |
 | ✅ | **Standard library: HashMap\<K,V\>** — hash table with `insert`, `get`, `contains`, `remove`, `len`, `is_empty`; FNV-1a hashing, open addressing with linear probing, automatic resize at 75% load factor |
 | ✅ | **Standard library: Set\<T\>** — hash set (HashMap\<T, unit\>) with `insert`, `contains`, `remove`, `len`, `is_empty` |
-| ✅ | **List comprehensions** — `[expr for x in iter]`, `[expr for x in iter if cond]` and nested clauses (`[f(x, y) for x in xs for y in ys if cond]`, several filters per clause) producing `Vec<T>`, lowered as the `for` loop they describe so they walk exactly what a `for` walks |
+| ✅ | **Comprehensions: all four forms** — the bracket decides the collection: `[expr for x in iter]` produces `Vec<T>`, `{expr for x in iter}` a `Set<T>`, `{key: value for x in iter}` a `HashMap<K, V>`, and `(expr for x in anArray)` a fixed-length tuple. Every form takes nested clauses (`for y in ys`) and several `if` filters per clause, and every form is lowered as the `for` loop it describes, so it walks exactly what a `for` walks |
 | ✅ | **Standard library: Option\<T\>** — `Some(T)` / `None` with `unwrap`, `is_some`, `is_none` |
 | ✅ | **Standard library: Result\<T,E\>** — `Ok(T)` / `Err(E)` with `unwrap`, `is_ok`, `is_err` |
 | ✅ | **Standard library: String** — growable UTF-8 string with `String::new()`, `push_str`, `len` |
@@ -5088,9 +5088,46 @@ let grid = [[1, 2, 3], [4, 5, 6]]
 let cells = [c * 10 for row in grid for c in row]     // cross product
 ```
 
-The result is an ordinary `Vec<T>`, element type inferred from the value
-expression, so it is read the way any vector is - `len(v)`, `for x in v`, `&v` for
-a `&[T]` parameter, `v[..][i]` for an element view.
+### The four forms
+
+The bracket decides the collection, so the spelling above keeps meaning what it
+meant and the other three are the same expression collected differently:
+
+| Form | Result | What one iteration does |
+| ---- | ------ | ----------------------- |
+| `[expr for x in iter]` | `Vec<T>` | pushes `expr` |
+| `{expr for x in iter}` | `Set<T>` | inserts `expr` |
+| `{key: value for x in iter}` | `HashMap<K, V>` | inserts the entry |
+| `(expr for x in anArray)` | an N-tuple, N = the array's static length | writes field `i` |
+
+The duplicate policy falls out of the collection instead of out of a rule of its
+own: a set has one slot per distinct element, so `{x % 2 for x in [1, 2, 3, 4]}`
+has two elements and not four, and a map keeps the last write for a repeated key,
+exactly as a loop of `m.insert(k, v)` would.
+
+```kova
+let xs = [1, 2, 3, 4]
+let parity = {x % 2 for x in xs}                 // Set<i32>: 0 and 1, len 2
+let squares = {x: x * x for x in xs}             // HashMap<i32, i32>: 3 -> 9
+let firsts = (x * 10 for x in [1, 2, 3])         // (i32, i32, i32): 10, 20, 30
+println(f"{firsts.1}")                            // 20 - a field, not an index
+```
+
+A tuple's arity is part of its type, so its source has to be a length the
+compiler can read - an array, whose length is in its type - and it takes exactly
+one `for` clause and no filters. Two clauses are a cross product and a filter
+keeps a run-time number of elements; neither has an arity a tuple type can carry,
+so both are `E-CALL-079` and name the list form that does collect them. A tuple
+comprehension with a filter would otherwise have to leave a field unwritten.
+
+Nothing else differs between the four: the clauses nest the same way, a later
+clause may walk what an earlier one bound, and a filter is a condition after the
+clause it is written on.
+
+The list form's result is an ordinary `Vec<T>`, element type inferred from the
+value expression, so it is read the way any vector is - `len(v)`, `for x in v`,
+`&v` for a `&[T]` parameter, `v[..][i]` for an element view. A set and a map are
+read through `len`, `contains` and `get`; a tuple through its fields.
 
 ### Clauses and filters
 
@@ -5139,29 +5176,40 @@ let scaled = [x * b for x in xs for b in v]            // ten products
 | ``error[E-CALL-079]: a comprehension needs an iterable type (an array, a slice, a `Vec` or a string), but this is i32`` | `[x for x in 5]` |
 | `error[E-TYPE-021]: comprehension filter must be bool, got i32` | `[x for x in xs if x]` - a filter is a condition, checked like an `if` condition |
 | `error[E-TYPE-035]: undefined name a` | a clause whose pattern is not a plain identifier, e.g. `[a for (a, b) in pairs]` |
+| ``error[E-CALL-079]: a tuple comprehension takes one `for` clause, ...`` | `(x for x in xs for y in xs)` - a cross product has no fixed arity |
+| ``error[E-CALL-079]: a tuple comprehension cannot filter, ...`` | `(x for x in xs if x > 1)` - a filter makes the count a run-time number |
+| ``error[E-CALL-079]: a tuple comprehension needs a fixed-length source ...`` | `(x for x in v)` where `v` is a `Vec` |
+| `error[E-TYPE-014]: cannot assign Set<i32> to Vec<i32>` | `let v: Vec[i32] = {x for x in xs}` - the bracket decides, the destination must agree |
 
 Working coverage: `tests/integration/test_comprehension_basic.kova` and
 `test_comprehension_filter.kova` (the original forms), `test_comprehension_iterables.kova`
 (an array, a `Vec`, a slice view and a string, a filter that keeps nothing, and the
 same slice through a statement `for`), `test_comprehension_clauses.kova` (the cross
 product, an outer filter against an inner one, two filters on one clause, nesting
-over a grid, a string, a slice and a `Vec`); the rejections are pinned by
-`test_comprehension_not_iterable.kova` and `test_comprehension_filter_not_bool.kova`.
+over a grid, a string, a slice and a `Vec`), `test_comprehension_set.kova` (the
+duplicate policy and `contains`), `test_comprehension_map.kova` (keys, values, and
+the last write winning), `test_comprehension_tuple.kova` and
+`test_comprehension_tuple_multi_clause.kova`/`_not_fixed`/`_filtered` (the arity
+rule and the three reasons it refuses), `test_comprehension_nested_filtered.kova`
+(a cross product and a filter in the brace forms) and
+`test_comprehension_set_wrong_dest.kova` (the bracket against the annotation); the
+rejections are also pinned by `test_comprehension_not_iterable.kova` and
+`test_comprehension_filter_not_bool.kova`.
 `pkg/e2e/e2e_comprehension_iterables_test.go` pins the emitted walk (the slice's
-length word, the string's scalar decode, the filter's branch) and
-`pkg/sema/checker_comprehension_scope_test.go` pins the scoping rules.
-`tests/acceptance/ergonomics_comprehensions.kova` runs the whole surface as one
-program.
+length word, the string's scalar decode, the filter's branch),
+`pkg/sema/checker_comprehension_scope_test.go` pins the scoping rules, and
+`pkg/sema/checker_comprehension_kinds_test.go` pins the bracket-to-type mapping and
+the four refusals. `tests/acceptance/ergonomics_comprehensions.kova` runs the whole
+surface as one program.
 
 Known limits:
 
-- Only the **list** form exists. `{k: v for ...}` and `(expr for ...)` are parse
-  errors; the set form has no target until `Set<T>` is a desugaring target, and the
-  lazy generator form belongs to PRD p3-11.
 - **A range is not yet a comprehension source**: `[x * x for x in 0..10]` is
   rejected by the range expression's own rule ("a range expression is only
   supported as the iterable of a `for` loop"). Write the loop, or collect from the
   array the range produces.
+- A set and a map comprehension collect from the same walk as the list form, so
+  they share its limits; the lazy generator form belongs to PRD p3-11.
 - `break`, `continue` and `return` are not rejected inside a comprehension (they
   are not reachable from the value expression, but the rule PRD p2-10 section 8
   asks for is not enforced).

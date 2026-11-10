@@ -1,0 +1,12 @@
+// test_comprehension_nested_filtered.kova - the brace and paren forms carry the
+// same clauses and filters the list form does, so a cross product, a filter on an
+// outer clause and a walk over a string all work in them too.
+fn main() {
+    let grid = [[1, 2], [3, 4]];
+    let evens = {c for row in grid for c in row if c % 2 == 0};
+    println(f"evens = {len(evens)} {evens.contains(2)} {evens.contains(4)}");
+    let squares = {c: c * c for row in grid for c in row if c != 2};
+    println(f"squares = {len(squares)} {squares.get(3)} {squares.get(4)}");
+    let letters = {ch for ch in "hello"};
+    println(f"letters = {len(letters)}");
+}

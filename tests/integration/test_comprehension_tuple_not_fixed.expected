@@ -1,0 +1,1 @@
+error[E-CALL-079]: a tuple comprehension needs a fixed-length source (an array, whose length is in its type), but this is Vec<i32>; a `Vec`, a slice and a string have a length only at run time, so write a list comprehension and index the result

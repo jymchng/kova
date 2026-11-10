@@ -572,14 +572,30 @@ array_body  ::= expr [ ";" expr ]
               | expr { "," expr } [ "," ]
               | expr comprehension_clause { comprehension_clause }
 
+set_or_map_comprehension ::= "{" expr "for" clause_list "}"          (* set   *)
+                           | "{" expr ":" expr "for" clause_list "}" (* map   *)
+tuple_comprehension       ::= "(" expr "for" clause_list ")"         (* tuple *)
+
 comprehension_clause ::= "for" pattern "in" expr { "if" expr }
+clause_list          ::= comprehension_clause { comprehension_clause }
 ```
 
 An array literal is a comma-separated list (`[1, 2, 3]`), a repeat form
 (`[0; 8]`), or a comprehension (`[x * 2 for x in xs if x > 0]`). The empty array
 `[]` is not accepted by the parser; use `Vec::new()` or a typed empty array
-binding. A comprehension may have several `for` clauses and several `if`
-filters per clause; it produces a `Vec<T>`.
+binding.
+
+A comprehension has four spellings and the bracket decides the collection:
+`[..]` produces a `Vec<T>`, `{..}` a `Set<T>`, `{k: v ..}` a `HashMap<K, V>`, and
+`(..)` a fixed-length tuple. Every spelling takes several `for` clauses and
+several `if` filters per clause (§8.4 of chapter 4), except the tuple form, which
+takes exactly one clause and no filter.
+
+A brace followed by `for` as its first token is a block whose statement is a
+loop, not a comprehension: a comprehension always writes its value expression
+before the `for` that walks for it. A `;` at the brace's own nesting level before
+any `for` likewise settles the token as a block, which is what leaves an ordinary
+`{ .. }` block meaning what it always meant.
 
 ### 14.5 Indexing and slicing
 

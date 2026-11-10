@@ -1,0 +1,10 @@
+// test_comprehension_tuple.kova - `(expr for x in anArray)` collects a
+// fixed-length tuple, so the arity is in the type: three elements from a
+// three-element array, in source order. Reading .0/.1/.2 is a compile-time field
+// access, which is why a run-time-length source cannot produce one.
+fn main() {
+    let t = (x * 10 for x in [1, 2, 3]);
+    println(f"{t.0} {t.1} {t.2}");
+    let flags = (x > 1 for x in [1, 2]);
+    println(f"{flags.0} {flags.1}");
+}

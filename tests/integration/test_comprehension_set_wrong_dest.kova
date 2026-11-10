@@ -1,0 +1,8 @@
+// test_comprehension_set_wrong_dest.kova - the bracket decides the collection, so
+// the declared type has to agree with it. A `{..}` comprehension assigned to a
+// `Vec` is a type error in the destination, not a silent conversion.
+fn main() {
+    let xs = [1, 2, 3];
+    let v: Vec[i32] = {x for x in xs};
+    println(len(v));
+}

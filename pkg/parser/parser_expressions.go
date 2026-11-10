@@ -741,6 +741,82 @@ func (p *Parser) parseAngleTypeArgs() ([]ast.Type, []ast.TurbofishArg) {
         return args, rawArgs
 }
 
+// parseComprehensionClauses parses a comprehension's `for` clauses - each with
+// its pattern, iterable and trailing `if` filters - and consumes the bracket that
+// closes the form. All four comprehensions spell their clauses identically, so
+// they share this and differ only in what the value expression means and in
+// which bracket closes them.
+//
+// A clause's iterable is parsed as an ordinary expression, which stops at `for`
+// and `if` because neither is an infix operator, so the clause structure reads
+// itself off the token stream without any lookahead.
+func (p *Parser) parseComprehensionClauses(close lexer.TokenKind, closeName string) []*ast.ComprehensionClause {
+        var clauses []*ast.ComprehensionClause
+        for p.check(lexer.KwFor) {
+                p.advance() // consume 'for'
+                pat := p.parsePattern()
+                p.expect(lexer.KwIn, "'in'")
+                iter := p.parseExpr()
+                clause := &ast.ComprehensionClause{Pattern: pat, Iter: iter}
+                for p.check(lexer.KwIf) {
+                        p.advance() // consume 'if'
+                        clause.Filters = append(clause.Filters, p.parseExpr())
+                }
+                clauses = append(clauses, clause)
+        }
+        p.expect(close, closeName)
+        return clauses
+}
+
+// looksLikeBraceComprehension reports whether the `{` the parser is looking at
+// opens a set or map comprehension rather than a block. The tokens decide, and
+// the rule is deliberately narrow:
+//
+//   - scan forward at the brace's own nesting level only, so a `for` inside a
+//     nested block, call or literal cannot reach the decision;
+//   - a `;` at that level before any `for` settles it as a block, because a
+//     comprehension has no statement separator in it;
+//   - a `for` that is the brace's first token settles it as a block too: `{ for
+//     x in xs { .. } }` is a block whose statement is a loop, and its `for` has
+//     nothing to iterate *for*. A comprehension always has the value expression
+//     in front of its `for`, which is what `{ x for .. }` and `{ k: v for .. }`
+//     are;
+//   - the brace must close before the scan finds its match, so a malformed brace
+//     is left to the ordinary block parser, which reports it in situ.
+//
+// Everything the rule rejects falls through to parseBlock and keeps the meaning
+// it had before comprehensions had a brace form.
+func (p *Parser) looksLikeBraceComprehension() bool {
+        if !p.check(lexer.OpLBrace) {
+                return false
+        }
+        depth := 0
+        prev := lexer.TokenEOF
+        for i := 0; ; i++ {
+                tok := p.peekN(i)
+                switch tok.Kind {
+                case lexer.TokenEOF:
+                        return false
+                case lexer.OpLBrace, lexer.OpLParen, lexer.OpLBracket:
+                        depth++
+                case lexer.OpRBrace, lexer.OpRParen, lexer.OpRBracket:
+                        depth--
+                        if depth == 0 {
+                                return false
+                        }
+                case lexer.KwFor:
+                        if depth == 1 && prev != lexer.OpLBrace {
+                                return true
+                        }
+                case lexer.OpSemi:
+                        if depth == 1 {
+                                return false
+                        }
+                }
+                prev = tok.Kind
+        }
+}
+
 func (p *Parser) parsePrimary() ast.Expr {
         startTok := p.peek()
         switch p.peek().Kind {
@@ -841,6 +917,20 @@ func (p *Parser) parsePrimary() ast.Expr {
                         return &ast.UnitLit{Base: ast.Base{S: p.spanFrom(startTok)}}
                 }
                 first := p.parseExpr()
+                // Tuple comprehension: `(expr for x in xs)`. `for` is not an
+                // infix operator, so the value expression stops in front of it
+                // and the clause structure reads itself off the token stream
+                // exactly as it does inside `[..]`. Nothing else in the language
+                // has the shape `( expr for`, so no lookahead is needed.
+                if p.check(lexer.KwFor) {
+                        clauses := p.parseComprehensionClauses(lexer.OpRParen, "')'")
+                        return &ast.ComprehensionExpr{
+                                Base:    ast.Base{S: p.spanFrom(startTok)},
+                                Kind:    ast.CompTuple,
+                                Expr:    first,
+                                Clauses: clauses,
+                        }
+                }
                 if p.accept(lexer.OpComma) {
                         elems := []ast.Expr{first}
                         for !p.check(lexer.OpRParen) && !p.atEnd() {
@@ -870,22 +960,10 @@ func (p *Parser) parsePrimary() ast.Expr {
                 // infix operator, so the clause structure reads itself off the
                 // token stream.
                 if p.check(lexer.KwFor) {
-                        var clauses []*ast.ComprehensionClause
-                        for p.check(lexer.KwFor) {
-                                p.advance() // consume 'for'
-                                pat := p.parsePattern()
-                                p.expect(lexer.KwIn, "'in'")
-                                iter := p.parseExpr()
-                                clause := &ast.ComprehensionClause{Pattern: pat, Iter: iter}
-                                for p.check(lexer.KwIf) {
-                                        p.advance() // consume 'if'
-                                        clause.Filters = append(clause.Filters, p.parseExpr())
-                                }
-                                clauses = append(clauses, clause)
-                        }
-                        p.expect(lexer.OpRBracket, "']'")
+                        clauses := p.parseComprehensionClauses(lexer.OpRBracket, "']'")
                         return &ast.ComprehensionExpr{
                                 Base:    ast.Base{S: p.spanFrom(startTok)},
+                                Kind:    ast.CompList,
                                 Expr:    first,
                                 Clauses: clauses,
                         }
@@ -900,6 +978,33 @@ func (p *Parser) parsePrimary() ast.Expr {
                 p.expect(lexer.OpRBracket, "']'")
                 return &ast.ArrayLit{Base: ast.Base{S: p.spanFrom(startTok)}, Elems: elems}
         case lexer.OpLBrace:
+                // Set and map comprehension: `{expr for x in xs}` and
+                // `{key: value for x in xs}`. A brace opens a block far more
+                // often than it opens a comprehension, so the shape is decided by
+                // a bounded token scan before anything is parsed - see
+                // looksLikeBraceComprehension for the rule and why it is safe.
+                if p.looksLikeBraceComprehension() {
+                        p.advance() // consume '{'
+                        first := p.parseExpr()
+                        if p.accept(lexer.OpColon) {
+                                val := p.parseExpr()
+                                clauses := p.parseComprehensionClauses(lexer.OpRBrace, "'}'")
+                                return &ast.ComprehensionExpr{
+                                        Base:    ast.Base{S: p.spanFrom(startTok)},
+                                        Kind:    ast.CompMap,
+                                        Key:     first,
+                                        Expr:    val,
+                                        Clauses: clauses,
+                                }
+                        }
+                        clauses := p.parseComprehensionClauses(lexer.OpRBrace, "'}'")
+                        return &ast.ComprehensionExpr{
+                                Base:    ast.Base{S: p.spanFrom(startTok)},
+                                Kind:    ast.CompSet,
+                                Expr:    first,
+                                Clauses: clauses,
+                        }
+                }
                 // Block expression
                 blk := p.parseBlock()
                 return &ast.BlockExpr{Base: ast.Base{S: blk.S}, Block: blk}

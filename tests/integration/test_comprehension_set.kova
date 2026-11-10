@@ -1,0 +1,14 @@
+// test_comprehension_set.kova - `{expr for x in xs}` collects a Set<T>.
+//
+// The duplicate policy falls out of the collection rather than out of a rule of
+// its own: a set has one slot per distinct element, so the six values below
+// collapse to their two parities and `contains` answers for the set, not for the
+// source.
+fn main() {
+    let xs = [1, 2, 3, 4, 5, 6];
+    let parity = {x % 2 for x in xs};
+    println(f"len = {len(parity)}");
+    println(f"has 0 = {parity.contains(0)}");
+    println(f"has 1 = {parity.contains(1)}");
+    println(f"has 7 = {parity.contains(7)}");
+}

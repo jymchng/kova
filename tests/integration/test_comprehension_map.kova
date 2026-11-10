@@ -1,0 +1,14 @@
+// test_comprehension_map.kova - `{key: value for x in xs}` collects a
+// HashMap<K, V>, and a repeated key keeps the last entry written, exactly as a
+// loop of `m.insert(k, v)` would.
+fn main() {
+    let xs = [1, 2, 3, 4];
+    let squares = {x: x * x for x in xs};
+    println(f"len = {len(squares)}");
+    println(f"3 -> {squares.get(3)}");
+    println(f"4 -> {squares.get(4)}");
+    let last = {x % 2: x for x in xs};
+    println(f"len2 = {len(last)}");
+    println(f"key0 = {last.get(0)}");
+    println(f"key1 = {last.get(1)}");
+}

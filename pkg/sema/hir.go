@@ -830,13 +830,30 @@ type ComprehensionClause struct {
         Filters []Expr    // the guards, in source order (empty when there are none)
 }
 
-// ComprehensionExpr is [expr for x in iter if cond] lowered to a Vec<T>.
-// At codegen time, this emits a Vec::new + nested loops with push.
+// ComprehensionKind is the AST's spelling of the four comprehension forms. The
+// checker copies it into the HIR node so codegen can pick the accumulator and the
+// insert without re-deriving them from the result type, and so a reader of either
+// stage sees the same four names.
+type ComprehensionKind = ast.ComprehensionKind
+
+const (
+        CompList  = ast.CompList  // [expr for ...]   -> Vec[T]
+        CompSet   = ast.CompSet   // {expr for ...}   -> Set[T]
+        CompMap   = ast.CompMap   // {key: val for ...} -> HashMap[K, V]
+        CompTuple = ast.CompTuple // (expr for ...)   -> (T, T, ...)
+)
+
+// ComprehensionExpr is one of the four comprehension forms lowered to the
+// collection it names: a Vec<T>, a Set<T>, a HashMap<K, V> or a fixed-length
+// tuple. At codegen time each emits the same nested loops over the clauses,
+// differing only in the accumulator and in what one iteration stores in it.
 type ComprehensionExpr struct {
         SpanV   diagnostics.Span
-        Expr    Expr                  // the value to push
+        Kind    ComprehensionKind    // which collection Ty is
+        Key     Expr                 // map form only: the key expression
+        Expr    Expr                 // the value one iteration contributes
         Clauses []ComprehensionClause // one entry per `for`, outermost first
-        Ty      *Type                 // Vec<T> result type
+        Ty      *Type                 // the result type
 }
 
 func (*ComprehensionExpr) exprNode() {}

@@ -1309,12 +1309,52 @@ type ComprehensionClause struct {
         Filters []Expr  // the `if` guards, in source order (empty when there are none)
 }
 
-// ComprehensionExpr represents [expr for pattern in iter if cond] syntax, with
-// one or more `for` clauses. Produces a Vec<T> where T is the type of Expr.
-// Clauses are ordered as written, and each may see the variables the clauses
-// before it bound.
+// ComprehensionKind names the four comprehensions. They differ in the bracket
+// that opens them and so in the collection the result is:
+//
+//      [expr for x in xs]     CompList  -> Vec[T]
+//      {expr for x in xs}     CompSet   -> Set[T]
+//      {key: val for x in xs} CompMap   -> HashMap[K, V]
+//      (expr for x in xs)     CompTuple -> a fixed-length tuple
+//
+// The lexer hands the three bracket kinds to the parser as different tokens, so
+// the kind is decided where the form is written and travels with the node; every
+// later stage switches on it once, in one place, rather than re-deriving the
+// collection from the result type.
+type ComprehensionKind int
+
+const (
+        CompList  ComprehensionKind = iota // [expr for ...]
+        CompSet                            // {expr for ...}
+        CompMap                            // {key: val for ...}
+        CompTuple                          // (expr for ...)
+)
+
+// String is the spelling the diagnostics use for a kind.
+func (k ComprehensionKind) String() string {
+        switch k {
+        case CompSet:
+                return "set"
+        case CompMap:
+                return "map"
+        case CompTuple:
+                return "tuple"
+        }
+        return "list"
+}
+
+// ComprehensionExpr represents the comprehension forms listed on
+// ComprehensionKind, with one or more `for` clauses. Clauses are ordered as
+// written, and each may see the variables the clauses before it bound.
+//
+// Expr is the value each iteration contributes: the pushed element for a list or
+// a set, the value of an entry for a map, and one tuple element for a tuple
+// comprehension. Key is the map form's key expression and is nil for every other
+// kind.
 type ComprehensionExpr struct {
         Base
+        Kind    ComprehensionKind
+        Key     Expr                   // map form only: the key expression
         Expr    Expr                   // the value expression
         Clauses []*ComprehensionClause // one entry per `for`, outermost first
 }

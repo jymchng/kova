@@ -547,14 +547,29 @@ The repeat form requires `count` to be a non-negative integer literal constant
 
 ### 8.4 Comprehensions
 
-A comprehension `[expr for p1 in d1 if c1 for p2 in d2 if c2 ...]` produces a
-`Vec<T>`. Clauses are processed left to right; each `for` introduces its pattern
-bindings for the clauses and filters to its right, and each `if` filters the
-current element. The head expression is evaluated once per surviving
-combination. Multiple `for` clauses nest like nested loops.
+A comprehension is a `for` loop that collects. It has four spellings, and the
+bracket decides the collection the result is:
 
-The result is a `Vec<T>` where `T` is the head expression's type. A filter MUST
-be `bool`. A non-iterable domain is `E-CALL-079`.
+| Spelling | Type | Semantics |
+| -------- | ---- | --------- |
+| `[expr for p in d ...]` | `Vec<T>` | every surviving combination appends `expr` |
+| `{expr for p in d ...}` | `Set<T>` | every surviving combination inserts `expr`; a value already present is not stored twice |
+| `{key: value for p in d ...}` | `HashMap<K, V>` | every surviving combination inserts the entry; a repeated key keeps the last write |
+| `(expr for p in anArray)` | an N-tuple | field `i` receives `expr` on iteration `i` |
+
+Clauses are processed left to right; each `for` introduces its pattern bindings
+for the clauses and filters to its right, and each `if` filters the current
+element. The head expression is evaluated once per surviving combination.
+Multiple `for` clauses nest like nested loops.
+
+The result type follows from the bracket: `T` is the head expression's type for a
+list or a set, `K` and `V` are the key and value expressions' types for a map, and
+a tuple's field type is the head expression's type for every field. A filter MUST
+be `bool`. A non-iterable domain is `E-CALL-079`, as are the three shapes that
+have no fixed arity to build: a tuple comprehension with more than one clause,
+with a filter, or over a source whose length is not in its type (a `Vec`, a slice
+or a string). A comprehension whose result does not match the destination
+annotation is the ordinary assignment error (`E-TYPE-014`).
 
 ## 9. Closures
 

@@ -1,0 +1,4 @@
+len = 2
+has 0 = true
+has 1 = true
+has 7 = false

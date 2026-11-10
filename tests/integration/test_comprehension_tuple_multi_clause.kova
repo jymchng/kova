@@ -1,0 +1,7 @@
+// test_comprehension_tuple_multi_clause.kova - two clauses are a cross product,
+// whose length is only known at run time, so there is no fixed tuple to build.
+fn main() {
+    let xs = [1, 2, 3];
+    let t = (x for x in xs for y in xs);
+    println(f"{t.0}");
+}

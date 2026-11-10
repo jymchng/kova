@@ -2727,20 +2727,97 @@ func (c *checker) checkComprehension(v *ast.ComprehensionExpr) Expr {
 		}
 		clauses = append(clauses, ComprehensionClause{Iter: iter, Var: lv, Filters: filters})
 	}
-	// The value expression sees every clause's variable, so it is checked in
-	// the innermost scope.
+	// Both expressions of a map entry see every clause's variable, so they are
+	// checked in the innermost scope. The key goes first because it is written
+	// first: a key that fails to resolve is reported where the reader wrote it,
+	// ahead of anything the value expression would have said.
+	var key Expr
+	if v.Kind == ast.CompMap {
+		if v.Key == nil {
+			c.bag.Error(diagnostics.ECall079, v.S,
+				"a map comprehension needs a key expression, as `{k: v for x in xs}`")
+			return &UnitLit{SpanV: v.S}
+		}
+		key = c.checkExpr(v.Key)
+	}
 	val := c.checkExpr(v.Expr)
 	valTy := val.Type()
 	if valTy == nil {
 		valTy = c.prog.Types.Unit
 	}
-	resultTy := c.prog.Types.makeVec(valTy)
+	// The bracket decided the collection when the program was parsed, so the
+	// result type is the one the form names rather than always a vector.
+	var resultTy *Type
+	switch v.Kind {
+	case ast.CompSet:
+		resultTy = c.prog.Types.makeSet(valTy)
+	case ast.CompMap:
+		keyTy := key.Type()
+		if keyTy == nil {
+			keyTy = c.prog.Types.Unit
+		}
+		resultTy = c.prog.Types.makeHashMap(keyTy, valTy)
+	case ast.CompTuple:
+		n, ok := c.tupleComprehensionLen(v, clauses)
+		if !ok {
+			return &UnitLit{SpanV: v.S}
+		}
+		fields := make([]Field, n)
+		for i := range fields {
+			fields[i] = Field{Name: strconv.Itoa(i), Type: valTy, Index: i}
+		}
+		resultTy = &Type{Kind: TypeTuple, Fields: fields, Size: 0, Align: 1}
+	default:
+		resultTy = c.prog.Types.makeVec(valTy)
+	}
 	return &ComprehensionExpr{
 		SpanV:   v.S,
+		Kind:    v.Kind,
+		Key:     key,
 		Expr:    val,
 		Clauses: clauses,
 		Ty:      resultTy,
 	}
+}
+
+// tupleComprehensionLen is the length a tuple comprehension's result must have,
+// and whether the source can supply one at all. A tuple's arity is part of its
+// type, so the walk has to be known to run a fixed number of times before the
+// program runs: an array's length is in its type, a `Vec`'s, a slice's and a
+// string's are not. Everything the rule refuses is refused here, with the reason
+// the reader needs, rather than reached at codegen as a zero-length aggregate.
+//
+// A tuple comprehension also takes exactly one clause. Two clauses are a cross
+// product, whose length would be the product of two run-time lengths; there is no
+// fixed tuple to build, and the list form already collects that shape.
+func (c *checker) tupleComprehensionLen(v *ast.ComprehensionExpr, clauses []ComprehensionClause) (int, bool) {
+	if len(clauses) != 1 {
+		c.bag.Error(diagnostics.ECall079, v.S,
+			"a tuple comprehension takes one `for` clause, because its length is its source's length; write a list comprehension for a cross product")
+		return 0, false
+	}
+	// A filter makes the number of iterations a run-time count, which is exactly
+	// what a tuple's type cannot express: the arity was already fixed at the
+	// source's length, so a rejected element leaves its field unwritten and the
+	// tuple holds a zero nobody asked for. Refuse the form instead of building
+	// that tuple - `(x for x in [1, 2, 3] if x > 1)` used to print `2 3 0`.
+	if n := len(clauses[0].Filters); n > 0 {
+		c.bag.Error(diagnostics.ECall079, clauses[0].Filters[0].Span(),
+			"a tuple comprehension cannot filter, because its length is its source's length and a filter makes that a run-time count; write a list comprehension and index the result")
+		return 0, false
+	}
+	src := clauses[0].Iter.Type()
+	if src == nil || src.Kind != TypeArray {
+		c.bag.Error(diagnostics.ECall079, clauses[0].Iter.Span(),
+			"a tuple comprehension needs a fixed-length source (an array, whose length is in its type), but this is %s; a `Vec`, a slice and a string have a length only at run time, so write a list comprehension and index the result", src)
+		return 0, false
+	}
+	if src.Len <= 0 {
+		c.bag.Error(diagnostics.ECall079, clauses[0].Iter.Span(),
+			"a tuple comprehension needs a source with at least one element, but this array has length %d", src.Len)
+		return 0, false
+	}
+	return src.Len, true
 }
 
 // selfOwnerNamed returns the NamedType that the `Self` spelling denotes in the

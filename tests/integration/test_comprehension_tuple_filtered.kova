@@ -1,0 +1,10 @@
+// test_comprehension_tuple_filtered.kova - a tuple's arity is part of its type,
+// so a filter - which makes the number of iterations a run-time count - cannot be
+// part of one. Before this was rejected the checker still fixed the arity at the
+// source's length and the emitter left the dropped element's field unwritten:
+// this program printed `2 3 0`, a tuple of three where the filter kept two, with
+// a zero nobody asked for. The diagnostic names the form that does collect it.
+fn main() {
+    let t = (x for x in [1, 2, 3] if x > 1);
+    println(f"{t.0}");
+}

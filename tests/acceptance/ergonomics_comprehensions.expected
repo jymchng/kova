@@ -6,3 +6,6 @@ upper 2 220 230
 flat 5 2 12
 codes 4 11 22
 none 6
+parity 2 true true
+by_parity 2 40 19
+threes 2 4 6

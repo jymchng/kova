@@ -358,6 +358,12 @@ func mentionsVar(e Expr, v *LocalVar) bool {
 		if mentionsVar(x.Expr, v) {
 			return true
 		}
+		// The map form has a second expression inside the clauses' scope.
+		// Missing it let `with` decide that a resource used only as a
+		// comprehension key was unused.
+		if x.Key != nil && mentionsVar(x.Key, v) {
+			return true
+		}
 		for _, cl := range x.Clauses {
 			if mentionsVar(cl.Iter, v) || mentionsAny(cl.Filters, v) {
 				return true

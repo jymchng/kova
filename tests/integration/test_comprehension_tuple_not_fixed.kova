@@ -1,0 +1,9 @@
+// test_comprehension_tuple_not_fixed.kova - a tuple's arity is part of its type,
+// so the source has to have a length the compiler can read. A `Vec` grows at run
+// time; the diagnostic says so and names the form that does collect it.
+fn main() {
+    let mut v = Vec::new[i32]();
+    v.push(1);
+    let t = (x * 2 for x in v);
+    println(f"{t.0}");
+}

@@ -105,12 +105,15 @@ func (e *Emitter) lowerBuiltin(v *sema.BuiltinExpr) string {
                         switch ty.Kind {
                         case sema.TypeArray:
                                 return strconv.Itoa(ty.Len)
-                        case sema.TypeStrRef, sema.TypeString, sema.TypeSlice, sema.TypeVec:
-                                // A `Vec<T>` is { data, len, cap } exactly like a slice, so
-                                // its length is field 1. Without this case a `Vec` fell
-                                // through to the "0" fallback below, so
-                                // `let vs = for x in xs { .. }` followed by `len(vs)`
-                                // printed 0 however many elements the loop collected.
+                        case sema.TypeStrRef, sema.TypeString, sema.TypeSlice, sema.TypeVec,
+                                sema.TypeSet, sema.TypeHashMap:
+                                // A `Vec<T>` is { data, len, cap } exactly like a slice, and
+                                // a `Set<T>`/`HashMap<K, V>` is { buckets, len, cap } with its
+                                // length in the same field, so one extractvalue serves all of
+                                // them. Without this case they fell through to the "0"
+                                // fallback below, so `let vs = for x in xs { .. }` followed by
+                                // `len(vs)` printed 0 however many elements the loop
+                                // collected - and a set or map comprehension did the same.
                                 e.emitf("%s = extractvalue %s %s, 1", reg, e.llvmType(ty), val)
                                 return reg
                         }
