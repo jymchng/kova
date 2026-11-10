@@ -879,6 +879,34 @@ func (e *Emitter) numericConvert(val, prefix string, from, to *sema.Type) string
 		}
 		return reg
 	}
+	// Pointer conversions. An address is an integer of pointer width, so
+	// `p as usize` is ptrtoint and `0 as *u8` is inttoptr. Without them the
+	// address was handed to a store of the target type unchanged, and llc
+	// rejected the module ("'%ld.5' defined with type 'ptr' but expected
+	// 'i64'"), which left no way to test a malloc/mmap result against 0 - the
+	// one check a libc-only program needs, since `*u8 == *u8` is not a
+	// supported comparison.
+	if from.Kind == sema.TypePtr && to.IsInteger() {
+		reg := e.fresh(prefix)
+		if to.Size >= 8 {
+			e.emitf("%s = ptrtoint %s %s to %s", reg, e.llvmType(from), val, e.llvmType(to))
+			return reg
+		}
+		wide := e.fresh(prefix)
+		e.emitf("%s = ptrtoint %s %s to i64", wide, e.llvmType(from), val)
+		e.emitf("%s = trunc i64 %s to %s", reg, wide, e.llvmType(to))
+		return reg
+	}
+	if from.IsInteger() && to.Kind == sema.TypePtr {
+		addr := val
+		if from.Size < 8 {
+			addr = e.fresh(prefix)
+			e.emitf("%s = zext %s %s to i64", addr, e.llvmType(from), val)
+		}
+		reg := e.fresh(prefix)
+		e.emitf("%s = inttoptr i64 %s to %s", reg, addr, e.llvmType(to))
+		return reg
+	}
 	return val
 }
 

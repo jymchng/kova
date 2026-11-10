@@ -82,6 +82,20 @@ func mangleName(m *Module, name string) string {
         return base + "::" + name
 }
 
+// fnLLVMName is the symbol a function is emitted as.
+//
+// An `extern "C" fn` names a function implemented outside Kova - libc's
+// `write`, `malloc`, `mmap` - so its symbol must be exactly the spelling the C
+// ABI gives it. Mangling it produced `@kova___write`, a declaration nothing
+// implements, so a program that called libc failed at link time with an
+// undefined reference to a symbol its own source never mentions.
+func fnLLVMName(m *Module, name string, isExtern bool) string {
+	if isExtern {
+		return name
+	}
+	return mangleLLVM(m, name)
+}
+
 // mangleLLVM produces a C-safe symbol for the linker.
 func mangleLLVM(m *Module, name string) string {
         base := moduleBase(m.FullPath)
@@ -136,7 +150,7 @@ func (r *resolver) resolveFn(m *Module, fn *ast.FnDecl) {
                 Attrs:      fn.Attrs,
                 Span:       fn.S,
                 Decl:       fn,
-                LLVMName:   mangleLLVM(m, fn.Name),
+                LLVMName:   fnLLVMName(m, fn.Name, fn.IsExtern),
         }
         f.GenericParams = append(f.GenericParams, fn.Generics...)
         // Add to module's function list

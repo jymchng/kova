@@ -61,6 +61,7 @@ long as the observable language semantics of this specification are preserved.
 | `-v` | verbose driver output |
 | `--keep-ll` | keep the intermediate `.ll` file |
 | `--keep-o` | keep the intermediate `.o` file |
+| `--no-runtime` | link without `runtime/kova.c`; only correct for a program whose outside calls are all `extern` libc declarations (§4.2.1) |
 
 `kova run` forwards arguments after the input file to the program and exits with
 the program's exit status. A program that exits non-zero makes `kova run` exit
@@ -209,6 +210,59 @@ The ABI string is optional. Only `"C"` is meaningful in this version; any other
 string is accepted by the parser but the call still uses the C convention. An
 `extern` declaration is the only supported way to call code written in another
 language.
+
+#### 4.2.1 The libc substrate
+
+A program can reach the C library without the Kova runtime at all, which is the
+substrate the Kova-written runtime is built on. The declarations below are the
+primitive set; each is a plain `extern "C" fn` and each keeps the C symbol:
+
+```kova
+extern "C" fn write(fd: i32, buf: *u8, n: usize) -> isize;
+extern "C" fn read(fd: i32, buf: *u8, n: usize) -> isize;
+extern "C" fn malloc(n: usize) -> *u8;
+extern "C" fn free(p: *u8);
+extern "C" fn mmap(addr: *u8, len: usize, prot: i32, flags: i32, fd: i32, off: i64) -> *u8;
+extern "C" fn munmap(addr: *u8, len: usize) -> i32;
+extern "C" fn abort();
+```
+
+Four rules make the set usable, and each is a property a conforming
+implementation MUST have:
+
+1. **The symbol is the declared name.** An `extern` declaration is never
+   mangled, so `write` is `@write`. A prefixed or mangled spelling names a
+   symbol nothing implements and turns a valid program into an undefined
+   reference at link time.
+2. **A declaration is emitted once.** An implementation that pre-declares C
+   symbols for its own use MUST NOT repeat a declaration the program makes:
+   LLVM rejects a second `declare` of one symbol. A program's declaration that
+   disagrees with a pre-declared one is dropped and reported, because a symbol
+   can have only one type.
+3. **Pointers convert to and from integers with `as`.** `p as usize` lowers to
+   `ptrtoint` and `i as *T` to `inttoptr`, widening the integer to the target's
+   pointer width first. This is not a convenience: `*T == *T` is not a supported
+   comparison (chapter 04), so testing an allocation against a null pointer -
+   the one check every allocator wrapper needs - is written `p as usize == 0`,
+   and the "no hint" address `mmap` takes is written `0 as *u8`.
+4. **A libc-only program references no runtime symbol.** If every outside call
+   is an `extern` declaration of a libc function, the emitted module contains no
+   `kova_*` reference, and the object links with no `runtime/kova.c` on the link
+   line.
+
+An implementation MUST support linking such a program with the runtime source
+absent. The reference driver does this with `kova build <file> --no-runtime`,
+which compiles the object and links it alone; `tests/integration/test_extern_libc.kova`
+(the `.link_no_runtime` marker beside it selects that link mode) is the
+conformance check: it allocates with `malloc`, fills and writes through the
+returned pointer, reads a byte count back with Kova arithmetic, maps and unmaps
+a page with `mmap`/`munmap`, and prints only through `write` on fd 1.
+
+Because a program in this mode has no formatting layer, output is built from
+Kova arithmetic and single-byte writes. It MUST NOT mix `write` on a descriptor
+with buffered stdio calls such as `putchar`: the C library buffers stdio
+differently when stdout is a pipe, and the two outputs then interleave in an
+order the program does not control.
 
 ### 4.3 Variadic C functions
 

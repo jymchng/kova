@@ -384,9 +384,13 @@ func (e *Emitter) emitSyncFunction(f *sema.Function) {
         }
 
         // Emit all basic blocks
+        // An extern declaration names a symbol implemented outside Kova, so the
+        // fallback is the declared name, never a `kova_` spelling: a wrong prefix
+        // here is an undefined reference at link time for a symbol the source
+        // does not mention.
         name := f.LLVMName
         if name == "" {
-                name = "kova_" + f.Name
+                name = f.Name
         }
         // Special case: user's `main` becomes `__kova_main`
         if f.Name == "main" {
@@ -411,9 +415,9 @@ func (e *Emitter) emitExternDecl(f *sema.Function) {
         }
         name := f.LLVMName
         if name == "" {
-                name = "kova_" + f.Name
+                name = f.Name
         }
-        e.out.WriteString(fmt.Sprintf("declare %s @%s(%s)\n", retTy, name, strings.Join(params, ", ")))
+        e.declare(fmt.Sprintf("declare %s @%s(%s)\n", retTy, name, strings.Join(params, ", ")))
 }
 
 // ---- Basic blocks ----

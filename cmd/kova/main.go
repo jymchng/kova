@@ -70,6 +70,9 @@ Options:
   -v         Verbose output
   --keep-ll  Keep intermediate .ll file
   --keep-o   Keep intermediate .o file
+  --no-runtime
+             Link without runtime/kova.c, for a program whose outside calls are
+             all extern "C" fn declarations of libc functions
 
 Environment:
   KOVA_RUNTIME      Path to runtime/kova.c (or its directory); overrides the search
@@ -82,6 +85,11 @@ type opts struct {
 	verbose  bool
 	keepLL   bool
 	keepO    bool
+	// noRuntime links the program without runtime/kova.c, for a program whose
+	// only outside calls are libc functions it declares itself with `extern`.
+	// The flag is what makes "no C runtime" a checkable property rather than a
+	// claim: the link line either contains the runtime source or it does not.
+	noRuntime bool
 }
 
 func parseFlags(args []string, fileArgExpected bool) ([]string, *opts) {
@@ -106,6 +114,8 @@ func parseFlags(args []string, fileArgExpected bool) ([]string, *opts) {
 			o.keepLL = true
 		case "--keep-o":
 			o.keepO = true
+		case "--no-runtime":
+			o.noRuntime = true
 		default:
 			if strings.HasPrefix(a, "-") {
 				fmt.Fprintln(os.Stderr, diagnostics.Line(diagnostics.ECliInput, "unknown flag: %s", a))
@@ -347,6 +357,28 @@ func buildExe(files []string, out string, o *opts) {
 			os.Remove(llPath)
 		}
 	}()
+	// A program that declares every outside symbol itself (`extern "C" fn
+	// write(...)`) needs nothing but libc, so --no-runtime links the object
+	// alone. This is the substrate the no-C runtime port builds on: it proves a
+	// program can reach libc without the runtime in the link line at all.
+	if o.noRuntime {
+		objPath := strings.TrimSuffix(llPath, ".ll") + ".o"
+		if err := llcToObj(llPath, objPath, o); err != nil {
+			fail(diagnostics.ECliToolchain, "%v", err)
+			os.Exit(1)
+		}
+		if !o.keepO {
+			defer os.Remove(objPath)
+		}
+		if err := linkExe([]string{objPath}, out); err != nil {
+			fail(diagnostics.ECliToolchain, "%v", err)
+			os.Exit(1)
+		}
+		if o.verbose {
+			fmt.Fprintf(os.Stderr, "wrote executable (no runtime): %s\n", out)
+		}
+		return
+	}
 	rtSrc, err := findRuntime()
 	if err != nil {
 		// findRuntime already enumerated every path it tried; the gcc

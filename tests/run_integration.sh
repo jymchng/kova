@@ -17,6 +17,9 @@
 #
 # Standard input for a positive test:
 #   - <test>.stdin         : piped into the program's stdin
+#   - <test>.link_no_runtime : link the object alone, with no runtime/kova.c,
+#                              for a program whose outside calls are all
+#                              `extern "C"` libc declarations
 #   - <test>.stdin_closed  : the program runs with stdin closed (0<&-), which
 #                            is how the std::io error path is exercised
 #                            (read_line_result() must return Err, not EOF)
@@ -737,8 +740,17 @@ run_test() {
         return
     fi
 
-    # Link
-    timed gcc -o "$tmpdir/exe" "$tmpdir/out.o" "$RT_OBJ"
+    # Link. A `link_no_runtime` marker beside the test links the object alone,
+    # with no runtime/kova.c in the link line: that is how a libc-only program
+    # is checked, and it is the only way "the C runtime is not involved" can be
+    # a fact rather than a promise. A program that still referenced a kova_*
+    # symbol would fail here with an undefined reference, so a successful link
+    # is itself the assertion.
+    local LINK_INPUTS=("$tmpdir/out.o")
+    if [ ! -f "${test_file%.kova}.link_no_runtime" ]; then
+        LINK_INPUTS+=("$RT_OBJ")
+    fi
+    timed gcc -o "$tmpdir/exe" "${LINK_INPUTS[@]}"
     if [ "$TIMED_STATUS" -ne 0 ]; then
         fail_step "$test_name" "link" "$TIMED_STATUS"
         [ -n "$TIMED_OUTPUT" ] && printf '%s\n' "$TIMED_OUTPUT" | head -5

@@ -24,6 +24,7 @@ type Emitter struct {
 	strs            []stringConst
 	freshId         int
 	funcSig         map[string]string // mangled name -> signature
+	declared        map[string]string // function symbol -> its `declare` line, emitted once
 	cur             *funcCtx
 	emittedClosures map[string]bool // tracks which closure fns have been emitted
 	// closureToFnSites maps each CoerceExpr (TypeClosure -> TypeFn) site to
@@ -132,6 +133,7 @@ func New(prog *sema.Program) *Emitter {
 	return &Emitter{
 		prog:                    prog,
 		funcSig:                 make(map[string]string),
+		declared:                make(map[string]string),
 		emittedClosures:         make(map[string]bool),
 		closureToFnSites:        make(map[*sema.CoerceExpr]int),
 		closureToFnEmitted:      make(map[int]bool),
@@ -199,123 +201,173 @@ func (e *Emitter) Emit() string {
 	return e.out.String()
 }
 
+// declare writes one function `declare` line, at most once per symbol.
+//
+// LLVM rejects a second declaration of a symbol it has already seen
+// ("invalid redefinition of function 'putchar'"), and the emitter pre-declares
+// every libc and runtime symbol it emits call sites for. A program that
+// declares `extern "C" fn putchar(c: i32) -> i32` therefore reached llc with
+// two declarations and failed to build, on an error naming a symbol the
+// program had written only once - the extern declarations are the whole point
+// of the libc substrate, so this had to stop at emission rather than at the
+// linker.
+//
+// The first declaration wins: it is the one the emitter's own call sites were
+// generated against. A later declaration that disagrees is dropped and noted
+// in a comment, so a program that spells a C signature wrongly gets a visible
+// mismatch instead of a silent reinterpretation.
+func (e *Emitter) declare(line string) {
+	name := declSymbol(line)
+	if name == "" {
+		e.out.WriteString(line)
+		return
+	}
+	if prev, ok := e.declared[name]; ok {
+		if prev != line {
+			e.out.WriteString(fmt.Sprintf(
+				"; skipped duplicate declaration of @%s: %q differs from %q\n",
+				name, strings.TrimSpace(line), strings.TrimSpace(prev)))
+		}
+		return
+	}
+	e.declared[name] = line
+	e.out.WriteString(line)
+}
+
+// declSymbol returns the @symbol a `declare` line defines, or "" if the line
+// does not name one.
+func declSymbol(line string) string {
+	at := strings.IndexByte(line, '@')
+	if at < 0 {
+		return ""
+	}
+	rest := line[at+1:]
+	end := strings.IndexAny(rest, "( \t\n")
+	if end < 0 {
+		return ""
+	}
+	return rest[:end]
+}
+
+// emitRuntimeDecls lists the C and Kova runtime symbols the emitter emits call
+// sites for.
 func (e *Emitter) emitRuntimeDecls() {
 	// Standard C library functions used by Kova runtime
 	e.out.WriteString("; Runtime declarations\n")
-	e.out.WriteString("declare i32 @printf(i8*, ...)\n")
-	e.out.WriteString("declare i32 @puts(i8*)\n")
-	e.out.WriteString("declare i32 @fflush(i8*)\n")
-	e.out.WriteString("declare i32 @fprintf(i8*, i8*, ...)\n")
-	e.out.WriteString("declare i8* @malloc(i64)\n")
-	e.out.WriteString("declare void @free(i8*)\n")
-	e.out.WriteString("declare void @exit(i32)\n")
-	e.out.WriteString("declare i64 @strlen(i8*)\n")
-	e.out.WriteString("declare i64 @write(i32, i8*, i64)\n")
+	e.declare("declare i32 @printf(i8*, ...)\n")
+	e.declare("declare i32 @puts(i8*)\n")
+	e.declare("declare i32 @fflush(i8*)\n")
+	e.declare("declare i32 @fprintf(i8*, i8*, ...)\n")
+	e.declare("declare i8* @malloc(i64)\n")
+	e.declare("declare void @free(i8*)\n")
+	e.declare("declare void @exit(i32)\n")
+	e.declare("declare i64 @strlen(i8*)\n")
+	e.declare("declare i64 @write(i32, i8*, i64)\n")
 	// Kova runtime helpers
-	e.out.WriteString("declare i8* @kova_gc_alloc(i64)\n")
-	e.out.WriteString("declare void @kova_panic(i8*)\n")
-	e.out.WriteString("declare void @kova_print_str(i8*, i64)\n")
-	e.out.WriteString("declare void @kova_print_int(i64)\n")
-	e.out.WriteString("declare void @kova_print_u64(i64)\n")
-	e.out.WriteString("declare void @kova_print_float(double)\n")
-	e.out.WriteString("declare void @kova_print_bool(i32)\n")
-	e.out.WriteString("declare void @kova_print_char(i32)\n")
-	e.out.WriteString("declare void @kova_println_str(i8*, i64)\n")
-	e.out.WriteString("declare i64 @kova_str_len(i8*, i64)\n")
-	e.out.WriteString("declare i32 @kova_str_cmp(i8*, i64, i8*, i64)\n")
-	e.out.WriteString("declare i8* @kova_str_concat(i8*, i64, i8*, i64)\n")
-	e.out.WriteString("declare void @kova_int_to_str(i64, i8*)\n")
-	e.out.WriteString("declare i8* @kova_fmt_int(i64, i64, i64, i64, i64, i64, i64, i64*)\n")
-	e.out.WriteString("declare i8* @kova_fmt_uint(i64, i64, i64, i64, i64, i64, i64, i64*)\n")
-	e.out.WriteString("declare i8* @kova_fmt_f64(double, i64, i64, i64, i64, i64, i64, i64*)\n")
-	e.out.WriteString("declare i8* @kova_fmt_str(i8*, i64, i64, i64, i64, i64*)\n")
-	e.out.WriteString("declare i64 @kova_char_to_utf8(i32, i8*)\n")
-	e.out.WriteString("declare void @kova_u64_to_str(i64, i8*)\n")
-	e.out.WriteString("declare i64 @kova_str_to_int(i8*, i64)\n")
-	e.out.WriteString("declare void @kova_abort_with_msg(i8*)\n")
-	e.out.WriteString("declare i32 @putchar(i32)\n")
-	e.out.WriteString("declare i32 @fputc(i32, i8*)\n")
+	e.declare("declare i8* @kova_gc_alloc(i64)\n")
+	e.declare("declare void @kova_panic(i8*)\n")
+	e.declare("declare void @kova_print_str(i8*, i64)\n")
+	e.declare("declare void @kova_print_int(i64)\n")
+	e.declare("declare void @kova_print_u64(i64)\n")
+	e.declare("declare void @kova_print_float(double)\n")
+	e.declare("declare void @kova_print_bool(i32)\n")
+	e.declare("declare void @kova_print_char(i32)\n")
+	e.declare("declare void @kova_println_str(i8*, i64)\n")
+	e.declare("declare i64 @kova_str_len(i8*, i64)\n")
+	e.declare("declare i32 @kova_str_cmp(i8*, i64, i8*, i64)\n")
+	e.declare("declare i8* @kova_str_concat(i8*, i64, i8*, i64)\n")
+	e.declare("declare void @kova_int_to_str(i64, i8*)\n")
+	e.declare("declare i8* @kova_fmt_int(i64, i64, i64, i64, i64, i64, i64, i64*)\n")
+	e.declare("declare i8* @kova_fmt_uint(i64, i64, i64, i64, i64, i64, i64, i64*)\n")
+	e.declare("declare i8* @kova_fmt_f64(double, i64, i64, i64, i64, i64, i64, i64*)\n")
+	e.declare("declare i8* @kova_fmt_str(i8*, i64, i64, i64, i64, i64*)\n")
+	e.declare("declare i64 @kova_char_to_utf8(i32, i8*)\n")
+	e.declare("declare void @kova_u64_to_str(i64, i8*)\n")
+	e.declare("declare i64 @kova_str_to_int(i8*, i64)\n")
+	e.declare("declare void @kova_abort_with_msg(i8*)\n")
+	e.declare("declare i32 @putchar(i32)\n")
+	e.declare("declare i32 @fputc(i32, i8*)\n")
 	// Async runtime
-	e.out.WriteString("declare i8* @kova_block_on({ i8* (i8*, i32*)*, i8* })\n")
-	e.out.WriteString("declare void @kova_spawn_future({ i8* (i8*, i32*)*, i8* })\n")
-	e.out.WriteString("declare { i8* (i8*, i32*)*, i8* } @kova_make_ready_future(i8*)\n")
+	e.declare("declare i8* @kova_block_on({ i8* (i8*, i32*)*, i8* })\n")
+	e.declare("declare void @kova_spawn_future({ i8* (i8*, i32*)*, i8* })\n")
+	e.declare("declare { i8* (i8*, i32*)*, i8* } @kova_make_ready_future(i8*)\n")
 	// GC runtime
-	e.out.WriteString("declare i64 @kova_gc_collect()\n")
+	e.declare("declare i64 @kova_gc_collect()\n")
 	// Vec runtime
-	e.out.WriteString("declare i8* @kova_vec_new()\n")
-	e.out.WriteString("declare i8* @kova_vec_push(i8*, i64*, i64*, i64, i8*)\n")
-	e.out.WriteString("declare i8* @kova_vec_get(i8*, i64, i64, i64)\n")
-	e.out.WriteString("declare i32 @kova_vec_pop(i8*, i64*, i64, i8*)\n")
-	e.out.WriteString("declare i64 @kova_vec_len(i64)\n")
-	e.out.WriteString("declare i32 @kova_vec_is_empty(i64)\n")
+	e.declare("declare i8* @kova_vec_new()\n")
+	e.declare("declare i8* @kova_vec_push(i8*, i64*, i64*, i64, i8*)\n")
+	e.declare("declare i8* @kova_vec_get(i8*, i64, i64, i64)\n")
+	e.declare("declare i32 @kova_vec_pop(i8*, i64*, i64, i8*)\n")
+	e.declare("declare i64 @kova_vec_len(i64)\n")
+	e.declare("declare i32 @kova_vec_is_empty(i64)\n")
 	// HashMap runtime
-	e.out.WriteString("declare i8* @kova_hashmap_new()\n")
-	e.out.WriteString("declare i8* @kova_hashmap_insert(i8*, i64*, i64*, i64, i64, i8*, i8*)\n")
-	e.out.WriteString("declare i8* @kova_hashmap_get(i8*, i64, i64, i64, i8*)\n")
-	e.out.WriteString("declare i32 @kova_hashmap_contains(i8*, i64, i64, i64, i8*)\n")
-	e.out.WriteString("declare i32 @kova_hashmap_remove(i8*, i64, i64, i64, i8*, i64*)\n")
-	e.out.WriteString("declare i64 @kova_hashmap_len(i64)\n")
-	e.out.WriteString("declare i32 @kova_hashmap_is_empty(i64)\n")
+	e.declare("declare i8* @kova_hashmap_new()\n")
+	e.declare("declare i8* @kova_hashmap_insert(i8*, i64*, i64*, i64, i64, i8*, i8*)\n")
+	e.declare("declare i8* @kova_hashmap_get(i8*, i64, i64, i64, i8*)\n")
+	e.declare("declare i32 @kova_hashmap_contains(i8*, i64, i64, i64, i8*)\n")
+	e.declare("declare i32 @kova_hashmap_remove(i8*, i64, i64, i64, i8*, i64*)\n")
+	e.declare("declare i64 @kova_hashmap_len(i64)\n")
+	e.declare("declare i32 @kova_hashmap_is_empty(i64)\n")
 	// Set runtime
-	e.out.WriteString("declare i8* @kova_set_new()\n")
-	e.out.WriteString("declare i8* @kova_set_insert(i8*, i64*, i64*, i64, i8*)\n")
-	e.out.WriteString("declare i32 @kova_set_contains(i8*, i64, i64, i8*)\n")
-	e.out.WriteString("declare i32 @kova_set_remove(i8*, i64, i64, i8*, i64*)\n")
+	e.declare("declare i8* @kova_set_new()\n")
+	e.declare("declare i8* @kova_set_insert(i8*, i64*, i64*, i64, i8*)\n")
+	e.declare("declare i32 @kova_set_contains(i8*, i64, i64, i8*)\n")
+	e.declare("declare i32 @kova_set_remove(i8*, i64, i64, i8*, i64*)\n")
 	// std.fs runtime: file I/O (using output parameters, not struct returns)
-	e.out.WriteString("declare i32 @kova_fs_read_file(i8*, i64, i8**, i64*)\n")
-	e.out.WriteString("declare i32 @kova_fs_write_file(i8*, i64, i8*, i64)\n")
-	e.out.WriteString("declare i32 @kova_fs_append_file(i8*, i64, i8*, i64)\n")
+	e.declare("declare i32 @kova_fs_read_file(i8*, i64, i8**, i64*)\n")
+	e.declare("declare i32 @kova_fs_write_file(i8*, i64, i8*, i64)\n")
+	e.declare("declare i32 @kova_fs_append_file(i8*, i64, i8*, i64)\n")
 	// result-aware variants: void funcs that fill *out_written / *out_err
-	e.out.WriteString("declare void @kova_fs_read_to_string(i8*, i64, i8**, i64*, i32*)\n")
-	e.out.WriteString("declare void @kova_fs_write_string(i8*, i64, i8*, i64, i64*, i32*)\n")
-	e.out.WriteString("declare void @kova_fs_append_string(i8*, i64, i8*, i64, i64*, i32*)\n")
-	e.out.WriteString("declare i32 @kova_fs_exists(i8*, i64)\n")
-	e.out.WriteString("declare i32 @kova_fs_mkdir(i8*, i64)\n")
-	e.out.WriteString("declare i32 @kova_fs_remove(i8*, i64)\n")
-	e.out.WriteString("declare i32 @kova_fs_rename(i8*, i64, i8*, i64)\n")
-	e.out.WriteString("declare i64 @kova_fs_file_size(i8*, i64)\n")
+	e.declare("declare void @kova_fs_read_to_string(i8*, i64, i8**, i64*, i32*)\n")
+	e.declare("declare void @kova_fs_write_string(i8*, i64, i8*, i64, i64*, i32*)\n")
+	e.declare("declare void @kova_fs_append_string(i8*, i64, i8*, i64, i64*, i32*)\n")
+	e.declare("declare i32 @kova_fs_exists(i8*, i64)\n")
+	e.declare("declare i32 @kova_fs_mkdir(i8*, i64)\n")
+	e.declare("declare i32 @kova_fs_remove(i8*, i64)\n")
+	e.declare("declare i32 @kova_fs_rename(i8*, i64, i8*, i64)\n")
+	e.declare("declare i64 @kova_fs_file_size(i8*, i64)\n")
 	// std.string runtime: string operations
-	e.out.WriteString("declare i32 @kova_str_starts_with(i8*, i64, i8*, i64)\n")
-	e.out.WriteString("declare i32 @kova_str_ends_with(i8*, i64, i8*, i64)\n")
-	e.out.WriteString("declare i32 @kova_str_contains(i8*, i64, i8*, i64)\n")
-	e.out.WriteString("declare i64 @kova_str_find(i8*, i64, i8*, i64)\n")
-	e.out.WriteString("declare i32 @kova_str_eq(i8*, i64, i8*, i64)\n")
-	e.out.WriteString("declare i64 @kova_str_trim_start(i8*, i64)\n")
-	e.out.WriteString("declare i64 @kova_str_trim_end(i8*, i64)\n")
-	e.out.WriteString("declare i8* @kova_str_to_lower(i8*, i64)\n")
-	e.out.WriteString("declare i8* @kova_str_to_upper(i8*, i64)\n")
+	e.declare("declare i32 @kova_str_starts_with(i8*, i64, i8*, i64)\n")
+	e.declare("declare i32 @kova_str_ends_with(i8*, i64, i8*, i64)\n")
+	e.declare("declare i32 @kova_str_contains(i8*, i64, i8*, i64)\n")
+	e.declare("declare i64 @kova_str_find(i8*, i64, i8*, i64)\n")
+	e.declare("declare i32 @kova_str_eq(i8*, i64, i8*, i64)\n")
+	e.declare("declare i64 @kova_str_trim_start(i8*, i64)\n")
+	e.declare("declare i64 @kova_str_trim_end(i8*, i64)\n")
+	e.declare("declare i8* @kova_str_to_lower(i8*, i64)\n")
+	e.declare("declare i8* @kova_str_to_upper(i8*, i64)\n")
 	// kova_split_result: { i8* parts, i64 count }
 	// parts points to array of { i8* ptr, i64 len }
-	e.out.WriteString("declare { i8*, i64 } @kova_str_split(i8*, i64, i8*, i64)\n")
-	e.out.WriteString("declare i8* @kova_str_repeat(i8*, i64, i64)\n")
-	e.out.WriteString("declare i8* @kova_str_replace(i8*, i64, i8*, i64, i8*, i64)\n")
+	e.declare("declare { i8*, i64 } @kova_str_split(i8*, i64, i8*, i64)\n")
+	e.declare("declare i8* @kova_str_repeat(i8*, i64, i64)\n")
+	e.declare("declare i8* @kova_str_replace(i8*, i64, i8*, i64, i8*, i64)\n")
 	// std.io runtime: stdin / stderr
 	// kova_str_slice: { i8* ptr, i64 len }
-	e.out.WriteString("declare { i8*, i64 } @kova_io_read_line()\n")
+	e.declare("declare { i8*, i64 } @kova_io_read_line()\n")
 	// Result-aware line reader: void func that fills *out_data, *out_len,
 	// *status_out (0=EOF, 1=Ok(Some), 2=Err), *out_err.
-	e.out.WriteString("declare void @kova_io_read_line_result(i8**, i64*, i32*, i32*)\n")
-	e.out.WriteString("declare { i8*, i64 } @kova_io_read_all()\n")
-	e.out.WriteString("declare i32 @kova_io_eof()\n")
-	e.out.WriteString("declare i64 @kova_io_write_bytes(i8*, i64)\n")
-	e.out.WriteString("declare void @kova_eprint_str(i8*, i64)\n")
-	e.out.WriteString("declare void @kova_eprintln_str(i8*, i64)\n")
+	e.declare("declare void @kova_io_read_line_result(i8**, i64*, i32*, i32*)\n")
+	e.declare("declare { i8*, i64 } @kova_io_read_all()\n")
+	e.declare("declare i32 @kova_io_eof()\n")
+	e.declare("declare i64 @kova_io_write_bytes(i8*, i64)\n")
+	e.declare("declare void @kova_eprint_str(i8*, i64)\n")
+	e.declare("declare void @kova_eprintln_str(i8*, i64)\n")
 	// Byte-level runtime functions
-	e.out.WriteString("declare i32 @kova_bytes_cmp(i8*, i64, i8*, i64)\n")
-	e.out.WriteString("declare i32 @kova_bytes_eq(i8*, i64, i8*, i64)\n")
-	e.out.WriteString("declare void @kova_bytes_copy(i8*, i8*, i64)\n")
-	e.out.WriteString("declare void @kova_bytes_fill(i8*, i64, i32)\n")
-	e.out.WriteString("declare i64 @kova_bytes_find_byte(i8*, i64, i32)\n")
-	e.out.WriteString("declare i64 @kova_bytes_count_byte(i8*, i64, i32)\n")
+	e.declare("declare i32 @kova_bytes_cmp(i8*, i64, i8*, i64)\n")
+	e.declare("declare i32 @kova_bytes_eq(i8*, i64, i8*, i64)\n")
+	e.declare("declare void @kova_bytes_copy(i8*, i8*, i64)\n")
+	e.declare("declare void @kova_bytes_fill(i8*, i64, i32)\n")
+	e.declare("declare i64 @kova_bytes_find_byte(i8*, i64, i32)\n")
+	e.declare("declare i64 @kova_bytes_count_byte(i8*, i64, i32)\n")
 	// Vec search operations
-	e.out.WriteString("declare i32 @kova_vec_contains(i8*, i64, i64, i8*)\n")
-	e.out.WriteString("declare i64 @kova_vec_index_of(i8*, i64, i64, i8*)\n")
+	e.declare("declare i32 @kova_vec_contains(i8*, i64, i64, i8*)\n")
+	e.declare("declare i64 @kova_vec_index_of(i8*, i64, i64, i8*)\n")
 	// UTF-8 operations
-	e.out.WriteString("declare i32 @kova_str_is_ascii(i8*, i64)\n")
-	e.out.WriteString("declare i32 @kova_is_valid_utf8(i8*, i64)\n")
-	e.out.WriteString("declare i64 @kova_utf8_decode_at(i8*, i64, i64, i32*)\n")
-	e.out.WriteString("declare i64 @kova_utf8_char_count(i8*, i64)\n")
-	e.out.WriteString("declare { i8*, i64 } @kova_string_from_utf8(i8*, i64)\n")
+	e.declare("declare i32 @kova_str_is_ascii(i8*, i64)\n")
+	e.declare("declare i32 @kova_is_valid_utf8(i8*, i64)\n")
+	e.declare("declare i64 @kova_utf8_decode_at(i8*, i64, i64, i32*)\n")
+	e.declare("declare i64 @kova_utf8_char_count(i8*, i64)\n")
+	e.declare("declare { i8*, i64 } @kova_string_from_utf8(i8*, i64)\n")
 	e.out.WriteString("\n")
 	// Global stderr pointer
 	e.out.WriteString("@stderr = external global i8*\n")

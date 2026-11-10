@@ -181,6 +181,7 @@ Common flags accepted by every command:
 | `-v` | Verbose output (prints intermediate paths) |
 | `--keep-ll` | Keep the intermediate `.ll` file |
 | `--keep-o` | Keep the intermediate `.o` file |
+| `--no-runtime` | Link without `runtime/kova.c`, for a program whose outside calls are all `extern "C"` libc declarations |
 
 ### Environment variables
 

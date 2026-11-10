@@ -1,0 +1,96 @@
+// test_extern_libc.kova - a Kova program that talks to libc and to nothing else.
+//
+// Every symbol this program calls is declared here with `extern "C" fn` and
+// implemented by the C library: write, malloc, free, memset, mmap, munmap and
+// abort. There is no `println`, no `String` formatting, no `Vec` - so the
+// object file has no undefined `kova_*` reference and it links with no
+// runtime/kova.c on the link line at all (see the `.link_no_runtime` marker
+// beside this file). That is the point of the fixture: it pins the substrate the
+// Kova-written runtime will stand on, and it fails if a build ever starts
+// pulling the C runtime back in.
+//
+// Everything goes through `write` on fd 1, including single characters. Mixing
+// `putchar` with `write` was the first version of this program and it printed in
+// the wrong order: the C library buffers stdio when stdout is a pipe, so the
+// `putchar` bytes arrived at exit, after the bytes `write` had already put on the
+// descriptor. One output path is the only way the expected output can be exact.
+//
+// Two language properties make the program possible, and both were bugs this
+// fixture caught:
+//
+//   - an `extern "C" fn` keeps its C symbol. It used to be mangled into
+//     `@kova___write`, so the program failed to link with an undefined reference
+//     to a symbol its own source spelled differently.
+//   - `p as usize` is a ptrtoint (and `0 as *u8` an inttoptr), which is the only
+//     way to test a libc allocation against zero while `*u8 == *u8` is not a
+//     supported comparison.
+extern "C" fn write(fd: i32, buf: *u8, n: usize) -> isize;
+extern "C" fn malloc(n: usize) -> *u8;
+extern "C" fn free(p: *u8);
+extern "C" fn memset(p: *u8, c: i32, n: usize) -> *u8;
+extern "C" fn mmap(addr: *u8, len: usize, prot: i32, flags: i32, fd: i32, off: i64) -> *u8;
+extern "C" fn munmap(addr: *u8, len: usize) -> i32;
+extern "C" fn abort();
+
+// emit writes one byte to stdout through a caller-owned scratch block: memset
+// puts the byte in the heap, write sends it to fd 1. The single-byte write is
+// deliberate - it is the smallest thing a formatting layer has to do, and it
+// fails if either libc call or the pointer it is handed is wrong.
+fn emit(scratch: *u8, b: i32) {
+    memset(scratch, b, 1 as usize);
+    write(1, scratch, 1 as usize);
+}
+
+// put_u prints a decimal unsigned number one digit at a time. It exists because
+// this program has no formatting library to call: the digits come from Kova
+// arithmetic and leave through libc, so a wrong division is visible in the
+// output instead of hidden behind a printf.
+fn put_u(scratch: *u8, n: usize) {
+    if n >= 10 as usize {
+        put_u(scratch, n / 10 as usize);
+    }
+    emit(scratch, 48 + (n % 10 as usize) as i32);
+}
+
+fn main() {
+    let scratch: *u8 = malloc(1 as usize);
+
+    // 1. Print "libc": four one-byte writes, each memset-filling the scratch
+    //    block first. The letters only appear in order if malloc returned a
+    //    writable address and the pointer reached both libc calls intact.
+    let letters = [108, 105, 98, 99];
+    for ch in letters {
+        emit(scratch, ch);
+    }
+    emit(scratch, 10);
+
+    // 2. Allocation accounting: one 12-byte block, filled by libc, counted by
+    //    Kova. The count printed below is n, so the line above must be exactly
+    //    twelve bytes long.
+    let n: usize = 12 as usize;
+    let block: *u8 = malloc(n);
+    memset(block, 35, n);
+    write(1, block, n);
+    emit(scratch, 10);
+    put_u(scratch, n);
+    emit(scratch, 10);
+    free(block);
+
+    // 3. mmap, the allocation primitive a runtime that manages its own heap
+    //    needs: one page, read+write, private+anonymous. `0 as *u8` is the "no
+    //    hint" argument, and the result is tested against zero through
+    //    `as usize`, because a failed mmap returns NULL.
+    let page: *u8 = mmap(0 as *u8, 4096 as usize, 3, 34, -1, 0);
+    if page as usize == 0 as usize {
+        // abort() is declared above precisely so this branch compiles: a
+        // runtime that cannot map a page has no way to report it.
+        abort();
+    }
+    emit(scratch, 109);
+    emit(scratch, 97);
+    emit(scratch, 112);
+    emit(scratch, 10);
+    munmap(page, 4096 as usize);
+
+    free(scratch);
+}
