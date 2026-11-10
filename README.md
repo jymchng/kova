@@ -1,10 +1,22 @@
 # Kova Compiler
 
-Kova is a **typed, ownership-aware, async-capable** programming language. This
+Kova is a **typed, reference-counted, async-capable** programming language. This
 repository contains a self-contained compiler for Kova implemented in
-[Go](https://go.dev) 1.24, targeting native executables through textual
-[LLVM IR](https://llvm.org/docs/LangRef.html) assembled by `llc-19` and linked
-by `gcc` against a small C runtime.
+[Go](https://go.dev) 1.24 — the *stage-0 bootstrap compiler* — targeting native
+executables through textual [LLVM IR](https://llvm.org/docs/LangRef.html)
+assembled by `llc-19` and linked by `gcc`.
+
+There is **no C runtime**. The runtime is Kova source under `std/runtime/`,
+type-checked by this compiler and emitted into the same module as the program,
+so a linked object needs nothing but libc. See
+[Runtime and the Kova-written standard library](#runtime-and-the-kova-written-standard-library)
+for how that happened and what it replaced.
+
+The compiler does not yet host itself: it is written in Go, and the Kova-written
+front end is being built beside it, pinned by the parity contracts in
+`compiler/PARITY.md` and `compiler/PARITY-SEMA.md`. See
+[Hosting and the Bootstrap Stages](#hosting-and-the-bootstrap-stages) for what
+that means concretely, including what is *not* there yet.
 
 The compiler is structured as a classic pipeline:
 
@@ -50,7 +62,7 @@ The compiler is structured as a classic pipeline:
                                 |
                                 v
                           +-----------+
-                          |   gcc     |   link .o + runtime/libkova.a -> exe
+                          |   gcc     |   link .o + libc -> exe  (no runtime archive)
                           +-----------+
                                 |
                                 v
@@ -115,9 +127,13 @@ keyword \`use\``) and the rest of the file is still parsed.
 | `std/result.kova` | Documentation-only module for the built-in Result<T,E> type |
 | `std/net/tcp.kova` | Nested std module for testing multi-segment imports |
 | `std/crypto/hash/sha256.kova` | 3-segment nested std module for testing |
-| `runtime/kova.c`, `runtime/kova.h` | C runtime: GC allocator, string helpers, print stubs, UTF-8 helpers, I/O helpers, errno-mapped fs I/O |
+| `std/runtime/runtime.kova`, `std/runtime/strings.kova`, `std/runtime/collections.kova`, `std/runtime/format.kova`, `std/runtime/io.kova`, `std/runtime/fs.kova`, `std/runtime/gc.kova`, `std/runtime/args.kova` | The runtime, written in Kova. `extern "C" fn` definitions keep their C symbol names, so the emitter's existing `declare`s and the runtime's definitions are the same functions; `pkg/rtsrc` compiles these into every program's module. There is no C runtime file and no runtime archive |
+| `compiler/ast.kova`, `compiler/ast.shape` | The AST mirror, generated from `pkg/ast` and `pkg/diagnostics` by `cmd/astgen` and pinned fresh by `make test`. Its existence is what lets a Kova-written front end consume the same tree shape stage-0 does |
+| `compiler/PARITY.md`, `compiler/PARITY-SEMA.md` | The token/AST and diagnostic parity contracts a Kova-written front end and analyzer must satisfy, byte for byte, against stage-0 |
+| `spec/` | The normative language specification, chapters 00–11, with every complete example checked by `spec/check.sh` |
+| `.github/workflows/ci.yml`, `.github/workflows/release.yml` | Remote validation on every push, and the tag-triggered release |
 | `examples/*.kova`, `examples/*/main.kova` | Single-file examples (Hello, Fibonacci, structs, enums, loops, async, attributes) and multi-file nova examples (`multimod/`, `acceptance/result_io/`) |
-| `Makefile` | `build`, `test`, `clean`, `examples`, `install`, `runtime` |
+| `Makefile` | `build`, `test`, `test-integration`, `test-acceptance`, `examples`, `install`, `package`, `release`, `coverage`, `vet`, `fmt`, `clean` |
 
 ---
 
@@ -128,8 +144,9 @@ keyword \`use\``) and the rest of the file is still parsed.
 - **Go** 1.24 or newer (the project uses `go.mod` with `go 1.24`).
 - **LLVM 19** — specifically the `llc-19` binary on `PATH` (used to compile
   emitted `.ll` IR to a `.o` object file).
-- **gcc** (or `clang`) — used to compile the C runtime and link the final
-  executable.
+- **gcc** (or `clang`) — the linker: `llc-19` produces the object file and `gcc`
+  links it against libc. There is no runtime archive to compile, because the
+  runtime is Kova source emitted into that same object.
 
 If you are using a locally-extracted Go installation, set `GOROOT` and prepend
 its `bin` to `PATH`:
@@ -143,14 +160,18 @@ export PATH=$GOROOT/bin:$PATH
 
 ```sh
 make            # builds ./kova
-make test       # runs go test ./...
+make test       # runs go test ./... (includes the AST-mirror freshness guard)
 make test-integration   # runs the end-to-end integration suite
 make test-acceptance    # runs the Section 8 acceptance programs
-make runtime    # builds runtime/libkova.a (static archive of the C runtime)
 make examples   # builds & runs every example program (single-file + multi-file novas)
-make install    # installs ./kova into $(PREFIX)/bin and the C runtime into $(PREFIX)/share/kova/runtime (may need sudo)
-make clean      # removes ./kova, *.o, *.ll, a.out, runtime artifacts
+make install    # installs ./kova into $(PREFIX)/bin and std/ into $(PREFIX)/share/kova/std (may need sudo)
+make package    # rebuilds the release archive kova-compiler.zip
+make release-dry-run VERSION=v0.1.0   # builds the release assets and SHA256SUMS without publishing
+make clean      # removes ./kova, *.o, *.ll, a.out
 ```
+
+`spec/check.sh` is not part of `make`; it compiles and runs every program marked
+`<!-- kova:program -->` in `spec/`, and CI runs it as its own step.
 
 A plain `go build -o kova ./cmd/kova` also works if you don't have
 `make` available.
@@ -181,55 +202,58 @@ Common flags accepted by every command:
 | `-v` | Verbose output (prints intermediate paths) |
 | `--keep-ll` | Keep the intermediate `.ll` file |
 | `--keep-o` | Keep the intermediate `.o` file |
-| `--no-runtime` | Link without `runtime/kova.c`, for a program whose outside calls are all `extern "C"` libc declarations |
+
+There is nothing to opt out of at link time: every build produces one object and
+links it against libc, because the runtime is Kova source inside that object.
+A program whose external calls are all libc `extern "C"` declarations needs no
+special flag — `tests/integration/test_extern_libc*.kova` are ordinary fixtures.
 
 ### Environment variables
 
 | Variable | Effect |
 | --- | --- |
-| `KOVA_RUNTIME` | Path to the C runtime source (`runtime/kova.c`) **or** to the directory holding it. Overrides the search; if the path does not exist the compiler reports that instead of looking elsewhere. |
-| `KOVA_RUNTIME_DIR` | Directory holding `runtime/kova.c`. |
 | `KOVA_STD` | Directory holding the standard library (`std/<name>.kova`). |
+| `KOVA_TEST_TIMEOUT` | Seconds before a step of `tests/run_integration.sh` (and the acceptance suite, which reuses it) is killed and reported as a hang (default 30). |
 
-Every native build (`build`, `run`) compiles the C runtime and links it into
-the produced executable, so the compiler has to locate `runtime/kova.c` no
-matter which directory it was invoked from. It resolves the runtime *relative to
-the running executable*, never relative to the current working directory:
+A build needs no other path, because there is no runtime file to find. The
+compiler locates `std/` — which holds the standard library *and* the runtime
+(`std/runtime/*.kova`) — without depending on the current working directory,
+in this order (`pkg/modloader` `stdSearchDirs`):
 
-1. `$KOVA_RUNTIME`, then `$KOVA_RUNTIME_DIR` (explicit overrides).
-2. beside the executable — `<exe-dir>/runtime/kova.c` (the in-tree layout
-   `make build` produces).
-3. the installed layouts `<exe-dir>/../runtime/kova.c` and
-   `<exe-dir>/../share/kova/runtime/kova.c` (i.e. `<prefix>/bin/kova` with the
-   runtime under `<prefix>`), which is what `make install` sets up.
-4. the build-time project root, baked into the binary by the Makefile with
-   `-ldflags "-X main.buildRuntimeDir=$(ROOT_DIR)"` — the fallback that keeps a
-   *relocated* binary (a copied file, a packaging artifact) working.
-5. the current working directory, then `/usr/local/share/kova/runtime/kova.c`.
+1. `$KOVA_STD`, when set: an explicit instruction, so it comes first.
+2. directories derived from the running executable — `<exe-dir>/std` (the
+   in-tree layout `make build` produces), `<exe-dir>/../std`, and
+   `<exe-dir>/../share/kova/std` (the installed `<prefix>/bin/kova` layout that
+   `make install` sets up).
+3. `<build-root>/std`, the project root baked in at build time with
+   `-ldflags "-X main.buildRootDir=$(ROOT_DIR)"` — the fallback that keeps a
+   *relocated* binary (a copied file, a release asset) working.
+4. `<dir>/std` walking up to 8 parents of the current working directory: the
+   historical development-checkout behaviour, kept as a fallback.
+5. `/usr/local/share/kova/std`, the system-wide install.
 
-When none of them exists the compiler reports `cannot find the Kova C runtime
-(runtime/kova.c)`, lists every path it searched, and points at
-`KOVA_RUNTIME`/`KOVA_RUNTIME_DIR` — rather than letting `gcc` fail with
-`cc1: fatal error: runtime/kova.c: No such file or directory`.
+Because `std/` is required, a release asset ships it beside the binary
+(`scripts/release.sh`); a bare `kova` copied somewhere else still builds
+programs only if it can reach a `std/` by one of the rules above.
 
 ### Examples
 
 ```sh
 # Type-check a file without compiling:
-^kova check examples/hello.kova
+./kova check examples/hello.kova
 
 # Emit LLVM IR text:
-^kova ir examples/fibonacci.kova -o fib.ll
+./kova ir examples/fibonacci.kova -o fib.ll
 
 # Build a native executable:
-^kova build examples/structs.kova -o structs
+./kova build examples/structs.kova -o structs
 
 # Compile and run in one shot:
-^kova run examples/enums.kova
+./kova run examples/enums.kova
 
 # A multi-file example nova is run through its entry file main.kova;
 # `make examples` discovers and runs these too, not only examples/*.kova:
-^kova run examples/multimod/main.kova
+./kova run examples/multimod/main.kova
 ```
 
 ### Diagnostic codes
@@ -5307,7 +5331,8 @@ the diagnostic is printed. Stack unwinding is NOT implemented —
 destructors and cleanup do NOT run during panic.
 
 This is the smallest safe design consistent with Kova's current
-compiler architecture (LLVM IR + C runtime). The runtime `kova_panic`
+compiler architecture (LLVM IR plus a runtime written in Kova). The runtime
+`kova_panic`
 function:
 1. Prints `kova: panic: <message>` to stderr.
 2. Calls `exit(1)`.
@@ -6395,7 +6420,7 @@ The compiler resolves `use std::<name>;` by searching (in order):
 2. the `std/` directory beside the running executable — `<exe-dir>/std`, plus the
    installed layouts `<exe-dir>/../std` and `<exe-dir>/../share/kova/std`
 3. `<build-root>/std`, the project root baked in by the Makefile with
-   `-ldflags "-X main.buildRuntimeDir=$(ROOT_DIR)"` (so a relocated binary still
+   `-ldflags "-X main.buildRootDir=$(ROOT_DIR)"` (so a relocated binary still
    finds its standard library)
 4. `<cwd>/std/<name>.kova` walking up to 8 parent directories
 5. `/usr/local/share/kova/std/<name>.kova`
@@ -7302,8 +7327,8 @@ make examples                    # 20 example programs (single-file + multi-file
 | — | Impl-method LLVM symbols include the implemented trait's type arguments, so distinct impls of one trait for one owner type (`impl From<IoErr> for AppErr` and `impl From<ParseErr> for AppErr`, `impl Conv<A> for C` / `impl Conv<B> for C`) no longer emit duplicate definitions; the (trait, concrete type) vtable is emitted once | ✅ | `tests/integration/test_from_two_sources`, `tests/integration/test_static_overload_dispatch`, `test_static_overload_inherent`, `test_static_overload_xmod`, `test_static_overload_ambiguous` and `test_static_overload_no_match` (negative), `pkg/sema/resolver_mangle_test.go`, `pkg/sema/checker_static_overload_test.go`, `pkg/e2e/e2e_from_test.go`, `pkg/e2e/e2e_features_test.go` (`TestStaticImplMethodOverloadDispatch`, `TestStaticImplMethodOverloadAmbiguousRejected`) | a *static* `Owner::method` call shared by several trait impls is dispatched by the argument types, not by registration order (see the "A *static* call through a method that several impls of one trait for one owner type provide" paragraph above); an argument type that selects no impl, or more than one, is rejected at check time (`ambiguous call to C::conv` / `no impl method C::conv matches the argument types`) instead of silently binding to the last-registered one, and an inherent (non-trait) method of a given name on the owner takes priority over a trait-impl method of the same name, regardless of declaration order (`tests/integration/test_static_overload_inherent`, `pkg/sema/checker_static_overload_test.go`, `TestStaticOverloadInherentMethodWins`); the reported candidates are labelled with the implementing trait and its type arguments (`C::conv(.::A) [Conv[A]]` versus `[Conv[B]]`) so impls that differ only there are still told apart (`pkg/sema/checker_static_overload_test.go`, `TestStaticOverloadAmbiguousLabelsIdentifyImpls`) |
 | — | An impl's trait reference is validated once every module is resolved: `impl From<X> for Y` without a declared `trait From[T]` is rejected at the impl (with a note naming the declaration to add) instead of being accepted silently and surfacing as a misleading `?`-site "no `impl From` conversion is declared"; an impl of a trait that does not exist (`unknown trait` for the missing name) or whose name is not a trait is rejected too, and an impl written *before* its `trait` declaration is still linked to it (so `dyn` dispatch works) | ✅ | `tests/integration/test_from_trait_not_declared` (negative), `tests/integration/test_impl_trait_declared_later`, `pkg/sema/resolver_impltrait_test.go` | the check is source-spelling based and per program; the built-in `@derive(Debug\|Clone\|PartialEq)` impls the compiler synthesises are exempt because those traits are compiler-provided |
 | — | A type that stores itself by value (directly or transitively) is rejected at check time with ``recursive enum `Expr` has infinite size (cycle: Expr -> Expr::Neg -> Expr)`` (the same rule covers structs and cycles across two declarations) instead of emitting IR that `llc` rejects; an indirection (`&Expr`) or a heap container (`Vec[Expr]`) keeps the type finite. Generic enums are declared `enum List[T]`, and a generic *variant constructor* needs an explicit turbofish (`Maybe::Nothing[i32]`, `Maybe::Just[i32](21)`, `Maybe[i32]::Just(21)`); the same turbofish is accepted in patterns (`Shape::Circle[i32](r)`, `Maybe[i32]::Just(x)`) and on struct literals in any position including a call argument (`Box2[i32] { v: 7 }`) | ✅ | `tests/integration/test_recursive_enum_inline`, `tests/integration/test_recursive_enum_generic`, `tests/integration/test_recursive_enum_alias`, `tests/integration/test_recursive_enum_indirected`, `pkg/sema/checker_rectypes_test.go` | `type A = B` aliases are followed (an alias chain and a generic alias too), so a cycle spelled through one is diagnosed; `Option[T]` / `Result[T, E]` are laid out inline and do not break a cycle |
-| — | The CLI locates the C runtime (`runtime/kova.c`) independently of the current working directory: it looks beside the running executable first (both the in-tree layout and the installed `<prefix>/bin` one), then falls back to the project root baked in at build time by `make build` (`-ldflags "-X main.buildRuntimeDir=$(ROOT_DIR)"`), then the cwd and `/usr/local/share/kova/runtime/kova.c`; `$KOVA_RUNTIME` / `$KOVA_RUNTIME_DIR` override the search, and when nothing exists the compiler names every path it tried (`cannot find the Kova C runtime (runtime/kova.c)` … `hint: set KOVA_RUNTIME=…`) instead of letting `gcc` fail with `cc1: fatal error: runtime/kova.c: No such file or directory`. `make install` now installs the runtime next to the binary so an installed compiler works too | ✅ | `pkg/harness/cli_runtime_test.go` (built binary run from a foreign cwd: in-tree, relocated, installed layout, overrides, missing-runtime diagnostic), `cmd/kova/runtime_lookup_test.go`, `make install` | the *standard library* search (`pkg/modloader`) is a separate candidate list that follows the same rule (executable-relative first, then the baked build-time root); see the standard-library search row below |
-| — | The standard-library search is independent of the current working directory: `use std.X;` resolves `$KOVA_STD` first, then the `std/` directory beside the running executable (`<exe-dir>/std`, plus the installed `<exe-dir>/../std` and `<exe-dir>/../share/kova/std`), then `<build-root>/std` for the project root baked in by `make build` (`-ldflags "-X main.buildRuntimeDir=$(ROOT_DIR)"`), then the historical cwd walk (up to 8 parents) and `/usr/local/share/kova/std` — so the cwd is only a fallback and a program that imports the standard library builds and runs from any directory (before: `standard-library module 'std::string' not found` unless the cwd sat inside the source tree or `KOVA_STD` was set); when nothing matches the diagnostic lists every candidate path it tried plus a `KOVA_STD` hint instead of the bare `no std/<name>.kova found` | ✅ | `pkg/harness/cli_std_test.go` (a built binary run from a foreign cwd: in-tree, relocated through the baked root, `std/` beside the binary with no baked root at all, and the missing-std diagnostic listing the searched paths), `pkg/modloader/std_search_test.go` (candidate order, `$KOVA_STD` precedence, resolution through the build-time root from a foreign cwd, the `<name>/mod.kova` form, a directory named like the module is not a module, the multi-segment error listing) | the module spelling stays `use std::X;` — a directory that is not named `std` is still not found; `make install` copies only the binary, so an installed compiler relies on the build-time root baked in by `make build` |
+| — | The runtime is Kova source compiled into the program, not a C archive: `std/runtime/*.kova` defines every `kova_*` symbol as an `extern "C" fn` **with a body**, so the definition keeps the C symbol name the emitter declares; `pkg/rtsrc` finds the sources through the same search that resolves `use std::` (`pkg/modloader`) and appends them to the compilation, so the runtime is type-checked by the same checker and emitted into the program's own module, and a linked executable needs only libc. `runtime/kova.c`, `runtime/kova.h`, `runtime/libkova.a`, `make runtime`, `--no-runtime`, `$KOVA_RUNTIME` / `$KOVA_RUNTIME_DIR` and the `buildRuntimeDir` ldflag are all gone, and `make install` installs `std/` instead of a runtime archive | ✅ | `pkg/rtsrc/rtsrc_test.go` (`TestRuntimeHasKovaSources`, `TestPortedSymbolsAreKova`, `TestNoRuntimeSymbolIsDefinedTwice`), `pkg/harness/no_c_runtime_test.go` (`TestCRuntimeFilesAreGone`, `TestNoBuildStepCompilesACRuntime`, `TestMakefileHasNoRuntimeTarget`, `TestCleanTargetRemovesNoRuntimeArtifacts`), `pkg/e2e/e2e_no_c_runtime_test.go` (`TestEveryEmittedKovaSymbolIsDefinedInTheModule`, `TestRuntimeIsKovaSourceNotAnArchive`), `pkg/e2e/e2e_runtime_port_test.go`, `pkg/harness/cli_runtime_test.go`, `pkg/harness/readme_no_c_runtime_test.go` (`TestReadmeDropsRetiredCRuntimeInstructions`, `TestReadmeMentionsMakeRuntimeOnlyAsRetired`, `TestReadmeEnvironmentTableHasNoRuntimeOverride`, `TestReadmeFlagsTableHasNoNoRuntimeFlag`, `TestReadmeMakefileRowNamesRealTargets`, `TestReadmeRuntimeRowListsEveryRuntimeSource`) -- the page is a claim like any other, so the instructions it gives are pinned too | finding the runtime is finding `std/` (the next row), so `$KOVA_STD` overrides it; a missing runtime is reported as `no Kova runtime source found` plus every directory searched, never as a `cc1:` error, because no C compiler is in the build path |
+| — | The standard-library search is independent of the current working directory: `use std.X;` resolves `$KOVA_STD` first, then the `std/` directory beside the running executable (`<exe-dir>/std`, plus the installed `<exe-dir>/../std` and `<exe-dir>/../share/kova/std`), then `<build-root>/std` for the project root baked in by `make build` (`-ldflags "-X main.buildRootDir=$(ROOT_DIR)"`), then the historical cwd walk (up to 8 parents) and `/usr/local/share/kova/std` — so the cwd is only a fallback and a program that imports the standard library builds and runs from any directory (before: `standard-library module 'std::string' not found` unless the cwd sat inside the source tree or `KOVA_STD` was set); when nothing matches the diagnostic lists every candidate path it tried plus a `KOVA_STD` hint instead of the bare `no std/<name>.kova found` | ✅ | `pkg/harness/cli_std_test.go` (a built binary run from a foreign cwd: in-tree, relocated through the baked root, `std/` beside the binary with no baked root at all, and the missing-std diagnostic listing the searched paths), `pkg/modloader/std_search_test.go` (candidate order, `$KOVA_STD` precedence, resolution through the build-time root from a foreign cwd, the `<name>/mod.kova` form, a directory named like the module is not a module, the multi-segment error listing) | the module spelling stays `use std::X;` — a directory that is not named `std` is still not found; `make install` copies only the binary, so an installed compiler relies on the build-time root baked in by `make build` |
 | — | An integer literal's magnitude is carried without narrowing to `int64`, so the whole of `u64`'s domain is writable: `9223372036854775808u64` and `18446744073709551615u64` (and the same values unsuffixed under a `u64`/`usize` annotation, or with no annotation at all) print their exact values, an unsuffixed literal above `i64::MAX` is typed `u64`, and `-9223372036854775808` (i64::MIN) is accepted under an `i64` annotation; a magnitude no Kova integer type can hold (`18446744073709551616`) is still rejected, now with `integer literal … is out of range for u64`, and a magnitude that fits `u64` but not the declared `i64` is reported as `integer literal … does not fit in i64` | ✅ | `tests/integration/test_int_lit_u64_magnitude`, `test_int_lit_u64_overflow` (negative), `test_int_lit_u64_into_i64` (negative), `pkg/parser/parser_intlit_magnitude_test.go`, `pkg/sema/checker_intlit_magnitude_test.go`, `pkg/e2e/e2e_intlit_magnitude_test.go` | an unsigned value is printed through `kova_print_u64` (`%llu`) rather than the signed helper, so a u64 above `i64::MAX` no longer prints as a negative number; composite-expression literals (`let u: u8 = 1 + 2`) are still a separate tracked gap |
 | — | Inline module bodies (`mod foo { ... }`) declare a module in place: the body is parsed as a list of **items** (not a statement block) and becomes a real module named after the declaration, so its items are reached as `foo::item` (functions, structs, and `use` inside the body all behave like a file module's), inline modules nest (`mod outer { mod deep { .. } }` → `outer::deep::three()`), and the body is expanded before the macro passes so an `@derive`/attribute inside it is expanded like one in a file. The loader descends into a body to resolve the imports it declares, each relative to the declaring file as the top-level spelling is: a nested `mod foo;` loads the sibling `foo.kova`/`foo/mod.kova` under the nova-relative name `foo` (so the body's `foo::item` resolves, and a missing one is reported at the nested declaration with the usual `module 'foo' not found: no foo.kova or foo/mod.kova found` instead of being silently dropped), and a nested `use std::io;` loads `std/io.kova` as `std::io` instead of failing with `unresolved module path: std`. No file is resolved for an inline body, so the misleading `module 'inner' not found: no inner.kova or inner/mod.kova found` and the three cascading `expected expression` parse errors for `pub`/`fn`/`->` are gone, and a name that is already taken is reported at the second declaration as `duplicate module "inner": a module of that name is already declared`. A name written inside a body is resolved relative to the module the body belongs to, so a nested module's item is not shadowed by the enclosing module's same-named item: `mod wrap { pub fn shout() -> i32 { return 31; } }` plus `pub fn shout() -> i32 { return wrap::shout() + 100; }` in `a.kova` used to resolve `wrap::shout()` to `a.kova`'s own `shout`, which called itself — `./kova check` accepted the program and `./kova run` died of a stack overflow (exit status 255) instead of printing `131`; a qualified name is now tried relative to the current module and its ancestors before the nova-relative spelling (the innermost scope wins, as for a single-segment name), and the same rule covers a qualified `const` (`wrap::N` folds to the nested module's constant even when the enclosing module declares an `N` of its own) and a compile-time array length (`[i32; wrap::N]`) | ✅ | `tests/integration/test_inline_mod` (positive: qualified calls, a struct literal, a nested inline module), `pkg/modloader/inline_mod_test.go` (`TestLoadInlineModuleIsNotLookedUpAsAFile`, `TestLoadWalkInlineModuleIsNotLookedUpAsAFile`, `TestLoadInlineModuleKeepsFileModuleResolutionWorking`), `tests/integration/test_inline_mod_file_mod` and `test_inline_mod_std_use` (positive: a body's `mod util;` and `use std::io;`), `test_inline_mod_missing` (negative: a nested `mod` with no file), `pkg/modloader/inline_mod_nested_test.go` (the seven `TestLoad{,Walk}InlineBody*` cases), `tests/integration/test_inline_mod_shadow` (positive: prints `131`, `31`, `7`, `7`, `7`; the same program exits 255 on the pre-fix compiler), `pkg/sema/checker_qualify_test.go` (`TestQualifiedCandidatesOrder`, `TestNestedInlineModuleCallResolvesToNestedModule` — pins that `a::shout` and `a::wrap::shout` keep the distinct LLVM symbols `kova_a_shout` and `kova_a__wrap_shout` — and `TestQualifiedConstInNestedInlineModule`) | the loader resolves a body's nested imports but declares no module for the body itself — pkg/sema's `expandInlineModules` is what turns the body into a module, modelled as a file with no path; a `pub fn main` inside an inline body is still treated as the entry point, exactly as a `pub fn main` in a file module is |
 | — | Nested tuple field access works: `c.0.0`, `t.1.1` and deeper chains (`d.0.0.0`) are two (or more) chained tuple indexes rather than a parse error, on a local, a call result (`pair().1.0`), an array element (`arr[0].0.1`) and in every expression position (condition, loop, `match` scrutinee, arithmetic). The lexer has no context for the second `.`, so the digits after it are scanned as one float literal (`c.0.0` arrives as `c` `.` `FLOAT("0.0")`) and the parser splits such a FLOAT into its two indexes when both sides of its dot are plain decimal digit runs; each index keeps its own source span, so `c.0.5` (no field 5 in the inner tuple) is `tuple index out of range` underlining just the `5`. A *genuine* float in field position (`x.0.5f32`, `x.0.0e3`) is not reinterpreted and still reports `expected field or method name, found FLOAT` | ✅ | `tests/integration/test_tuple_nested_field` (positive), `test_tuple_nested_field_range` and `test_tuple_nested_field_float` (negative), `pkg/parser/parser_tuplefield_test.go`, `pkg/sema/checker_tuplelit_test.go` (`TestNestedTupleFieldAccessIsTyped`, `TestNestedTupleFieldOutOfRangeIsReported`) | a single numeric field (`.0`) was already accepted and is unchanged; only digit-only index pairs are split, so an index cannot carry a type suffix or an exponent |
@@ -7395,8 +7420,8 @@ the compiler emits that warning, and a `.stdin` fixture (or a `.stdin_closed`
 marker) supplies the program's standard input.
 
 Acceptance programs live in `tests/acceptance/`. They are complete Kova
-programs - built and executed by the real compiler, LLVM backend, C runtime and
-standard library - for the seven Section 8 acceptance programs (generic
+programs - built and executed by the real compiler, LLVM backend and standard
+library, with the runtime compiled in from `std/runtime/` - for the seven Section 8 acceptance programs (generic
 constructors, user-defined enum payloads, match exhaustiveness, error
 conversion, import cycles, stdin/EOF semantics, and an end-to-end combination),
 each with its rejected/invalid companion cases:
@@ -7414,8 +7439,8 @@ Both suites refuse to report success for work that did not happen. Before any
 case runs, the harness builds the compiler and aborts with exit status **2** if
 `make build` fails (printing the build output) or if the resulting `./kova` was
 not actually rebuilt — so a broken build can never be reported as a pass
-against a stale binary. It also aborts if the C runtime fails to compile, if the
-shell-native per-test timeout cannot be set up, if
+against a stale binary. It also aborts if the shell-native per-test timeout
+cannot be set up, if
 the case directory is missing or empty, if a named case does not exist, or if
 no test actually executed:
 
@@ -7496,13 +7521,16 @@ program that never exits must fail its own case without leaving that program (or
 the process it started) running behind it, including a program that traps and
 ignores `SIGTERM` and so survives into the KILL phase of the guard. `go test -short ./...` skips the build sandbox to stay fast.
 
-`pkg/harness/cli_runtime_test.go` uses the same black-box approach for the CLI
-itself: it builds the real `kova` binary and runs it from directories outside
-the repository to pin the C-runtime search (beside the binary, the installed
-`<prefix>/bin` layout, the build-time root baked in by `make build`, the
-`KOVA_RUNTIME` / `KOVA_RUNTIME_DIR` overrides, and the diagnostic that names the
-searched paths when nothing is found). The pure resolution rules are pinned by
-`cmd/kova/runtime_lookup_test.go`, which needs no toolchain.
+`pkg/harness/cli_runtime_test.go` uses the same black-box approach for the
+runtime itself: it builds the real `kova` binary and runs it from directories
+outside the repository, so what it pins is that the runtime a program needs is
+found through `std/` from any working directory - and that when nothing is found
+the compiler says `no Kova runtime source found` and lists every directory it
+searched, rather than naming `runtime/kova.c` or a `cc1:` error from a C
+compiler that is no longer in the build path. See [Runtime and the Kova-written
+standard library](#runtime-and-the-kova-written-standard-library). The search
+order those cases exercise is pinned directly by
+`pkg/modloader/std_search_test.go`, which needs no toolchain.
 
 Test coverage spans:
 
@@ -7697,9 +7725,9 @@ installed everywhere. The format rules are:
 - entries are stored in ascending name order at the archive root, with no
   wrapping directory and no stored directory entries - an extracted archive is
   the source tree itself;
-- the build outputs are never packaged (`kova`, `a.out`, `out.ll`,
-  `runtime/kova.o`, `runtime/libkova.a`), and neither is `.git/` or
-  `__pycache__/`;
+- the build outputs are never packaged (`kova`, `a.out`, `out.ll`, plus the
+  retired `runtime/kova.o` / `runtime/libkova.a` names, still listed so an older
+  tree cannot ship them), and neither is `.git/` or `__pycache__/`;
 - `unzip -t` runs on the finished archive, and every installed copy is compared
   to the built archive by sha256, so a truncated copy cannot be shipped
   silently; the run ends with a report naming the entry count, the size and the
