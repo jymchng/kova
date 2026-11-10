@@ -1,0 +1,15 @@
+// test_ref_nested_block.kova - a shared reference taken in a nested block and a
+// mutable reference taken after it are both accepted, as the same pair would be
+// if they were taken in one block: no scope ends a reference in this language.
+struct Point { x: i32, y: i32 }
+
+fn main() {
+    let p = Point { x: 1, y: 2 };
+    {
+        let r = &p;
+        println(f"r.x = {r.x}");
+    }
+    let s = &mut p;
+    s.x = 9;
+    println(f"s.x = {s.x}");
+}

@@ -19,8 +19,10 @@
 //
 //	^[EW]-[A-Z0-9]+-[A-Z0-9]+(-[A-Z0-9]+)*$
 //
-// The area is a subsystem noun (TYPE, CALL, MATCH, MOD, BORROW, LEX, PARSE,
-// META, CONV, ENUM, CONST, CTOR, NAME, DIAG, CLI, TRAIT, WHERE, GENERIC). The name is either a
+// The area is a subsystem noun (TYPE, CALL, MATCH, MOD, LEX, PARSE, META, CONV,
+// ENUM, CONST, CTOR, NAME, DIAG, CLI, TRAIT, WHERE, GENERIC). BORROW is retired:
+// the borrow checker was removed, so no code in that area is emitted (chapter
+// 07), and its numbers stay reserved for ever. The name is either a
 // mnemonic (E-DIAG-UNREG) or a zero-padded number (E-TYPE-014), never both in
 // one code: a mnemonic reads better for the handful of codes a user is expected
 // to handle by hand, a number keeps the long tail collision-free.

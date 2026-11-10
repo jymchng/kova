@@ -13,8 +13,8 @@
 // Writing `@logged` above a function is sugar for "wrap this function", which
 // is what Python spells `f = logged(f)` at definition time. The pass below
 // performs that rewrite on the AST, before name resolution, so the wrapper is
-// an ordinary Kova function that the resolver, checker, borrow checker and
-// emitter handle like any other - there is no new HIR node, no new type rule
+// an ordinary Kova function that the resolver, checker and emitter handle like
+// any other - there is no new HIR node, no new type rule
 // and no new call path. Call sites are untouched: they still call `f`, and `f`
 // is now the wrapper.
 //

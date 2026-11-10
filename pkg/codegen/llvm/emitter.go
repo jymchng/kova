@@ -76,6 +76,13 @@ type funcCtx struct {
 	// distinguish ref captures (need double-load) from value captures
 	// (single load).
 	captureModes map[*sema.LocalVar]sema.CaptureMode
+	// heapSlots records the locals of this context whose storage already lives
+	// on the managed heap: async state-struct fields, a nested closure's
+	// captures (they point into the enclosing environment), and any local
+	// emitter_capture_box.go has moved out of the frame. A local in this set is
+	// never moved a second time - a second box would split one variable into two
+	// and hide a mutation from one of the two views.
+	heapSlots map[*sema.LocalVar]bool
 
 	// ---- Loop context (for break/continue) ----
 	// loopStack is a stack of (continueLabel, breakLabel) pairs, one

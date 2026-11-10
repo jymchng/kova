@@ -15,7 +15,7 @@
 //
 // The compiler renders a TokenStream to source text via Render() and
 // re-parses it through the standard parser. Generated code thus
-// undergoes normal name resolution, type checking, ownership checking,
+// undergoes normal name resolution, type checking,
 // and safety validation.
 //
 // TokenStream is a structured, typeful Kova value — NOT a String alias.

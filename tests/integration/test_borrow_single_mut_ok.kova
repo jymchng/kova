@@ -1,8 +1,0 @@
-// test_borrow_single_mut_ok.kova - single mutable borrow is OK
-struct Point { x: i32, y: i32 }
-
-fn main() {
-    let p = Point { x: 1, y: 2 };
-    let r = &mut p;
-    println(f"r.x = {r.x}");
-}

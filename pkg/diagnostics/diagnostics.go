@@ -58,9 +58,9 @@ type Diagnostic struct {
 	Message  string
 	Notes    []string
 	// Related, when non-nil, is a second source location the diagnostic points
-	// at, and RelatedNote says what the reader will find there. A borrow error
-	// needs two: the use that broke the rule, and the move or borrow that
-	// established it. One span alone leaves the reader to find the other
+	// at, and RelatedNote says what the reader will find there. A diagnostic that
+	// names a conflict needs two: the use that broke the rule, and the
+	// declaration that established it. One span alone leaves the reader to find the other
 	// themselves, which is exactly the burden the diagnostic exists to remove.
 	Related     *Span
 	RelatedNote string

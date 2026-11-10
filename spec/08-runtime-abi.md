@@ -17,7 +17,8 @@ A Kova program is compiled in these stages:
 2. **Parse** each file into an AST (chapter 02).
 3. **Load modules** and resolve the module graph (chapter 06).
 4. **Analyze** the program: name resolution, type checking, monomorphization,
-   trait/impl checking, compile-time evaluation, and the ownership/borrow pass
+   trait/impl checking and compile-time evaluation. There is no ownership or
+   borrow pass — a program is never rejected for how it uses a value
    (chapters 03–07).
 5. **Emit LLVM IR** for every module and every monomorphized function.
 6. **Compile the IR** to an object file with `llc` (or `clang` as a fallback).

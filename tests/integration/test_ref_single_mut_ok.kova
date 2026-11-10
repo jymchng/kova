@@ -1,0 +1,10 @@
+// test_ref_single_mut_ok.kova - a mutable reference to a local, used to read the
+// place it names. `&mut` is not exclusive: taking it is not a claim that no other
+// reference exists.
+struct Point { x: i32, y: i32 }
+
+fn main() {
+    let p = Point { x: 1, y: 2 };
+    let r = &mut p;
+    println(f"r.x = {r.x}");
+}

@@ -1,0 +1,17 @@
+// test_ref_branch_else_ok.kova - a value used in an if is usable in the else arm
+//
+// Nothing invalidates a value, so the `let q = p` in the then arm means nothing
+// to the else arm: both arms may name `p`. This program used to need a
+// control-flow merge of "moved" states; there is no such state any more.
+struct Point { x: i32, y: i32 }
+
+fn main() {
+    let p = Point { x: 1, y: 2 };
+    let c = false;
+    if c {
+        let q = p;
+        println(f"q.x = {q.x}");
+    } else {
+        println(f"p.x = {p.x}");
+    }
+}

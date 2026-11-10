@@ -106,8 +106,8 @@ fn main() {
 // ===== Mut reference =====
 
 func TestMutReference(t *testing.T) {
-        // Kova's borrow checker currently reports an error when the original
-        // variable is used after a mutable borrow. Document the behavior.
+        // Kova has no borrow checker, so taking `&mut x` leaves `x` usable and
+        // nothing rejects the program. Document the behavior.
         r := Compile(`
 fn increment(r: &mut i32) {
     let _ = r

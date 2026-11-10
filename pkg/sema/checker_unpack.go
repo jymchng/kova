@@ -32,8 +32,8 @@ import (
 //   - The right-hand side is evaluated exactly once, into a temporary, before
 //     any target is written. A swap therefore cannot observe a half-updated
 //     value (PRD p2-05 section 16), and neither can `(a, b) = (b, a + b)`.
-//   - Everything downstream already works. The borrow checker, the async local
-//     promotion, the comptime and match passes and code generation all see only
+//   - Everything downstream already works. The async local promotion, the
+//     comptime and match passes and code generation all see only
 //     ordinary `let` and assignment statements and ordinary field, index and
 //     slice expressions - including the rest element, which reuses the checked
 //     slice lowering from PRD p2-04 and therefore keeps its bounds guarantee.

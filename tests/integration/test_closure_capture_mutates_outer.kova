@@ -1,0 +1,16 @@
+// test_closure_capture_mutates_outer.kova - the default capture is by
+// reference, so a write through the closure is a write to the enclosing
+// variable, and two closures that capture the same variable share one cell.
+//
+// This is the half the heap move must not break: moving the local out of the
+// frame is invisible to the program, and `count` and both closures still name
+// one variable, not three copies.
+fn main() {
+    let mut count: i32 = 0
+    let inc = || { count = count + 1 }
+    let read = || count
+    inc()
+    inc()
+    println(f"count = {count}")
+    println(f"read = {read()}")
+}

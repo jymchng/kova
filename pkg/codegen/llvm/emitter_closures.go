@@ -932,6 +932,13 @@ func (e *Emitter) emitClosureFunction(v *sema.ClosureExpr) {
                         // Store the capture mode so lowerExpr/lowerAddr can handle
                         // the two cases differently.
                         e.cur.varSlots[cap.Var] = fieldPtr
+                        // The field lives in this closure's GC-allocated
+                        // environment, so a nested closure capturing the same
+                        // variable shares it instead of taking a copy.
+                        if e.cur.heapSlots == nil {
+                                e.cur.heapSlots = make(map[*sema.LocalVar]bool)
+                        }
+                        e.cur.heapSlots[cap.Var] = true
                         if e.cur.captureModes == nil {
                                 e.cur.captureModes = make(map[*sema.LocalVar]sema.CaptureMode)
                         }
@@ -1185,6 +1192,13 @@ func (e *Emitter) emitAsyncClosureFunction(v *sema.ClosureExpr, f *sema.Function
                         e.emitf("%s = getelementptr inbounds %s, %s* %s, i32 0, i32 %d",
                                 fieldPtr, envLL, envLL, envCast, cap.EnvIndex)
                         e.cur.varSlots[cap.Var] = fieldPtr
+                        // The field lives in this closure's GC-allocated
+                        // environment, so a nested closure capturing the same
+                        // variable shares it instead of taking a copy.
+                        if e.cur.heapSlots == nil {
+                                e.cur.heapSlots = make(map[*sema.LocalVar]bool)
+                        }
+                        e.cur.heapSlots[cap.Var] = true
                         if e.cur.captureModes == nil {
                                 e.cur.captureModes = make(map[*sema.LocalVar]sema.CaptureMode)
                         }

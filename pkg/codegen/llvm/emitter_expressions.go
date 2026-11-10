@@ -576,6 +576,7 @@ func (e *Emitter) lowerExprInner(ex sema.Expr) string {
 							fieldPtr, envLL, envLL, envSlot, cap.EnvIndex)
 						if cap.Mode == sema.CaptureByRef {
 							capVarSlot, ok := e.cur.varSlots[cap.Var]
+							capVarSlot = e.heapSlotForCapture(cap.Var, capVarSlot)
 							if ok {
 								fieldTy := e.llvmType(v.EnvType.Fields[cap.EnvIndex].Type)
 								e.emitf("store %s %s, %s* %s",
@@ -625,6 +626,7 @@ func (e *Emitter) lowerExprInner(ex sema.Expr) string {
 				if cap.Mode == sema.CaptureByRef {
 					// Store a reference (pointer) to the captured variable.
 					capVarSlot, ok := e.cur.varSlots[cap.Var]
+					capVarSlot = e.heapSlotForCapture(cap.Var, capVarSlot)
 					if ok {
 						fieldTy := e.llvmType(v.EnvType.Fields[cap.EnvIndex].Type)
 						e.emitf("store %s %s, %s* %s",

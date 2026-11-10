@@ -1776,7 +1776,7 @@ func (c *checker) checkIdent(v *ast.Ident) Expr {
 	if sym := c.scope.Lookup(name); sym != nil {
 		switch sym.Kind {
 		case SymLocal:
-			return &VarExpr{SpanV: v.S, Var: sym.Var, IsRef: false}
+			return &VarExpr{SpanV: v.S, Var: sym.Var}
 		case SymFunction:
 			return c.makeFunctionRef(sym.Func, v.S)
 		case SymStatic:
@@ -2619,6 +2619,12 @@ func (c *checker) checkClosureWithExpected(v *ast.ClosureExpr, expectedParamType
 			mode := CaptureByRef
 			if v.IsMove {
 				mode = CaptureByValue
+			} else {
+				// A by-reference capture stores the local's address, so the
+				// local has to outlive the frame. The emitter moves it onto the
+				// managed heap when the closure is created; nothing here has to
+				// reject anything.
+				lv.NeedsHeapSlot = true
 			}
 			captures = append(captures, Capture{
 				Var:      lv,

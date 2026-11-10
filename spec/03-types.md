@@ -271,9 +271,10 @@ Slice bounds are checked at run time by the operations that use them (chapter
 ### 4.4 References
 
 `&T` is a shared reference and `&mut T` is a mutable reference. Both are
-8-byte addresses. A reference is produced by the `&` and `&mut` operators and
-by borrowing a place. The ownership and borrow rules that govern references are
-in chapter 07.
+8-byte addresses. A reference is produced by the `&` and `&mut` operators
+applied to a place. Nothing is checked about how many references name one place
+or how long they live; chapter 07 §4 states what a reference means and what a
+program has to keep true about its validity.
 
 `&str` is not a reference to a `str` value; it is the borrowed string slice of
 §2.6. `&[T]` is not a reference to a slice value; it is the slice view of §4.3.
@@ -282,7 +283,7 @@ Those two spellings are special-cased by the type resolver.
 ### 4.5 Pointers
 
 `*T` and `*mut T` are raw pointers, 8 bytes. They are distinct from references:
-a pointer does not carry a borrow and is not checked by the borrow checker. A
+a pointer is not a reference and nothing tracks what it points at. A
 pointer is produced by an explicit `as` cast from a reference or another
 pointer. In this version the dereference operator accepts only references; a
 `*T` cannot be dereferenced (`E-TYPE-013`), so pointers are useful only as
@@ -586,9 +587,10 @@ the unit placeholder of an unresolved constructor, is `&str`/`String`, or is a
 recursively inner-coercible Result/Option. A slot that genuinely disagrees is
 not coerced; the assignment then fails with `E-TYPE-014`.
 
-A coercion is not a license to ignore ownership: the `String -> &str` view
-borrows the string, and the borrow checker still enforces that the string
-outlives the view (chapter 07).
+A coercion produces a view, and a view does not keep its source alive: the
+`String -> &str` conversion yields a pointer into the string's buffer, and the
+program MUST keep a handle or the frame that holds the buffer alive for as long
+as the view is used (chapter 07 §4.3).
 
 ### 8.4 Declared return boundaries
 

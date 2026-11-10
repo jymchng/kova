@@ -1,0 +1,39 @@
+// references.kova - what a reference is, and what assignment does
+//
+// Kova has no borrow checker, so none of this is a rule that can be broken:
+//   - assignment copies the representation, so the source stays usable;
+//   - any number of references may name one place, shared or mutable;
+//   - a write through one reference is visible through all of them.
+
+struct Point {
+    x: i32,
+    y: i32,
+}
+
+fn bump(p: &mut Point) {
+    p.x = p.x + 1;
+}
+
+fn main() {
+    let mut p = Point { x: 10, y: 20 };
+
+    // Several references to the same value, all live at once.
+    let r1 = &p;
+    let r2 = &p;
+    println(f"r1.x = {r1.x}");
+    println(f"r2.y = {r2.y}");
+
+    // Assignment copies; the source is still usable.
+    let a = 42;
+    let b = a;
+    println(f"a = {a}, b = {b}");
+
+    let p2 = Point { x: 1, y: 2 };
+    let p3 = p2;
+    println(f"p2.x = {p2.x}, p3.x = {p3.x}");
+
+    // A mutable reference beside the shared ones: the write is seen by all.
+    let m = &mut p;
+    bump(m);
+    println(f"p.x = {p.x}");
+}

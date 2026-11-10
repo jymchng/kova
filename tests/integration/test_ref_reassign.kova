@@ -1,4 +1,5 @@
-// test_borrow_reassign_after_move.kova - can re-assign after move
+// test_ref_reassign.kova - re-assigning a binding is an ordinary write; the
+// previous value was never invalidated, and neither is the new one.
 struct Point { x: i32, y: i32 }
 
 fn main() {

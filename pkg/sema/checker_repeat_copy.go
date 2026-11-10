@@ -13,11 +13,12 @@ package sema
 //
 // used to make all three slots share a single heap buffer (the emitted IR shows
 // one `@kova_str_concat` result stored into the array `count` times), which is
-// the aliasing Rust rejects with its `Copy` bound for `[expr; n]`. The language
-// already has the notion this rule needs: `pkg/sema/borrow.go` moves a non-Copy
-// value when it is assigned (`let t = s` reports `use of moved value: s`), so
-// duplicating an owned value `n` times is inconsistent with the rest of the
-// language rather than merely surprising.
+// the aliasing Rust rejects with its `Copy` bound for `[expr; n]`. Kova has no
+// move tracking - `let t = s` leaves `s` usable, and memory is reclaimed at run
+// time - so nothing else in the language rules the sharing out. The form is
+// rejected here on the array's own terms: `[expr; n]` promises `n` elements that
+// can be written independently, and one buffer behind all of them cannot keep
+// that promise. A Copy element has no buffer to share, so it stays accepted.
 //
 // The decision taken here is to *reject* the repeat of an owning element when
 // the count is greater than one, with a source-spanned diagnostic that names

@@ -1,0 +1,29 @@
+// test_closure_return_byref_capture.kova - a closure that captures by
+// reference and leaves its frame reads live storage.
+//
+// Borrow checking used to reject this program (E-BORROW-013: "closure captures
+// `x` by reference, but it is returned from the function that owns `x`"). The
+// borrow checker is gone, so the *local* moves instead of the diagnostic: the
+// first closure that captures `x` by reference has `x` moved from the stack
+// into a cell on the managed heap, the environment stores the cell's address,
+// and the collector keeps the cell alive while the closure is reachable.
+//
+// The `clobber()` call is the point: without the move it overwrites the dead
+// stack slot `x` used to occupy, and the closure printed 22514 instead of 5.
+fn make() -> dyn Fn() -> i32 {
+    let x = 5
+    return || x
+}
+
+fn clobber() -> i32 {
+    let a: i32 = 111
+    let b: i32 = 222
+    let c: i32 = 333
+    return a + b + c
+}
+
+fn main() {
+    let f = make()
+    let _ = clobber()
+    println(f"got = {f()}")
+}

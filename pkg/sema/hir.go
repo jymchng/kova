@@ -67,6 +67,14 @@ type LocalVar struct {
         IsComptime bool
         Index   int // slot number for codegen
         Span    diagnostics.Span
+        // NeedsHeapSlot records that some closure captures this local by
+        // reference, so the closure's environment stores its *address*. A
+        // stack slot dies with the frame, and nothing checks that the closure
+        // does too, so the emitter moves such a local onto the managed heap at
+        // the point of the first capture (pkg/codegen/llvm/
+        // emitter_capture_box.go). The value is then kept alive by the
+        // collector for as long as the environment that holds it is reachable.
+        NeedsHeapSlot bool
 }
 
 // Static is a top-level static or const.
@@ -470,7 +478,6 @@ func (e *UnitLit) Span() diagnostics.Span { return e.SpanV }
 type VarExpr struct {
         SpanV diagnostics.Span
         Var   *LocalVar
-        IsRef bool // for borrow tracking
 }
 
 func (*VarExpr) exprNode() {}
@@ -608,10 +615,10 @@ type RefExpr struct {
         // whose declared receiver is `&self` / `&mut self` (see
         // checker.receiverArgFor), as opposed to one the user wrote. It changes
         // nothing in the emitter - an auto-reference is lowered exactly like a
-        // written `&` - but it tells the borrow checker that this borrow is a
-        // *temporary* ending with the call, instead of one a local binding keeps
-        // alive until its scope exits. Without the marker, `m.bump(); m.bump()`
-        // on `fn bump(&mut self)` would be rejected as a second mutable borrow.
+        // written `&` - and nothing rejects a program on the strength of it. The
+        // marker records provenance: this reference is a temporary that ends with
+        // the call, rather than one a local binding holds. `m.bump(); m.bump()` on
+        // `fn bump(&mut self)` is accepted either way.
         IsAutoRef bool
         Ty        *Type
 }

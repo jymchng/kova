@@ -1,0 +1,13 @@
+// test_ref_mut_in_nested_block.kova - a mutable reference taken in a nested
+// block leaves the owner usable after the block, and would leave it usable
+// inside the block too: overlapping references are accepted.
+struct Point { x: i32, y: i32 }
+
+fn main() {
+    let mut p = Point { x: 1, y: 2 };
+    {
+        let s = &mut p;
+        s.x = 9;
+    }
+    println(f"p.x = {p.x}");
+}

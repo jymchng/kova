@@ -287,7 +287,7 @@ current areas and their entry counts:
 | `E-META` | 13 | derive macros and `TokenStream` |
 | `E-LEX` | 11 | literal and token lexing |
 | `E-NAME` | 8 | name resolution, trait lookup, conflicting impls |
-| `E-BORROW` | 7 | borrow and move checking |
+| `E-BORROW` | 0 | retired with the borrow checker: the numbers stay reserved, and no code in this area is emitted |
 | `E-ASSOC` | 6 | associated types: impl bindings, bounds, projections, trait objects |
 | `E-CLI` | 6 | command line, input/output files, toolchain, program exit |
 | `E-USE` | 6 | public-item access, `use` path resolution, re-export visibility and cycles, glob imports |
@@ -368,7 +368,7 @@ byte-identical apart from the prefix.
 | ✅ | **Arrays** `[T; N]`, **tuples** `(T, U)` with field access (`.0`, `.1`, and nested chains such as `t.0.0` / `d.0.0.0`), **slices** `&[T]` (indexing follows a reference receiver: `r[i]` on a `&[T; N]`, a `&mut [T; N]`, a `&str`/`String` or a reference to any of those is the element of the pointed-to value, one dereference per reference level, on the read path and on the address path behind `r[i] = x`), and the **repeat literal** `[val; count]`, which fills every slot with `val` (the count is part of the array's type, so it must be an integer literal constant — a named `const` folds to one — and an element that owns heap storage, such as a `String`, `Vec`, `HashMap`, `Set` or a composite containing one, is refused for a count above 1, because every slot would share the one value's buffer) |
 | ✅ | **References** `&T` and `&mut T` |
 | ✅ | **Pattern matching** — literals, identifiers, wildcards, enums, structs, or-patterns; built-in `Ok`/`Err`/`Some`/`None` constructors accept an explicit type-argument list (`Ok[i32, String](42)`, `Some[i32](7)`, `None[i32]`); built-in variant patterns test their sub-patterns recursively, so `Ok(0)` and `Ok(_)` select different arms; string-literal patterns (`"a"`) compare string contents on both `str`/`&str` and `String` scrutinees; a tuple, enum-payload or struct pattern may name only the fields it needs and let a single `..` stand for the rest (`(first, ..)`, `(.., last)`, `(a, .., c)`, `Shape::Rect(w, ..)`, `P { a, .. }`), while a `..` outside such a pattern is rejected — see [Tuple and struct rest patterns](#tuple-and-struct-rest-patterns); a sequence pattern (`[a, b]`, `[head, ..tail]`, `[a, ..mid, c]`) tests position, its arity being the whole test — checked against an array's compile-time length, tested against a slice's or a `Vec`'s run-time one, with the element loads kept behind that test — and an or-pattern `p1 | p2` matches when any alternative does, with every alternative binding the same names and the body reading whichever one matched — see [Sequence patterns and or-patterns](#sequence-patterns-and-or-patterns) |
-| ✅ | **`if let` and `while let`** — the destructuring spellings of `if` and `while`, sugar over the `match`/loop they stand for: `if let Some(v) = o { .. } else { .. }` evaluates its scrutinee once, binds in the success block only, and takes a guard (`if let Some(v) = o if v > 0`), an `else if let` chain and both branches in value position; `while let Some(x) = next() { .. }` repeats until the pattern fails, evaluating the scrutinee once per iteration, with a guard as part of the condition and `break`/`continue` addressing the loop — patterns, guards, ownership and lowering are the matcher's own, so a wrong-shaped pattern, a non-`bool` guard and a moved scrutinee keep their `E-PAT-*`/`E-MATCH-004`/`E-BORROW-*` codes, and an `else` a pattern that cannot fail makes dead is `warning[W-LET-EXHAUST]` — see [`if let` and `while let`](#if-let-and-while-let) |
+| ✅ | **`if let` and `while let`** — the destructuring spellings of `if` and `while`, sugar over the `match`/loop they stand for: `if let Some(v) = o { .. } else { .. }` evaluates its scrutinee once, binds in the success block only, and takes a guard (`if let Some(v) = o if v > 0`), an `else if let` chain and both branches in value position; `while let Some(x) = next() { .. }` repeats until the pattern fails, evaluating the scrutinee once per iteration, with a guard as part of the condition and `break`/`continue` addressing the loop — patterns, guards and lowering are the matcher's own, so a wrong-shaped pattern and a non-`bool` guard keep their `E-PAT-*`/`E-MATCH-004` codes, and an `else` a pattern that cannot fail makes dead is `warning[W-LET-EXHAUST]` — see [`if let` and `while let`](#if-let-and-while-let) |
 | ✅ | **Match guards** — `pattern if condition => body` is a run-time test evaluated once, *after* the arm's pattern matched and its bindings were written, so a guard may read the payload the pattern bound (`Shape::Circle(r) if r > 10`); a guard that does not hold skips the arm and the following arms are tried exactly as if the pattern had failed, which makes a guarded arm refutable coverage — a match whose variants are covered only by guarded arms is non-exhaustive (`E-MATCH-003` names the missing variant) while a guarded duplicate of an earlier arm is *not* reported unreachable; a guard must be `bool` (`E-MATCH-004`), may call functions and have side effects, and combines with an or-pattern, where the guard reads whichever alternative matched — see [Match guards](#match-guards) |
 | ✅ | **Destructuring and simultaneous assignment** — `let (a, b) = pair`, `let Point { x, y } = p`, `let [head, ..tail] = xs` with `_` discards, nested patterns and a `..` rest (a `&[T]` view), plus `(a, b) = (b, a)` writing locals, fields and elements from one evaluation of the right-hand side; arity, field names, duplicate bindings and misplaced rests are compile-time errors, and a destructuring assignment cannot target a non-place — see [Destructuring and Simultaneous Assignment](#destructuring-and-simultaneous-assignment) |
 | ✅ | **Match exhaustiveness** — a match over a finite enum/`Option`/`Result` scrutinee must cover every variant unless a `_` or binding catch-all is present; the missing variants are named and obviously dead arms warn (`unreachable match arm`) |
@@ -392,7 +392,7 @@ byte-identical apart from the prefix.
 | ✅ | **`comptime let` / `comptime fn`** — compile-time evaluation skeleton |
 | ✅ | **Built-ins**: `print`, `println`, `eprint`, `eprintln`, `len`, `panic`, `block_on`, `spawn`, `make_future` |
 | ✅ | **Macros** (skeleton): `vec!`, `println!`, `format!` |
-| ✅ | **Borrow checker** — move tracking (use-after-move detection), borrow rules (one mutable OR many shared), borrow-while-moved detection with proper diagnostics |
+| ✅ | **Garbage-collected memory** — every heap allocation is owned by a mark-and-sweep collector (conservative stack and register roots, interior-pointer tracing, a 1 MiB threshold that doubles, `gc_collect()`); there is no borrow checker, no ownership pass, and no `free` for a program to call |
 | ✅ | **Standard library: Vec\<T\>** — growable heap-backed array with `push`, `pop`, `get`, `len`, `is_empty`, and `Vec::new[T]()` turbofish construction; runtime-backed dynamic allocation with automatic growth |
 | ✅ | **Standard library: HashMap\<K,V\>** — hash table with `insert`, `get`, `contains`, `remove`, `len`, `is_empty`; FNV-1a hashing, open addressing with linear probing, automatic resize at 75% load factor |
 | ✅ | **Standard library: Set\<T\>** — hash set (HashMap\<T, unit\>) with `insert`, `contains`, `remove`, `len`, `is_empty` |
@@ -411,88 +411,117 @@ byte-identical apart from the prefix.
 
 ---
 
-## Ownership and Borrow Checking
+## Memory, References, and the Garbage Collector
 
-Kova tracks moves and borrows at compile time. The analysis runs as a post-pass
-over the HIR, once per function, in `pkg/sema/borrow.go`.
+Kova has **no borrow checker**. There is no ownership pass, no move tracking and
+no lifetime checking: `pkg/sema` type-checks a program and lowers it, and nothing
+rejects a program for *how* it uses a value. Heap memory is reclaimed by a
+mark-and-sweep collector, and what remains is a model a program has to keep
+true about itself. Chapter 07 of the specification is the normative statement.
 
-### What is checked
+### What a value is
 
-- **Moves.** Assigning, returning, or binding a non-`Copy` value moves it. `Copy`
-  types — all scalars, `bool`, `char`, references, pointers, and arrays of `Copy`
-  elements — are copied instead and never invalidated.
-- **Use after move.** Reading a moved value is an error. Rebinding it with `=` or
-  a fresh `let` makes it usable again.
-- **One mutable XOR many shared.** A shared borrow (`&x`) may be taken many
-  times; a mutable borrow (`&mut x`) requires that no other borrow is live.
-- **Borrow while moved, and move while borrowed.** Both directions are rejected.
-- **Borrows end with their scope.** A reference that dies releases its borrow, so
-  the next block may borrow the same owner differently:
+- **Inline** — scalars, `bool`, `char`, references, pointers, arrays, tuples,
+  structs, enums, `Option[T]`, `Result[T, E]` — live in the bytes of the place
+  that holds them; copying the bytes copies the value.
+- **Heap-backed handle** — `String`, `Vec[T]`, `HashMap[K, V]`, `Set[T]` — is a
+  descriptor (pointer plus length/capacity) whose bytes live on the managed
+  heap. Copying the descriptor copies the *handle*, not the buffer.
+- **View** — `&[T]`, `&str`, `dyn Trait` — names element storage someone else
+  owns and copies nothing.
 
-  ```kova
-  fn main() {
-      let p = Point { x: 1, y: 2 }
-      {
-          let r = &p          // shared borrow, scoped to this block
-          println(f"r.x = {r.x}")
-      }
-      let s = &mut p          // legal: no borrow is live here
-      s.x = 9
-      println(f"s.x = {s.x}")
-  }
-  ```
+### Assignment never invalidates anything
 
-  Ending a borrow at its *last use* rather than at scope end is the NLL
-  refinement the PRD lists as a non-goal, so this program is still rejected:
+`let t = s` leaves `s` usable, and so do `t = s`, `return s` and `move |..| s`.
+Two handles over one allocation are ordinary:
 
-  ```kova
-  let r = &p
-  println(f"r.x = {r.x}")     // r is finished here…
-  let s = &mut p              // …but the borrow lasts to the end of the block
-  ```
-
-### Diagnostics point at both spans
-
-A borrow error names the offending use *and* the move or borrow that caused it,
-so the reader does not have to search for the second line:
-
-```text
-demo.kova:6:13: error[E-BORROW-MOVED]: cannot borrow `p` as immutable because it was moved
-  |     let r = &p;
-  |             ^
-  note: `p` was moved here
-  |     let q = p;
-  |     ^
+```kova
+fn main() {
+    let s = "hello"
+    let t = s
+    println(s)      // accepted: the two names hold the same handle
+    println(t)
+}
 ```
 
-### Codes
+A by-value argument copies the descriptor, so the callee's length and capacity
+diverge from the caller's: a `push` inside the callee is invisible to the caller's
+`len`, and a growing `push` allocates a buffer only the callee names. Sharing a
+heap-backed value deliberately is spelled with a reference — `&Vec[T]`,
+`&mut Vec[T]`.
 
-| Code | Condition |
-| :--- | :--- |
-| `E-BORROW-MOVE` | use of moved value |
-| `E-BORROW-MOVED` | borrow of a value that was moved |
-| `E-BORROW-CONFLICT` | overlapping borrows: shared with mutable, two mutable, or a move/use that overlaps a borrow |
-| `E-BORROW-002` | immutable borrow of a value that may not be initialised |
-| `E-BORROW-005` | mutable borrow of a value that may not be initialised |
-| `E-BORROW-012` | use of a possibly-uninitialised value |
+### References
 
-The last three cover definite initialisation. PRD p1-02 section 12 does not name
-a code for that condition, so they keep their original numeric identities rather
-than being folded into a condition they are not — the same treatment
-`E-CONST-001/002/004/005/006` already gets.
+`&place` and `&mut place` produce an address, and any number of references of
+either kind may name one place at once. Overlapping references are not an error,
+`&mut` is not exclusive, and a write through one is seen through all of them:
 
-Two conditions the PRD names are deliberately **not** implemented:
-`E-BORROW-ESCAPE` (borrow outliving its owner) needs the lifetime inference
-section 5 lists as a non-goal, and `W-BORROW-UNUSED` (an unnecessary borrow)
-needs last-use tracking for the same reason. Registering either without an emit
-site would fail the `W-DIAG-UNUSED` invariant, so neither is registered.
+```kova
+struct P { x: i32 }
 
-### One mistake, one error
+fn bump(p: &mut P) { p.x = p.x + 1 }
 
-A diagnostic that is a consequence of another is suppressed rather than
-repeated. Taking `&p` of a moved `p` reports the borrow (`E-BORROW-MOVED`), not
-also `E-BORROW-MOVE` for the inner expression.
+fn main() {
+    let mut p = P { x: 1 }
+    let a = &p
+    let b = &mut p
+    b.x = 10
+    bump(&mut p)
+    println(f"{a.x} {b.x} {p.x}")   // 11 11 11
+}
+```
 
+A reference must not outlive the storage it names. For a heap buffer the
+collector keeps the bytes alive while any handle or reference to them is
+reachable; for an inline local the *frame* is the lifetime, and the compiler does
+not check it — see chapter 07 §4.3.
+
+### Closures capture by reference unless you say `move`
+
+A closure stores its captures in an environment struct allocated with
+`kova_gc_alloc`. By default the field holds a **reference to the variable**, so a
+write through the closure is a write to the enclosing variable (a counter
+closure works). With `move |..|` the field holds a **copy of the value** instead.
+
+A by-reference capture therefore has to survive the frame that declares it, and
+it does: when the first closure that captures a local by reference is created,
+the local is moved from the stack onto the managed heap, and the environment
+stores the cell's address. The collector keeps the cell alive for as long as the
+closure is reachable, so a returned closure reads live storage:
+
+```kova
+fn make() -> dyn Fn() -> i32 {
+    let x = 5
+    return || x            // accepted, and prints 5
+}
+```
+
+That is `pkg/codegen/llvm/emitter_capture_box.go`; the specs used to reject this
+program instead (`E-BORROW-013`), and the code is now retired. See "Capturing
+closures" below for the halves that are pinned by fixtures.
+
+### Garbage collection
+
+Heap storage comes from `kova_gc_alloc` and is reclaimed by a mark-and-sweep
+collector: roots are found conservatively by scanning the thread's stack and the
+registers the collector saved, an interior pointer marks the object containing
+it, and unmarked objects are swept. Collection runs when the allocated bytes
+exceed a threshold (1 MiB at first, doubled when a collection does not bring the
+heap under it), and `gc_collect()` runs one on demand and returns the bytes
+freed.
+
+There are no destructors and no finalizers, so a resource that must be released
+deterministically uses `with`, which lowers to `try { .. } finally { close() }`.
+
+### Known limits
+
+- A reference to an inline local is not checked against its frame; only closure
+  captures are moved onto the heap for you (chapter 07 §4.4, §5.1).
+- Heap-backed values are not isolated between references, and a by-value
+  argument shares the buffer but not the descriptor.
+- `[value; count]` rejects an element that owns heap storage when `count > 1`.
+- Array and slice indexing are unchecked at run time; string indexing is checked.
+- The collector is conservative, so unreachable objects may survive a collection.
 
 ## Integer Literals
 
@@ -3140,7 +3169,7 @@ surface end to end.
 Matching a single variant used to need a whole `match` with a wildcard arm.
 `if let` and `while let` are the short spellings, and they are exactly that:
 sugar over the `match` and the loop they stand for, so the pattern rules, the
-guards, ownership and the lowering are the matcher's own.
+guards and the lowering are the matcher's own.
 
 ```kova
 fn main() {
@@ -3184,8 +3213,8 @@ them, and neither can the statement after the `if let`.
 Every pattern the matcher accepts works here — enum payloads, `Option`/`Result`,
 structs, tuples, sequences, literals and `_` — because the pattern *is* a match
 arm's pattern. The diagnostics are the matcher's too: a wrong-shaped pattern is
-`error[E-CALL-053]`/`error[E-PAT-*]`, a non-`bool` guard is
-`error[E-MATCH-004]`, and a moved scrutinee is `error[E-BORROW-*]`. One warning
+`error[E-CALL-053]`/`error[E-PAT-*]`, and a non-`bool` guard is
+`error[E-MATCH-004]`. One warning
 is new here: an `else` that a pattern which cannot fail makes dead is
 `warning[W-LET-EXHAUST]`, reported at the `else` — the thing a reader can change.
 It is a statement about the *pattern*, not about the scrutinee's type:
@@ -3738,7 +3767,7 @@ returns one.
 The expansion is a **rewrite, not a new calling convention**. The program above
 becomes two ordinary functions - `double`, whose body calls
 `logged(__dec_0_double)`, and `__dec_0_double`, which is the body the author
-wrote - so the resolver, the argument checker, ownership and codegen never learn
+wrote - so the resolver, the argument checker and codegen never learn
 what a decorator is, and a decorated function is as ordinary as a hand-written
 wrapper function. Two consequences are worth knowing:
 
@@ -3851,8 +3880,8 @@ impl Counter {
 **Lookup follows references.** `r.peek()` where `r: &Counter` finds
 `Counter::peek`, and so does `rr.peek()` where `rr: &&Counter` — every reference
 level is followed, exactly like the explicit `(*r).peek()` / `(**r).peek()`
-spellings. Lookup inserts that same `DerefExpr`, so the type checker, the borrow
-checker and the emitter all see the shape a hand-written dereference produces.
+spellings. Lookup inserts that same `DerefExpr`, so the type checker and the
+emitter both see the shape a hand-written dereference produces.
 This is what makes PRD p1-08 section 7's own example work:
 
 ```kova
@@ -3866,11 +3895,12 @@ method declared `self` takes the value; one declared `&self` / `&mut self` takes
 the *address* of the receiver. The checker builds whichever the declaration
 calls for (`receiverArgFor`), again as ordinary `RefExpr` / `DerefExpr` nodes.
 
-**The inserted reference is a temporary.** It is marked `RefExpr.IsAutoRef` and
-its borrow ends with the call, so repeated mutation through the same owner is
-legal: `m.bump(); m.bump(); println(m.peek())`. A reference the program *writes*
-(`let r = &mut m`) keeps the documented rule that a binding's borrow lasts to
-the end of its scope.
+**The inserted reference is a temporary.** It is marked `RefExpr.IsAutoRef`, so
+tooling can tell it from one the program wrote, and nothing depends on the
+distinction: repeated mutation through the same owner is legal -
+`m.bump(); m.bump(); println(m.peek())` - and so is holding `let r = &mut m`
+across both calls, because overlapping references are accepted (see
+[Memory, References, and the Garbage Collector](#memory-references-and-the-garbage-collector)).
 
 **Vtable wrappers obey the same rule.** A vtable slot is one `i8*` of data, so
 the wrapper is where the two conventions meet: for a `self` receiver it loads the
@@ -4165,8 +4195,7 @@ The `Delimiter` constants are `Braces`, `Parens`, `Brackets`.
 
 The compiler renders a TokenStream to source text via `Render()` and
 re-parses it through the standard parser. Generated code thus undergoes
-normal name resolution, type checking, ownership checking, and safety
-validation. Macros cannot bypass the compiler's correctness checks.
+normal name resolution, type checking and safety validation. Macros cannot bypass the compiler's correctness checks.
 
 ### DeriveInput
 
@@ -4364,9 +4393,8 @@ Rules:
   The reference to `base` is substituted with the actual argument
   expression supplied at the call site (e.g. `10`), so the codegen
   sees a closed-form expression like `10 * 2` and evaluates it like
-  any other argument expression. This preserves Kova's ownership
-  and move semantics — the default sees the same value the explicit
-  argument would have supplied.
+  any other argument expression. The default sees the same value the
+  explicit argument would have supplied.
 - Defaults may NOT reference later parameters (forward references
   are not allowed).
 - A default cannot yet name a constant declared in a *non-root*
@@ -4714,10 +4742,10 @@ destructures a tuple of a struct and an array in one statement.
 - **One name, one binding.** A pattern (or an assignment's target list) may not
   bind the same name twice; the second binding would overwrite the first without
   a word.
-- **Moves are ordinary moves.** A tuple of `Copy` values is `Copy`, so the
-  original is still readable after `let (a, b) = pair`; a struct, `Vec` or
-  `String` is not, so destructuring it binds by value and the container is moved
-  - reading it afterwards is `error[E-BORROW-MOVE]: use of moved value`.
+- **Destructuring copies what it binds.** The original is still readable after
+  `let (a, b) = pair`, whether `pair` is a tuple of scalars or a struct holding a
+  `Vec`: a destructuring binding reads the representation, and nothing is
+  invalidated.
 - **The rest is a view, not a copy.** `[head, ..tail]` binds `tail` to a `&[T]`
   over the elements the pattern does not name - the same checked slice lowering
   [Slicing and Ranges](#slicing-and-ranges) describes, so it allocates nothing and
@@ -4752,7 +4780,6 @@ Every rejection names the element or the field it is about.
 | `error[E-TYPE-001]: cannot assign to this expression: a destructuring target must be a local, a field or an element` | `(1, b) = (2, 3)` |
 | ``error[E-TYPE-001]: a `let` pattern must be irrefutable; a literal, enum or or-pattern can fail to match, so write it in a `match` `` | `let 1 = x` |
 | ``error[E-TYPE-001]: a `comptime let` binds a single name; destructuring is not supported at compile time`` | `comptime let (a, b) = ...` |
-| ``error[E-BORROW-MOVE]: use of moved value: `xs` `` | reading a container after a pattern moved it |
 | ``error[E-CALL-119]: unsupported pattern form `[a, b]` array pattern; it binds elements in a `let` or a destructuring assignment, and matching a sequence by position in a `match` arm is not supported`` | an array pattern in a `match` arm |
 | `kova: panic: slice out of range at <file>:<line>:<col>: the bounds are not a valid subsequence of the sequence` | a sequence shorter than the names the pattern writes before its `..` (a run-time condition: `let [first, ..rest] = emptyVec`) |
 
@@ -5456,8 +5483,8 @@ closures are unchanged. Reference fixtures:
 ### Capturing closures
 
 A closure that references variables from the enclosing scope captures
-them by reference by default. `move |...|` captures by value (moving
-ownership into the closure's environment).
+them by reference by default. `move |...|` captures by value instead,
+copying each captured value into the closure's environment.
 
 The capture environment is represented at the LLVM level as an
 anonymous struct, heap-allocated via `kova_gc_alloc` so it survives
@@ -5470,126 +5497,61 @@ across function returns. The closure value is a 16-byte fat pointer:
 The closure function itself takes `i8* env` as its first parameter;
 captures are accessed via GEP into the env struct.
 
-#### Capture ownership
+#### Capture modes
 
-A capture is an ownership event, not a copy of the variable's name:
+A capture is not an ownership event: `move` decides *where the capture is
+stored*, and nothing becomes unusable afterwards.
 
-- `move |..|` **takes** each captured non-Copy value, exactly like `let q = p`
-  does, so a later use of that value is `E-BORROW-MOVE` and the note points at
-  the closure that took it. A captured **Copy** value (an `i32`, a reference, a
-  `bool`, …) is copied, so the source stays usable — the same rule `let q = x`
-  follows.
-- A closure **without** `move` captures by reference, which is a *read*: it does
-  not take the value, so the variable stays usable afterwards, and capturing a
-  binding that was already moved is reported at the closure
-  (`E-BORROW-MOVE`) instead of being read at call time.
-- The move is recorded through a `fn` coercion too: in
-  `let f: fn() -> i32 = move || p.x` the coercion itself is a copy, but the
-  `move` still took `p`.
+- `move |..|` stores a **copy of the value** in the environment, so the closure
+  owns its own storage and later writes to the original are invisible to it. The
+  original binding stays usable, exactly as `let q = x` leaves `x` usable.
+- A closure **without** `move` stores a **reference to the variable**, so the
+  closure reads and writes the enclosing variable itself. That is what makes a
+  counter closure work:
 
-Before these rules were enforced the borrow pass had no `*ClosureExpr` case at
-all, so `let f = move || p.x; println(p.x)` compiled and printed `1` while the
-identical `let q = p; println(p.x)` was rejected. Reference fixtures:
-`tests/integration/test_closure_move_use_after` and
-`test_closure_capture_after_move` (negative),
-`tests/integration/test_closure_move_copy_type` (positive: the Copy exemption and
-the non-moving by-reference capture), and
-`pkg/sema/checker_closure_capture_borrow_test.go`.
+  ```kova
+  fn main() {
+      let mut count = 0
+      let inc = || { count = count + 1 }
+      inc()
+      inc()
+      println(f"{count}")     // 2
+  }
+  ```
 
-#### A capture may not outlive the frame that owns it
+#### A capture always outlives its frame
 
-The environment struct is GC-allocated and survives a return, but a capture
-**without** `move` stores a pointer to the *declaring frame's* slot, so a
-closure returned from that frame would read a dead stack slot. That is now
-rejected rather than left to produce garbage:
-
-```kova
-fn make() -> fn() -> i32 {
-    let x = 5
-    return || x        // error[E-BORROW-013]: closure captures `x` by reference,
-}                      // but it is returned from the function that owns `x`:
-                       // use `move` to capture it by value
-                       //
-                       // `return move || x` is the fix, and prints 5.
-```
-
-The check runs at a `return` and decides, for each closure the returned value is
-built from, whether that closure actually leaves the frame with it:
-
-- **carried out:** the closure expression itself; the `fn`/`dyn Fn` coercions and
-  casts around it; the branches of an `if` and the arms of a `match`; a block's
-  trailing expression; the elements of a tuple, array, struct or enum literal
-  (the aggregate leaves with the closure inside it); and a **local the closure was
-  bound to**, so `let g = || x; return g` is caught too — through a plain alias
-  (`let h = g`) and through a later assignment as well;
-- **carried out through a field:** a projection out of a local aggregate is
-  resolved to the field the closure was built into, so `return h.f` on
-  `let h = Holder { f: || x, pad: 7 }` is rejected. The map is per field, not per
-  local, so a projection that carries *no* closure (`return h.pad`) still
-  compiles — over-approximating here would reject a working program;
-- **carried out only if the callee can hand it back:** a closure passed as a call
-  argument is judged by the call's own type. `return id(|| x)` is rejected because
-  `id` returns `fn() -> i32`; `return apply_n(|| x)` is accepted because
-  `apply_n` returns `i32` and only *calls* the closure;
-- **not carried out:** a call's callee and receiver, an `if` condition, a `match`
-  scrutinee, and a returned block's statements. The closure there is called,
-  tested or discarded, so nothing is reported.
-
-Only captures of variables the returning function declares are reported, so a
-closure over a global is untouched. Reference fixtures:
-`tests/integration/test_closure_return_byref_capture`,
-`test_closure_return_bound_var` and `test_closure_return_field_projection`
-(negative: direct, through a binding, and through a struct field),
-`test_closure_arg_not_escaping` (positive: higher-order callee, method callee,
-bound-and-called), `test_closure_return_fn_type` and `test_closures_combined`
-(positive, `move`), and `pkg/sema/checker_closure_capture_borrow_test.go`
-(`TestReturnedClosureCannotCaptureByReference`,
-`TestClosureEscapesThroughABinding`,
-`TestClosureConsumedInReturnExpressionIsAccepted`,
-`TestClosureCarriedByReturnedValueIsRejected`, `TestMoveClosureMayBeReturned`).
-
-A field projection used to slip through this walk: `closureOf` answered "does
-this local hold a closure anywhere?", which is enough for `return h` but cannot
-say *which* field, so
+The environment struct is GC-allocated, so it survives a return — but a capture
+without `move` stores the *address* of the captured variable. A stack slot dies
+with the frame, and with no borrow checker there is nothing to reject a closure
+that leaves the frame holding an address into it. So the local moves instead of
+being rejected: at the creation of the first closure that captures it by
+reference, the local's storage is allocated from the managed heap, its value is
+copied in, and from then on the enclosing frame and every closure that captured
+it share the one cell.
 
 ```kova
-struct Holder { f: fn() -> i32, pad: i32 }
-fn make() -> fn() -> i32 {
+fn make() -> dyn Fn() -> i32 {
     let x = 5
-    let h = Holder { f: || x, pad: 7 }
-    return h.f          // was accepted, and printed 157392360 instead of 5
+    return || x        // accepted, and prints 5
 }
 ```
 
-compiled and read a dead stack slot. The pass now keeps a per-local, per-field map
-(`closureIn`, fed by the same `recordLocalClosure` that records a whole value),
-so the projection resolves to the closure the field was built with.
-`pkg/sema/checker_closure_capture_borrow_test.go` pins both directions:
-`TestClosureEscapesThroughAFieldProjection` (direct, through a binding, through an
-alias of the struct) and `TestFieldProjectionThatCarriesNoClosureIsAccepted`
-(`return h.pad`, a `move` closure in the field, a closure field only called inside
-the frame), plus the fixtures
-`tests/integration/test_closure_return_field_projection` (negative) and
-`test_closure_field_projection_ok` (positive).
+The environment holds the cell's address, the collector traces the environment,
+and the cell lives for as long as the closure that captured it is reachable. Two
+closures capturing one variable share the one cell, so a mutation through either
+is seen by both and by the enclosing frame.
 
-Getting that boundary wrong fails in two directions, and both drafts did: the
-first version walked every expression a `return` mentions, so it rejected
-`return apply_n(|| x)` — a working program, in the higher-order shape PRD section 6
-names as its target user — and it looked only at the returned expression itself, so
-`let g = || x; return g` compiled and printed `25351`.
+Fixtures: `tests/integration/test_closure_return_byref_capture` (the returned
+closure reads 5 after the `clobber()` that used to overwrite its slot) and
+`test_closure_capture_mutates_outer` (both closures and the frame agree).
+`pkg/codegen/llvm/emitter_capture_box.go` is the lowering; `LocalVar.NeedsHeapSlot`
+comes from the capture analysis in `pkg/sema/checker_exprs.go`.
 
-**What is still not detected:** Kova has no lifetimes, so an escape is diagnosed
-only at a `return`, and only when the closure is reachable from the returned value
-by the rules above. These still reach the caller unjudged, and each one reads a
-dead slot at call time:
-
-- a closure **handed to a callee that stows it away** instead of returning it: the
-  argument check reads the callee's *type*, not what its body does with the value;
-- a closure kept in a **container or a global** that outlives the frame, and the
-  equivalent non-closure `return &x`, which is PRD p1-02's scope.
-
-Write `move` whenever a closure leaves the function that creates it; that spelling
-is correct in all of the cases above and is what the diagnostic asks for.
+Before the move, this program printed whatever the next call left in the dead
+slot — `22514` in one run — and the only thing standing between a user and that
+read was the `E-BORROW-013` check, which was removed along with the borrow
+checker.
 
 #### Calling a callable value, not just a callable variable
 
@@ -5704,8 +5666,9 @@ thunk pair (deduplicated). Calls through `dyn Fn` extract the vtable
 and data, load `vtable[0]` (the call thunk), and dispatch.
 
 `FnMut` and `FnOnce` are recognized identically — the dispatch
-mechanism is the same; the variants exist to document the callable's
-capture semantics (mutable borrows, single-call consumption).
+mechanism is the same; the names carry the callable's intended
+capture semantics (mutation between calls, single-call consumption)
+and nothing is checked against them.
 
 ### Example: combining all three features
 
@@ -5836,21 +5799,20 @@ popped = 30
 len after pop = 2
 ```
 
-### borrow_checker.kova
+### references.kova
 
-Demonstrates Kova's ownership and borrowing rules:
-- Multiple shared borrows (`&T`) of the same value
-- Copy types (primitives) are never moved
-- Non-Copy types (structs) are moved on assignment
-- Re-assignment after a move is OK
+Demonstrates what a reference is in a language without a borrow checker:
+- Several shared references (`&T`) to one value, all live at once
+- Assignment copying, so the source stays usable
+- A mutable reference beside a shared one, with the write seen by both
 
 Expected output:
 ```
 r1.x = 10
 r2.y = 20
 a = 42, b = 42
-p3.x = 1
-p4.x = 1
+p2.x = 1, p3.x = 1
+p.x = 11
 ```
 
 ### structs.kova
@@ -6460,10 +6422,10 @@ selected, and several sources into one target are not yet supported).
 `unwrap_or` / `unwrap_or_else` never panic. `map` / `map_err` /
 `and_then` / `or_else` / `inspect` / `inspect_err` never panic.
 
-#### Ownership and consumption
+#### Consumption
 
-All Result methods consume the receiver (the Result is moved into the
-method). Closures passed to `unwrap_or_else` / `map` / `map_err` /
+All Result methods take the receiver by value: the Result's representation
+is copied into the method's frame. Closures passed to `unwrap_or_else` / `map` / `map_err` /
 `and_then` / `or_else` / `inspect` / `inspect_err` are called only
 when needed (Ok for `map`/`and_then`/`inspect`; Err for
 `unwrap_or_else`/`map_err`/`or_else`/`inspect_err`). The closure's
@@ -7177,7 +7139,7 @@ The compiler is now feature-complete for v1. Remaining work for future versions:
 
 - **Async resume-point lowering** — proper save/restore of program counter at each await point
 - **Real async I/O** — `epoll`/`io_uring`/`kqueue` integration
-- **Full borrow checker** — lifetime elision, NLL, two-phase borrows
+- **Optionally-boxed captures** — move *every* by-reference capture onto the managed heap at creation, so a closure that stays inside its frame pays one allocation per capture
 - **Generic traits** — trait methods that use the trait's own type params
 - **Trait object downcasting** — `dyn Trait` → concrete type
 - **Macro system** — full procedural and declarative macros

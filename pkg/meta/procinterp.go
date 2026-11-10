@@ -17,7 +17,7 @@
 // The interpreter returns Values. When a derive macro returns a
 // TokenStream Value, the compiler renders it via Render() and re-parses
 // it through the standard parser. Generated code thus undergoes
-// normal name resolution, type checking, ownership checking, and
+// normal name resolution, type checking and
 // safety validation.
 package meta
 

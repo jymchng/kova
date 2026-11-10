@@ -1,0 +1,9 @@
+// test_ref_assignment_keeps_source.kova - assignment copies, so the source stays
+// usable: `let b = a` leaves `a` readable, for a scalar here and for an owning
+// value just the same (the descriptor is what gets copied).
+fn main() {
+    let a = 42;
+    let b = a;
+    println(f"a = {a}");
+    println(f"b = {b}");
+}

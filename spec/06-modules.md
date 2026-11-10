@@ -4,8 +4,8 @@ This chapter defines how a Kova program is assembled from source files: the
 **nova** (the compilation unit), the **module tree**, file discovery, `mod`
 declarations, `use` declarations, path resolution, visibility, and module-level
 diagnostics. The syntax of `mod` and `use` is summarized here and specified in
-chapter 02; name binding inside a module is in chapter 05 §14; ownership is in
-chapter 07.
+chapter 02; name binding inside a module is in chapter 05 §14; memory, references
+and captures are in chapter 07.
 
 The key words MUST, MUST NOT, SHOULD, SHOULD NOT, and MAY are used as described
 in chapter 00.

@@ -61,7 +61,7 @@ source bytes
   -> lexer        tokens + spans
   -> parser       surface AST
   -> resolver     module graph, symbol tables, type declarations
-  -> checker      type checking, borrow checking, HIR lowering
+  -> checker      type checking, HIR lowering (no ownership or borrow pass)
   -> LLVM emitter textual LLVM IR
   -> llc-19       object file
   -> gcc          native executable + C runtime

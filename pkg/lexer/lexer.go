@@ -103,7 +103,7 @@ const (
         OpAssign    // =
         OpAndAnd    // &&
         OpOrOr      // ||
-        OpAnd       // &  (also borrow)
+        OpAnd       // &  (also reference)
         OpOr        // |
         OpCaret     // ^
         OpTilde     // ~

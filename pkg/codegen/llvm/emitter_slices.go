@@ -13,9 +13,11 @@ import (
 // The result is the fat pointer `{ i8*, i64 }` for every receiver kind, which is
 // the representation `&[T]` (sema.TypeSlice) and `&str` (sema.TypeStrRef) already
 // share: the data pointer of the first included element and the number of
-// elements (bytes, for a string). Nothing is copied, so the view borrows the
-// receiver's buffer - the receiver has to outlive it, which is the borrow
-// checker's job (see sema.checkSlice).
+// elements (bytes, for a string). Nothing is copied, so the view names the
+// receiver's buffer and the program has to keep that buffer alive for as long as
+// the view is used. Nothing checks it: the collector keeps a heap buffer alive
+// while the view is reachable, and a view of a stack value is only as good as the
+// frame (spec/07 §4.3).
 //
 // The receiver's two words are obtained per kind: an array's storage address and
 // its static length, a slice's own two fields, a `Vec`'s data pointer and len

@@ -1167,8 +1167,7 @@ func paramTypesOf(fn *Function) []*Type {
 // that declares `&self` or `&mut self` expects the *address* of that owner.
 // Both directions are spelled here as ordinary RefExpr/DerefExpr nodes, so a
 // call through an auto-reference is lowered exactly like the hand-written
-// `(&s).get()` or `(*r).get()`, and the borrow checker sees the same nodes it
-// would see there:
+// `(&s).get()` or `(*r).get()`, so the two spellings lower identically:
 //
 //   - a reference receiver for a method that wants a value is dereferenced;
 //   - a method that wants a reference gets the address taken.
@@ -1219,8 +1218,8 @@ func (c *checker) checkMethodCall(v *ast.MethodCallExpr) Expr {
 	// used to be rejected as `unknown method area on type &dyn Shape` because
 	// the lookups below matched the receiver's type literally. The inserted
 	// DerefExpr is exactly the node the explicit `(*r).get()` spelling names,
-	// so the checker, the borrow checker and the emitter all see the same
-	// shape a hand-written dereference would produce.
+	// so the checker and the emitter both see the shape a hand-written
+	// dereference would produce.
 	recv = c.derefReceiver(recv)
 	// Trait object dispatch: if the receiver is a dyn Trait, look up the
 	// method in the trait's method list and mark it for vtable dispatch.

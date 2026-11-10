@@ -1,0 +1,19 @@
+// test_ref_alias_shares_buffer.kova - one place behind three references
+//
+// A shared reference, a mutable reference and the binding itself all name the
+// same bytes, and they are all live at once: there is no exclusivity rule to
+// reject the overlap. A write through one is what the others read.
+struct P { x: i32 }
+
+fn bump(p: &mut P) {
+    p.x = p.x + 1;
+}
+
+fn main() {
+    let mut p = P { x: 1 };
+    let a = &p;
+    let b = &mut p;
+    b.x = 10;
+    bump(&mut p);
+    println(f"a = {a.x}, b = {b.x}, p = {p.x}");
+}

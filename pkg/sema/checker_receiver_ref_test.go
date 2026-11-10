@@ -39,7 +39,7 @@ func TestReceiverArgForMatchesDeclaredReceiverKind(t *testing.T) {
 			t.Fatalf("a `&self` receiver must be passed by reference, got %T", got)
 		}
 		if !ref.IsAutoRef {
-			t.Error("the inserted reference must be marked IsAutoRef, so the borrow checker can end it with the call")
+			t.Error("the inserted reference must be marked IsAutoRef, so a later pass can tell it from one the user wrote")
 		}
 		if ref.IsMut {
 			t.Error("a `&self` receiver must not take a mutable reference")

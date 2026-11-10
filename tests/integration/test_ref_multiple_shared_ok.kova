@@ -1,4 +1,5 @@
-// test_borrow_multiple_shared_ok.kova - multiple shared borrows are OK
+// test_ref_multiple_shared_ok.kova - any number of shared references may name
+// one place at the same time; nothing counts them.
 struct Point { x: i32, y: i32 }
 
 fn main() {

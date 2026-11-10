@@ -528,8 +528,8 @@ fn main() {}
 
 // ===== Larger integration programs =====
 
-// PROGRAM: Type checker + borrow checker interaction
-func TestProgram_BorrowAndMove(t *testing.T) {
+// PROGRAM: Type checker + value passing (assignment invalidates nothing)
+func TestProgram_ValuePassing(t *testing.T) {
         r := CompileOK(t, `
 struct Point { x: i32, y: i32 }
 

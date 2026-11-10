@@ -182,11 +182,11 @@ whole family exists; the family is listed in §4.
 
 | Feature | Status | Evidence |
 | --- | --- | --- |
-| Moves and reinitialization | Supported | `test_borrow_*`, `test_unpack_move` |
-| Shared and mutable borrows | Supported | `test_borrow_*`, `test_closure_capture_after_move` |
-| Lexical borrow lifetimes | Supported | `test_borrow_scope_release_ok`, `test_borrow_mut_scope_release_ok` |
-| Branch and loop merging | Supported | `test_borrow_branch_*`, `test_borrow_*` |
-| Closure captures and escape | Supported (partial) | `test_closure_*` |
+| Assignment and use after assignment | Supported | `test_ref_assignment_keeps_source`, `test_ref_reassign`, `test_unpack_move` |
+| Shared and mutable references, overlapping | Supported | `test_ref_single_mut_ok`, `test_ref_multiple_shared_ok`, `test_ref_alias_shares_buffer` |
+| References across blocks and control flow | Supported | `test_ref_nested_block`, `test_ref_mut_in_nested_block`, `test_ref_branch_else_ok` |
+| Captured locals outliving their frame | Supported | `test_closure_return_byref_capture`, `test_closure_capture_mutates_outer` |
+| Closure captures (by reference and `move`) | Supported | `test_closure_*` |
 | Garbage collection | Supported | `test_gc_*` |
 | `with` release order and edges | Supported | `test_with_*` |
 | Panics and traps | Supported | `test_panic_*`, `test_assert_*`, `test_slice_runtime_*` |
@@ -235,7 +235,7 @@ stands for every file matching the pattern.
 
 | Family | Covers |
 | --- | --- |
-| `test_borrow_*` | moves, borrows, conflicts, branch merging, scope release |
+| `test_ref_*` | assignment, references, overlapping references, allocation sharing |
 | `test_gc_*` | allocation, retention, collection, stress |
 | `test_closure_*` | capture, move, inference, returns, escape |
 | `test_generic_*`, `test_turbofish*` | generic declarations, inference, arity, monomorphization |
@@ -259,7 +259,7 @@ The package tests add evidence the integration runner cannot express:
 
 - `pkg/lexer/*_test.go` — token spans, literal decoding, lexical diagnostics;
 - `pkg/parser/*_test.go` — grammar, precedence, recovery, turbofish;
-- `pkg/sema/*_test.go` — type rules, bounds, traits, borrow checker, modules;
+- `pkg/sema/*_test.go` — type rules, bounds, traits, captures, modules;
 - `pkg/codegen/llvm/*_test.go` — IR shape, layout, lowering, traps;
 - `pkg/diagnostics/*_test.go` — registry integrity and rendering;
 - `pkg/modloader/*_test.go` — discovery, search order, cycles, walk mode;
@@ -274,7 +274,7 @@ The package tests add evidence the integration runner cannot express:
 | Traits and dynamic dispatch | Complete for static and vtable dispatch | Trait default bodies are rejected; object safety is checked. |
 | Generics and monomorphization | Complete | Bounds are enforced for function/method calls; struct/enum instantiation bounds are not. |
 | Const generics and compile-time evaluation | Complete for the specified forms | Limit of 1024 iterations for `comptime for`. |
-| Ownership and borrow checking | Complete for the specified rules | Calls and receivers do not move; projections do not move; borrows are lexical. |
+| Memory and references | Complete for the specified rules | No borrow checker: assignment, arguments and projections never invalidate a source; overlapping references are accepted; captured locals are moved onto the managed heap. |
 | Modules and imports | Complete for the specified rules | Visibility is partial; glob imports disabled; flat walk does not follow `mod`. |
 | Runtime and ABI | Complete for x86-64 Linux | Native only; C ABI only; synchronous futures. |
 | Standard library | Partial | `std::result` is empty; `tcp` and `sha256` are placeholders; no env/process/time/math. |
@@ -380,19 +380,26 @@ fix a deviation only by updating the affected chapter and this list.
 
 ### 6.5 Memory and ownership
 
-54. `&str` is treated as non-Copy by the borrow checker.
-55. Structs and enums are never Copy, even when every field is Copy.
-56. Call arguments and method receivers are not moved; the callee receives a
-    copy of the handle.
-57. Field and index projections are not moved; partial moves are not tracked.
-58. Borrows are lexical, not last-use based.
-59. Loops are checked once; the analysis does not compute a fixpoint.
-60. Closure escape detection is partial.
+54. There is **no borrow checker**: no move tracking, no exclusivity rule, no
+    lifetime rule and no diagnostic for overlapping references.
+55. `[value; count]` rejects an element whose representation owns heap storage
+    when `count > 1`; counts of 0 and 1 stay accepted for every type.
+56. Call arguments and receivers copy a heap-backed value's *descriptor*, so the
+    callee's length and capacity diverge from the caller's.
+57. A reference to inline stack storage is not checked against its frame; a
+    program that stores one in a value that outlives the frame reads dead
+    storage.
+58. A by-reference closure capture is sound instead: the captured local is moved
+    from the frame onto the managed heap when the closure is created.
+59. `&mut` is not exclusive; any number of references may name one place.
+60. A write through one handle or reference of an allocation is visible through
+    every other.
 61. Array and slice indexing are unchecked at run time.
 62. There are no destructors or finalizers.
 63. A panic terminates the process and skips `finally`/`with` cleanup.
 64. The collector is conservative, so unreachable objects may survive.
-65. By-value heap handles may alias after a call.
+65. Closure environments and captured cells are collected by reachability, not
+    by scope.
 
 ### 6.6 Runtime and standard library
 
@@ -469,7 +476,7 @@ reject it with any appropriate diagnostic or fail at a later stage as noted.
 | 04 Expressions | `pkg/sema/checker_exprs.go`, `pkg/codegen/llvm` | `test_if_value_*`, `test_match_*`, `test_closure_*`, `test_try_*`, `test_with_*` |
 | 05 Items/statements | `pkg/parser`, `pkg/sema/checker.go` | `test_const_*`, `test_macro_*`, `test_decorator_*`, `test_unpack_*` |
 | 06 Modules | `pkg/modloader`, `pkg/sema/use_tree.go` | `test_module_*`, `program5_*`, `nova_*` |
-| 07 Memory | `pkg/sema/borrow.go`, `runtime/kova.c` | `test_borrow_*`, `test_gc_*`, `test_with_*` |
+| 07 Memory | `runtime/kova.c`, `pkg/codegen/llvm/emitter_capture_box.go` | `test_ref_*`, `test_gc_*`, `test_with_*` |
 | 08 Runtime/ABI | `cmd/kova`, `pkg/codegen/llvm`, `runtime/` | `pkg/harness/*_test.go`, `test_async_*`, `test_panic_*` |
 | 09 Diagnostics | `pkg/diagnostics` | `pkg/diagnostics/*_test.go`, negative fixtures |
 | 10 Standard library | `std/*.kova`, `pkg/sema/checker_calls.go` | `test_std_*`, `test_string_*`, `test_vec_*`, `e2e_*` |

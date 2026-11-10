@@ -344,7 +344,7 @@ needs both branches to produce one.
 
 `if let pattern = scrutinee { ... }` is sugar for a `match` with a wildcard
 failure arm (chapter 05 §7). It desugars at parse time, so its scoping and
-ownership are the match's. An `if let` used as a value needs an `else`.
+lowering are the match's. An `if let` used as a value needs an `else`.
 
 ### 7.3 `match`
 
@@ -558,21 +558,25 @@ in the diagnostic.
 
 A closure that references a local from the enclosing scope captures it:
 
-- without `move`, by reference (a read; the source stays usable);
-- with `move`, by value (a move for non-Copy types, a copy for Copy types).
+- without `move`, by reference (the environment stores the variable's address,
+  so a write through the closure is a write to the variable);
+- with `move`, by value (the environment stores a copy of the value, and the
+  original binding stays usable).
 
-A capture is an ownership event. After `move |..| p`, a later use of `p` is
-`E-BORROW-MOVE`. Capturing an already-moved binding is `E-BORROW-MOVE` at the
-closure. The move is recorded even when the closure is immediately coerced to a
-`fn` type.
+A capture is not an ownership event: `move` describes where the capture is
+stored, and nothing becomes unusable afterwards. A by-reference capture has to
+stay valid after the frame returns, so the captured local is moved from the stack
+onto the managed heap when the first closure that references it is created
+(chapter 07 §5.1).
 
 The capture environment is a GC-allocated anonymous struct; the closure value is
-`{ fn_ptr, env_ptr }`. A by-reference capture stores a pointer to the declaring
-frame's slot, so a closure that leaves the frame by reference is rejected at the
-`return` (`E-BORROW-013`): use `move`. The check follows the returned value
-through bindings, coercions, branches, tuples, arrays, structs, enums, and field
-projections. It does not detect a closure stowed in a container or global, or
-handed to a callee that stores it; chapter 11 records the gap.
+`{ fn_ptr, env_ptr }`. A by-reference capture stores a pointer to the captured
+variable, and the variable has to survive the frame: when the first closure that
+captures a local by reference is created, the local is moved from the stack onto
+the managed heap and the environment stores the cell's address (chapter 07 §5.1).
+A closure that leaves the frame therefore reads live storage, and no program has
+to be rejected for it — `fn make() -> dyn Fn() -> i32 { let x = 5; return || x }`
+prints 5.
 
 ### 9.3 Callable coercions
 
@@ -677,8 +681,6 @@ The principal expression diagnostics are:
 | `E-ASYNC-TYPE` | `await` operand is not a future |
 | `E-CONV-001` | ambiguous `?` error conversion |
 | `E-CONV-002` | no `?` error conversion |
-| `E-BORROW-013` | returned closure captures by reference |
-| `E-BORROW-MOVE` | use after move |
 
 ## 13. Deviations and known limits
 

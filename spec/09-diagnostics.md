@@ -83,12 +83,9 @@ main.kova:2:26: note: the same predicate is written here
 A related span is rendered as an indented note followed by its own snippet:
 
 ```
-error[E-BORROW-MOVE]: use of moved value: `s`
-  |     println(s)
-  |             ^
-  note: `s` was moved here
-  |     let t = s
-  |     ^
+error[E-UNPACK-ARITY]: this pattern binds 2 names, but the initializer has 3 elements
+  |     let (a, b) = triple
+  |                  ^
 ```
 
 The `  note: ` prefix, without a file and line, is used for the `Notes` field
@@ -309,9 +306,10 @@ builtin arity and types, collection-method closure contracts, enum and struct
 pattern arity, and `E-CALL-114` for an unknown function. This area is large
 because a call site is where most static rules meet.
 
-**Ownership (`E-BORROW-*`).** `E-BORROW-MOVE`, `E-BORROW-MOVED`,
-`E-BORROW-CONFLICT`, initialization (`E-BORROW-002`, `-005`, `-012`), and
-returned by-reference closures (`E-BORROW-013`). Chapter 07 defines the rules.
+**Ownership (`E-BORROW-*`) is retired.** The borrow checker was removed, so no
+code in this area is emitted and the numbers stay reserved (appendix A.4). A
+program is never rejected for how it uses a value: chapter 07 defines what is
+guaranteed instead.
 
 **Traits (`E-TRAIT-*`, `E-WHERE-*`, `E-ASSOC-*`).** A missing impl method,
 a signature mismatch, a default body, an object-unsafe trait, an unsatisfied
@@ -477,8 +475,6 @@ well formed.
   `cmdCheck`, `cmdIR`, `cmdBuild`, `cmdRun`, `fail`).
 - Module diagnostic deduplication: `pkg/modloader/modloader.go` (load states,
   cycle signature).
-- Borrow related spans: `pkg/sema/borrow.go` (`errorAtMove`,
-  `errorAtBorrow`).
 - Located notes: `pkg/sema/checker_bounds.go` (`E-WHERE-DUP`),
   `pkg/sema/checker_assoc_types.go`, `pkg/sema/checker_from.go`.
 - Executable evidence: the diagnostic assertions in `pkg/parser/*_test.go`,
@@ -557,17 +553,30 @@ condition, not the exact rendered message, which may be reworded.
 | `E-ASYNC-CTX` | error | `await` outside an async function or async closure: there is no suspendable body for it to suspend |
 | `E-ASYNC-TYPE` | error | `await` expects a `Future<T>`, but this expression has type `<text>`, so there is nothing to poll |
 
-### A.4 BORROW — Ownership and borrowing
+### A.4 BORROW — retired
 
-| Code | Severity | Condition |
-| --- | --- | --- |
-| `E-BORROW-002` | error | cannot borrow `<text>` as immutable because it is not initialized |
-| `E-BORROW-005` | error | cannot borrow `<text>` as mutable because it is not initialized |
-| `E-BORROW-012` | error | use of possibly-uninitialized value: `<text>` |
-| `E-BORROW-013` | error | closure captures `<text>` by reference, but it is returned from the function that owns `<text>`: use `move` to capture it by value |
-| `E-BORROW-CONFLICT` | error | conflicting borrow of `<text>`: a mutable and a shared borrow, or a move, overlap |
-| `E-BORROW-MOVE` | error | use of moved value: `<text>` |
-| `E-BORROW-MOVED` | error | borrow of `<text>` after it was moved |
+The borrow checker was removed when Kova's memory model became the collector's:
+there is no move tracking, no exclusivity rule and no lifetime analysis, so **no
+code in this area is emitted** (chapter 07). The codes below were emitted before
+that change. They are retired rather than unregistered — chapter 00 forbids
+reusing a code for a different condition — and a program is accepted where one of
+them used to be reported:
+
+| Retired code | Former condition |
+| --- | --- |
+| `E-BORROW-002` | immutable borrow of a value that was not initialized |
+| `E-BORROW-005` | mutable borrow of a value that was not initialized |
+| `E-BORROW-012` | use of a possibly-uninitialized value |
+| `E-BORROW-013` | closure captures a local by reference and is returned from the function that owns it: use `move` |
+| `E-BORROW-CONFLICT` | conflicting borrow: a mutable and a shared borrow, or a move, overlap |
+| `E-BORROW-MOVE` | use of a moved value |
+| `E-BORROW-MOVED` | borrow after a move |
+
+`E-BORROW-013` is worth naming: the program it rejected — a returned closure with
+a by-reference capture — reads a dead stack slot, and rejecting it was the only
+thing standing between a user and that read. The capture now moves the local onto
+the managed heap instead (chapter 07 §5.1), so the program is both accepted and
+correct.
 
 ### A.5 BYTES — Byte strings
 

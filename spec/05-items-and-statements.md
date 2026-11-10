@@ -603,8 +603,10 @@ initializer. The type annotation is optional; when present, the initializer is
 checked against it, coercions are inserted, and an integer literal that does not
 fit is `E-TYPE-001`.
 
-The initializer is optional. `let x: i32` declares an uninitialized local; using
-it before assignment is `E-BORROW-012` ("use of possibly-uninitialized value").
+The initializer is optional. `let x: i32` declares a local whose storage is not
+written; reading it before the first assignment reads whatever the slot holds,
+because nothing tracks initialization (chapter 07 §10). Conforming programs MUST
+assign before reading.
 
 `mut` before the pattern makes the bindings mutable. The reference checker
 records mutability but does not enforce it: assigning to a binding declared
@@ -943,7 +945,6 @@ The principal item and statement diagnostics are:
 | `E-UNPACK-FIELD` | unknown or omitted struct field in a pattern |
 | `E-UNPACK-REST` | `..` in an unsupported position |
 | `E-EXPR-BREAK` | `break` carries a value |
-| `E-BORROW-012` | use of a possibly-uninitialized value |
 | `E-DEC-UNKNOWN` | unknown decorator |
 | `E-DEC-ARG` | decorator argument cannot be placed |
 | `E-DEC-SIG` | decorator signature does not match |

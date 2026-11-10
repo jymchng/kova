@@ -27,8 +27,8 @@
 // The method takes `self` by value, not `&self` or `&mut self`: releasing is the
 // last thing that happens to the resource inside the block, so taking it by
 // value means the cleanup consumes the binding. That is what makes a second
-// release impossible to write - there is nothing left to call `close` on - and
-// it is checked by the borrow checker rather than left to the implementation.
+// release impossible to write: there is nothing left to call `close` on, and
+// the method has to be spelled with the resource's own type.
 //
 // A resource that must close cleanly on a path the compiler cannot see (an
 // error it reports rather than propagates, say) should record the failure in its
