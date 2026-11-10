@@ -1,0 +1,76 @@
+// test_enum_payload_move.kova - a payload is a real stored value, so binding it
+// hands the arm the value that was put in, including a non-scalar (String)
+// payload, and that value stays intact when it is moved out of the variant and
+// returned to the caller.
+//
+// Kova has no borrow checker: values are reference-counted, so binding a
+// payload neither copies it behind the program's back nor invalidates the
+// scrutinee. What this test pins is the part that can silently go wrong in
+// codegen - that the payload read out of the variant is the value that was
+// constructed, that a String payload's bytes and length survive the extraction,
+// and that the extracted value is still usable after the enum value is gone.
+use std::io
+
+enum Message {
+    Quit,
+    Number(i32),
+    Text(String),
+    Pair(i32, String),
+}
+
+// Moves the payload out of the variant and returns it: the enum value is a
+// local, so the returned String outlives it.
+fn take_text(m: Message) -> String {
+    match m {
+        Message::Text(s) => return s,
+        Message::Pair(_n, s) => return s,
+        Message::Number(n) => return f"{n}",
+        Message::Quit => return "",
+    }
+}
+
+fn tag(m: Message) -> i32 {
+    match m {
+        Message::Quit => 1,
+        Message::Number(n) => n,
+        Message::Text(s) => byte_len(s) as i32,
+        Message::Pair(n, s) => n + (byte_len(s) as i32),
+    }
+}
+
+fn main() {
+    // A String payload extracted by an arm and used after the enum is dropped.
+    let text = take_text(Message::Text("payload"))
+    io::println(f"text {text} {byte_len(text)}")
+
+    // A payload taken from the multi-field variant, whose first field is bound
+    // by value and whose second is a String.
+    let pair_text = take_text(Message::Pair(9, "second"))
+    io::println(f"pair text {pair_text} {byte_len(pair_text)}")
+
+    // Extracted payload concatenated with another string: the bytes are the
+    // constructed ones, not a shared or truncated buffer.
+    let joined = text + "-" + pair_text
+    io::println(f"joined {joined} {byte_len(joined)}")
+
+    // The same enum value read twice: the language's model allows it (values
+    // are reference-counted, there is no move checker), and both reads must
+    // return the same payload rather than a released buffer.
+    let again = Message::Pair(4, "twice")
+    let first = tag(again)
+    let second = tag(again)
+    io::println(f"twice {first} {second}")
+
+    // A unit variant and a scalar variant through the same fieldless/multi path.
+    io::println(f"unit {tag(Message::Quit)}")
+    io::println(f"number {tag(Message::Number(42))}")
+
+    // A payload built inside a loop, extracted each iteration: the value read
+    // back is the one built that iteration.
+    let mut total = 0
+    for i in 0..4 {
+        let s = take_text(Message::Text(f"item{i}"))
+        total = total + (byte_len(s) as i32)
+    }
+    io::println(f"loop total {total}")
+}

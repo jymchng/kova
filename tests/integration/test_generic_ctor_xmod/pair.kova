@@ -1,0 +1,34 @@
+// tests/integration/test_generic_ctor_xmod/pair.kova
+//
+// The explicit type arguments of a constructor are part of the *value's* type,
+// so they have to survive a module boundary: `pair` builds its values with the
+// turbofish and hands them back; `main` builds its own and matches what comes
+// out of here. A compiler that dropped the arguments at the module edge would
+// print the wrong half, or fail to unwrap at all.
+use std::io
+
+// Built with the bracket turbofish, in a return position.
+pub fn ok_pair(v: i32) -> Result<i32, String> {
+    return Ok[i32, String](v)
+}
+
+// Built with the angle turbofish, nested payload.
+pub fn nested_ok() -> Result<Option<i32>, String> {
+    return Ok::<Option<i32>, String>(Some::<i32>(11))
+}
+
+pub fn some_value(v: i32) -> Option<i32> {
+    return Some[i32](v)
+}
+
+pub fn no_value() -> Option<i32> {
+    return None[i32]
+}
+
+// Reads a value the importing module built with an explicit turbofish.
+pub fn read(r: Result<i32, String>) -> i32 {
+    match r {
+        Ok(v) => v * 2,
+        Err(_m) => 0 - 1,
+    }
+}

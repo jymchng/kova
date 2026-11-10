@@ -64,7 +64,7 @@ func (c *checker) resolveType(t ast.Type) *Type {
 			return c.prog.Types.Unit
 		}
 		if len(v.Path) == 1 {
-			return c.resolveNamed(v.Path[0], v.Args)
+			return c.resolveNamed(v.Path[0], v.Args, v.Span())
 		}
 		// `T::Item` - a projection through a type parameter, written as a path
 		// (PRD p3-02). The first segment is checked against the type-parameter
@@ -102,7 +102,7 @@ func (c *checker) resolveType(t ast.Type) *Type {
 				return c.resolveProjection(qualifier, nil, v.Path[len(v.Path)-1], v.Span(), astTypePretty(v))
 			}
 		}
-		return c.resolveNamed(v.Path[len(v.Path)-1], v.Args)
+		return c.resolveNamed(v.Path[len(v.Path)-1], v.Args, v.Span())
 	case *ast.RefType:
 		// Special-case: &str is itself a {ptr, len} struct, not a pointer to one.
 		if pt, ok := v.Inner.(*ast.PrimitiveType); ok && pt.Name == "str" {
@@ -382,7 +382,7 @@ func (c *checker) resolvePrimitive(name string) *Type {
 	return tt.Unit
 }
 
-func (c *checker) resolveNamed(name string, args []ast.Type) *Type {
+func (c *checker) resolveNamed(name string, args []ast.Type, span diagnostics.Span) *Type {
 	// First, check if the name is a primitive name (String, str, bool, i32, etc.).
 	// This handles cases where a NamedType AST node has a single-segment path
 	// that happens to be a primitive name (e.g., user-generated derive code
@@ -463,7 +463,7 @@ func (c *checker) resolveNamed(name string, args []ast.Type) *Type {
 		return c.resolvePrimitive("Value")
 	}
 	// Unknown type - error but recover
-	c.bag.Error(diagnostics.EType039, diagnostics.Span{}, "unknown type %s (env depth=%d)", name, len(c.typeEnv))
+	c.bag.Error(diagnostics.EType039, span, "unknown type %s (env depth=%d)", name, len(c.typeEnv))
 	return c.prog.Types.Unit
 }
 

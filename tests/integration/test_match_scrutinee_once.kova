@@ -1,0 +1,63 @@
+// test_match_scrutinee_once.kova - a `match` evaluates its scrutinee exactly
+// once, for a user-defined enum and for the built-in Option, whether the arm
+// that runs binds a payload or not.
+//
+// The counter lives in a `static`, so the value printed after each match is the
+// number of times the scrutinee function actually ran. An emitter that
+// re-evaluated the scrutinee per arm (once per discriminant test, or once more
+// to extract the payload) would print a larger count, and one that evaluated it
+// inside the chosen arm only would print a smaller one for the non-binding arm.
+use std::io
+
+enum Msg {
+    Quit,
+    Number(i32),
+    Pair(i32, i32),
+}
+
+static CALLS: i32 = 0
+
+fn next_msg() -> Msg {
+    CALLS = CALLS + 1
+    return Msg::Pair(3, 4)
+}
+
+fn next_unit() -> Msg {
+    CALLS = CALLS + 1
+    return Msg::Quit
+}
+
+fn next_opt() -> Option<i32> {
+    CALLS = CALLS + 1
+    return Some(8)
+}
+
+fn main() {
+    let a = match next_msg() {
+        Msg::Quit => 0,
+        Msg::Number(n) => n,
+        Msg::Pair(x, y) => x * 10 + y,
+    }
+    io::println(f"pair value {a} after {CALLS} call(s)")
+
+    let b = match next_unit() {
+        Msg::Quit => 1,
+        Msg::Number(_n) => 2,
+        Msg::Pair(_x, _y) => 3,
+    }
+    io::println(f"unit value {b} after {CALLS} call(s)")
+
+    let c = match next_opt() {
+        Some(v) => v,
+        None => 0,
+    }
+    io::println(f"option value {c} after {CALLS} call(s)")
+
+    // The same, as a statement whose arms bind nothing.
+    match next_msg() {
+        Msg::Quit => io::println("quit"),
+        Msg::Number(_n) => io::println("number"),
+        Msg::Pair(x, y) => io::println(f"pair {x} {y}"),
+    }
+    io::println(f"final {CALLS} call(s)")
+}

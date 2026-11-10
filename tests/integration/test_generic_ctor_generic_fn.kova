@@ -1,0 +1,62 @@
+// test_generic_ctor_generic_fn.kova - explicit generic enum constructors must
+// survive a trip through generic code and through expression positions that
+// are not a `let` initialiser.
+//
+// The type arguments written at the constructor are what the *value* is built
+// as, so passing it to a generic function (`id`), returning one from a generic
+// function (`wrap`), and using one as a `match` scrutinee all have to keep
+// carrying the written type and its payload. A compiler that stored the type
+// arguments and then defaulted the payload slot to unit would print zeros or
+// refuse the unwrap below.
+use std::io
+
+fn id[T](v: T) -> T {
+    return v
+}
+
+fn wrap[T](v: T) -> Option<T> {
+    return Some(v)
+}
+
+fn describe(r: Result<i32, String>) -> i32 {
+    match r {
+        Ok(v) => v,
+        Err(_e) => 0 - 1,
+    }
+}
+
+fn main() {
+    // Constructed with explicit arguments, then passed to a generic function.
+    let a: Result<i32, String> = id(Ok[i32, String](7))
+    let b: Result<i32, String> = id(Err[i32, String]("bad"))
+    let c: Option<i32> = id(Some[i32](9))
+    let d: Option<i32> = id(None[i32])
+
+    // Constructed with explicit arguments, returned out of a generic function
+    // whose own type parameter was named explicitly at the call site.
+    let e: Option<Result<i32, String>> = wrap[Result<i32, String>](Ok[i32, String](11))
+
+    // Explicit constructor as the scrutinee expression itself (not a variable).
+    let f: i32 = describe(Ok::<i32, String>(5))
+    let g: i32 = describe(id(Err::<i32, String>("nope")))
+
+    // Explicit constructor inside a match arm body.
+    let h: Result<i32, String> = match f {
+        _ => Ok::<i32, String>(f + 100),
+    }
+
+    match a { Ok(v) => io::println(f"a=ok {v}"), Err(m) => io::println(f"a=err {m}") }
+    match b { Ok(v) => io::println(f"b=ok {v}"), Err(m) => io::println(f"b=err {m}") }
+    match c { Some(v) => io::println(f"c=some {v}"), None => io::println("c=none") }
+    match d { Some(v) => io::println(f"d=some {v}"), None => io::println("d=none") }
+    match e {
+        Some(r) => match r {
+            Ok(v) => io::println(f"e=some-ok {v}"),
+            Err(m) => io::println(f"e=some-err {m}"),
+        },
+        None => io::println("e=none"),
+    }
+    io::println(f"f={f}")
+    io::println(f"g={g}")
+    match h { Ok(v) => io::println(f"h=ok {v}"), Err(m) => io::println(f"h=err {m}") }
+}

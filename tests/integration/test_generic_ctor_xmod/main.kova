@@ -1,0 +1,54 @@
+// tests/integration/test_generic_ctor_xmod/main.kova
+//
+// The importing half of the cross-module explicit-constructor test: construct
+// with the turbofish here, pass the value into the other module, and take the
+// other module's turbofish-built values back.
+use std::io
+
+mod pair
+
+fn show(r: Result<i32, String>) -> &str {
+    match r {
+        Ok(v) => {
+            if v == 7 {
+                return "ok 7"
+            }
+            return "ok other"
+        },
+        Err(_m) => return "err",
+    }
+}
+
+fn main() {
+    let a: Result<i32, String> = pair::ok_pair(21)
+    match a {
+        Ok(v) => io::println(f"a=ok {v}"),
+        Err(m) => io::println(f"a=err {m}"),
+    }
+
+    match pair::nested_ok() {
+        Ok(o) => match o {
+            Some(v) => io::println(f"nested=some {v}"),
+            None => io::println("nested=none"),
+        },
+        Err(m) => io::println(f"nested=err {m}"),
+    }
+
+    match pair::some_value(3) {
+        Some(v) => io::println(f"some {v}"),
+        None => io::println("some none"),
+    }
+    match pair::no_value() {
+        Some(v) => io::println(f"none {v}"),
+        None => io::println("none"),
+    }
+
+    // A value built here with explicit arguments, read by the other module.
+    let doubled = pair::read(Ok[i32, String](7))
+    io::println(f"doubled {doubled}")
+
+    // And the local spelling of the same constructor, printed through a local
+    // match, so both modules' explicit arguments are exercised in one run.
+    let local: Result<i32, String> = Ok::<i32, String>(7)
+    io::println(f"local {show(local)}")
+}
