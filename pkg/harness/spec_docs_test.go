@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -146,6 +147,12 @@ func TestSpecTenListsEveryShippedStdModule(t *testing.T) {
 // does not exist. Chapters 07 and 09 are allowed to *name* the retired borrow
 // codes and the retired runtime in order to record that they are gone, which is
 // why the banned strings are the ones that present these things as present.
+//
+// The list is what the first version of this test got wrong: it banned the
+// *flags and steps* of the C runtime but not the file itself, so chapter 07 went
+// on attributing the collector to `runtime/kova.c` and chapter 00 went on drawing
+// the C runtime in its pipeline, both green. A claim about which file implements
+// what is a spelling like any other.
 func TestSpecHasNoRetiredCRuntimeSpellings(t *testing.T) {
 	root := repoRoot(t)
 	chapters, err := filepath.Glob(filepath.Join(root, "spec", "*.md"))
@@ -160,8 +167,15 @@ func TestSpecHasNoRetiredCRuntimeSpellings(t *testing.T) {
 		"| `KOVA_RUNTIME` |",
 		"| `KOVA_RUNTIME_DIR` |",
 		"Compile the C runtime",
+		"`runtime/kova.c`",
 		"`runtime/kova.h`",
+		"`libkova.a`",
 		"a C compiler for the runtime",
+		"+ C runtime", // the pipeline ends at libc, not at a C archive
+		// The memory model is reference counting plus a cycle collector, and the
+		// collector is exact: no chapter may tell a reader it scans the stack.
+		"conservatively scans the stack",
+		"is conservative",
 	}
 	for _, path := range chapters {
 		body, err := os.ReadFile(path)
@@ -174,11 +188,204 @@ func TestSpecHasNoRetiredCRuntimeSpellings(t *testing.T) {
 			if strings.Contains(text, claim) {
 				t.Errorf("%s still contains %q.\n\n"+
 					"The C runtime was ported to std/runtime/*.kova and is emitted into the program's "+
-					"own module (chapter 08 §5.1), so a normative chapter that offers a flag, an "+
-					"override or a build step for it documents a build that cannot succeed.", rel, claim)
+					"own module (chapter 08 §5.1), and reclamation is reference counting with an exact "+
+					"cycle collector (chapter 07 §7), so a normative chapter that offers a flag, an "+
+					"override, a build step or a file for the C runtime -- or that describes a "+
+					"conservative scan -- describes a compiler that cannot exist.", rel, claim)
 			}
 		}
 	}
+}
+
+// TestSpecSevenStatesReclamationIsExact is the positive half of the ban above. A
+// guard that only forbids the wrong sentence passes just as happily on a chapter
+// that has been emptied of the right one, and the exactness of reclamation is the
+// property a reader has to be able to rely on: the old "the collector is
+// conservative, so unreachable objects may survive" limit contradicted it, and
+// deleting the contradiction is not the same as stating the rule.
+func TestSpecSevenStatesReclamationIsExact(t *testing.T) {
+	root := repoRoot(t)
+	body, err := os.ReadFile(filepath.Join(root, "spec", "07-memory.md"))
+	if err != nil {
+		t.Fatalf("read spec/07-memory.md: %v", err)
+	}
+	text := string(body)
+	for _, need := range []string{
+		"Reclamation is **reference counting**",
+		"exact, not conservative",
+		"`kova_retain`",
+		"`kova_release`",
+		"Trial deletion",
+	} {
+		if !strings.Contains(text, need) {
+			t.Errorf("spec/07-memory.md never states %q.\n\n"+
+				"Chapter 07 is where the memory model is defined; it has to say that an object is "+
+				"freed at its last owner, that the collector is a cycle collector rather than a "+
+				"conservative one, and which calls move the count.", need)
+		}
+	}
+}
+
+// TestSpecChaptersDoNotCiteMissingPaths fails when a chapter cites a repository
+// path that is not there. Both defects that motivated this file were of that
+// kind -- chapter 07's evidence list pointed at `runtime/kova.c` for a month
+// after the file was deleted, and chapter 11's toolchain row named a test file
+// that never existed -- and neither is visible to a reader who does not go
+// looking. Wildcards (`std/runtime/*.kova`) and ellipses are skipped because they
+// deliberately name a family rather than a file, and `scripts/bootstrap.sh` is
+// allowed because chapter 11 explicitly records it as not written yet.
+func TestSpecChaptersDoNotCiteMissingPaths(t *testing.T) {
+	root := repoRoot(t)
+	chapters, err := filepath.Glob(filepath.Join(root, "spec", "*.md"))
+	if err != nil {
+		t.Fatalf("glob spec/: %v", err)
+	}
+	// Cited as absent on purpose: the bootstrap script the hosted stages need.
+	absentByDesign := map[string]bool{"scripts/bootstrap.sh": true}
+	// `runtime/` is cited only to say it no longer exists (chapter 08 §5.1).
+	absentByDesign["runtime/"] = true
+
+	cite := regexp.MustCompile("`((?:pkg|cmd|std|tests|scripts|compiler|examples|runtime|spec)/[A-Za-z0-9_./-]*)`")
+	checked := 0
+	for _, path := range chapters {
+		body, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read %s: %v", path, err)
+		}
+		text := string(body)
+		rel, _ := filepath.Rel(root, path)
+		for _, m := range cite.FindAllStringSubmatch(text, -1) {
+			cited := m[1]
+			if strings.ContainsAny(cited, "*") || strings.Contains(cited, "...") || absentByDesign[cited] {
+				continue
+			}
+			checked++
+			if pathExists(root, cited) {
+				continue
+			}
+			line := strings.Count(text[:strings.Index(text, "`"+cited+"`")], "\n") + 1
+			t.Errorf("%s:%d cites `%s`, which does not exist in the tree.\n\n"+
+				"A citation is a claim about where something is; if the file moved, name where it "+
+				"moved to, and if it was deleted, say so rather than pointing at the hole.", rel, line, cited)
+		}
+	}
+	if checked < 20 {
+		t.Fatalf("only %d path citations parsed from spec/: the parse is wrong, so this test proves nothing", checked)
+	}
+}
+
+// TestSpecNineRegistryTablesMatchTheCodeRegistry compares chapter 09's two count
+// tables with the registry itself. The chapter is the one page a user reads to
+// find out whether a code exists, and both of its tables were wrong in the same
+// way: they still counted the seven retired `E-BORROW-*` codes, so the appendix
+// claimed 349 codes / 342 errors while `pkg/diagnostics/codes.go` declares 342
+// codes / 335 errors. An area that has been retired is exactly the case a count
+// table cannot get right by hand, so the counts are derived from the source here
+// instead.
+func TestSpecNineRegistryTablesMatchTheCodeRegistry(t *testing.T) {
+	root := repoRoot(t)
+	src, err := os.ReadFile(filepath.Join(root, "pkg", "diagnostics", "codes.go"))
+	if err != nil {
+		t.Fatalf("read pkg/diagnostics/codes.go: %v", err)
+	}
+	// One line per declared code: `<Name> Code = "E-AREA-..."`.
+	decl := regexp.MustCompile(`(?m)^\s*[A-Za-z0-9_]+\s+Code = "([EW])-([A-Z0-9]+)-`)
+	errs := map[string]int{}
+	warns := map[string]int{}
+	for _, m := range decl.FindAllStringSubmatch(string(src), -1) {
+		if m[1] == "E" {
+			errs[m[2]]++
+		} else {
+			warns[m[2]]++
+		}
+	}
+	totalErr, totalWarn := 0, 0
+	for _, n := range errs {
+		totalErr += n
+	}
+	for _, n := range warns {
+		totalWarn += n
+	}
+	if totalErr < 100 {
+		t.Fatalf("parsed only %d error codes from codes.go: the parse is wrong, so this test proves nothing", totalErr)
+	}
+
+	body, err := os.ReadFile(filepath.Join(root, "spec", "09-diagnostics.md"))
+	if err != nil {
+		t.Fatalf("read spec/09-diagnostics.md: %v", err)
+	}
+	doc := string(body)
+
+	// §5.3: | `AREA` | scope | codes |
+	areaRow := regexp.MustCompile("(?m)^\\| `([A-Z0-9]+)` \\| [^|]*\\| (\\d+) \\|$")
+	listed := map[string]bool{}
+	for _, m := range areaRow.FindAllStringSubmatch(doc, -1) {
+		area := m[1]
+		want := 0
+		if n, err := strconv.Atoi(m[2]); err == nil {
+			want = n
+		}
+		listed[area] = true
+		if got := errs[area] + warns[area]; got != want {
+			t.Errorf("chapter 09 §5.3 says area %s has %d code(s); pkg/diagnostics/codes.go declares %d.\n"+
+				"A count in the areas table is a claim about the registry, and a retired area has none.",
+				area, want, got)
+		}
+	}
+	for area := range errs {
+		if !listed[area] {
+			t.Errorf("chapter 09 §5.3 has no row for area %s, which the registry declares.", area)
+		}
+	}
+	if len(listed) < 20 {
+		t.Fatalf("parsed only %d area rows from §5.3: the parse is wrong, so this test proves nothing", len(listed))
+	}
+
+	// Appendix A: | AREA — title | codes | errors | warnings |
+	appendixRow := regexp.MustCompile("(?m)^\\| ([A-Z0-9]+) — [^|]*\\| (\\d+) \\| (\\d+) \\| (\\d+) \\|$")
+	for _, m := range appendixRow.FindAllStringSubmatch(doc, -1) {
+		area := m[1]
+		var want [3]int
+		for i := range want {
+			want[i], _ = strconv.Atoi(m[i+2])
+		}
+		got := [3]int{errs[area] + warns[area], errs[area], warns[area]}
+		if got != want {
+			t.Errorf("appendix A says %s has %d codes (%d error, %d warning); pkg/diagnostics/codes.go declares %d (%d error, %d warning).",
+				area, want[0], want[1], want[2], got[0], got[1], got[2])
+		}
+	}
+	totalRow := regexp.MustCompile(`\*\*Total\*\* \| \*\*(\d+)\*\* \| \*\*(\d+)\*\* \| \*\*(\d+)\*\*`)
+	m := totalRow.FindStringSubmatch(doc)
+	if m == nil {
+		t.Fatal("appendix A has no **Total** row; the chapter's registry claim cannot be checked")
+	}
+	var want [3]int
+	for i := range want {
+		want[i], _ = strconv.Atoi(m[i+1])
+	}
+	got := [3]int{totalErr + totalWarn, totalErr, totalWarn}
+	if got != want {
+		t.Errorf("appendix A's total is %d codes (%d error, %d warning); pkg/diagnostics/codes.go declares %d (%d error, %d warning).",
+			want[0], want[1], want[2], got[0], got[1], got[2])
+	}
+}
+
+// pathExists accepts the three spellings a chapter uses for a fixture: the path
+// itself, the path with the .kova suffix a fixture file carries, and a fixture
+// directory's main.kova.
+func pathExists(root, cited string) bool {
+	base := filepath.Join(root, filepath.FromSlash(cited))
+	if _, err := os.Stat(base); err == nil {
+		return true
+	}
+	if _, err := os.Stat(base + ".kova"); err == nil {
+		return true
+	}
+	if _, err := os.Stat(filepath.Join(base, "main.kova")); err == nil {
+		return true
+	}
+	return false
 }
 
 // TestSpecElevenRecordsStageZeroAsBootstrap pins chapter 11's statement about the

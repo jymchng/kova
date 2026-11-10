@@ -168,7 +168,8 @@ A code matches:
 
 The first character is `E` for an error or `W` for a warning. The first segment
 after the prefix is the **area**, a subsystem noun such as `TYPE`, `CALL`,
-`MATCH`, `MOD`, `BORROW`, `LEX`, `PARSE`, `META`, `CONV`, `ENUM`, `CONST`,
+`MATCH`, `MOD`, `BORROW` (retired: the area keeps its reserved numbers and emits
+no code, A.4), `LEX`, `PARSE`, `META`, `CONV`, `ENUM`, `CONST`,
 `CTOR`, `NAME`, `DIAG`, `CLI`, `TRAIT`, `WHERE`, or `GENERIC`. The remaining
 segments are the **name**. A name is either a mnemonic (`E-DIAG-UNREG`) or a
 zero-padded number (`E-TYPE-014`), never both in one code. Numeric names keep
@@ -244,7 +245,7 @@ knows to look at a call's argument list. The areas and their scopes are:
 | `ARCH` | archetype (struct) construction | 3 |
 | `ASSOC` | associated types | 6 |
 | `ASYNC` | `await` and async context | 2 |
-| `BORROW` | moves, borrows, initialization, closure escape | 7 |
+| `BORROW` | moves, borrows, initialization, closure escape — retired: the numbers stay reserved and no code is emitted (A.4) | 0 |
 | `BYTES` | byte strings used as text | 1 |
 | `CALL` | calls, methods, builtins, patterns, field access, unknown names | 120 |
 | `CLI` | command-line driver and external tools | 6 |
@@ -495,7 +496,6 @@ condition, not the exact rendered message, which may be reworded.
 | ARCH — Archetype construction | 3 | 3 | 0 |
 | ASSOC — Associated types | 6 | 6 | 0 |
 | ASYNC — Async/await | 2 | 2 | 0 |
-| BORROW — Ownership and borrowing | 7 | 7 | 0 |
 | BYTES — Byte strings | 1 | 1 | 0 |
 | CALL — Calls, methods, patterns, and builtins | 120 | 119 | 1 |
 | CLI — Command-line driver | 6 | 6 | 0 |
@@ -525,7 +525,12 @@ condition, not the exact rendered message, which may be reworded.
 | USE — Imports and visibility | 6 | 6 | 0 |
 | WHERE — `where` clauses | 4 | 4 | 0 |
 | WITH — `with` statements | 5 | 4 | 1 |
-| **Total** | **349** | **342** | **7** |
+| **Total** | **342** | **335** | **7** |
+
+The totals are the codes the registry declares, counted from
+`pkg/diagnostics/codes.go`. A retired area is not counted: the seven
+`E-BORROW-*` numbers are reserved rather than registered (A.4), so they appear in
+no row above and in neither total.
 
 ### A.1 ARCH — Archetype construction
 

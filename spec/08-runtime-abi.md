@@ -449,8 +449,12 @@ is described in chapter 07 §7. From the ABI's point of view:
   to the collector;
 - generated code never frees a managed pointer;
 - the collector may run at any allocation;
-- the collector conservatively scans the stack and registers, so a managed
-  pointer held in a local or an aggregate remains reachable;
+- the collector needs no root scan of the stack or the registers: trial
+  deletion compares each object's count with the references recorded inside the
+  heap, so an object still named from a live frame keeps a positive trial count
+  and is marked live from there (chapter 07 §7). A pointer the compiler cannot
+  see as a local, a field, an element or a closure environment is therefore not
+  a root — the guarantee chapter 07 §7 states, not a limitation to work around;
 - `gc_collect()` is the only explicit collection trigger.
 
 ## 7. Builtins

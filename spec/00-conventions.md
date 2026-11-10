@@ -64,7 +64,7 @@ source bytes
   -> checker      type checking, HIR lowering (no ownership or borrow pass)
   -> LLVM emitter textual LLVM IR
   -> llc-19       object file
-  -> gcc          native executable + C runtime
+  -> gcc          native executable, linked against libc
 ```
 
 The first four stages are the **front end**; they MUST reject a non-conforming

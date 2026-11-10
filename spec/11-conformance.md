@@ -207,7 +207,7 @@ whole family exists; the family is listed in §4.
 | Builtins | Supported | `test_assert_*`, `test_panic_*`, `test_std_hello` |
 | Futures and async execution | Supported (synchronous) | `test_async_*`, `p4_01_async_await` |
 | Traps and process termination | Supported | `test_panic_runtime`, `test_slice_runtime_*` |
-| Toolchain lookup | Supported | `pkg/harness/cli_toolchain_test.go` |
+| Toolchain lookup | Supported | `pkg/harness/cli_*_test.go`, `requireTool` in `pkg/harness/harness_test.go` |
 
 ### 3.9 Diagnostics (chapter 09)
 
@@ -440,9 +440,14 @@ fix a deviation only by updating the affected chapter and this list.
 61. Array and slice indexing are unchecked at run time.
 62. There are no destructors or finalizers.
 63. A panic terminates the process and skips `finally`/`with` cleanup.
-64. The collector is conservative, so unreachable objects may survive.
-65. Closure environments and captured cells are collected by reachability, not
-    by scope.
+64. A reference cycle is reclaimed only by a collection, not by the release that
+    would have freed a chain: `gc_collect()`, or the automatic collection at the
+    allocation threshold, is what frees it. Reclamation itself is exact — a
+    value is freed when its last owner dies and never before, so an unreachable
+    acyclic object does not survive a release.
+65. Closure environments and captured cells are owned by the closure, not by the
+    frame that created it: a closure kept alive by a global keeps its captures
+    alive, and they die with the closure's last owner.
 
 ### 6.6 Runtime and standard library
 

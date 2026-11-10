@@ -494,10 +494,14 @@ bounds; chapter 11 records this deviation. `Vec` cannot be indexed directly
   `kova_gc_alloc` in `pkg/codegen/llvm/emitter_expressions.go`.
 - The repeat-form rule: `pkg/sema/checker_repeat_copy.go`
   (`repeatElementOwnsHeap`), applied from `pkg/sema/checker_calls.go`.
-- Heap, reference counts and cycle collector: `runtime/kova.c` (`gc_alloc`,
-  `gc_unlink`, `kova_retain`, `kova_release`, `gc_free_object`,
-  `kova_gc_collect`, `kova_panic`), and the retain/release decisions in
-  `pkg/codegen/llvm/emitter_rc.go`.
+- Heap, reference counts and cycle collector: `std/runtime/gc.kova`
+  (`kova_gc_alloc` and its `_owned`/`_strided` variants,
+  `kova_gc_set_children`, `kova_retain`, `kova_release`, `kova_gc_rc`,
+  `kova_gc_stride_of`, `kova_gc_collect`, `gc_lookup`, `gc_child`,
+  `gc_mark_live_from`), the abort path in `std/runtime/format.kova`
+  (`kova_panic`), and the retain/release decisions in
+  `pkg/codegen/llvm/emitter_rc.go`. Nothing here is C any more: the collector
+  was the last tranche of the runtime port, and chapter 08 §5.1 records it.
 - Executable evidence for counts and cycles:
   `tests/integration/test_rc_free_at_zero.kova`, `test_rc_cycle_collected.kova`,
   `test_rc_cycle_no_leak.kova`, `test_gc_reclaim.kova`, `test_gc_live_set.kova`.
