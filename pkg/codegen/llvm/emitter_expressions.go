@@ -143,6 +143,7 @@ func (e *Emitter) lowerExpr(ex sema.Expr) string {
 	if val == "" && ex != nil && e.llvmType(ex.Type()) == "{}" {
 		return "undef"
 	}
+	e.rememberHandleVal(ex, val)
 	return val
 }
 
@@ -1034,9 +1035,19 @@ func (e *Emitter) lowerBinary(v *sema.BinaryExpr) string {
 	if isStringTy(lty) && isStringTy(rty) {
 		switch v.Op {
 		case "+", "==", "!=", "<", ">", "<=", ">=":
+			// `+` allocates the result and the comparisons read both operands,
+			// so an operand the expression *built* (`"pre-" + label(i)`) is
+			// released as soon as the operator has consumed it. The result of
+			// `+` is a fresh String and carries its own reference, so releasing
+			// the operands cannot touch it; a comparison returns a bool.
+			mark := e.tempMark()
 			l := e.lowerExpr(v.L)
+			e.noteArgTemp(v.L)
 			r := e.lowerExpr(v.R)
-			return e.lowerStringBinary(v.Op, l, lty, r, rty)
+			e.noteArgTemp(v.R)
+			res := e.lowerStringBinary(v.Op, l, lty, r, rty)
+			e.releaseCallTemps(mark, v.Ty)
+			return res
 		}
 	}
 	// Raw-pointer arithmetic: `p + n` and `p - n` are element-scaled address

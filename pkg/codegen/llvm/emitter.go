@@ -96,8 +96,13 @@ type funcCtx struct {
 	// a call, which no local, field, element or return owns: a `&str` view
 	// copied into a `String` to satisfy a parameter type, or the result of an
 	// inner call handed straight to an outer one. They are released once that
-	// call returns - see releaseTempsSince in emitter_rc.go.
+	// call returns - see releaseCallTemps in emitter_rc.go.
 	exprTemps []exprTemp
+	// lastVals remembers the value a handle-typed expression lowered to, so a
+	// call site that lowered its operands inside another function (a builtin's
+	// switch, a method's dispatch) can still name the temporary it has to
+	// release. Only handles are recorded: a scalar has no reference to drop.
+	lastVals map[sema.Expr]string
 
 	// ---- Loop context (for break/continue) ----
 	// loopStack is a stack of (continueLabel, breakLabel) pairs, one

@@ -1,0 +1,81 @@
+// Every shape of "handle built and consumed inside one expression" is released
+// once its consumer has finished with it, so none of them accumulates.
+//
+// `test_rc_call_arg_temp.kova` pins the plain one - a fresh handle passed as a
+// function argument. The shapes below are the ones that were still leaking after
+// that landed, and each has its own reason:
+//
+//   - a method *receiver*: `label(i).len()` builds a String that only the call
+//     names. The callee borrows the receiver it is handed, so the caller drops
+//     the reference after the call returns. This case also pins a codegen bug
+//     found on the way: every builtin method branch lowered the receiver a
+//     second time (`string_len` did `lowerExpr(v.Recv)` again), which both
+//     duplicated the call and left the first buffer with no owner at all.
+//   - an *operator operand*: `"pre-" + label(i)` allocates the result and reads
+//     both operands, so the operand's reference is dropped once the operator has
+//     consumed it. The result is a fresh String with its own reference, so
+//     dropping the operands cannot touch it.
+//   - a *builtin argument*: `println(label(i))` borrows the string it prints.
+//     The Option/Result constructors are the exception and are not released,
+//     because they store the payload without retaining it - the aggregate takes
+//     the reference over.
+//
+// The assertions are deltas on the runtime counters, not absolute numbers: the
+// property pinned here is that 500 iterations of each shape leave the live-byte
+// total where it started and record a free per iteration.
+fn label(n: i32) -> String {
+    return "s" + n.to_string()
+}
+
+fn receiver_temp() -> i64 {
+    let live_before = gc_live_bytes()
+    let freed_before = gc_free_count()
+    let mut i: i32 = 0
+    let mut total: i64 = 0
+    while i < 500 {
+        total = total + label(i).len()
+        i = i + 1
+    }
+    println(gc_live_bytes() - live_before == 0)
+    println(gc_free_count() - freed_before >= 500)
+    return total
+}
+
+fn operand_temp() -> i64 {
+    let live_before = gc_live_bytes()
+    let freed_before = gc_free_count()
+    let mut i: i32 = 0
+    let mut total: i64 = 0
+    while i < 500 {
+        let joined = "pre-" + label(i)
+        total = total + joined.len()
+        i = i + 1
+    }
+    println(gc_live_bytes() - live_before == 0)
+    println(gc_free_count() - freed_before >= 500)
+    return total
+}
+
+fn builtin_arg_temp() -> i64 {
+    let live_before = gc_live_bytes()
+    let freed_before = gc_free_count()
+    let mut i: i32 = 0
+    let mut total: i64 = 0
+    while i < 500 {
+        // `byte_len` borrows the string it measures, so a string built straight
+        // into the call has no owner but the argument expression.
+        total = total + byte_len("x" + label(i))
+        i = i + 1
+    }
+    println(gc_live_bytes() - live_before == 0)
+    println(gc_free_count() - freed_before >= 500)
+    return total
+}
+
+fn main() {
+    // A receiver whose call result is used, so the release cannot have been
+    // emitted before the value was read.
+    println(receiver_temp())
+    println(operand_temp())
+    println(builtin_arg_temp())
+}

@@ -198,11 +198,11 @@ func (e *Emitter) lowerCall(v *sema.CallExpr) string {
         reg := e.fresh("call")
         if retTy == "void" {
                 e.emitf("call void @%s(%s)", name, strings.Join(args, ", "))
-                e.releaseTempsSince(mark)
+                e.releaseCallTemps(mark, v.Ty)
                 return ""
         }
         e.emitf("%s = call %s @%s(%s)", reg, retTy, name, strings.Join(args, ", "))
-        e.releaseTempsSince(mark)
+        e.releaseCallTemps(mark, v.Ty)
         return reg
 }
 
@@ -237,11 +237,32 @@ func (e *Emitter) lowerCallThroughValue(v *sema.CallExpr) string {
 		argTys = append(argTys, a.Type())
 	}
 	reg := e.emitClosureCall(calleeVal, calleeTy, argVals, argTys, v.Ty)
-	e.releaseTempsSince(mark)
+	e.releaseCallTemps(mark, v.Ty)
 	return reg
 }
 
+// lowerMethodCall lowers `recv.method(args)` and owns the reference-counting
+// bookkeeping for the call's temporaries.
+//
+// The receiver is as much an unnamed temporary as an argument is:
+// `label(i).len()` builds a String that only the call names, and since the
+// callee borrows the receiver it receives by value, the caller has to drop that
+// reference once the call has returned. The args are marked inside the body
+// (they are lowered one at a time there), the receiver here, because it is
+// lowered before the dispatch decides which path the call takes.
+//
+// A method that returns a borrowed view (`trim`, a slicing helper) is the one
+// exception: releasing the buffer the view points into would leave the result
+// dangling, so releaseCallTemps only forgets the temporaries in that case.
 func (e *Emitter) lowerMethodCall(v *sema.MethodCallExpr) string {
+	mark := e.tempMark()
+	res := e.lowerMethodCallInner(v)
+	e.noteArgTemp(v.Recv)
+	e.releaseCallTemps(mark, v.Ty)
+	return res
+}
+
+func (e *Emitter) lowerMethodCallInner(v *sema.MethodCallExpr) string {
         recv := e.lowerExpr(v.Recv)
         if v.IsBuiltin {
                 // Result/Option method dispatch (delegated to emitter_result_methods.go).
@@ -562,7 +583,7 @@ func (e *Emitter) lowerMethodCall(v *sema.MethodCallExpr) string {
                         // 1. Allocate result Vec<U> = { null, 0, 0 }.
                         // 2. Loop over input: for each element, call closure(elem) -> U, push to result.
                         // 3. Return result Vec<U>.
-                        recvVal := e.lowerExpr(v.Recv)
+                        recvVal := recv
                         recvTy := v.Recv.Type()
                         if recvTy == nil || !recvTy.IsVec() {
                                 return "undef"
@@ -654,7 +675,7 @@ func (e *Emitter) lowerMethodCall(v *sema.MethodCallExpr) string {
                         return resVec
                 case "vec_filter":
                         // v.filter(|x: T| bool) -> Vec<T>
-                        recvVal := e.lowerExpr(v.Recv)
+                        recvVal := recv
                         recvTy := v.Recv.Type()
                         if recvTy == nil || !recvTy.IsVec() {
                                 return "undef"
@@ -740,7 +761,7 @@ func (e *Emitter) lowerMethodCall(v *sema.MethodCallExpr) string {
                         return resVec
                 case "vec_fold":
                         // v.fold(init: A, |acc: A, x: T| A) -> A
-                        recvVal := e.lowerExpr(v.Recv)
+                        recvVal := recv
                         recvTy := v.Recv.Type()
                         if recvTy == nil || !recvTy.IsVec() || len(v.Args) < 2 {
                                 return "undef"
@@ -835,7 +856,7 @@ func (e *Emitter) lowerMethodCall(v *sema.MethodCallExpr) string {
                         e.emitf("store i64 %s, i64* %s", newLen, sCapAddr)
                         return ""
                 case "string_len":
-                        strVal := e.lowerExpr(v.Recv)
+                        strVal := recv
                         recvTy := v.Recv.Type()
                         lenReg := e.fresh("sl")
                         if recvTy != nil && recvTy.Kind == sema.TypeString {
@@ -845,7 +866,7 @@ func (e *Emitter) lowerMethodCall(v *sema.MethodCallExpr) string {
                         }
                         return lenReg
                 case "string_is_empty":
-                        strVal := e.lowerExpr(v.Recv)
+                        strVal := recv
                         recvTy := v.Recv.Type()
                         lenReg := e.fresh("sie")
                         if recvTy != nil && recvTy.Kind == sema.TypeString {
@@ -857,7 +878,7 @@ func (e *Emitter) lowerMethodCall(v *sema.MethodCallExpr) string {
                         e.emitf("%s = icmp eq i64 %s, 0", cmpReg, lenReg)
                         return cmpReg
                 case "string_starts_with":
-                        recvVal := e.lowerExpr(v.Recv)
+                        recvVal := recv
                         argVal := e.lowerExpr(v.Args[0])
                         sp, sl := e.extractStrPtrLenFromExpr(recvVal, v.Recv)
                         pp, pl := e.extractStrPtrLenFromExpr(argVal, v.Args[0])
@@ -867,7 +888,7 @@ func (e *Emitter) lowerMethodCall(v *sema.MethodCallExpr) string {
                         e.emitf("%s = icmp ne i32 %s, 0", breg, reg)
                         return breg
                 case "string_ends_with":
-                        recvVal := e.lowerExpr(v.Recv)
+                        recvVal := recv
                         argVal := e.lowerExpr(v.Args[0])
                         sp, sl := e.extractStrPtrLenFromExpr(recvVal, v.Recv)
                         pp, pl := e.extractStrPtrLenFromExpr(argVal, v.Args[0])
@@ -877,7 +898,7 @@ func (e *Emitter) lowerMethodCall(v *sema.MethodCallExpr) string {
                         e.emitf("%s = icmp ne i32 %s, 0", breg, reg)
                         return breg
                 case "string_contains":
-                        recvVal := e.lowerExpr(v.Recv)
+                        recvVal := recv
                         argVal := e.lowerExpr(v.Args[0])
                         sp, sl := e.extractStrPtrLenFromExpr(recvVal, v.Recv)
                         pp, pl := e.extractStrPtrLenFromExpr(argVal, v.Args[0])
@@ -887,7 +908,7 @@ func (e *Emitter) lowerMethodCall(v *sema.MethodCallExpr) string {
                         e.emitf("%s = icmp ne i32 %s, 0", breg, reg)
                         return breg
                 case "string_find":
-                        recvVal := e.lowerExpr(v.Recv)
+                        recvVal := recv
                         argVal := e.lowerExpr(v.Args[0])
                         sp, sl := e.extractStrPtrLenFromExpr(recvVal, v.Recv)
                         pp, pl := e.extractStrPtrLenFromExpr(argVal, v.Args[0])
@@ -895,7 +916,7 @@ func (e *Emitter) lowerMethodCall(v *sema.MethodCallExpr) string {
                         e.emitf("%s = call i64 @kova_str_find(i8* %s, i64 %s, i8* %s, i64 %s)", reg, sp, sl, pp, pl)
                         return reg
                 case "string_eq":
-                        recvVal := e.lowerExpr(v.Recv)
+                        recvVal := recv
                         argVal := e.lowerExpr(v.Args[0])
                         sp, sl := e.extractStrPtrLenFromExpr(recvVal, v.Recv)
                         pp, pl := e.extractStrPtrLenFromExpr(argVal, v.Args[0])
@@ -905,7 +926,7 @@ func (e *Emitter) lowerMethodCall(v *sema.MethodCallExpr) string {
                         e.emitf("%s = icmp ne i32 %s, 0", breg, reg)
                         return breg
                 case "string_trim":
-                        recvVal := e.lowerExpr(v.Recv)
+                        recvVal := recv
                         sp, sl := e.extractStrPtrLenFromExpr(recvVal, v.Recv)
                         startOff := e.fresh("str.start")
                         e.emitf("%s = call i64 @kova_str_trim_start(i8* %s, i64 %s)", startOff, sp, sl)
@@ -917,7 +938,7 @@ func (e *Emitter) lowerMethodCall(v *sema.MethodCallExpr) string {
                         e.emitf("%s = call i64 @kova_str_trim_end(i8* %s, i64 %s)", endLen, adjPtr, adjLen)
                         return e.buildString(adjPtr, endLen)
                 case "string_trim_start":
-                        recvVal := e.lowerExpr(v.Recv)
+                        recvVal := recv
                         sp, sl := e.extractStrPtrLenFromExpr(recvVal, v.Recv)
                         startOff := e.fresh("sts.off")
                         e.emitf("%s = call i64 @kova_str_trim_start(i8* %s, i64 %s)", startOff, sp, sl)
@@ -927,25 +948,25 @@ func (e *Emitter) lowerMethodCall(v *sema.MethodCallExpr) string {
                         e.emitf("%s = sub i64 %s, %s", adjLen, sl, startOff)
                         return e.buildString(adjPtr, adjLen)
                 case "string_trim_end":
-                        recvVal := e.lowerExpr(v.Recv)
+                        recvVal := recv
                         sp, sl := e.extractStrPtrLenFromExpr(recvVal, v.Recv)
                         endLen := e.fresh("ste.len")
                         e.emitf("%s = call i64 @kova_str_trim_end(i8* %s, i64 %s)", endLen, sp, sl)
                         return e.buildString(sp, endLen)
                 case "string_to_lower":
-                        recvVal := e.lowerExpr(v.Recv)
+                        recvVal := recv
                         sp, sl := e.extractStrPtrLenFromExpr(recvVal, v.Recv)
                         ptrReg := e.fresh("stl")
                         e.emitf("%s = call i8* @kova_str_to_lower(i8* %s, i64 %s)", ptrReg, sp, sl)
                         return e.buildString(ptrReg, sl)
                 case "string_to_upper":
-                        recvVal := e.lowerExpr(v.Recv)
+                        recvVal := recv
                         sp, sl := e.extractStrPtrLenFromExpr(recvVal, v.Recv)
                         ptrReg := e.fresh("stu")
                         e.emitf("%s = call i8* @kova_str_to_upper(i8* %s, i64 %s)", ptrReg, sp, sl)
                         return e.buildString(ptrReg, sl)
                 case "string_replace":
-                        recvVal := e.lowerExpr(v.Recv)
+                        recvVal := recv
                         oldVal := e.lowerExpr(v.Args[0])
                         newVal := e.lowerExpr(v.Args[1])
                         sp, sl := e.extractStrPtrLenFromExpr(recvVal, v.Recv)
@@ -958,7 +979,7 @@ func (e *Emitter) lowerMethodCall(v *sema.MethodCallExpr) string {
                         e.emitf("%s = call i64 @strlen(i8* %s)", newLenReg, ptrReg)
                         return e.buildString(ptrReg, newLenReg)
                 case "string_repeat":
-                        recvVal := e.lowerExpr(v.Recv)
+                        recvVal := recv
                         nVal := e.lowerExpr(v.Args[0])
                         sp, sl := e.extractStrPtrLenFromExpr(recvVal, v.Recv)
                         ptrReg := e.fresh("srp")
@@ -967,7 +988,7 @@ func (e *Emitter) lowerMethodCall(v *sema.MethodCallExpr) string {
                         e.emitf("%s = call i64 @strlen(i8* %s)", newLenReg, ptrReg)
                         return e.buildString(ptrReg, newLenReg)
                 case "string_split":
-                        recvVal := e.lowerExpr(v.Recv)
+                        recvVal := recv
                         dVal := e.lowerExpr(v.Args[0])
                         sp, sl := e.extractStrPtrLenFromExpr(recvVal, v.Recv)
                         dp, dl := e.extractStrPtrLenFromExpr(dVal, v.Args[0])
@@ -987,7 +1008,7 @@ func (e *Emitter) lowerMethodCall(v *sema.MethodCallExpr) string {
                         return vecReg3
                 case "string_byte_at":
                         // text.byte_at(index) -> u8
-                        recvVal := e.lowerExpr(v.Recv)
+                        recvVal := recv
                         idxVal := e.lowerExpr(v.Args[0])
                         sp, _ := e.extractStrPtrLenFromExpr(recvVal, v.Recv)
                         ptrReg := e.fresh("sba.ptr")
@@ -997,13 +1018,13 @@ func (e *Emitter) lowerMethodCall(v *sema.MethodCallExpr) string {
                         return reg
                 case "string_len_bytes":
                         // text.len_bytes() -> i64
-                        recvVal := e.lowerExpr(v.Recv)
+                        recvVal := recv
                         _, sl := e.extractStrPtrLenFromExpr(recvVal, v.Recv)
                         return sl
                 case "string_as_bytes":
                         // text.as_bytes() -> &str (same pointer+len, just different view)
                         // Returns the &str view of the string's bytes.
-                        recvVal := e.lowerExpr(v.Recv)
+                        recvVal := recv
                         sp, sl := e.extractStrPtrLenFromExpr(recvVal, v.Recv)
                         strReg := e.fresh("sab")
                         e.emitf("%s = insertvalue { i8*, i64 } undef, i8* %s, 0", strReg, sp)
@@ -1015,7 +1036,7 @@ func (e *Emitter) lowerMethodCall(v *sema.MethodCallExpr) string {
                         // Calls the runtime helper kova_str_is_ascii(ptr, len), which
                         // returns 1 if every byte in [ptr, ptr+len) is in 0x00..0x7F,
                         // 0 otherwise. Empty strings are ASCII.
-                        recvVal := e.lowerExpr(v.Recv)
+                        recvVal := recv
                         sp, sl := e.extractStrPtrLenFromExpr(recvVal, v.Recv)
                         reg := e.fresh("sia")
                         e.emitf("%s = call i32 @kova_str_is_ascii(i8* %s, i64 %s)", reg, sp, sl)
@@ -1026,7 +1047,7 @@ func (e *Emitter) lowerMethodCall(v *sema.MethodCallExpr) string {
                         return breg
                 case "string_bytes_eq":
                         // text.bytes_eq(other) -> bool
-                        recvVal := e.lowerExpr(v.Recv)
+                        recvVal := recv
                         argVal := e.lowerExpr(v.Args[0])
                         sp, sl := e.extractStrPtrLenFromExpr(recvVal, v.Recv)
                         pp, pl := e.extractStrPtrLenFromExpr(argVal, v.Args[0])
@@ -1037,7 +1058,7 @@ func (e *Emitter) lowerMethodCall(v *sema.MethodCallExpr) string {
                         return breg
                 case "string_find_byte":
                         // text.find_byte(val) -> i64
-                        recvVal := e.lowerExpr(v.Recv)
+                        recvVal := recv
                         valVal := e.lowerExpr(v.Args[0])
                         sp, sl := e.extractStrPtrLenFromExpr(recvVal, v.Recv)
                         reg := e.fresh("sfb")
@@ -1045,7 +1066,7 @@ func (e *Emitter) lowerMethodCall(v *sema.MethodCallExpr) string {
                         return reg
                 case "string_count_byte":
                         // text.count_byte(val) -> i64
-                        recvVal := e.lowerExpr(v.Recv)
+                        recvVal := recv
                         valVal := e.lowerExpr(v.Args[0])
                         sp, sl := e.extractStrPtrLenFromExpr(recvVal, v.Recv)
                         reg := e.fresh("scb")
@@ -1057,7 +1078,7 @@ func (e *Emitter) lowerMethodCall(v *sema.MethodCallExpr) string {
                         // typed String/&str the result is normally true, but the
                         // API is provided so users can validate bytes from
                         // external sources stored as &str.
-                        recvVal := e.lowerExpr(v.Recv)
+                        recvVal := recv
                         sp, sl := e.extractStrPtrLenFromExpr(recvVal, v.Recv)
                         reg := e.fresh("ivu")
                         e.emitf("%s = call i32 @kova_is_valid_utf8(i8* %s, i64 %s)", reg, sp, sl)
@@ -1068,11 +1089,11 @@ func (e *Emitter) lowerMethodCall(v *sema.MethodCallExpr) string {
                         // text.chars() -> &str (identity view).
                         // Returns the receiver value as-is. The for-loop emitter
                         // handles UTF-8 decoding when iterating over a &str/String.
-                        return e.lowerExpr(v.Recv)
+                        return recv
                 case "string_concat":
                         // text.concat(other) -> String
                         // Uses kova_str_concat to concatenate the two strings
-                        recvVal := e.lowerExpr(v.Recv)
+                        recvVal := recv
                         otherVal := e.lowerExpr(v.Args[0])
                         sp, sl := e.extractStrPtrLenFromExpr(recvVal, v.Recv)
                         op, ol := e.extractStrPtrLenFromExpr(otherVal, v.Args[0])
@@ -1086,7 +1107,7 @@ func (e *Emitter) lowerMethodCall(v *sema.MethodCallExpr) string {
                         // text.strip_prefix(prefix) -> String
                         // If text starts with prefix, returns the remaining part.
                         // Otherwise returns the original text.
-                        recvVal := e.lowerExpr(v.Recv)
+                        recvVal := recv
                         argVal := e.lowerExpr(v.Args[0])
                         sp, sl := e.extractStrPtrLenFromExpr(recvVal, v.Recv)
                         pp, pl := e.extractStrPtrLenFromExpr(argVal, v.Args[0])
@@ -1124,7 +1145,7 @@ func (e *Emitter) lowerMethodCall(v *sema.MethodCallExpr) string {
                         // text.strip_suffix(suffix) -> String
                         // If text ends with suffix, returns the part before it.
                         // Otherwise returns the original text.
-                        recvVal := e.lowerExpr(v.Recv)
+                        recvVal := recv
                         argVal := e.lowerExpr(v.Args[0])
                         sp, sl := e.extractStrPtrLenFromExpr(recvVal, v.Recv)
                         pp, pl := e.extractStrPtrLenFromExpr(argVal, v.Args[0])
@@ -1158,7 +1179,7 @@ func (e *Emitter) lowerMethodCall(v *sema.MethodCallExpr) string {
                         return phiReg
                 case "option_unwrap":
                         // opt.unwrap() -> T: loads is_some, panics if 0, returns value
-                        optVal := e.lowerExpr(v.Recv)
+                        optVal := recv
                         recvTy := v.Recv.Type()
                         if recvTy == nil || !recvTy.IsOption() {
                                 return "undef"
@@ -1186,14 +1207,14 @@ func (e *Emitter) lowerMethodCall(v *sema.MethodCallExpr) string {
                         e.emitf("%s = extractvalue { i8, %s } %s, 1", valReg, elemLL, optVal)
                         return valReg
                 case "option_is_some":
-                        optVal := e.lowerExpr(v.Recv)
+                        optVal := recv
                         isReg := e.fresh("ois.is")
                         e.emitf("%s = extractvalue { i8, %s } %s, 0", isReg, e.llvmType(v.Recv.Type().Elem), optVal)
                         cmpReg := e.fresh("ois.cmp")
                         e.emitf("%s = icmp ne i8 %s, 0", cmpReg, isReg)
                         return cmpReg
                 case "option_is_none":
-                        optVal := e.lowerExpr(v.Recv)
+                        optVal := recv
                         isReg := e.fresh("oin.is")
                         e.emitf("%s = extractvalue { i8, %s } %s, 0", isReg, e.llvmType(v.Recv.Type().Elem), optVal)
                         cmpReg := e.fresh("oin.cmp")
@@ -1201,7 +1222,7 @@ func (e *Emitter) lowerMethodCall(v *sema.MethodCallExpr) string {
                         return cmpReg
                 case "result_unwrap":
                         // res.unwrap() -> T: loads is_ok, panics if 0, returns value
-                        resVal := e.lowerExpr(v.Recv)
+                        resVal := recv
                         recvTy := v.Recv.Type()
                         if recvTy == nil || !recvTy.IsResult() {
                                 return "undef"
@@ -1230,7 +1251,7 @@ func (e *Emitter) lowerMethodCall(v *sema.MethodCallExpr) string {
                         e.emitf("%s = extractvalue { i8, %s, %s } %s, 1", valReg, okLL, errLL, resVal)
                         return valReg
                 case "result_is_ok":
-                        resVal := e.lowerExpr(v.Recv)
+                        resVal := recv
                         recvTy := v.Recv.Type()
                         if recvTy == nil || !recvTy.IsResult() {
                                 return "undef"
@@ -1243,7 +1264,7 @@ func (e *Emitter) lowerMethodCall(v *sema.MethodCallExpr) string {
                         e.emitf("%s = icmp ne i8 %s, 0", cmpReg, isReg)
                         return cmpReg
                 case "result_is_err":
-                        resVal := e.lowerExpr(v.Recv)
+                        resVal := recv
                         recvTy := v.Recv.Type()
                         if recvTy == nil || !recvTy.IsResult() {
                                 return "undef"
@@ -1257,7 +1278,7 @@ func (e *Emitter) lowerMethodCall(v *sema.MethodCallExpr) string {
                         return cmpReg
                 case "to_string":
                         // Convert recv to a String
-                        recvVal := e.lowerExpr(v.Recv)
+                        recvVal := recv
                         recvTy := v.Recv.Type()
                         if recvTy == nil {
                                 return "undef"
@@ -1355,7 +1376,7 @@ func (e *Emitter) lowerMethodCall(v *sema.MethodCallExpr) string {
                         return ""
                 case "hashmap_get":
                         // m.get(key) -> V
-                        mapVal := e.lowerExpr(v.Recv)
+                        mapVal := recv
                         mapTy := v.Recv.Type()
                         if mapTy == nil || !mapTy.IsHashMap() {
                                 return "undef"
@@ -1396,7 +1417,7 @@ func (e *Emitter) lowerMethodCall(v *sema.MethodCallExpr) string {
                         return valReg
                 case "hashmap_contains":
                         // m.contains(key) -> bool
-                        mapVal := e.lowerExpr(v.Recv)
+                        mapVal := recv
                         mapTy := v.Recv.Type()
                         if mapTy == nil || !mapTy.IsHashMap() {
                                 return "undef"
@@ -1520,7 +1541,7 @@ func (e *Emitter) lowerMethodCall(v *sema.MethodCallExpr) string {
                         return ""
                 case "set_contains":
                         // s.contains(key) -> bool
-                        setVal := e.lowerExpr(v.Recv)
+                        setVal := recv
                         setTy := v.Recv.Type()
                         if setTy == nil || !setTy.IsSet() {
                                 return "undef"
@@ -1631,10 +1652,10 @@ func (e *Emitter) lowerMethodCall(v *sema.MethodCallExpr) string {
         reg := e.fresh("mcall")
         if retTy == "void" {
                 e.emitf("call void @%s(%s)", name, strings.Join(args, ", "))
-                e.releaseTempsSince(mark)
+                e.releaseCallTemps(mark, v.Ty)
                 return ""
         }
         e.emitf("%s = call %s @%s(%s)", reg, retTy, name, strings.Join(args, ", "))
-        e.releaseTempsSince(mark)
+        e.releaseCallTemps(mark, v.Ty)
         return reg
 }

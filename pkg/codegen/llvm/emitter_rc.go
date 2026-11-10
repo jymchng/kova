@@ -272,6 +272,88 @@ func (e *Emitter) releaseTempsSince(mark int) {
 	}
 }
 
+// rememberHandleVal records the value `ex` lowered to, when that value is a
+// handle. It is called from lowerExpr for every expression, and read back by
+// noteArgTemp, which is how a call site that has already lowered its operands
+// somewhere else (a builtin's switch, a method's dispatch) still knows which
+// register its temporary lives in.
+func (e *Emitter) rememberHandleVal(ex sema.Expr, val string) {
+	if e.cur == nil || ex == nil || val == "" || !isHandleType(ex.Type()) {
+		return
+	}
+	if e.cur.lastVals == nil {
+		e.cur.lastVals = make(map[sema.Expr]string)
+	}
+	e.cur.lastVals[ex] = val
+}
+
+// noteArgTemp records the argument `a` as an owned temporary when the value it
+// just lowered to is one: `isFreshHandleRef` says the expression built the
+// handle rather than copying one, which is the whole distinction - a copied
+// handle still has its owner, and releasing it here would be one too many.
+//
+// It looks the value up instead of taking it as a parameter because the call
+// sites that need it (the builtin switch, the method dispatch) lower their
+// arguments deep inside a branch and have no register to hand over.
+func (e *Emitter) noteArgTemp(a sema.Expr) {
+	if e.cur == nil || a == nil || !isHandleType(a.Type()) || !isFreshHandleRef(a) {
+		return
+	}
+	val, ok := e.cur.lastVals[a]
+	if !ok || val == "" {
+		return
+	}
+	e.cur.exprTemps = append(e.cur.exprTemps, exprTemp{val: val, ty: a.Type()})
+}
+
+// returnsBorrowedView reports whether a call returning `t` may hand back a
+// pointer *into* one of its arguments rather than a value of its own: a `&str`
+// view (`fn head2(s: String) -> &str { return s[0..2] }`, and the `trim`
+// builtins, which return a `buildString` over the input buffer), a slice, or a
+// raw pointer.
+//
+// Such a call is the one case where the caller must NOT drop an argument
+// temporary: the returned view has no owner of its own, so releasing the buffer
+// it points into would leave the result dangling. The leak that follows is the
+// documented limit (spec/07-memory.md 7.1): a view into a temporary lives as
+// long as the temporary, and nothing names the temporary.
+func returnsBorrowedView(t *sema.Type) bool {
+	if t == nil {
+		return false
+	}
+	switch t.Kind {
+	case sema.TypeStrRef, sema.TypeSlice, sema.TypePtr:
+		return true
+	}
+	return false
+}
+
+// forgetTempsSince drops the temporary records recorded since `mark` without
+// releasing anything, so an object stays alive for a view to point into.
+func (e *Emitter) forgetTempsSince(mark int) {
+	if e.cur == nil {
+		return
+	}
+	if mark < 0 {
+		mark = 0
+	}
+	if mark > len(e.cur.exprTemps) {
+		mark = len(e.cur.exprTemps)
+	}
+	e.cur.exprTemps = e.cur.exprTemps[:mark]
+}
+
+// releaseCallTemps ends a call's temporary scope: it releases the temporaries
+// recorded since `mark`, unless the call returns a borrowed view, in which case
+// it only forgets them.
+func (e *Emitter) releaseCallTemps(mark int, ret *sema.Type) {
+	if returnsBorrowedView(ret) {
+		e.forgetTempsSince(mark)
+		return
+	}
+	e.releaseTempsSince(mark)
+}
+
 // ---- Tracking a `let` with no initializer ----
 
 // rcMarkUninitialised records that `slot` has never held a value, so an

@@ -9,7 +9,49 @@ import (
         "github.com/kova/kova-compiler/pkg/sema"
 )
 
+// lowerBuiltin lowers a builtin call and owns the reference-counting
+// bookkeeping for the handle temporaries its arguments build.
+//
+// A builtin lowers its arguments deep inside its own case branch
+// (`case "println": e.lowerExpr(v.Args[0])`), so the wrapper takes the mark and
+// then asks after the fact which of those arguments produced an owned handle
+// (noteArgTemp reads the value back from lastVals, which lowerExpr records).
+//
+// Two families must not be released here:
+//
+//   - the Option/Result constructors (`Some`, `Ok`, `Err`), which insert the
+//     value into the aggregate *without* a retain - the aggregate takes the
+//     reference over, so releasing it would free the payload the value now
+//     holds;
+//   - anything returning a borrowed view (see returnsBorrowedView), whose
+//     result may point into an argument's buffer.
 func (e *Emitter) lowerBuiltin(v *sema.BuiltinExpr) string {
+	mark := e.tempMark()
+	res := e.lowerBuiltinInner(v)
+	if !builtinTakesOverArg(v.Name) {
+		for _, a := range v.Args {
+			e.noteArgTemp(a)
+		}
+		e.releaseCallTemps(mark, v.Ty)
+	} else {
+		e.forgetTempsSince(mark)
+	}
+	return res
+}
+
+// builtinTakesOverArg reports whether a builtin stores its argument into a value
+// without retaining it, so the argument's reference moves into that value and
+// the caller must not release it.
+func builtinTakesOverArg(name string) bool {
+	switch name {
+	case "some_ctor", "ok_ctor", "err_ctor":
+		// `insertvalue` of the payload: the aggregate owns the reference.
+		return true
+	}
+	return false
+}
+
+func (e *Emitter) lowerBuiltinInner(v *sema.BuiltinExpr) string {
         switch v.Name {
         case "print", "eprint":
                 // Build a single argument by concatenating all parts

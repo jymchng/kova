@@ -334,22 +334,33 @@ Two limits are recorded rather than papered over:
 - A local of an `async` function lives in the state struct that outlives the
   poll call that created it, so it is not released at scope exit; the
   environment's lifetime governs it instead.
-- A handle built while lowering a call's *argument* — the result of an inner
-  call handed straight to an outer one, or a view copied to satisfy a parameter
-  type — is named by no local, and no callee can free it either: a callee
-  borrows its parameters rather than owning them (`ownHandleSlot` records `let`
-  slots and assignment targets, never a parameter slot, so no release is
-  emitted for one). The caller therefore releases it once the call has returned,
-  which is what `exprTemp`/`releaseTempsSince` in `pkg/codegen/llvm/emitter_rc.go`
-  do for the function, method and through-value call paths. A value the
-  expression merely *copies* — a variable read, a field read, an index read — is
-  not recorded: the copy borrows the owner's reference for the duration of the
-  call and the owner still releases it, so a release here would be one too many.
-  `tests/integration/test_rc_call_arg_temp.kova` pins both halves: 1 000
-  iterations of `width(label(i))` leave the live-byte total unchanged and free
-  one buffer per iteration, where before this existed the same loop left 7 890
-  bytes alive with nothing freed and `gc_collect()` found nothing to reclaim,
-  because a leaked count-1 object is not a cycle.
+- A handle built while lowering an expression that *consumes* it - the result of
+  an inner call handed straight to an outer one, a method's receiver
+  (`label(i).len()`), an operand of a string concatenation or comparison
+  (`"pre-" + label(i)`), or a builtin's argument (`println(label(i))`) - is named
+  by no local, and no callee can free it either: a callee borrows its parameters
+  rather than owning them (`ownHandleSlot` records `let` slots and assignment
+  targets, never a parameter slot, so no release is emitted for one). The caller
+  therefore releases it once the consumer has returned, which is what
+  `exprTemp`/`releaseCallTemps` in `pkg/codegen/llvm/emitter_rc.go` do for the
+  function, method, through-value, builtin and string-operator paths. Two
+  exceptions keep the rule honest:
+  - a value the expression merely *copies* - a variable read, a field read, an
+    index read - is not recorded: the copy borrows the owner's reference for the
+    duration of the call and the owner still releases it, so a release here would
+    be one too many;
+  - a consumer that hands back a *view into* its input (`fn head2(s: String) ->
+    &str { return s[0..2] }`, the `trim` builtins) does not release the
+    argument, because the result would then point at freed bytes. A view into a
+    temporary therefore keeps that temporary alive for the life of the program,
+    which is the shape of this limit that remains.
+  `tests/integration/test_rc_call_arg_temp.kova` and `test_rc_expr_temp.kova`
+  pin the rule: 500-1 000 iterations of each shape leave the live-byte total
+  unchanged and free one buffer per iteration, where before this existed the same
+  loops leaked (measured: 7 890 bytes and no frees for the argument case, 4 780
+  for a receiver whose builtin branch lowered it twice, 2 390 for an operand and
+  for a builtin argument) and `gc_collect()` found nothing to reclaim, because a
+  leaked count-1 object is not a cycle.
 
 One representation limit is not a leak but a shared-state rule. A `fn(T) -> R`
 value is a bare code pointer, so a capturing closure coerced to it cannot carry
@@ -576,7 +587,8 @@ bounds; chapter 11 records this deviation. `Vec` cannot be indexed directly
   was the last tranche of the runtime port, and chapter 08 §5.1 records it.
 - Executable evidence for counts and cycles:
   `tests/integration/test_rc_free_at_zero.kova`,
-  `test_rc_call_arg_temp.kova`, `test_rc_cycle_collected.kova`,
+  `test_rc_call_arg_temp.kova`, `test_rc_expr_temp.kova`,
+  `test_rc_cycle_collected.kova`,
   `test_rc_cycle_no_leak.kova`, `test_gc_reclaim.kova`, `test_gc_live_set.kova`.
 - The toolchain dependence §7.4 records, and the guard against its return:
   `pkg/harness/rc_runtime_test.go` (`TestRuntimeHasNoTracingOrStackScanningCollector`
