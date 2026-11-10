@@ -1,0 +1,17 @@
+// test_const_string_not_constant.kova - an owned String cannot be a `const`.
+//
+// The initializer is a literal, so the old E-CONST-004
+//
+//   constant A must be initialised with a constant expression: a literal,
+//   another constant, or arithmetic or comparison on those
+//
+// was answering the wrong question: the expression is as constant as it can be.
+// An owned `String` is a heap allocation made at run time, so it is not a value
+// the compiler can know before the program starts. The message must say that and
+// name the spelling that works, `&str`, which is a borrowed view of bytes that do
+// live at compile time.
+pub const A: String = "x"
+
+fn main() {
+    println(A)
+}

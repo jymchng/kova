@@ -146,7 +146,7 @@ func (c *checker) checkConst(con *Const) {
 	folded := c.foldConstExpr(val)
 	if folded == nil {
 		if _, alreadyReported := val.(*UnitLit); !alreadyReported {
-			c.bag.Error(diagnostics.EConst004, span, "constant %s must be initialised with a constant expression: a literal, another constant, or arithmetic or comparison on those", con.Name)
+			c.reportConstNotConstant(con, declared, span)
 		}
 		return
 	}
@@ -159,6 +159,90 @@ func (c *checker) checkConst(con *Const) {
 	if con.Type == nil {
 		con.Type = c.prog.Types.Unit
 	}
+}
+
+// reportConstNotConstant explains why a constant's initializer is not a
+// compile-time value.
+//
+// The generic message - "must be initialised with a constant expression: a
+// literal, another constant, or arithmetic or comparison on those" - is right
+// for an expression the folder cannot reduce: a call, a read of a local, a
+// field access. It is *wrong* for a type that owns heap storage, because there
+// the initializer is already as constant as it can be. `pub const A: String =
+// "x"` is a literal; the reason it cannot be a constant is that an owned
+// `String` has to be allocated at run time. Answering a literal with "must be a
+// literal" sends the reader looking for a problem in an expression that has
+// none - it is what blocked the AST mirror from declaring `Code` as a `String`
+// until it became a `&str`, and the message gave no hint that `&str` was the
+// spelling that works.
+//
+// Which types own storage is decided by staticTypeAllowed, the same recursive
+// walk a `static` uses to reject an owned handle. Sharing it means the two
+// constant positions agree, and an aggregate that merely *hides* an owner
+// (`struct S { name: String }`) is explained the same way as a bare `String`
+// rather than falling back to the generic message. An array or struct of
+// scalars stays on the generic path: it owns nothing, so allocation is not the
+// reason its initializer was refused.
+func (c *checker) reportConstNotConstant(con *Const, declared *Type, span diagnostics.Span) {
+	if declared != nil && !staticTypeAllowed(declared) {
+		if declared.Kind == TypeString {
+			c.bag.Error(diagnostics.EConst007, span,
+				"constant %s of type %s cannot be a compile-time constant: an owned `String` is allocated at run time, so it is not a value the compiler can know before the program starts; declare it `&str`, a borrowed view of compile-time bytes, or build the `String` at run time",
+				con.Name, constDeclaredTypeLabel(con, declared))
+			return
+		}
+		c.bag.Error(diagnostics.EConst007, span,
+			"constant %s of type %s cannot be a compile-time constant: the type owns heap storage that is allocated at run time; build it at run time instead",
+			con.Name, constDeclaredTypeLabel(con, declared))
+		return
+	}
+	c.bag.Error(diagnostics.EConst004, span, "constant %s must be initialised with a constant expression: a literal, another constant, or arithmetic or comparison on those", con.Name)
+}
+
+// constDeclaredTypeLabel names the type a constant was declared with, for the
+// allocating-type diagnostic.
+//
+// A `type A = B` alias is transparent: resolving the annotation yields `B`, so
+// printing only the resolved type would answer a declaration written `S` with a
+// message about `String`, and the reader would have to work out that the two are
+// the same type. Both spellings are therefore given when the alias actually
+// renames something.
+//
+// The written spelling is preferred whenever it is a complete name - an
+// annotation without generic arguments - because it is what the reader typed. A
+// generic annotation keeps the resolved spelling (`Vec<i32>`, not the bare
+// `Vec` the annotation's own path records without its arguments), and a
+// same-named type is named once, so a nominal type is not reported as
+// "`P`, which denotes `.::P`" - that module qualifier is a display defect of its
+// own and this message must not inherit it.
+func constDeclaredTypeLabel(con *Const, resolved *Type) string {
+	resolvedName := resolved.String()
+	if con.Decl != nil {
+		if nt, ok := con.Decl.Type.(*ast.NamedType); ok && nt != nil && len(nt.Args) == 0 {
+			written := strings.Join(nt.Path, "::")
+			if written == "" {
+				return "`" + resolvedName + "`"
+			}
+			if written != constTypeBaseName(resolvedName) {
+				return "`" + written + "` (which denotes `" + resolvedName + "`)"
+			}
+			return "`" + written + "`"
+		}
+	}
+	return "`" + resolvedName + "`"
+}
+
+// constTypeBaseName strips the generic arguments and the module qualifier from a
+// rendered type, leaving the name the type is declared under: `.::Pair<i32>`
+// becomes `Pair`.
+func constTypeBaseName(name string) string {
+	if i := strings.IndexByte(name, '<'); i >= 0 {
+		name = name[:i]
+	}
+	if i := strings.LastIndex(name, "::"); i >= 0 {
+		name = name[i+2:]
+	}
+	return name
 }
 
 // foldConstExpr reduces a lowered expression to the literal a constant stands

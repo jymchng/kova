@@ -249,7 +249,7 @@ knows to look at a call's argument list. The areas and their scopes are:
 | `BYTES` | byte strings used as text | 1 |
 | `CALL` | calls, methods, builtins, patterns, field access, unknown names | 120 |
 | `CLI` | command-line driver and external tools | 6 |
-| `CONST` | constants and const generics | 10 |
+| `CONST` | constants and const generics | 11 |
 | `CONV` | `?` error conversion and `From` impls | 13 |
 | `CTOR` | enum/variant construction | 5 |
 | `DEC` | decorators | 4 |
@@ -499,7 +499,7 @@ condition, not the exact rendered message, which may be reworded.
 | BYTES — Byte strings | 1 | 1 | 0 |
 | CALL — Calls, methods, patterns, and builtins | 120 | 119 | 1 |
 | CLI — Command-line driver | 6 | 6 | 0 |
-| CONST — Constants and const generics | 10 | 10 | 0 |
+| CONST — Constants and const generics | 11 | 11 | 0 |
 | CONV — Error conversion (`?` and `From`) | 13 | 13 | 0 |
 | CTOR — Enum and variant construction | 5 | 5 | 0 |
 | DEC — Decorators | 4 | 4 | 0 |
@@ -525,7 +525,7 @@ condition, not the exact rendered message, which may be reworded.
 | USE — Imports and visibility | 6 | 6 | 0 |
 | WHERE — `where` clauses | 4 | 4 | 0 |
 | WITH — `with` statements | 5 | 4 | 1 |
-| **Total** | **342** | **335** | **7** |
+| **Total** | **343** | **336** | **7** |
 
 The totals are the codes the registry declares, counted from
 `pkg/diagnostics/codes.go`. A retired area is not counted: the seven
@@ -734,6 +734,7 @@ correct.
 | `E-CONST-004` | error | constant <text> must be initialised with a constant expression: a literal, another constant, or arithmetic or comparison on those |
 | `E-CONST-005` | error | constant expression value <text> does not fit in <text> |
 | `E-CONST-006` | error | division by zero in constant expression |
+| `E-CONST-007` | error | constant <text> of type <text> cannot be a compile-time constant: the type owns heap storage and has to be allocated at run time |
 | `E-CONST-EVAL` | error | const generic argument cannot be evaluated at compile time: <text> |
 | `E-CONST-MISMATCH` | error | const generic arguments disagree for <text>: <number> and <number> |
 | `E-CONST-RANGE` | error | const generic value <number> is out of range for <text> |

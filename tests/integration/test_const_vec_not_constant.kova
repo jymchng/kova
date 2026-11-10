@@ -1,0 +1,12 @@
+// test_const_vec_not_constant.kova - the rule is about ownership, not String.
+//
+// A `Vec` (like a `Set`, a `HashMap`, or any aggregate that holds one) has to be
+// allocated and filled at run time, so the reason it cannot be a constant is the
+// same one that applies to `String`. The message names the type and the general
+// rule, and points at building the value at run time, which is the only spelling
+// that can work for a growable container.
+pub const V: Vec[i32] = Vec::new[i32]()
+
+fn main() {
+    println(V.len())
+}

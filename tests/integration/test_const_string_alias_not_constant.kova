@@ -1,0 +1,14 @@
+// test_const_string_alias_not_constant.kova - the same rule through an alias.
+//
+// `type S = String` is transparent: resolving the annotation yields `String`, so
+// a message that printed only the resolved type would answer `const B: S` with a
+// sentence about a type the program never wrote. Both spellings are named - the
+// one the declaration used and the one the rule is about - because the alias is
+// the reason the two have to be connected.
+type S = String
+
+pub const B: S = "x"
+
+fn main() {
+    println(B)
+}

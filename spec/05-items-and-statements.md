@@ -419,6 +419,31 @@ Anything else is `E-CONST-004` at the declaration. A constant defined in terms o
 itself, directly or through a cycle, is reported as a cycle. Division by zero in
 a constant expression is an error.
 
+A constant whose type **owns heap storage** cannot exist at all, and is reported
+as `E-CONST-007` naming the type. The reason is not that the initializer is
+insufficiently constant — `pub const A: String = "x"` has a literal — but that
+the value would have to be allocated at run time, so it is not something the
+compiler can know before the program starts. An owned `String`, `Vec`, `Set`,
+`HashMap`, closure environment or trait object is in this class, and so is any
+struct, enum, tuple or array that holds one anywhere inside it: a `struct P {
+name: String }` owns storage through its field. The message names the type as
+declared — an alias is reported with both spellings, since `type S = String`
+resolves transparently and the reader wrote `S` — and, for `String`, the spelling
+that works:
+
+```kova
+const NAME: &str = "kova"          // OK: the bytes are compile-time data
+// const OWNED: String = "kova"    // E-CONST-007: a String is allocated at run time
+```
+
+A `&str` constant is a borrowed view of bytes that do live at compile time, which
+is why it can be a constant where a `String` cannot. `&[T]` and `&T` are borrowed
+in the same way; a `[T; N]` of scalars owns nothing and stays on the `E-CONST-004`
+path, because allocation is not why its initializer was refused. A `static` may
+not hold an owning type either, for the different reason that no scope ever ends
+for a global (see `E-CONST-UNSUPPORTED`); a runtime that needs such a value
+stores a raw pointer and fills it before use.
+
 A constant is folded at compile time: a use of its name is the literal it stands
 for. It has no runtime storage and works in every position a literal works in,
 including an array length (`[T; N]`) and a repeat count (`[value; N]`).
@@ -992,6 +1017,7 @@ The principal item and statement diagnostics are:
 | `E-ASSOC-BOUND` | associated type does not satisfy its bound |
 | `E-ASSOC-OBJECT` | trait object with an associated type |
 | `E-CONST-004` | initializer is not a constant expression |
+| `E-CONST-007` | the type owns heap storage, so it cannot be a compile-time constant |
 | `E-CONST-EVAL` | const generic argument cannot be evaluated |
 | `E-CONST-MISMATCH` | two const arguments for one parameter disagree |
 | `E-CONST-RANGE` | const argument does not fit its declared type |

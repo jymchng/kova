@@ -229,6 +229,7 @@ const (
 	EConst004      Code = "E-CONST-004"
 	EConst005      Code = "E-CONST-005"
 	EConst006      Code = "E-CONST-006"
+	EConst007      Code = "E-CONST-007"
 	EConstEval     Code = "E-CONST-EVAL"
 	EConstMismatch Code = "E-CONST-MISMATCH"
 	EConstRange    Code = "E-CONST-RANGE"
@@ -710,6 +711,7 @@ var registryEntries = []Entry{
 	{Code: EConst004, Severity: SeverityError, Summary: "constant <text> must be initialised with a constant expression: a literal, another constant, or arithmetic or comparison on those"},
 	{Code: EConst005, Severity: SeverityError, Summary: "constant expression value <text> does not fit in <text>"},
 	{Code: EConst006, Severity: SeverityError, Summary: "division by zero in constant expression"},
+	{Code: EConst007, Severity: SeverityError, Summary: "constant <text> of type <text> cannot be a compile-time constant: the type owns heap storage and has to be allocated at run time"},
 	{Code: EConstEval, Severity: SeverityError, Summary: "const generic argument cannot be evaluated at compile time: <text>"},
 	{Code: EConstMismatch, Severity: SeverityError, Summary: "const generic arguments disagree for <text>: <number> and <number>"},
 	{Code: EConstRange, Severity: SeverityError, Summary: "const generic value <number> is out of range for <text>"},

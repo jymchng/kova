@@ -1,0 +1,1 @@
+error[E-CONST-007]: constant A of type `String` cannot be a compile-time constant: an owned `String` is allocated at run time, so it is not a value the compiler can know before the program starts; declare it `&str`, a borrowed view of compile-time bytes, or build the `String` at run time

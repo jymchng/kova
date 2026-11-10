@@ -1,0 +1,1 @@
+error[E-CONST-007]: constant V of type `Vec<i32>` cannot be a compile-time constant: the type owns heap storage that is allocated at run time; build it at run time instead
