@@ -157,6 +157,34 @@ pub fn dnum(v: i64) {
     }
 }
 
+// dunum appends a decimal uint64. Go's `%d` on a uint64 prints the unsigned
+// magnitude, so an `IntLit` whose magnitude does not fit in an int64 (the
+// corpus has `18446744073709551615`) must not go through dnum, which would
+// render the two's-complement value as -1. Same digit buffer as dnum, same
+// two-spaces-per-level caller.
+pub fn dunum(v: u64) {
+    if v == 0 {
+        byte(48)
+        return
+    }
+    if !d_ready {
+        d_dig = malloc(24)
+        d_ready = true
+    }
+    let mut m = v
+    let mut k: i64 = 0
+    while m > 0 {
+        (*(d_dig + k)) = (48 + ((m % 10) as i64)) as u8
+        m = m / 10
+        k = k + 1
+    }
+    let mut i: i64 = 0
+    while i < k {
+        byte((*(d_dig + (k - 1 - i))) as i64)
+        i = i + 1
+    }
+}
+
 // dbool appends Go's spelling of a bool, which is what a bool field prints.
 pub fn dbool(v: bool) {
     if v {

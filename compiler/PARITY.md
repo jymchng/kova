@@ -188,13 +188,25 @@ which one it speaks:
   Known residue on the way
   to the full grammar, measured with `scripts/parity-corpus.py` against a
   `frontdump` and a `kfront` both freshly built from this tree after the
-  expression-position control-flow, NamedType-span, call-argument-widening and
-  comprehension landings on top of `de22229`: of the 849 corpus files 450 are
-  byte-identical, 104 are accepted but dump differently (the parser accepts a
-  construct it does not yet mirror), 294 are refused with exit 2 and 1 crashes
-  instead of refusing.
-  The divergences and the last crash are the next parser goals; none of them is
-  agreement.
+  expression-position control-flow, NamedType-span, call-argument-widening,
+  comprehension, unit-variant-`RestIndex` and `UVal`-width landings on top of
+  `de22229`: of the 849 corpus files 471 are
+  byte-identical, 84 are accepted but dump differently (the parser accepts a
+  construct it does not yet mirror), 294 are refused with exit 2 and none
+  crashes.
+  The divergences are the next parser goals; none of them is agreement.
+
+  Two of the dump rules the corpus pinned down are worth naming, because both
+  were invisible in the tree's shape and only a byte diff could show them. A
+  unit enum pattern (`Shape::Point` in a match arm) carries `RestIndex: 0`, not
+  the `-1` the tuple and struct payload forms use: stage-0 builds that node with
+  a composite literal that sets neither `HasRest` nor `RestIndex`, so the field
+  keeps its zero value, and the 19 fixtures whose first difference was that line
+  are now byte-identical. And `IntLit.UVal` is a `uint64` printed by Go's `%d`,
+  so a magnitude above the `int64` range renders unsigned: the corpus's
+  `18446744073709551615` printed as `-1` (and the same node crashed the driver
+  in `test_int_lit_u64_into_i64.kova`) until `dumpio::dunum` gained an unsigned
+  path, which is what removed the last crash.
 
   The comprehension landing closed 25 refusals at once and showed how the
   refusal histogram hides shared grammar: 13 of the fixtures it unblocked never

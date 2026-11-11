@@ -2509,7 +2509,7 @@ fn dump_IntLit(v: ast::IntLit, ind: i64) {
     dumpio::put("\n")
     dumpio::ind(ind + 2)
     dumpio::put("UVal: ") 
-    dumpio::dnum(v.u_val)
+    dumpio::dunum(v.u_val)
     dumpio::put("\n")
     dumpio::ind(ind + 2)
     dumpio::put("Big: ") 

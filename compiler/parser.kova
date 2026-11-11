@@ -2949,7 +2949,11 @@ fn parse_ident_pattern(start: i64) -> ast::Pattern {
         turbofish_type_args: new_types(),
         turbofish_args: new_turbofish(),
         has_rest: false,
-        rest_index: -1,
+        // stage-0 builds this node with a composite literal that sets neither
+        // HasRest nor RestIndex, so a unit variant pattern carries the zero
+        // value 0 -- not the -1 the two payload forms use. The dump prints the
+        // field, so the difference is visible on every `Enum::Variant` arm.
+        rest_index: 0,
     })
 }
 
