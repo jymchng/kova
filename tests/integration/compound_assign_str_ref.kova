@@ -1,0 +1,11 @@
+// compound_assign_str_ref.kova - a borrowed `&str` cannot own an append.
+//
+// `let mut s = "a"` infers `&str` (a borrowed view). Appending allocates a
+// buffer, and a borrowed view cannot own it, so `s += "b"` is refused and the
+// message points at the annotation that fixes it.
+
+fn main() {
+    let mut s = "a"
+    s += "b"
+    println(s)
+}

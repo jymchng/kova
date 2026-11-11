@@ -1,0 +1,11 @@
+// compound_assign_string_sub.kova - a String supports appending only.
+//
+// `+=` on an owned String is the concatenation, so it appends. The other
+// arithmetic forms have no meaning for a string, and the message says which
+// one does.
+
+fn main() {
+    let mut s: String = "a"
+    s -= "b"
+    println(s)
+}

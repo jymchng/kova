@@ -1,0 +1,25 @@
+// test_compound_assign_deref.kova - a compound assignment through a raw pointer.
+//
+// `*p += 1u8` and `(*h).magic += 41u32` write heap storage the way
+// `test_assign_through_deref.kova` writes it with `=`. The address is computed
+// once from the pointer expression and the same address is loaded from and
+// stored to, so the field the statement reads is the field it writes.
+
+struct Header {
+    magic: u32
+    len: u32
+}
+
+fn main() {
+    let p: *u8 = malloc(16)
+    *p = 65u8
+    *p += 1u8
+    println((*p) as i32)        // 66
+
+    let h: *Header = p as *Header
+    (*h).magic = 1u32
+    (*h).magic += 41u32
+    println((*h).magic as i64)  // 42
+    (*h).len += 2u32
+    println((*h).len as i64)    // 2
+}

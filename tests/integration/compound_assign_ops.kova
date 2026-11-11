@@ -1,0 +1,83 @@
+// compound_assign_ops.kova - every compound assignment form applies its operator.
+//
+// `x += 1` means `x = x + 1`: the statement reads the place, applies the
+// operator and stores the result. Until this was implemented the lowering
+// carried the operator in the HIR and never read it, so *every* compound
+// assignment behaved as a plain store of the right-hand side - `let mut x = 5;
+// x += 1` printed 1, `y *= 3` printed 3, and `s += "b"` replaced the string
+// instead of appending.
+//
+// Each case below prints the value after the statement, so the expected output
+// is the arithmetic itself: a lowering that drops the operator produces the
+// right-hand side of each statement instead, and the diff names the statement.
+//
+// The target kinds are covered too: a local, a field, an array element and a
+// string, because they reach the store by different paths (a slot, a GEP on a
+// struct, a GEP on an array, and an owning handle).
+
+struct Counter {
+    hits: i32,
+    ratio: f64,
+}
+
+fn main() {
+    // Arithmetic on integers, all five forms.
+    let mut x = 5
+    x += 1
+    println(x)          // 6
+    x -= 20
+    println(x)          // -14
+    x *= 3
+    println(x)          // -42
+    x /= 4
+    println(x)          // -10   (integer division truncates toward zero)
+    x %= 6
+    println(x)          // -4
+
+    // Bitwise operators and the shifts.
+    let mut bits = 6
+    bits <<= 2
+    println(bits)       // 24
+    bits >>= 1
+    println(bits)       // 12
+    bits &= 10
+    println(bits)       // 8
+    bits |= 5
+    println(bits)       // 13
+    bits ^= 3
+    println(bits)       // 14
+
+    // Floats get the float instructions, not the integer ones.
+    let mut f = 1.5
+    f += 2.25
+    println(f)          // 3.75
+    f -= 0.75
+    println(f)          // 3
+    f *= 2.0
+    println(f)          // 6
+    f /= 4.0
+    println(f)          // 1.5
+
+    // An owned String appends: `+` allocates the concatenation and the result
+    // is an owned String, so the statement appends rather than replaces.
+    let mut s: String = "ab"
+    s += "cd"
+    println(s)          // abcd
+
+    // A field of a struct, read back through the struct.
+    let mut c = Counter { hits: 1, ratio: 1.5 }
+    c.hits += 41
+    c.ratio *= 2.0
+    println(c.hits)     // 42
+    println(c.ratio)    // 3
+
+    // An array element: the address is computed once and the same address is
+    // loaded from and stored to.
+    let mut a = [1, 2, 3]
+    a[1] += 10
+    println(a[0])       // 1
+    println(a[1])       // 12
+    println(a[2])       // 3
+
+    println("done")
+}

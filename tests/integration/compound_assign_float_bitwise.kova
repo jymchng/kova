@@ -1,0 +1,14 @@
+// compound_assign_float_bitwise.kova - a compound assignment the type cannot support.
+//
+// `f %= 0.5` on an f64 type-checked before this: the right-hand side is
+// assignable to the target either way, so nothing looked at the operator, and
+// the emitter had no remainder instruction for a float. The statement
+// therefore had no arithmetic to perform.
+//
+// E-TYPE-009 names the operator, the type and the rewrite.
+
+fn main() {
+    let mut f = 4.0
+    f %= 0.5
+    println(f)
+}

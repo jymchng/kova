@@ -760,7 +760,22 @@ A dereference needs no parentheses: `*p = v` is the spelling, not
 records why the second used to be the only one that worked.
 
 A compound assignment `place op= value` reads the place, applies `op`, and writes
-the result back. The place is evaluated once.
+the result back. The place is evaluated once: `a[f()] += 1` calls `f` once, and
+`(*h).magic += 1` reads and writes the field through the one address `h` names.
+
+The operator is applied to two values of the place's own type, so it must have a
+meaning for that type - the same set chapter 04 defines for the binary form:
+
+- integers and `char`: all ten operators;
+- floats: `+ - * /` (the typed literal types included);
+- an owned `String`: `+` only, which appends;
+- a borrowed `&str`: none, because the concatenation allocates a buffer and a
+  borrowed view cannot own it;
+- everything else - structs, enums, tuples, `bool` - none.
+
+A form outside that set is `E-TYPE-044`, which names the statement's operator and
+the target's type, and the message gives the rewrite when there is one
+(`f %= 0.5` on an `f64` says `%` is defined for integers only).
 
 The reference checker does not enforce that a binding was declared `mut` before
 assignment (chapter 11).

@@ -1,0 +1,17 @@
+// compound_assign_struct.kova - a struct has no arithmetic.
+//
+// `p += q` type-checked before this for the same reason as the float case: the
+// value was assignable to the target, so nothing asked whether the operator
+// meant anything for a struct.
+
+struct Pair {
+    a: i32,
+    b: i32,
+}
+
+fn main() {
+    let mut p = Pair { a: 1, b: 2 }
+    let q = Pair { a: 3, b: 4 }
+    p += q
+    println(p.a)
+}

@@ -338,6 +338,15 @@ func (c *checker) checkStmt(s ast.Stmt) Stmt {
 		// `v = Square { s: 3 }` on a `let mut v: dyn Shape` left a bare
 		// struct value in a fat-pointer slot and llc rejected the module
 		// ("'%sval.15' defined with type '{ i32 }' but expected '{ ptr, ptr }'").
+		// A compound assignment applies an operator to the value the place
+		// already holds, so it is only meaningful when that operator has an
+		// instruction for the place's type. Nothing checked this before:
+		// `f %= 0.5` on an f64 and `p += q` on a struct both type-checked
+		// (the value is assignable to the target either way) and then had no
+		// arithmetic to perform.
+		if targetTy != nil {
+			c.checkCompoundAssign(v.Op, targetTy, v.S)
+		}
 		var val Expr
 		if targetTy != nil {
 			val = c.expectExpr(v.Value, targetTy)

@@ -57,6 +57,21 @@ import (
 // payload start, and it never frees an object no owner has claimed - but the
 // rules above are what keep the counts balanced rather than merely safe.
 
+// compoundBaseOp returns the operator a compound assignment applies, or "" for
+// a plain `=`.
+//
+// The parser records the statement's spelling (`"+="`, `">>="`) in the HIR and
+// the lowering needs the operator behind it (`"+"`, `">>"`). Keeping this in one
+// place means the set of compound forms the language accepts is listed once,
+// rather than in the parser, the checker and the emitter separately.
+func compoundBaseOp(op string) string {
+	if len(op) < 2 || op[len(op)-1] != '=' || op == "=" || op == "==" || op == "!=" ||
+		op == "<=" || op == ">=" {
+		return ""
+	}
+	return op[:len(op)-1]
+}
+
 // isHandleType reports whether a value of type t is a reference-counted
 // handle: a value that owns a managed allocation through one of its words.
 func isHandleType(t *sema.Type) bool {

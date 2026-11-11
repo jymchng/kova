@@ -1,0 +1,28 @@
+// test_compound_assign_single_eval.kova - the target path is evaluated once.
+//
+// `place op= value` is not a desugaring to `place = place op value` at the
+// source level: that spelling evaluates the place's path twice, so
+// `a[next_index()] += 5` would call `next_index` twice and could read one
+// element while writing another. The lowering computes the place's address
+// once, loads through it, applies the operator and stores through the same
+// address.
+//
+// The counter below makes the difference visible: it prints 1, not 2.
+
+struct Counter {
+    calls: i64
+}
+
+fn next_index(c: *Counter) -> i64 {
+    (*c).calls += 1
+    return 1
+}
+
+fn main() {
+    let mut c = Counter { calls: 0 }
+    let p: *Counter = (&c) as *Counter
+    let mut a = [10, 20, 30]
+    a[next_index(p)] += 5
+    println(a[1])           // 25
+    println((*p).calls)     // 1
+}

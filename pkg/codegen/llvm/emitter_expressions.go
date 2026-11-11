@@ -1132,58 +1132,25 @@ func (e *Emitter) lowerBinary(v *sema.BinaryExpr) string {
 		r = e.coerce(r, rty, ty)
 	}
 	lt := e.llvmType(ty)
+	// The ten arithmetic/bitwise operators go through emitArithOp, which
+	// compound assignment (`x += 1`) uses as well, so the two positions cannot
+	// disagree about which instruction a type gets.
+	switch v.Op {
+	case "+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>":
+		if res, ok := e.emitArithOp(v.Op, l, r, ty); ok {
+			return res
+		}
+		// No instruction for this pair - `%` on a float, `+` on a struct. The
+		// checker accepts those operand types (chapter 11 of the specification
+		// records the gap), so the module is malformed rather than merely
+		// unlowerable, and returning a register nothing defines keeps that
+		// failure where it was: llc rejects the module by name. Inventing a
+		// value here would turn "this cannot be compiled" into "this compiles
+		// to something else", which is the worse of the two.
+		return e.fresh("tmp")
+	}
 	reg := e.fresh("tmp")
 	switch v.Op {
-	case "+":
-		if ty.IsInteger() {
-			e.emitf("%s = add %s %s, %s", reg, lt, l, r)
-		} else if ty.IsFloat() {
-			e.emitf("%s = fadd %s %s, %s", reg, lt, l, r)
-		}
-	case "-":
-		if ty.IsInteger() {
-			e.emitf("%s = sub %s %s, %s", reg, lt, l, r)
-		} else if ty.IsFloat() {
-			e.emitf("%s = fsub %s %s, %s", reg, lt, l, r)
-		}
-	case "*":
-		if ty.IsInteger() {
-			e.emitf("%s = mul %s %s, %s", reg, lt, l, r)
-		} else if ty.IsFloat() {
-			e.emitf("%s = fmul %s %s, %s", reg, lt, l, r)
-		}
-	case "/":
-		if ty.IsInteger() {
-			if ty.IsSigned() {
-				e.emitf("%s = sdiv %s %s, %s", reg, lt, l, r)
-			} else {
-				e.emitf("%s = udiv %s %s, %s", reg, lt, l, r)
-			}
-		} else if ty.IsFloat() {
-			e.emitf("%s = fdiv %s %s, %s", reg, lt, l, r)
-		}
-	case "%":
-		if ty.IsInteger() {
-			if ty.IsSigned() {
-				e.emitf("%s = srem %s %s, %s", reg, lt, l, r)
-			} else {
-				e.emitf("%s = urem %s %s, %s", reg, lt, l, r)
-			}
-		}
-	case "&":
-		e.emitf("%s = and %s %s, %s", reg, lt, l, r)
-	case "|":
-		e.emitf("%s = or %s %s, %s", reg, lt, l, r)
-	case "^":
-		e.emitf("%s = xor %s %s, %s", reg, lt, l, r)
-	case "<<":
-		e.emitf("%s = shl %s %s, %s", reg, lt, l, r)
-	case ">>":
-		if ty.IsSigned() {
-			e.emitf("%s = ashr %s %s, %s", reg, lt, l, r)
-		} else {
-			e.emitf("%s = lshr %s %s, %s", reg, lt, l, r)
-		}
 	case "==":
 		switch {
 		case ty.IsFloat():
@@ -1248,6 +1215,100 @@ func (e *Emitter) lowerBinary(v *sema.BinaryExpr) string {
 		return l
 	}
 	return reg
+}
+
+// emitArithOp emits the instruction for one of the ten arithmetic/bitwise
+// operators over two operands already computed in type ty, and reports whether
+// it emitted one. `op` is the bare operator (`"+"`, not `"+="`).
+//
+// Two positions apply the same operator to a value of the same type: a binary
+// expression (`a + b`) and a compound assignment (`a += b`, which is `a = a + b`
+// over the value the place already holds). They share this table so a type can
+// never get an instruction in one position and none in the other - which is
+// exactly how `x += 1` came to store `1`: the assignment lowering never applied
+// the operator at all, so the half that decides the instruction had nothing to
+// disagree with.
+//
+// false means the pair has no instruction: `%` and the shifts are defined for
+// integers, `&`, `|`, `^` for integers and `bool`, `+ - * /` for integers and
+// floats. The caller decides what that means - the checker has already rejected
+// such a pair in a compound store, so only a plain binary expression can reach
+// it, and that is the checker gap chapter 11 records.
+func (e *Emitter) emitArithOp(op, l, r string, ty *sema.Type) (string, bool) {
+	if ty == nil {
+		return "", false
+	}
+	lt := e.llvmType(ty)
+	reg := e.fresh("tmp")
+	switch op {
+	case "+", "-", "*", "/":
+		var prefix string
+		switch op {
+		case "+":
+			prefix = "add"
+		case "-":
+			prefix = "sub"
+		case "*":
+			prefix = "mul"
+		case "/":
+			prefix = "div"
+		}
+		if ty.IsInteger() {
+			if op == "/" {
+				if ty.IsSigned() {
+					prefix = "sdiv"
+				} else {
+					prefix = "udiv"
+				}
+			}
+			e.emitf("%s = %s %s %s, %s", reg, prefix, lt, l, r)
+			return reg, true
+		}
+		if ty.IsFloat() {
+			e.emitf("%s = f%s %s %s, %s", reg, prefix, lt, l, r)
+			return reg, true
+		}
+		return "", false
+	case "%":
+		if !ty.IsInteger() {
+			return "", false
+		}
+		if ty.IsSigned() {
+			e.emitf("%s = srem %s %s, %s", reg, lt, l, r)
+		} else {
+			e.emitf("%s = urem %s %s, %s", reg, lt, l, r)
+		}
+		return reg, true
+	case "&", "|", "^":
+		// `bool` carries these too: `a & b` on two `i1` values is `and i1`,
+		// which is how the old unconditional emission behaved for them and
+		// what a mask over flags is written as.
+		if !ty.IsInteger() && !ty.IsBool() {
+			return "", false
+		}
+		instr := map[string]string{"&": "and", "|": "or", "^": "xor"}[op]
+		e.emitf("%s = %s %s %s, %s", reg, instr, lt, l, r)
+		return reg, true
+	case "<<":
+		// A shift count is an integer either way; the value shifted is what
+		// has to be one.
+		if !ty.IsInteger() && !ty.IsBool() {
+			return "", false
+		}
+		e.emitf("%s = shl %s %s, %s", reg, lt, l, r)
+		return reg, true
+	case ">>":
+		if !ty.IsInteger() && !ty.IsBool() {
+			return "", false
+		}
+		if ty.IsSigned() {
+			e.emitf("%s = ashr %s %s, %s", reg, lt, l, r)
+		} else {
+			e.emitf("%s = lshr %s %s, %s", reg, lt, l, r)
+		}
+		return reg, true
+	}
+	return "", false
 }
 
 func (e *Emitter) lowerUnary(v *sema.UnaryExpr) string {

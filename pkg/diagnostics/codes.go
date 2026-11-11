@@ -478,6 +478,7 @@ const (
 	EType041       Code = "E-TYPE-041"
 	EType042       Code = "E-TYPE-042"
 	EType043       Code = "E-TYPE-043"
+	EType044       Code = "E-TYPE-044"
 	WCall001       Code = "W-CALL-001"
 	WDiagUnused    Code = "W-DIAG-UNUSED"
 	WMatch001      Code = "W-MATCH-001"
@@ -882,6 +883,7 @@ var registryEntries = []Entry{
 	{Code: EType041, Severity: SeverityError, Summary: "where predicate in <text> could not be evaluated at compile time"},
 	{Code: EType042, Severity: SeverityError, Summary: "where predicate in <text> evaluated to false"},
 	{Code: EType043, Severity: SeverityError, Summary: "the suffix <text> is not a float literal suffix (only f32 and f64 are accepted), so <text> has type f64"},
+	{Code: EType044, Severity: SeverityError, Summary: "the operator of a compound assignment <text> has no meaning for the type of its target, <text>, which has no arithmetic for it"},
 	{Code: EUnpackArity, Severity: SeverityError, Summary: "destructuring pattern or target list binds <number> element(s), but the value has <number>"},
 	{Code: EUnpackDup, Severity: SeverityError, Summary: "duplicate binding `<text>` in one destructuring pattern or assignment"},
 	{Code: EUnpackField, Severity: SeverityError, Summary: "struct pattern names an unknown field `<text>`, or omits fields without `..`"},

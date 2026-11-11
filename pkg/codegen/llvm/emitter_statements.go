@@ -253,13 +253,52 @@ func (e *Emitter) lowerStmt(s sema.Stmt) {
                 val := e.lowerExpr(v.Value)
                 val = e.coerce(val, v.Value.Type(), v.Target.Type())
                 lt := e.llvmType(v.Target.Type())
+                // A compound assignment reads the place, applies the operator
+                // and stores the result: `x += 1` is `x = x + 1`. Until this
+                // existed the operator was carried in the HIR and never read
+                // here, so every `+=`, `-=`, `*=`, `/=`, `%=` and the bitwise
+                // forms behaved as a plain `=`: `let mut x = 5; x += 1`
+                // printed 1, `s += "b"` replaced the string instead of
+                // appending, and `(*h).magic += 1u32` wrote 1.
+                //
+                // The read is on the address computed once above, so a target
+                // whose path has a side effect - `a[f()] += 1` - calls f once.
+                // Desugaring the statement to `x = x op v` at the source level
+                // would evaluate the path twice.
+                //
+                // The result is a value this lowering built, so it is stored as
+                // a fresh handle (no extra retain): for `s += "b"` the
+                // concatenation returned its own reference, exactly as it would
+                // for `s = s + "b"`.
+                fresh := isFreshHandleRef(v.Value)
+                if op := compoundBaseOp(v.Op); op != "" {
+                        cur := e.fresh("curold")
+                        e.emitf("%s = load %s, %s* %s", cur, lt, lt, addr)
+                        if isStringTy(v.Target.Type()) && op == "+" {
+                                // A string has no `add`: `+` allocates the
+                                // concatenation and yields an owned String,
+                                // which is why `s += "b"` appends on a
+                                // `String`; the checker rejects it on a `&str`,
+                                // where nothing can own the result.
+                                val = e.lowerStringBinary("+", cur, v.Target.Type(), val, v.Target.Type())
+                        } else if combined, ok := e.emitArithOp(op, cur, val, v.Target.Type()); ok {
+                                val = combined
+                        } else {
+                                // The checker rejects an operator with no
+                                // instruction for the target's type, so the two
+                                // only disagree if one of them changed: keep the
+                                // stored register rather than hand the store an
+                                // undefined one.
+                                val = cur
+                        }
+                        fresh = true
+                }
                 // A handle-typed place is an owner: assigning over it drops the
                 // reference it held and takes one on the new value (never on a
                 // fresh value, whose reference is moved in). A place that has
                 // never held a value - a `let` without an initializer - has
                 // nothing to drop.
                 if isHandleType(v.Target.Type()) && !e.cur.isAsync {
-                        fresh := isFreshHandleRef(v.Value)
                         uninitialised := false
                         if ve, ok := v.Target.(*sema.VarExpr); ok && ve.Var != nil {
                                 if slot, ok2 := e.cur.varSlots[ve.Var]; ok2 {

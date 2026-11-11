@@ -2,6 +2,7 @@ package sema
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/kova/kova-compiler/pkg/ast"
 	"github.com/kova/kova-compiler/pkg/diagnostics"
@@ -404,13 +405,67 @@ func isDiscardTarget(t ast.Expr) bool {
 	return ok && len(id.Path) == 1 && (id.Path[0] == "_")
 }
 
-// isAssignablePlace reports whether a checked expression is something a store can
-// write through: a local, a field of one, an element of one, or a dereference.
+// checkCompoundAssign reports a compound assignment whose operator has no
+// meaning for the type of the place it writes.
 //
-// A dereference is a place whatever its operand is. `*p` names the storage the
-// pointer points at, so `*(next_slot()) = v` and `(*h).magic = v` both write
-// through it; the operand is not required to be a place itself, any more than
-// the index of an element need be.
+// `x += v` means `x = x + v`, so the operator is applied to two values of the
+// place's own type - a fact that makes the pair decidable from the target type
+// alone, which is what this check uses: the right-hand side has already been
+// checked against that same type, so the two operands always agree.
+//
+// The accepted set is exactly what the emitter can lower (emitArithOp and the
+// string concatenation), so a program this check accepts cannot reach the
+// backend with no instruction to emit:
+//
+//   - integers and `char`: all ten operators;
+//   - floats: `+ - * /` (`%`, the bitwise operators and the shifts are defined
+//     for integers only);
+//   - an owned `String`: `+` (the concatenation that makes `+=` an append);
+//   - a `&str`: nothing, because the concatenation allocates and a borrowed
+//     view cannot own the result;
+//   - everything else (structs, enums, tuples, `bool`): nothing.
+//
+// Before this, `f %= 0.5` on an f64, `p += q` on a struct and `s += "b"` on a
+// `&str` all type-checked - the value is assignable to the target either way -
+// and the emitted code had no arithmetic to perform, so the operator was
+// silently dropped or the store received a value of the wrong shape.
+func (c *checker) checkCompoundAssign(op string, target *Type, span diagnostics.Span) {
+	bare := strings.TrimSuffix(op, "=")
+	if bare == op || bare == "" || target == nil {
+		// A plain `=`, or a spelling this function has nothing to say about.
+		return
+	}
+	switch {
+	case target.Kind == TypeChar || target.IsInteger():
+		return
+	case target.IsFloat():
+		if bare == "+" || bare == "-" || bare == "*" || bare == "/" {
+			return
+		}
+		c.bag.Error(diagnostics.EType044, span,
+			"cannot apply '%s' to %s: '%s' is defined for integers only, and `%s` is a float; write the arithmetic form explicitly",
+			op, target, bare, target)
+		return
+	case target.Kind == TypeString:
+		if bare == "+" {
+			return
+		}
+		c.bag.Error(diagnostics.EType044, span,
+			"cannot apply '%s' to %s: a String supports '+=' (appending) only, and '%s' is defined for numbers",
+			op, target, bare)
+		return
+	case target.Kind == TypeStrRef:
+		c.bag.Error(diagnostics.EType044, span,
+			"cannot apply '%s' to %s: the concatenation allocates a buffer, and a borrowed `&str` cannot own it; declare the binding as `String` to append",
+			op, target)
+		return
+	}
+	c.bag.Error(diagnostics.EType044, span,
+		"cannot apply '%s' to %s: '%s' is a numeric operator and %s has no arithmetic",
+		op, target, bare, target)
+}
+
+// isAssignablePlace reports whether e names storage an assignment can write.
 func isAssignablePlace(e Expr) bool {
 	switch v := e.(type) {
 	case *VarExpr:
