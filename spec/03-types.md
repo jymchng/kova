@@ -660,6 +660,13 @@ The backend implements numeric conversions:
 - float to float: `fpext` when widening, `fptrunc` when narrowing;
 - any other pair: the value is passed through unchanged.
 
+`char` takes part in this matrix as the 32-bit integer that holds its code point,
+in both directions: `65u8 as char`, `67i64 as char` and `(69.0 as f64) as char`
+emit the same extension, truncation or float conversion an `i32` target would
+(`zext i8 ... to i32`, `trunc i64 ... to i32`, `fptoui double ... to i32`), and
+`c as i64`, `c as u8` and `c as f64` convert away from that width. A cast to
+`char` therefore always ends in a 32-bit value, whatever width its operand had.
+
 The last case means that a non-numeric `as` (for example `1 as String`) is
 accepted by the checker but has no defined semantics. Conforming programs MUST
 use `as` only for numeric conversions and for the reference-to-pointer

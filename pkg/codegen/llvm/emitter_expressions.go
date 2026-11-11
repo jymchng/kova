@@ -831,6 +831,15 @@ func (e *Emitter) coerceFieldValue(val string, from, to *sema.Type) string {
 	return val
 }
 
+// isIntegerWidth reports whether t is emitted as an LLVM integer, which is
+// true of every integer type and also of char: a char is the 32-bit code point
+// stored as "i32" (see llvmType), so a conversion to or from it is a width
+// conversion like any other. Type.IsInteger() excludes char, and using it alone
+// left `65u8 as char` emitted at its source width.
+func isIntegerWidth(t *sema.Type) bool {
+	return t != nil && (t.IsInteger() || t.Kind == sema.TypeChar)
+}
+
 // numericConvert inserts the LLVM instruction that converts the scalar value
 // val from the numeric type from to the numeric type to, and returns the
 // converted register. val is returned unchanged when no conversion is needed:
@@ -848,7 +857,17 @@ func (e *Emitter) numericConvert(val, prefix string, from, to *sema.Type) string
 	if from == nil || to == nil || from == to {
 		return val
 	}
-	if from.IsInteger() && to.IsInteger() {
+	// `char` is stored as the signed 32-bit integer that holds a code point
+	// (llvmType(TypeChar) is "i32"), but sema models it as its own kind so
+	// Type.IsInteger() is false for it. Every integer conversion below has to
+	// see a char operand as an integer of that width, otherwise `65u8 as char`
+	// remains an i8 and is stored into the i32 slot of the char, which
+	// `./kova check` accepts and llc rejects
+	// ("'%ld.3' defined with type 'i8' but expected 'i32'" on
+	// `store i32 %ld.3, i32* %v.2`); `67i64 as char` and a float source fail
+	// the same way, while `66i32 as char` works only because the widths
+	// happen to match.
+	if isIntegerWidth(from) && isIntegerWidth(to) {
 		if from.Size == to.Size {
 			return val
 		}
@@ -866,7 +885,7 @@ func (e *Emitter) numericConvert(val, prefix string, from, to *sema.Type) string
 		}
 		return reg
 	}
-	if from.IsInteger() && to.IsFloat() {
+	if isIntegerWidth(from) && to.IsFloat() {
 		// Only an unsigned source is zero-extended: uitofp reads the payload as
 		// 0..2^n, sitofp as -2^(n-1)..2^(n-1). Using sitofp for both turned a
 		// `u8` payload of 200 into -56 - the same bits, the wrong number.
@@ -878,7 +897,7 @@ func (e *Emitter) numericConvert(val, prefix string, from, to *sema.Type) string
 		e.emitf("%s = %s %s %s to %s", reg, op, e.llvmType(from), val, e.llvmType(to))
 		return reg
 	}
-	if from.IsFloat() && to.IsInteger() {
+	if from.IsFloat() && isIntegerWidth(to) {
 		reg := e.fresh(prefix)
 		op := "fptosi"
 		if !to.IsSigned() {

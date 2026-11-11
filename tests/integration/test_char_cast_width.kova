@@ -1,0 +1,52 @@
+// `as char` from every integer width must end in the 32-bit value a char is.
+//
+// A char is stored as i32, but sema gives it its own type kind, so the cast
+// lowering used to skip the width conversion and emit the source value as-is.
+// `./kova check` accepted all of these and llc rejected the module
+// ("'%ld.3' defined with type 'i8' but expected 'i32'"); only the i32 source
+// worked, because there the widths already match. Found while building a
+// stack-array digit loop, where the digit is a u8.
+
+extern "C" fn malloc(n: usize) -> *u8;
+
+fn from_u8() -> char {
+    let b: u8 = 65u8
+    return b as char
+}
+
+fn from_i64() -> char {
+    return 67i64 as char
+}
+
+fn from_wide_u32() -> char {
+    let n: u32 = 68u32
+    return n as char
+}
+
+fn narrow_char() -> char {
+    // A source wider than the char must be truncated, not passed through.
+    let big: i64 = 0x1_0000_0041
+    return big as char
+}
+
+fn main() {
+    println(from_u8())
+    println(from_i64())
+    println(from_wide_u32())
+    println(narrow_char())
+
+    // The same conversion on the value behind a `*u8`, which is how a runtime
+    // that walks raw bytes turns one into a character.
+    let p: *u8 = malloc(4)
+    *p = 72u8
+    println((*p) as char)
+
+    // i32, the one width that already worked, and the round trip back.
+    let c: char = 66i32 as char
+    println(c)
+    println(c as i32)
+    println(c as u8)
+
+    // A literal cast in argument position, not bound to a local first.
+    println(70u8 as char)
+}
