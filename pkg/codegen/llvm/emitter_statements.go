@@ -303,7 +303,14 @@ func (e *Emitter) lowerStmt(s sema.Stmt) {
                         if ve, ok := v.Target.(*sema.VarExpr); ok && ve.Var != nil {
                                 if slot, ok2 := e.cur.varSlots[ve.Var]; ok2 {
                                         uninitialised = e.rcTakeUninitialised(slot)
-                                        if !uninitialised {
+                                        if uninitialised {
+                                                // The first assignment initialises a `let`
+                                                // without one: the slot becomes an owner
+                                                // here, released in the scope the `let`
+                                                // was written in. An already-owned slot is
+                                                // *not* registered again - registering it in
+                                                // an inner block's scope would release the
+                                                // value the variable still holds.
                                                 e.ownHandleSlot(slot, v.Target.Type())
                                         }
                                 }

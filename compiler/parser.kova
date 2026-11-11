@@ -249,7 +249,8 @@ fn zero_base() -> ast::Base {
 // Every optional child in the mirror is a Vec (astgen indirects a directly-typed
 // interface field through one), so `nil` is the empty Vec and `one_x` is the
 // one-element Vec. Building the Vec in the branch that has the value matters:
-// a conditionally reassigned `let mut` Vec local is miscompiled today, and a
+// a conditionally reassigned `let mut` Vec local was miscompiled until the
+// emitter registered a slot for release once (goal #52), and a
 // wrong element here is a wrong span in the dump, not a crash, so it would hide
 // behind a byte diff.
 
@@ -662,7 +663,7 @@ fn parse_fn(attrs: Vec<ast::Attribute>, vis: i64) -> ast::FnDecl {
 
 // The optional pieces of an item or statement are returned as a whole Vec rather
 // than assigned into a `let mut` declared before the `if`: a conditionally
-// reassigned `let mut Vec` local is miscompiled today (its element ends up
+// reassigned `let mut Vec` local was miscompiled (its element ended up
 // pointing at a slot the next statement reuses), and a wrong element here is a
 // wrong span or type in the dump, not a crash, so it would hide behind a byte
 // diff.
@@ -1846,7 +1847,7 @@ fn parse_type() -> ast::Type {
         expect(")")
         // Two whole branches, because `let mut ret = unit(); if at("->") { ret =
         // parse_type() }` is the conditionally reassigned `let mut` Vec local
-        // that is miscompiled today (goal #52): it left the FnType holding a
+        // that was miscompiled (goal #52): it left the FnType holding a
         // dangling element and every dump of a `fn(..) -> ..` type segfaulted.
         if at("->") {
             bump()
@@ -2051,8 +2052,9 @@ fn parse_block() -> ast::Block {
 }
 
 // let_value is parseLet's optional initialiser. It is a function rather than a
-// `let mut` Vec in the caller because a conditionally reassigned `let mut` Vec
-// local is miscompiled today (see the constructor comment above).
+// `let mut` Vec in the caller: a conditionally reassigned `let mut` Vec local
+// was miscompiled until goal #52 (see the constructor comment above), and this
+// shape names the value once per branch anyway.
 fn let_value() -> Vec<ast::Expr> {
     if at("=") {
         bump()
@@ -2337,7 +2339,7 @@ fn parse_while_stmt() -> ast::Stmt {
 // through base_from(start) at the same point stage-0 calls spanFrom, because the
 // dump prints the span and a capture taken later would add the construct's own
 // trailing tokens to it. None of them needs a conditionally reassigned `let mut`
-// local, which is still miscompiled (see the constructor comment above).
+// local, which the emitter used to miscompile (see the constructor comment above).
 
 fn break_value() -> Vec<ast::Expr> {
     if at(";") || at("}") || at("EOF") {
@@ -3138,7 +3140,7 @@ fn parse_ident_pattern(start: i64) -> ast::Pattern {
 //
 // pkg/parser/parser_expressions.go. The ladder is written as one function per
 // precedence level, each consuming its operator and recursing for the rest of the
-// chain, because a conditionally reassigned `let mut` local is miscompiled today;
+// chain; a conditionally reassigned `let mut` local used to be miscompiled here;
 // the accumulator is the argument of the recursive call instead.
 
 // lstart is the start position of the expression just built. Every construction
@@ -3179,7 +3181,7 @@ fn parse_range_tail(left: ast::Expr) -> ast::Expr {
     let lp = lstart()
     bump()
     // One branch per shape: a conditionally reassigned `let mut Vec` local is
-    // still miscompiled by this compiler, so no field is assigned twice.
+    // miscompiled by this compiler until goal #52, so no field is assigned twice.
     if at(";") || at(")") || at("}") || at(",") || at("]") || at("EOF") {
         return mkp(ast::Expr::RangeExpr(ast::RangeExpr {
             base: ast::Base { s: ast::Span { start: lp, end: cur_start() } },
@@ -3489,7 +3491,7 @@ fn parse_closure(is_async: bool, is_move: bool) -> ast::Expr {
     while !at("|") && !at("EOF") {
         let name_i = expect_ident()
         // Two whole branches rather than `let mut ty = ...; if .. { ty = .. }`,
-        // because a conditionally reassigned `let mut` Vec local is miscompiled
+        // because a conditionally reassigned `let mut` Vec local was miscompiled
         // today (see the constructor comment above new_params).
         if at(":") {
             bump()
@@ -3524,7 +3526,8 @@ fn parse_closure(is_async: bool, is_move: bool) -> ast::Expr {
 
 // closure_tail reads the optional return type and the body, then builds the
 // node with spanFrom(startTok) taken *after* the body, as stage-0 does. The two
-// branches exist so no `let mut` Vec local is reassigned conditionally.
+// branches exist so no `let mut` Vec local is reassigned conditionally, which
+// is no longer required (goal #52 fixed it) but keeps each value built once.
 fn closure_tail(start: i64, params: Vec<ast::Param>, is_async: bool, is_move: bool) -> ast::Expr {
     if at("->") {
         bump()
@@ -3838,7 +3841,7 @@ fn apply_postfix(x: ast::Expr) -> ast::Expr {
                 // spelled `x.f::<T>(a)` here, and the types land in
                 // MethodCallExpr.GenericArgs. The two shapes are built in their
                 // own branch rather than through a conditionally reassigned
-                // `let mut Vec` local, which this compiler still miscompiles.
+                // `let mut Vec` local, which this compiler miscompiled until goal #52.
                 if at("::") {
                     bump()
                     expect("[")

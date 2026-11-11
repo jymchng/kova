@@ -1,0 +1,74 @@
+// A conditionally reassigned `let mut` Vec keeps its elements.
+//
+// The bug this pins: the assignment lowered the new value correctly, then
+// registered the local for release a *second* time - this time in the `then`
+// block's scope - so leaving the block released the Vec the variable still
+// held. The backing array went back to the allocator with the local still
+// pointing at it, and the next allocation in the program reused it. The element
+// read afterwards was therefore the *neighbour's* element, not this one's:
+// get(0) printed 300 (from `noise`) instead of 7.
+//
+// The shape matters: a `let mut` Vec of an enum, reassigned inside an `if`
+// whose branch is not the branch that runs later, and read after another
+// allocation has happened. A plain `let` never showed it, which is why it went
+// unnoticed until the Kova front end's own parser hit it.
+
+enum E {
+    A(i32),
+    B(i32),
+}
+
+struct Box {
+    xs: Vec<E>,
+    n: i32,
+}
+
+fn one(n: i32) -> Vec<E> {
+    let v: Vec<E> = Vec::new[E]();
+    v.push(E::A(n));
+    return v
+}
+
+fn build(flag: bool) -> Box {
+    let mut v: Vec<E> = Vec::new[E]();
+    if flag {
+        v = one(7)
+    }
+    return Box { xs: v, n: 1 }
+}
+
+fn noise(n: i32) -> Vec<E> {
+    let w: Vec<E> = Vec::new[E]();
+    w.push(E::B(n * 100))
+    w.push(E::B(n * 200))
+    return w
+}
+
+fn main() {
+    let b: Box = build(true)
+    // This allocation is what used to land on the freed backing array.
+    let junk: Vec<E> = noise(3)
+    println(junk.len())
+    println(b.xs.len())
+    match b.xs.get(0) {
+        E::A(n) => println(n),
+        E::B(n) => println(n),
+    }
+
+    // The same shape with a Vec that is reassigned more than once and read in
+    // place, so the fix is not only about a value that escapes into a struct.
+    let mut acc: Vec<E> = Vec::new[E]();
+    let mut i: i32 = 0
+    while i < 3 {
+        let more: Vec<E> = one(i + 10)
+        acc = more
+        let churn: Vec<E> = noise(i)
+        println(churn.len())
+        i = i + 1
+    }
+    println(acc.len())
+    match acc.get(0) {
+        E::A(n) => println(n),
+        E::B(n) => println(n),
+    }
+}

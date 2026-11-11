@@ -393,7 +393,10 @@ func (e *Emitter) releaseCallTemps(mark int, ret *sema.Type) {
 // ---- Tracking a `let` with no initializer ----
 
 // rcMarkUninitialised records that `slot` has never held a value, so an
-// assignment to it must not release the garbage the alloca contains.
+// assignment to it must not release the garbage the alloca contains. It also
+// records the scope depth of the declaring `let`, so the release that the first
+// assignment registers belongs to that scope and not to whichever inner block
+// performed the assignment.
 func (e *Emitter) rcMarkUninitialised(slot string) {
 	if e.cur == nil || slot == "" {
 		return
@@ -402,6 +405,12 @@ func (e *Emitter) rcMarkUninitialised(slot string) {
 		e.cur.rcUninit = make(map[string]bool)
 	}
 	e.cur.rcUninit[slot] = true
+	if e.cur.rcDecl == nil {
+		e.cur.rcDecl = make(map[string]int)
+	}
+	if n := len(e.cur.rcScopes); n > 0 {
+		e.cur.rcDecl[slot] = n
+	}
 }
 
 // rcTakeUninitialised reports whether `slot` was still uninitialised, and
@@ -442,6 +451,17 @@ func (e *Emitter) pushRCScope() {
 
 // ownHandleSlot records that `slot` holds an owned reference to a handle of
 // type ty, to be released when its scope ends.
+//
+// Registration is idempotent per slot. It has to be: an assignment inside a
+// nested block would otherwise register the slot a second time in *that*
+// block's scope, and the block's exit would release a value the variable still
+// holds. That is exactly how a conditionally reassigned `let mut v: Vec<..>`
+// lost its elements - `if c { v = one() }` released the freshly stored Vec at
+// the end of the `then` block and left `v` dangling.
+//
+// A slot declared without an initializer (`let v: String`) is registered by its
+// first assignment; the depth recorded at the `let` puts that release in the
+// declaring scope, not the assigning one.
 func (e *Emitter) ownHandleSlot(slot string, ty *sema.Type) {
 	if e.cur == nil || !isHandleType(ty) || slot == "" {
 		return
@@ -454,11 +474,22 @@ func (e *Emitter) ownHandleSlot(slot string, ty *sema.Type) {
 	if e.cur.isAsync {
 		return
 	}
+	if e.cur.rcOwned[slot] {
+		return
+	}
 	n := len(e.cur.rcScopes)
 	if n == 0 {
 		return
 	}
-	e.cur.rcScopes[n-1].slots = append(e.cur.rcScopes[n-1].slots, rcSlot{slot: slot, ty: ty})
+	idx := n - 1
+	if depth, ok := e.cur.rcDecl[slot]; ok && depth >= 1 && depth <= n {
+		idx = depth - 1
+	}
+	if e.cur.rcOwned == nil {
+		e.cur.rcOwned = make(map[string]bool)
+	}
+	e.cur.rcOwned[slot] = true
+	e.cur.rcScopes[idx].slots = append(e.cur.rcScopes[idx].slots, rcSlot{slot: slot, ty: ty})
 }
 
 // releaseRCScope releases the owned locals of the innermost scope, newest

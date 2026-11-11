@@ -92,6 +92,18 @@ type funcCtx struct {
 	// rcUninit holds the slots of `let` bindings without an initializer, so
 	// the first assignment to one does not release uninitialised storage.
 	rcUninit map[string]bool
+	// rcOwned holds the slots already registered for release. A slot is an
+	// owner exactly once: the `let` that declares it registers it, and a later
+	// assignment - possibly inside an inner block - must not register it
+	// again, or the inner block's exit would release the value the variable
+	// still holds. That double release freed a reassigned Vec's backing array
+	// while the local kept pointing at it, which is the bug that made a
+	// conditionally reassigned `let mut` Vec dump its neighbour's element.
+	rcOwned map[string]bool
+	// rcDecl records the scope depth at which each owned handle slot was
+	// declared, so an assignment inside an inner block still has the value
+	// released where the `let` lives rather than where it was assigned.
+	rcDecl map[string]int
 	// exprTemps holds the owned handles built while lowering the arguments of
 	// a call, which no local, field, element or return owns: a `&str` view
 	// copied into a `String` to satisfy a parameter type, or the result of an
