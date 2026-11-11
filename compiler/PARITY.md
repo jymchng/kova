@@ -189,12 +189,41 @@ which one it speaks:
   to the full grammar, measured with `scripts/parity-corpus.py` against a
   `frontdump` and a `kfront` both freshly built from this tree after the
   expression-position control-flow, NamedType-span, call-argument-widening,
-  comprehension, unit-variant-`RestIndex` and `UVal`-width landings on top of
-  `de22229`: of the 849 corpus files 471 are
+  comprehension, unit-variant-`RestIndex`, `UVal`-width and bracketed-list
+  landings on top of `de22229`: of the 849 corpus files 477 are
   byte-identical, 84 are accepted but dump differently (the parser accepts a
-  construct it does not yet mirror), 294 are refused with exit 2 and none
+  construct it does not yet mirror), 288 are refused with exit 2 and none
   crashes.
   The divergences are the next parser goals; none of them is agreement.
+
+  The bracketed-list landing closed six refusals and two divergences (477 from
+  471 byte-identical, 288 refusals from 294). stage-0 commits a `[...]` after a
+  path as a type-argument list only when the list holds at least one *type*
+  argument and, when it holds no call at its end, only on a capitalised path:
+  `args` in `parseTurbofishMaybe` is the type-argument slice, so the two
+  constructor-shaped clauses sit behind `len(args) > 0` and a list of comptime
+  values alone (`A[0]` in `println(A[0])`) stays an index expression. This
+  parser refuses rather than collecting diagnostics and backtracking, so the
+  speculative list has to be decided *before* a token is consumed: `tf_commit_ahead`
+  scans to the matching `]`, requires every token inside to be one a type list
+  can hold (`as`, `.` and a range cannot, which keeps `v[i as usize]` and
+  `v[len(v)]` out of the type parser), and requires what follows to prove a
+  list - a call `(`, or on a capitalised path a struct literal, a further
+  `::segment`, or any token that cannot continue an index expression. A nested
+  bracket counts as a list token because `[T; N]` is a type, so
+  `Vec::new[Vec[i32]]()` keeps its list; without that the two
+  `test_rc_cycle_*.kova` fixtures regressed from byte-identical to an
+  `IndexExpr` around the callee.
+
+  A caveat that matters for any harness built on this corpus: the driver's dump
+  is not yet deterministic for some fixtures. Running `kfront` eight times on
+  `tests/integration/test_vec_algorithms.kova` yields eight different dumps -
+  `Method: "get"` becomes `Method: "acc"`, an `Op: "=="` becomes `Op: "ac"`, an
+  `Ident` becomes an `IntLit` - so a single corpus pass can report a fixture as
+  byte-identical in one run and divergent in the next. This is the same host
+  miscompile family as the conditionally-reassigned `let mut` that goals #52 and
+  #61 track, and no parity assertion over the full corpus can be green while it
+  stands: the harness would flap on files that agree.
 
   Two of the dump rules the corpus pinned down are worth naming, because both
   were invisible in the tree's shape and only a byte diff could show them. A

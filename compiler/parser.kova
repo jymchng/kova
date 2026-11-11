@@ -4223,6 +4223,87 @@ fn looks_like_struct_lit() -> bool {
     return ttext(kd(ps_pos + 1), "IDENT") && ttext(kd(ps_pos + 2), ":")
 }
 
+// tf_safe_token reports whether a token kind can appear inside a bracketed
+// type-argument list. The speculative parse below is not recoverable (this
+// parser refuses rather than collecting diagnostics and backtracking, and
+// stage-0's own turbofish attempt is error-suppressed for exactly this reason),
+// so the list is only attempted when every token inside the brackets is one a
+// list can hold. `v[i as usize]` and `v[len(v)]` are index expressions: `as`
+// and a call shape are not type-list tokens, so the brackets are never offered
+// to the type parser and cannot raise a refusal on their contents.
+fn tf_safe_token(k: &str) -> bool {
+    return ttext(k, "IDENT") || ttext(k, "Self") || ttext(k, "nova") ||
+        ttext(k, "dyn") || ttext(k, "fn") || ttext(k, "mut") ||
+        ttext(k, "::") || ttext(k, ",") || ttext(k, "*") || ttext(k, "&") ||
+        ttext(k, "<") || ttext(k, ">") || ttext(k, ">>") || ttext(k, "<<") ||
+        ttext(k, "->") || ttext(k, ";") ||
+        // a nested bracket is the array type `[T; N]`, so `Vec::new[Vec[i32]]()`
+        // keeps its type list: the depth scan above already paired the inner
+        // brackets before the contents were judged.
+        ttext(k, "[") || ttext(k, "]") ||
+        ttext(k, "INT") || ttext(k, "true") || ttext(k, "false") ||
+        ttext(k, "STRING") || ttext(k, "-")
+}
+
+// tf_commit_ahead answers, before a token is consumed, whether the bracket at
+// the cursor is proven to be a type-argument list by what follows its matching
+// `]`: a call `(`, or - on a constructor-shaped path - a struct literal, a
+// further `::segment`, or a token that cannot continue an index expression.
+// A bracket whose contents hold something a type list cannot (`as`, a `.`, a
+// range) answers false, so an index expression is never handed to the type
+// parser.
+fn tf_commit_ahead(last_upper: bool) -> bool {
+    let mut depth: i64 = 0
+    let mut i = ps_pos
+    let mut rb: i64 = -1
+    while true {
+        let k = kd(i)
+        if ttext(k, "EOF") {
+            return false
+        }
+        if ttext(k, "[") {
+            depth = depth + 1
+        }
+        if ttext(k, "]") {
+            depth = depth - 1
+            if depth == 0 {
+                rb = i
+                break
+            }
+        }
+        i = i + 1
+    }
+    if rb < 0 {
+        return false
+    }
+    // Contents: everything between the brackets must be a type-list token.
+    let mut j = ps_pos + 1
+    while j < rb {
+        if !tf_safe_token(kd(j)) {
+            return false
+        }
+        j = j + 1
+    }
+    let after = kd(rb + 1)
+    if ttext(after, "(") {
+        return true
+    }
+    if !last_upper {
+        return false
+    }
+    if ttext(after, "{") {
+        return ttext(kd(rb + 2), "}") ||
+            (ttext(kd(rb + 2), "IDENT") && ttext(kd(rb + 3), ":"))
+    }
+    if ttext(after, ".") {
+        return false
+    }
+    if ttext(after, "::") {
+        return ttext(kd(rb + 2), "IDENT")
+    }
+    return true
+}
+
 // parse_turbofish_maybe is parseTurbofishMaybe: the bracketed list is committed
 // only when what follows proves it is one - a call `(`, or a
 // constructor-shaped path in front of a struct literal, a further `::segment`,
@@ -4235,6 +4316,9 @@ fn parse_turbofish_maybe(last_upper: bool) -> TfList {
     if !(tok_starts_type(ps_pos + 1) || tok_is_value_arg(ps_pos + 1)) {
         return empty_tf()
     }
+    if !tf_commit_ahead(last_upper) {
+        return empty_tf()
+    }
     let save = ps_pos
     bump()
     let tf = parse_tf_list("]")
@@ -4242,11 +4326,18 @@ fn parse_turbofish_maybe(last_upper: bool) -> TfList {
         if at("(") {
             return tf
         }
-        if last_upper && at("{") && looks_like_struct_lit() {
-            return tf
-        }
-        if last_upper && !at("{") && !at(".") && (!at("::") || k_is(ps_pos + 1, "IDENT")) {
-            return tf
+        // stage-0 guards the two constructor-shaped clauses with `len(args) > 0`,
+        // where `args` holds only the *type* arguments: a bracketed list made
+        // entirely of comptime values is never a turbofish on its own, so
+        // `A[0]` in `println(A[0])` is an index expression and not a
+        // type-argument list followed by nothing.
+        if ((tf.types.len()) as i64) > 0 {
+            if last_upper && at("{") && looks_like_struct_lit() {
+                return tf
+            }
+            if last_upper && !at("{") && !at(".") && (!at("::") || k_is(ps_pos + 1, "IDENT")) {
+                return tf
+            }
         }
     }
     ps_pos = save
