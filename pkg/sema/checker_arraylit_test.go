@@ -411,6 +411,26 @@ func TestArrayRepeatLiteralType(t *testing.T) {
 			"[i32; 3]",
 		},
 		{
+			// A count written as arithmetic over literals is a compile-time
+			// integer exactly as a named `const` is: the same folder a `const`
+			// initializer uses reduces it, so `[7; 2 + 1]` is an `[i32; 3]`.
+			// It used to be E-CALL-071 while `const N: i32 = 3; [7; N]` worked,
+			// which made two spellings of one count disagree.
+			"count written as arithmetic",
+			"fn main() { let r = [7; 2 + 1]; println(r[0]) }",
+			"[i32; 3]",
+		},
+		{
+			"count written as a shift",
+			"fn main() { let r = [7; 1 << 2]; println(r[0]) }",
+			"[i32; 4]",
+		},
+		{
+			"annotated count written as arithmetic",
+			"fn main() { let r: [i32; 3] = [7; 2 + 1]; println(r[2]) }",
+			"[i32; 3]",
+		},
+		{
 			"non-integer element",
 			"fn main() { let r = [\"x\"; 2]; println(r[0]) }",
 			"[&str; 2]",
