@@ -2308,9 +2308,53 @@ fn mk_bin(left: ast::Expr, lp: ast::Position, op: &str, right: ast::Expr) -> ast
 fn parse_expr() -> ast::Expr {
     let left = parse_or()
     if at("..") || at("..=") {
-        refuse("a range expression")
+        return parse_range_tail(left)
     }
     return left
+}
+
+// parse_range_tail is parseRange's second half: `lo..hi`, `lo..=hi`,
+// `lo..` and the optional `lo..hi..step`. A range's base starts where its left
+// operand starts (spanFromExpr) and ends where the next unconsumed token starts,
+// so the left operand's own start is captured before the operator is consumed.
+//
+// The high bound is absent when the next token cannot begin an expression: a
+// `;`, `)`, `}`, `,`, `]` or end of file. The step is a second `..` (there is no
+// `..=` spelling of it, because a step is a distance, not a bound).
+fn parse_range_tail(left: ast::Expr) -> ast::Expr {
+    let inc = at("..=")
+    let lp = lstart()
+    bump()
+    // One branch per shape: a conditionally reassigned `let mut Vec` local is
+    // still miscompiled by this compiler, so no field is assigned twice.
+    if at(";") || at(")") || at("}") || at(",") || at("]") || at("EOF") {
+        return mkp(ast::Expr::RangeExpr(ast::RangeExpr {
+            base: ast::Base { s: ast::Span { start: lp, end: cur_start() } },
+            lo: one_expr(left),
+            hi: new_exprs(),
+            inclusive: inc,
+            step: new_exprs(),
+        }), lp)
+    }
+    let hv = parse_or()
+    if !at("..") {
+        return mkp(ast::Expr::RangeExpr(ast::RangeExpr {
+            base: ast::Base { s: ast::Span { start: lp, end: cur_start() } },
+            lo: one_expr(left),
+            hi: one_expr(hv),
+            inclusive: inc,
+            step: new_exprs(),
+        }), lp)
+    }
+    bump()
+    let sv = parse_or()
+    return mkp(ast::Expr::RangeExpr(ast::RangeExpr {
+        base: ast::Base { s: ast::Span { start: lp, end: cur_start() } },
+        lo: one_expr(left),
+        hi: one_expr(hv),
+        inclusive: inc,
+        step: one_expr(sv),
+    }), lp)
 }
 
 fn parse_or() -> ast::Expr {
@@ -2721,12 +2765,97 @@ fn apply_postfix(x: ast::Expr) -> ast::Expr {
     if at("[") {
         let pt = ps_pos
         bump()
-        let idx = parse_expr()
+        // The base is spanFrom(the `[` token) captured *before* the contents are
+        // parsed, so it ends where the first token inside the brackets starts --
+        // not where the closing `]` ends (stage-0 evaluates spanFrom at this
+        // point in parseIndexOrSlice).
+        let bs = span_from(pt)
+        // A leading `..` opens the start of a slice: `[..hi]`, `[..=hi]`, `[..]`.
+        // `..` has no left operand, so this cannot be written as an expression.
+        if at("..") || at("..=") {
+            let inc = at("..=")
+            bump()
+            if at("]") {
+                expect("]")
+                return apply_postfix(mk(ast::Expr::SliceExpr(ast::SliceExpr {
+                    base: ast::Base { s: bs },
+                    recv: one_expr(x),
+                    lo: new_exprs(),
+                    hi: new_exprs(),
+                    inclusive: inc,
+                    step: new_exprs(),
+                }), pt))
+            }
+            let hv = parse_or()
+            if !at("..") {
+                expect("]")
+                return apply_postfix(mk(ast::Expr::SliceExpr(ast::SliceExpr {
+                    base: ast::Base { s: bs },
+                    recv: one_expr(x),
+                    lo: new_exprs(),
+                    hi: one_expr(hv),
+                    inclusive: inc,
+                    step: new_exprs(),
+                }), pt))
+            }
+            bump()
+            let sv = parse_or()
+            expect("]")
+            return apply_postfix(mk(ast::Expr::SliceExpr(ast::SliceExpr {
+                base: ast::Base { s: bs },
+                recv: one_expr(x),
+                lo: new_exprs(),
+                hi: one_expr(hv),
+                inclusive: inc,
+                step: one_expr(sv),
+            }), pt))
+        }
+        // `recv[lo..hi]` and the stepped form: the range is unpacked into the
+        // slice node's own Lo/Hi/Step fields rather than nested as a RangeExpr.
+        let lo = parse_or()
+        if at("..") || at("..=") {
+            let inc = at("..=")
+            bump()
+            if at("]") {
+                expect("]")
+                return apply_postfix(mk(ast::Expr::SliceExpr(ast::SliceExpr {
+                    base: ast::Base { s: bs },
+                    recv: one_expr(x),
+                    lo: one_expr(lo),
+                    hi: new_exprs(),
+                    inclusive: inc,
+                    step: new_exprs(),
+                }), pt))
+            }
+            let hv = parse_or()
+            if !at("..") {
+                expect("]")
+                return apply_postfix(mk(ast::Expr::SliceExpr(ast::SliceExpr {
+                    base: ast::Base { s: bs },
+                    recv: one_expr(x),
+                    lo: one_expr(lo),
+                    hi: one_expr(hv),
+                    inclusive: inc,
+                    step: new_exprs(),
+                }), pt))
+            }
+            bump()
+            let sv = parse_or()
+            expect("]")
+            return apply_postfix(mk(ast::Expr::SliceExpr(ast::SliceExpr {
+                base: ast::Base { s: bs },
+                recv: one_expr(x),
+                lo: one_expr(lo),
+                hi: one_expr(hv),
+                inclusive: inc,
+                step: one_expr(sv),
+            }), pt))
+        }
         expect("]")
         return apply_postfix(mk(ast::Expr::IndexExpr(ast::IndexExpr {
-            base: ast::Base { s: span_from(pt) },
+            base: ast::Base { s: bs },
             recv: one_expr(x),
-            idx: one_expr(idx),
+            idx: one_expr(lo),
         }), pt))
     }
     if at(".") {
@@ -2749,6 +2878,24 @@ fn apply_postfix(x: ast::Expr) -> ast::Expr {
                 bump()
                 let raw = parse_call_args()
                 let ordered = arg_exprs(raw)
+                // Optional turbofish after the argument list: `x.f[T](a)` is
+                // spelled `x.f::<T>(a)` here, and the types land in
+                // MethodCallExpr.GenericArgs. The two shapes are built in their
+                // own branch rather than through a conditionally reassigned
+                // `let mut Vec` local, which this compiler still miscompiles.
+                if at("::") {
+                    bump()
+                    expect("[")
+                    let tf = parse_tf_list("]")
+                    return apply_postfix(mk(ast::Expr::MethodCallExpr(ast::MethodCallExpr {
+                        base: ast::Base { s: span_from(pt) },
+                        recv: one_expr(x),
+                        method: name,
+                        args: ordered,
+                        raw_args: raw,
+                        generic_args: tf.types,
+                    }), pt))
+                }
                 return apply_postfix(mk(ast::Expr::MethodCallExpr(ast::MethodCallExpr {
                     base: ast::Base { s: span_from(pt) },
                     recv: one_expr(x),
@@ -2767,10 +2914,22 @@ fn apply_postfix(x: ast::Expr) -> ast::Expr {
         refuse("this field access")
     }
     if at("?") {
-        refuse("the `?` operator")
+        let qt = ps_pos
+        bump()
+        return apply_postfix(mk(ast::Expr::TryExpr(ast::TryExpr {
+            base: ast::Base { s: span_from(qt) },
+            inner: one_expr(x),
+        }), qt))
     }
     if at("as") {
-        refuse("a cast")
+        let pt = ps_pos
+        bump()
+        let ty = parse_type()
+        return apply_postfix(mk(ast::Expr::CastExpr(ast::CastExpr {
+            base: ast::Base { s: span_from(pt) },
+            x: one_expr(x),
+            type_: one_type(ty),
+        }), pt))
     }
     return x
 }
@@ -3140,16 +3299,44 @@ fn float_prefix_len(raw: &str) -> i64 {
 // float_value is the literal's f64 value, read by strtod over a NUL-terminated
 // copy of the number, which is exactly what strconv.ParseFloat does for the
 // spellings the lexer accepts.
+//
+// The second `strtod` argument is the `char **endptr` out-parameter, not a
+// second input: glibc writes the address of the first unparsed character
+// through it. Passing the string itself here made glibc overwrite the bytes it
+// was still reading, which aborted the whole driver inside
+// `____strtod_l_internal` ("assertion failed: numsize == 1 && n < d") on every
+// file that holds a float literal. The out-parameter is genuinely unused, so it
+// is null. (Measured: `strtod(s, s)` aborts where `strtod(s, 0)` returns 0.5
+// for the same buffer.)
+//
+// The copy lives in a reused module static rather than in a fresh `malloc` per
+// literal, so parsing a file full of floats does not leak one buffer per token.
+static pf_buf: *u8 = 0 as *u8
+static pf_cap: i64 = 0
+
+fn pf_ensure(n: i64) {
+    if pf_cap >= n {
+        return
+    }
+    let mut cap: i64 = 256
+    while cap < n {
+        cap = cap * 2
+    }
+    pf_buf = malloc(cap as usize)
+    pf_cap = cap
+}
+
 fn float_value(raw: &str) -> f64 {
     let n = float_prefix_len(raw)
-    let buf = malloc((n + 1) as usize)
+    pf_ensure(n + 1)
+    let buf = pf_buf
     let mut i: i64 = 0
     while i < n {
         *(buf + i) = byte_at(raw, i)
         i = i + 1
     }
     *(buf + n) = 0u8
-    return strtod(buf, buf)
+    return strtod(buf, 0 as *u8)
 }
 
 // decode_string is the decoded value of a string literal: the text between the

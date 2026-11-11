@@ -153,23 +153,32 @@ which one it speaks:
   a curated fixture list in `pkg/harness/frontend_parity_ast_test.go` (both
   emitting modes) and the refusal is pinned there too. Known residue on the way
   to the full grammar, measured with `scripts/parity-corpus.py` against a
-  `frontdump` and a `kfront` both freshly built from commit `a0364a8`'s tree
-  plus the expression-start fix that follows it: of the 848 corpus files 229 are
-  byte-identical, 133 are accepted but dump differently (the parser accepts a
-  construct it does not yet mirror), 473 are refused with exit 2 and 13 crash
-  instead of refusing. The divergences and the crashes are the next parser
+  `frontdump` and a `kfront` both freshly built from this tree: of the 848 corpus
+  files 270 are byte-identical, 117 are accepted but dump differently (the parser
+  accepts a construct it does not yet mirror), 457 are refused with exit 2 and 4
+  crash instead of refusing. The divergences and the crashes are the next parser
   goals; none of them is agreement.
 
   The largest refusal groups name the grammar still missing, in the order the
-  script prints them: f-string interpolation (138 files, which needs the
+  script prints them: f-string interpolation (142 files, which needs the
   per-token body offsets the recorded token stream does not carry yet), a
-  statement keyword (90), a keyword in expression position (70, mostly `match`),
-  closures (38) and the `?` operator (21).
+  statement keyword (107), a keyword in expression position (70, mostly `match`),
+  closures (39), the array repeat form (10) and `if let` (7).
 
-  Two of the 13 crashes are diagnosed and neither is a parser defect: every file
-  holding a float literal aborts inside `float_value` (`strtod` on the buffer
-  `malloc` returned in `compiler/parser.kova`), and a second group segfaults
-  before the first byte of output is printed.
+  The remaining crashes are all SIGSEGV. One crash class is fixed rather than
+  diagnosed: a float literal used to abort the driver inside glibc `strtod`
+  because `float_value` passed its own source buffer as the `char **endptr`
+  out-parameter, which glibc writes through; the copy now lives in a reused
+  module static and the out-parameter is null.
+
+  The largest remaining divergence class is not a span rule: a declaration's
+  generic parameter list is often the one from a *later* declaration (measured on
+  `tests/integration/test_const_generics.kova`, where `fn dot[const N: i32]`
+  declares `N` at 17:14 and dumps the parameter declared at 32:18). That is the
+  known miscompile of a conditionally reassigned `let mut Vec` local -- the
+  shape goal #52 pins -- at the `let mut generics = new_generics(); if at("[") {
+  generics = parse_generic_params() }` sites, so a generic declaration can
+  inherit a neighbour's parameters until the language defect is fixed.
 
 ### Reference-side requirements the corpus exposed
 
