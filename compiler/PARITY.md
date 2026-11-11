@@ -165,24 +165,49 @@ which one it speaks:
   production and converts the node, because stage-0's grammar is the statement's
   - so the two spellings cannot drift apart - and the brace is classified by
   stage-0's bounded token scan before a token is consumed, so a set/map
-  comprehension is still recognised as one rather than parsed as a block. Grammar
+  comprehension is still recognised as one rather than parsed as a block. It
+  also covers the array repeat form `[val; count]` (an `ArrayLit` whose `Elems`
+  is empty and whose `RepeatVal`/`RepeatCnt` carry the two children) and all
+  four comprehensions - `[expr for ..]`, `{expr for ..}`, `{key: val for ..}`
+  and `(expr for ..)` - through one clause parser, stage-0's
+  `parseComprehensionClauses`: a clause is `for pattern in iter` followed by any
+  number of `if` filters, its iterable is an ordinary expression that stops in
+  front of `for`/`if` because neither is an infix operator, and the four forms
+  differ only in the value expression and in which bracket closes them, so the
+  `ComprehensionKind` travels with the node. Grammar
   outside that slice makes the driver
   exit 2 with a message naming this file rather than emitting a partial `@AST`
   section, because a partial section could diff clean against stage-0's full one
   and report agreement that does not exist. The slice is held to byte parity on
   a curated fixture list in `pkg/harness/frontend_parity_ast_test.go` (both
   emitting modes), on the pattern program in
-  `frontend_parity_patterns_test.go` and on the closure/function-type program in
-  `frontend_parity_closures_test.go`, and the refusal is pinned in the first.
+  `frontend_parity_patterns_test.go`, on the closure/function-type program in
+  `frontend_parity_closures_test.go` and on the comprehension/repeat program in
+  `frontend_parity_comprehensions_test.go`, and the refusal is pinned in the
+  first.
   Known residue on the way
   to the full grammar, measured with `scripts/parity-corpus.py` against a
   `frontdump` and a `kfront` both freshly built from this tree after the
-  expression-position control-flow, NamedType-span and call-argument-widening
-  landings on top of `de22229`: of the 849 corpus files 438 are byte-identical,
-  103 are accepted but dump differently (the parser accepts a construct it does
-  not yet mirror), 307 are refused with exit 2 and 1 crashes instead of refusing.
+  expression-position control-flow, NamedType-span, call-argument-widening and
+  comprehension landings on top of `de22229`: of the 849 corpus files 450 are
+  byte-identical, 104 are accepted but dump differently (the parser accepts a
+  construct it does not yet mirror), 294 are refused with exit 2 and 1 crashes
+  instead of refusing.
   The divergences and the last crash are the next parser goals; none of them is
   agreement.
+
+  The comprehension landing closed 25 refusals at once and showed how the
+  refusal histogram hides shared grammar: 13 of the fixtures it unblocked never
+  got past the *repeat* form (`static A: [i32; 4] = [0; 4]` is an initializer, so
+  a static's array literal refused before the rest of the file was reached), and
+  12 of the f-string refusals are files that only now reach the interpolated
+  literal because the comprehension in front of it parses. The two divergences
+  it left (`test_static_folded_init.kova`, `test_static_struct_fields.kova`) are
+  one defect, not two: `A[0]` on a *capitalised* name is committed as a
+  turbofish instead of an index, so `println(A[0])` dumps a bare `Ident` where
+  stage-0 dumps an `IndexExpr` whose receiver is `A`. `parse_turbofish_maybe`'s
+  last-upper rule fires whenever the bracket is followed by something that
+  cannot continue an index expression, and `)` qualifies; that is its own goal.
 
   The call-argument widening landing removed 50 divergences that were never a
   parser defect at all. Every fixture that differed first on a `MatchArm.Origin`

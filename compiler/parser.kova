@@ -3899,30 +3899,29 @@ fn looks_like_brace_comprehension() -> bool {
     }
     let mut depth: i64 = 0
     let mut i: i64 = 0
-    let mut prev_open: bool = false
+    let mut prev_lbrace: bool = false
     while true {
         let nm = kd(ps_pos + i)
         if ttext(nm, "") || ttext(nm, "EOF") {
             return false
         }
-        if ttext(nm, "{") || ttext(nm, "(") || ttext(nm, "[") {
-            depth = depth + 1
-            prev_open = true
-        } else {
-            if ttext(nm, "}") || ttext(nm, ")") || ttext(nm, "]") {
-                depth = depth - 1
-                if depth == 0 {
-                    return false
-                }
+        if ttext(nm, "}") || ttext(nm, ")") || ttext(nm, "]") {
+            depth = depth - 1
+            if depth == 0 {
+                return false
             }
-            if ttext(nm, "for") && depth == 1 && !prev_open {
+        } else {
+            if ttext(nm, "{") || ttext(nm, "(") || ttext(nm, "[") {
+                depth = depth + 1
+            }
+            if ttext(nm, "for") && depth == 1 && !prev_lbrace {
                 return true
             }
             if ttext(nm, ";") && depth == 1 {
                 return false
             }
-            prev_open = false
         }
+        prev_lbrace = ttext(nm, "{")
         i = i + 1
     }
     return false
@@ -3938,6 +3937,37 @@ fn block_expr() -> ast::Expr {
         base: bb,
         block: one_block(blk),
     })
+}
+
+// parse_comprehension_clauses is stage-0's parseComprehensionClauses: one
+// `for pattern in iter` clause per iteration, each carrying the `if` filters
+// written after it, and the closing bracket consumed at the end. All four
+// comprehension forms spell their clauses identically, so they share this and
+// differ only in the value expression and in which bracket closes them.
+//
+// A clause's iterable is parsed as an ordinary expression: `for` and `if` are
+// not infix operators, so the iterable stops in front of them and the clause
+// structure reads itself off the token stream with no lookahead.
+fn parse_comprehension_clauses(close: &str) -> Vec<ast::ComprehensionClause> {
+    let mut clauses: Vec<ast::ComprehensionClause> = new_clauses()
+    while at("for") {
+        bump()
+        let pat = parse_pattern()
+        expect("in")
+        let it = parse_expr()
+        let mut filters: Vec<ast::Expr> = new_filters()
+        while at("if") {
+            bump()
+            filters.push(parse_expr())
+        }
+        clauses.push(ast::ComprehensionClause {
+            pattern: one_pattern(pat),
+            iter: one_expr(it),
+            filters: filters,
+        })
+    }
+    expect(close)
+    return clauses
 }
 
 // ---- primary expressions ----
@@ -3964,7 +3994,14 @@ fn parse_primary() -> ast::Expr {
         }
         let first = parse_expr()
         if at("for") {
-            refuse("a tuple comprehension")
+            let clauses = parse_comprehension_clauses(")")
+            return mk(ast::Expr::ComprehensionExpr(ast::ComprehensionExpr {
+                base: ast::Base { s: span_from(start) },
+                kind: ast::CompTuple,
+                key: new_exprs(),
+                expr: one_expr(first),
+                clauses: clauses,
+            }), start)
         }
         if at(",") {
             let mut elems: Vec<ast::Expr> = new_exprs()
@@ -3989,10 +4026,25 @@ fn parse_primary() -> ast::Expr {
         bump()
         let first = parse_expr()
         if at(";") {
-            refuse("the array repeat form")
+            bump()
+            let cnt = parse_expr()
+            expect("]")
+            return mk(ast::Expr::ArrayLit(ast::ArrayLit {
+                base: ast::Base { s: span_from(start) },
+                elems: new_exprs(),
+                repeat_val: one_expr(first),
+                repeat_cnt: one_expr(cnt),
+            }), start)
         }
         if at("for") {
-            refuse("an array comprehension")
+            let clauses = parse_comprehension_clauses("]")
+            return mk(ast::Expr::ComprehensionExpr(ast::ComprehensionExpr {
+                base: ast::Base { s: span_from(start) },
+                kind: ast::CompList,
+                key: new_exprs(),
+                expr: one_expr(first),
+                clauses: clauses,
+            }), start)
         }
         let mut elems: Vec<ast::Expr> = new_exprs()
         elems.push(first)
@@ -4013,7 +4065,28 @@ fn parse_primary() -> ast::Expr {
     }
     if at("{") {
         if looks_like_brace_comprehension() {
-            refuse("a block, set or map comprehension in expression position")
+            bump()
+            let first = parse_expr()
+            if at(":") {
+                bump()
+                let val = parse_expr()
+                let clauses = parse_comprehension_clauses("}")
+                return mk(ast::Expr::ComprehensionExpr(ast::ComprehensionExpr {
+                    base: ast::Base { s: span_from(start) },
+                    kind: ast::CompMap,
+                    key: one_expr(first),
+                    expr: one_expr(val),
+                    clauses: clauses,
+                }), start)
+            }
+            let clauses = parse_comprehension_clauses("}")
+            return mk(ast::Expr::ComprehensionExpr(ast::ComprehensionExpr {
+                base: ast::Base { s: span_from(start) },
+                kind: ast::CompSet,
+                key: new_exprs(),
+                expr: one_expr(first),
+                clauses: clauses,
+            }), start)
         }
         return block_expr()
     }
