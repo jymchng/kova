@@ -189,12 +189,29 @@ which one it speaks:
   to the full grammar, measured with `scripts/parity-corpus.py` against a
   `frontdump` and a `kfront` both freshly built from this tree after the
   expression-position control-flow, NamedType-span, call-argument-widening,
-  comprehension, unit-variant-`RestIndex`, `UVal`-width and bracketed-list
-  landings on top of `de22229`: of the 849 corpus files 477 are
+  comprehension, unit-variant-`RestIndex`, `UVal`-width, bracketed-list and
+  `if let`/`while let` landings on top of `de22229`: of the 849 corpus files 485 are
   byte-identical, 84 are accepted but dump differently (the parser accepts a
-  construct it does not yet mirror), 288 are refused with exit 2 and none
+  construct it does not yet mirror), 280 are refused with exit 2 and none
   crashes.
   The divergences are the next parser goals; none of them is agreement.
+
+  The `if let`/`while let` landing closed eight refusals and no divergence (485
+  from 477 byte-identical, 280 refusals from 288): every such fixture now dumps
+  byte-identically. Both spellings are sugar that stage-0 desugars *while
+  parsing* (`parseIfLetStmt`, `parseWhileLet`), so the Kova side builds the same
+  nodes rather than a second meaning: `if let PAT = E [if G] { B } [else { O }]`
+  becomes `match E { PAT [if G] => B, _ => O }` and `while let` becomes
+  `loop { match E { PAT [if G] => B, _ => break } }`. Two details are what the
+  corpus pinned down and a plausible reading would have got wrong. The head
+  arm's span starts at the **pattern's** first token, not at `let` (8 columns
+  later in `    if let Json::Num(n) = j {`), so the head carries the pattern's
+  token index alongside the pattern itself. And the failure arm's span and
+  wildcard pattern come from the *parsed* `else` block while `while let`
+  replaces only its **body** with `break`, so the arm keeps the else's span and
+  the loop's `break` block is a one-token span on the `while` keyword. An `if
+  let` in value position is the match *expression* it stands for, which is what
+  makes `let picked = if let Some(v) = o { v } else { 0 }` parse.
 
   The bracketed-list landing closed six refusals and two divergences (477 from
   471 byte-identical, 288 refusals from 294). stage-0 commits a `[...]` after a

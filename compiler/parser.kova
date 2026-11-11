@@ -2121,11 +2121,187 @@ fn else_branch() -> Vec<ast::Stmt> {
     return new_stmts()
 }
 
+// ---- `if let` and `while let` ----
+//
+// Both spellings are sugar and stage-0 desugars them while parsing
+// (pkg/parser/parser_statements.go parseIfLetStmt / parseWhileLet), so this
+// file must build the same nodes rather than a second meaning:
+//
+//     if let PAT = E [if G] { B } [else { O }]  =>  match E { PAT [if G] => B, _ => O }
+//     while let PAT = E [if G] { B }            =>  loop { match E { PAT [if G] => B, _ => break } }
+//
+// Every span below is the one stage-0 records: the head's arm runs from the
+// pattern's first token to the end of the binding block, the failure arm is the
+// else block itself (or, with no else, an empty block carrying the *success*
+// block's span), and the match's base is span_from(the `if`/`while` token).
+
+// let_sugar_head is parseLetSugarHead: `let PAT = E [if G] { B }`, leaving the
+// cursor just past the binding block.
+struct LetSugarHead {
+    // the pattern's first token: the head arm's span starts there, not at `let`
+    pstart: i64,
+    pattern: ast::Pattern,
+    guard: Vec<ast::Expr>,
+    scrutinee: ast::Expr,
+    body: ast::Block,
+}
+
+fn parse_let_sugar_head() -> LetSugarHead {
+    expect("let")
+    let pstart = ps_pos
+    let pat = parse_pattern()
+    expect("=")
+    let scrut = parse_expr()
+    let guard: Vec<ast::Expr> = arm_guard()
+    let body = parse_block()
+    return LetSugarHead {
+        pstart: pstart,
+        pattern: pat,
+        guard: guard,
+        scrutinee: scrut,
+        body: body,
+    }
+}
+
+// as_block_value is asBlockValue: an `if` has to be its expression form to
+// deliver the block's value, and a desugared `if let` is already a match, whose
+// trailing-statement promotion the checker performs on its own.
+fn as_block_value(s: ast::Stmt) -> ast::Stmt {
+    match s {
+        ast::Stmt::IfStmt(is) => {
+            let b = is.base
+            return ast::Stmt::ExprStmt(ast::ExprStmt {
+                base: b,
+                x: one_expr(ast::Expr::IfExpr(if_expr_from_stmt(is))),
+                semi: false,
+            })
+        }
+        _ => {
+            return s
+        }
+    }
+}
+
+// parse_let_else_branch is parseLetElseBranch: the failure arm is the `else` the
+// user wrote (a block, or a nested conditional of either spelling whose node
+// becomes the block's value), or - with no `else` - an empty block carrying the
+// success block's span, marked ArmLetFallthrough so the exhaustiveness checker
+// stays quiet about an arm no one wrote.
+fn parse_let_else_branch(then: ast::Block) -> LetFail {
+    if !at("else") {
+        return LetFail {
+            block: ast::Block { base: then.base, stmts: new_stmts() },
+            origin: ast::ArmLetFallthrough,
+        }
+    }
+    bump()
+    if at("if") {
+        let istart = ps_pos
+        let inner = parse_if_stmt()
+        let ib: ast::Base = base_from(istart)
+        return LetFail {
+            block: ast::Block { base: ib, stmts: one_stmt(as_block_value(inner)) },
+            origin: ast::ArmLetElse,
+        }
+    }
+    if at("{") {
+        return LetFail { block: parse_block(), origin: ast::ArmLetElse }
+    }
+    refuse("an `else` that is neither a block nor an `if`")
+    return LetFail {
+        block: ast::Block { base: then.base, stmts: new_stmts() },
+        origin: ast::ArmLetFallthrough,
+    }
+}
+
+struct LetFail {
+    block: ast::Block,
+    origin: ast::ArmOrigin,
+}
+
+// let_sugar_arms is letSugarArms: the user's arm, then one total wildcard arm
+// for the failure path, whose origin records that the compiler contributed it.
+// The failure arm's span and wildcard pattern come from `fail_span` while its
+// body is `fail_body`, because `while let` keeps the parsed else's span but
+// replaces its body with `break`.
+fn let_sugar_arms(h: LetSugarHead, fail_span: ast::Span,
+                  fail_body: ast::Block, origin: ast::ArmOrigin) -> Vec<ast::MatchArm> {
+    let mut arms: Vec<ast::MatchArm> = new_matcharms()
+    arms.push(ast::MatchArm {
+        span_: ast::Span { start: pos_start(h.pstart), end: h.body.base.s.end },
+        pattern: one_pattern(h.pattern),
+        guard: h.guard,
+        body: one_block(h.body),
+        origin: ast::ArmWritten,
+    })
+    arms.push(ast::MatchArm {
+        span_: fail_span,
+        pattern: one_pattern(ast::Pattern::WildPattern(ast::WildPattern {
+            base: ast::Base { s: fail_span },
+        })),
+        guard: new_exprs(),
+        body: one_block(fail_body),
+        origin: origin,
+    })
+    return arms
+}
+
+// parse_if_let_stmt is parseIfLetStmt: `if let` in statement position is the
+// match it stands for, so the value of the match is discarded exactly as a bare
+// `match` statement's is.
+fn parse_if_let_stmt() -> ast::Stmt {
+    let start = ps_pos
+    expect("if")
+    let head = parse_let_sugar_head()
+    let fail = parse_let_else_branch(head.body)
+    let arms: Vec<ast::MatchArm> =
+        let_sugar_arms(head, fail.block.base.s, fail.block, fail.origin)
+    return ast::Stmt::MatchStmt(ast::MatchStmt {
+        base: base_from(start),
+        scrutinee: one_expr(head.scrutinee),
+        arms: arms,
+    })
+}
+
+// parse_while_let is parseWhileLet: repeat until the pattern fails. The failure
+// arm's body leaves the loop instead of delivering a value, and the scrutinee
+// sits inside the loop so it is evaluated once per iteration - the property
+// `while let` exists for.
+fn parse_while_let() -> ast::Stmt {
+    let start = ps_pos
+    expect("while")
+    let st = pos_start(start)
+    let head = parse_let_sugar_head()
+    let fail = parse_let_else_branch(head.body)
+    let stmt_base_span: ast::Base = ast::Base { s: tok_span(start) }
+    let leave = ast::Block {
+        base: stmt_base_span,
+        stmts: one_stmt(ast::Stmt::BreakStmt(ast::BreakStmt {
+            base: stmt_base_span,
+            label: "",
+            value: new_exprs(),
+        })),
+    }
+    let arms: Vec<ast::MatchArm> =
+        let_sugar_arms(head, fail.block.base.s, leave, fail.origin)
+    let ms = ast::MatchStmt {
+        base: base_from(start),
+        scrutinee: one_expr(head.scrutinee),
+        arms: arms,
+    }
+    return ast::Stmt::LoopStmt(ast::LoopStmt {
+        base: base_from(start),
+        body: one_block(ast::Block { base: stmt_base_span, stmts: one_stmt(ast::Stmt::MatchStmt(ms)) }),
+        label: "",
+    })
+}
+
 fn parse_if_stmt() -> ast::Stmt {
     let start = ps_pos
     expect("if")
     if at("let") {
-        refuse("`if let`")
+        ps_pos = start
+        return parse_if_let_stmt()
     }
     let cond = parse_expr()
     let then = parse_block()
@@ -2142,7 +2318,8 @@ fn parse_while_stmt() -> ast::Stmt {
     let start = ps_pos
     expect("while")
     if at("let") {
-        refuse("`while let`")
+        ps_pos = start
+        return parse_while_let()
     }
     let cond = parse_expr()
     let body = parse_block()
@@ -3791,6 +3968,16 @@ fn if_expr() -> ast::Expr {
     match s {
         ast::Stmt::IfStmt(is) => {
             return ast::Expr::IfExpr(if_expr_from_stmt(is))
+        }
+        // `if let` in value position is the match expression it stands for
+        // (stage-0's parseIfLetExpr), so both branches are consumed and an
+        // `if let` used as a value needs its `else`.
+        ast::Stmt::MatchStmt(m) => {
+            return ast::Expr::MatchExpr(ast::MatchExpr {
+                base: m.base,
+                scrutinee: m.scrutinee,
+                arms: m.arms,
+            })
         }
         _ => {
             refuse("this `if` in expression position")
