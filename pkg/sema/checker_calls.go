@@ -2170,6 +2170,11 @@ func (c *checker) checkArrayLit(v *ast.ArrayLit, expected *Type) Expr {
 	}
 	elems := make([]Expr, len(v.Elems))
 	var elemTy *Type
+	// elemTyIdx is the index of the element whose type elemTy currently is, so
+	// the "these two elements disagree" diagnostics below can name the element
+	// the array's element type came from as well as the one that contradicted
+	// it. A widening replaces elemTy, so the index follows it.
+	elemTyIdx := -1
 	for i, e := range v.Elems {
 		if want != nil {
 			elems[i] = c.tryCoerce(c.expectExpr(e, want), want)
@@ -2182,6 +2187,7 @@ func (c *checker) checkArrayLit(v *ast.ArrayLit, expected *Type) Expr {
 		}
 		if elemTy == nil {
 			elemTy = et
+			elemTyIdx = i
 			continue
 		}
 		// The element type of an array literal is the widest integer type of
@@ -2195,6 +2201,7 @@ func (c *checker) checkArrayLit(v *ast.ArrayLit, expected *Type) Expr {
 		// the element order.
 		if w := widerArrayElemType(elemTy, et); w != nil {
 			elemTy = w
+			elemTyIdx = i
 		}
 	}
 	if elemTy == nil {
@@ -2213,7 +2220,24 @@ func (c *checker) checkArrayLit(v *ast.ArrayLit, expected *Type) Expr {
 	// one that is not is reported at its own span.
 	for i, el := range elems {
 		et := el.Type()
-		if et == nil || c.assignable(et, elemTy) {
+		if et == nil {
+			continue
+		}
+		// An array's length is part of its type ([T; N] and [T; M] are
+		// different types, chapter 03 section 4.2), but that is a rule about
+		// arrays in general and the message below would only report the two
+		// rendered types. Nested literals are where the rule is easiest to
+		// break by accident, so a pair of array elements that agree on
+		// everything except the length gets the rule named: `let a = [[1, 2],
+		// [3]]` used to type-check (rc=0) and then fail in llc with "'%arrval.10'
+		// defined with type '[1 x i32]' but expected '[2 x i32]'", because the
+		// element type was compared with the first element's and the length was
+		// never looked at.
+		if c.arrayElemLengthsDisagree(et, elemTy) {
+			c.bag.Error(diagnostics.ECall121, el.Span(), "an array literal's elements must all have the same type and, for a nested array, the same length: element %d has type %s, but element %d has type %s", i+1, et, elemTyIdx+1, elemTy)
+			continue
+		}
+		if c.assignable(et, elemTy) {
 			continue
 		}
 		// Two integer-like elements always agree. An integer width or

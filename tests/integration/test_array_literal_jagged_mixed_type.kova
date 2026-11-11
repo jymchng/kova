@@ -1,0 +1,10 @@
+// A nested literal whose elements disagree on their *type* keeps the element
+// type mismatch instead of the length rule: `["a"]` and `[1]` are a `[&str; 1]`
+// and an `[i32; 1]`, so no common element type exists to compare lengths with.
+// The point of the fixture is that adding the length rule did not swallow the
+// older, more specific diagnostic.
+
+fn main() {
+    let a = [["a"], [1]]
+    println(a[0][0])
+}

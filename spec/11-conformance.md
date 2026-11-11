@@ -120,7 +120,7 @@ whole family exists; the family is listed in §4.
 | --- | --- | --- |
 | Primitive types and layouts | Supported | `test_int_literal_*`, `test_mixed_width_arith*`, `test_zero_sized_return` |
 | Tuples and tuple fields | Supported | `test_tuple_*`, `test_tuple_nested_field_*` |
-| Arrays and fixed lengths | Supported (length unchecked) | `test_array_*`, `test_array_repeat*` |
+| Arrays and fixed lengths | Supported | `test_array_*`, `test_array_repeat*`, `test_array_literal_jagged*` |
 | Structs, fields, defaults | Supported | `archetype_*`, `test_generic_struct_*`, `test_struct_pattern_*` |
 | Enums and variants | Supported | `test_enum_payload_*`, `test_enum_struct_variant*`, `test_exhaustive_*` |
 | Explicit constructor type arguments, bracket and angle spelling | Supported | `program1_generic_constructors*`, `test_generic_ctor_angle_style*`, `pkg/parser/parser_angle_turbofish_test.go` |
@@ -358,126 +358,124 @@ fix a deviation only by updating the affected chapter and this list.
     `bool` operands.
 14. Unary `-` and `!` do not validate their operand types; `-true` is accepted
     and `!5` is a bitwise complement.
-15. Array literal length is not checked against a declared array type; the
-    mismatch fails in `llc`.
-16. `Vec` cannot be indexed directly (`v[i]` is `E-CALL-077`); use
+15. `Vec` cannot be indexed directly (`v[i]` is `E-CALL-077`); use
     `v[..][i]` or `.get`.
-17. `?` accepts only `Result`, not `Option`.
-18. `break` never carries a value (`E-EXPR-BREAK`).
-19. `try` catch dispatch is static by error type, not a runtime exception
+16. `?` accepts only `Result`, not `Option`.
+17. `break` never carries a value (`E-EXPR-BREAK`).
+18. `try` catch dispatch is static by error type, not a runtime exception
     mechanism.
-20. `with` is a statement, not an expression.
-21. Capturing closure-to-`fn` coercion uses one global slot per coercion site.
-22. Closure escape is diagnosed only at `return`, not through every container
+19. `with` is a statement, not an expression.
+20. Capturing closure-to-`fn` coercion uses one global slot per coercion site.
+21. Closure escape is diagnosed only at `return`, not through every container
     or global.
-23. Futures never answer `Pending`; a no-await `async fn` is sync-downgraded
+22. Futures never answer `Pending`; a no-await `async fn` is sync-downgraded
     to return `T`.
-24. There is no structural equality for structs or enums.
-25. Integer overflow is not trapped; division by zero is undefined at the LLVM
+23. There is no structural equality for structs or enums.
+24. Integer overflow is not trapped; division by zero is undefined at the LLVM
     level.
 
 ### 6.3 Items, statements, and names
 
-26. Mutability is not enforced: assigning to a binding declared without `mut`
+25. Mutability is not enforced: assigning to a binding declared without `mut`
     is accepted.
-27. `break`/`continue` outside a loop are not diagnosed.
-28. A bare `return` in a non-unit function is accepted and returns a zero
+26. `break`/`continue` outside a loop are not diagnosed.
+27. A bare `return` in a non-unit function is accepted and returns a zero
     value.
-29. A missing `main`, or a `main` with parameters, is not diagnosed by
+28. A missing `main`, or a `main` with parameters, is not diagnosed by
     `check`; the failure appears at link time.
-30. `static` is implemented for constant initializers; a static may not hold an owned heap type, because a global owner would never be released.
-31. Associated constants are not readable (`T::N` is undefined); only
+29. `static` is implemented for constant initializers; a static may not hold an owned heap type, because a global owner would never be released.
+30. Associated constants are not readable (`T::N` is undefined); only
     `MAX`/`MIN` on primitive integer types work.
-32. Duplicate function definitions are not rejected by `check`; the backend
+31. Duplicate function definitions are not rejected by `check`; the backend
     fails when it emits two symbols.
-33. Duplicate struct field names are not rejected.
-34. A `for` pattern other than a single identifier binds nothing.
-35. A non-iterable `for` domain silently runs zero times in statement
+32. Duplicate struct field names are not rejected.
+33. A `for` pattern other than a single identifier binds nothing.
+34. A non-iterable `for` domain silently runs zero times in statement
     position.
-36. Struct field visibility is not enforced; field-level `pub` has no effect.
-37. `mut` inside a pattern is not parsed (`let (mut a, b)` is a parse error);
+35. Struct field visibility is not enforced; field-level `pub` has no effect.
+36. `mut` inside a pattern is not parsed (`let (mut a, b)` is a parse error);
     only `let mut` before the whole pattern is accepted.
-38. Loop labels are not supported.
-39. Range patterns are not supported.
-40. Array patterns in `match` arms are not supported (`E-CALL-119`).
-41. `comptime fn` is compile-time-only and cannot be called at run time.
-42. `comptime let` binds a single name; it does not destructure.
-43. `@inline`, `@deprecated`, and `@cfg` are recorded but have no effect in the
+37. Loop labels are not supported.
+38. Range patterns are not supported.
+39. Array patterns in `match` arms are not supported (`E-CALL-119`).
+40. `comptime fn` is compile-time-only and cannot be called at run time.
+41. `comptime let` binds a single name; it does not destructure.
+42. `@inline`, `@deprecated`, and `@cfg` are recorded but have no effect in the
     reference backend.
 
 ### 6.4 Modules and visibility
 
-44. Submodules are always treated as public by the export lookup.
-45. Type aliases are always treated as public by the export lookup.
-46. Struct fields are public by default.
-47. A bare name is shared across modules with the root declaration winning a
+43. Submodules are always treated as public by the export lookup.
+44. Type aliases are always treated as public by the export lookup.
+45. Struct fields are public by default.
+46. A bare name is shared across modules with the root declaration winning a
     collision; use a qualified path or an import to cross a boundary.
-48. Glob imports are not enabled (`E-USE-GLOB`).
-49. `mod name` without a terminator is accepted as a file module.
-50. `use` is item-level only; there is no block-local import.
-51. `crate::` is rejected (`E-NAME-008`), not accepted as `nova::`.
-52. A `mod` cycle is diagnosed by file identity; the reported chain may show
+47. Glob imports are not enabled (`E-USE-GLOB`).
+48. `mod name` without a terminator is accepted as a file module.
+49. `use` is item-level only; there is no block-local import.
+50. `crate::` is rejected (`E-NAME-008`), not accepted as `nova::`.
+51. A `mod` cycle is diagnosed by file identity; the reported chain may show
     the same file under different module-path spellings.
-53. Flat walk mode does not follow `mod` declarations; it compiles every
+52. Flat walk mode does not follow `mod` declarations; it compiles every
     `.kova` file it finds and validates the `mod` graph separately.
 
 ### 6.5 Memory and ownership
 
-54. There is **no borrow checker**: no move tracking, no exclusivity rule, no
+53. There is **no borrow checker**: no move tracking, no exclusivity rule, no
     lifetime rule and no diagnostic for overlapping references.
-55. `[value; count]` rejects an element whose representation owns heap storage
+54. `[value; count]` rejects an element whose representation owns heap storage
     when `count > 1`; counts of 0 and 1 stay accepted for every type.
-56. Call arguments and receivers copy a heap-backed value's *descriptor*, so the
+55. Call arguments and receivers copy a heap-backed value's *descriptor*, so the
     callee's length and capacity diverge from the caller's.
-57. A reference to inline stack storage is not checked against its frame; a
+56. A reference to inline stack storage is not checked against its frame; a
     program that stores one in a value that outlives the frame reads dead
     storage.
-58. A by-reference closure capture is sound instead: the captured local is moved
+57. A by-reference closure capture is sound instead: the captured local is moved
     from the frame onto the managed heap when the closure is created.
-59. `&mut` is not exclusive; any number of references may name one place.
-60. A write through one handle or reference of an allocation is visible through
+58. `&mut` is not exclusive; any number of references may name one place.
+59. A write through one handle or reference of an allocation is visible through
     every other.
-61. Array and slice indexing are unchecked at run time.
-62. There are no destructors or finalizers.
-63. A panic terminates the process and skips `finally`/`with` cleanup.
-64. A reference cycle is reclaimed only by a collection, not by the release that
+60. Array and slice indexing are unchecked at run time.
+61. There are no destructors or finalizers.
+62. A panic terminates the process and skips `finally`/`with` cleanup.
+63. A reference cycle is reclaimed only by a collection, not by the release that
     would have freed a chain: `gc_collect()`, or the automatic collection at the
     allocation threshold, is what frees it. Reclamation itself is exact — a
     value is freed when its last owner dies and never before, so an unreachable
     acyclic object does not survive a release.
-65. Closure environments and captured cells are owned by the closure, not by the
+64. Closure environments and captured cells are owned by the closure, not by the
     frame that created it: a closure kept alive by a global keeps its captures
     alive, and they die with the closure's last owner.
 
 ### 6.6 Runtime and standard library
 
-66. Native x86-64 Linux is the only target.
-67. The C ABI is the only foreign ABI; other ABI strings do not change the
+65. Native x86-64 Linux is the only target.
+66. The C ABI is the only foreign ABI; other ABI strings do not change the
     convention.
-68. Variadic `extern` declarations are not supported.
-69. `spawn` is synchronous and futures never suspend observably.
-70. `exit` is not a builtin; return a value from `main`.
-71. Closure-to-`fn` coercions at one site share a global environment slot.
-72. Symbol names use the last module-path segment, so equal leaf names can
+67. Variadic `extern` declarations are not supported.
+68. `spawn` is synchronous and futures never suspend observably.
+69. `exit` is not a builtin; return a value from `main`.
+70. Closure-to-`fn` coercions at one site share a global environment slot.
+71. Symbol names use the last module-path segment, so equal leaf names can
     collide in a flat walk.
-73. Generated IR is not portable across targets.
-74. `HashMap.get` returns `V`, not `Option[V]`; a missing key is undefined and
+72. Generated IR is not portable across targets.
+73. `HashMap.get` returns `V`, not `Option[V]`; a missing key is undefined and
     typically crashes.
-75. `Vec.get` is not bounds-checked.
-76. `Vec.pop` on an empty vector returns the element type's zero value.
-77. Built-in method argument types are largely unchecked.
-78. String methods are accepted on `&str`, including mutating methods.
-79. `HashMap`/`Set` have no iteration API.
-80. `to_lower`/`to_upper` are ASCII-only; `trim` recognizes ASCII whitespace
+74. `Vec.get` is not bounds-checked.
+75. `Vec.pop` on an empty vector returns the element type's zero value.
+76. Built-in method argument types are largely unchecked.
+77. String methods are accepted on `&str`, including mutating methods.
+78. `HashMap`/`Set` have no iteration API.
+79. `to_lower`/`to_upper` are ASCII-only; `trim` recognizes ASCII whitespace
     only; `split` with an empty separator splits by byte.
-81. `std::collections` is limited to `Vec[i32]`.
-82. There is no `std::env`, `std::process`, `std::time`, or `std::math`.
-83. `fs_*`, `str_*`, `io_*`, and byte-level free functions are built-in
+80. `std::collections` is limited to `Vec[i32]`.
+81. There is no `std::env`, `std::process`, `std::time`, or `std::math`.
+82. `fs_*`, `str_*`, `io_*`, and byte-level free functions are built-in
     spellings that bypass the module system.
 
 ### 6.7 Lexical
 
-84. A UTF-8 byte-order mark at the start of a source file is not skipped; its
+83. A UTF-8 byte-order mark at the start of a source file is not skipped; its
     bytes are reported as `E-LEX-005`. Write source files without a BOM.
 
 ## 7. Unsupported features and non-goals

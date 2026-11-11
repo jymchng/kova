@@ -541,9 +541,16 @@ An array literal is one of:
 The empty literal `[]` is not accepted by the parser. The element type of a
 comma-separated literal is inferred from its elements; all elements MUST have a
 common type (`E-CALL-111`). An unsuffixed integer element takes the array's
-element type when the surrounding annotation supplies one. The literal's length
-MUST equal the length of a declared array type; the reference implementation
-does not currently check this and may fail in the backend (chapter 11).
+element type when the surrounding annotation supplies one. The elements of a
+nested literal MUST also agree on their length, because an array's length is part
+of its type (`E-CALL-121`): `[[1, 2], [3]]` is rejected, naming the two lengths,
+instead of being typed `[[i32; 2]; 2]` and failing in the backend. The literal's
+length MUST equal the length of a declared array type, in a `let`, an assignment,
+a `return`, a field initializer or a call argument (`E-TYPE-014`,
+`E-CALL-112`); a length that is still an unbound const generic (`[T; N]` before
+inference) is a wildcard. An array whose element types differ only in length is
+reported the same way wherever one array is assigned to another (`[i32; 3]` to
+`[i32; 2]`, inside a `Vec` as well).
 
 The repeat form requires `count` to be a non-negative integer literal constant
 (`E-CALL-071`, `E-CALL-072`), at most 2^20 (`E-CALL-070`).
@@ -705,6 +712,7 @@ The principal expression diagnostics are:
 | `E-CALL-096` | unknown field or method |
 | `E-CALL-111` | array literal element type mismatch |
 | `E-CALL-120` | default argument has the wrong type |
+| `E-CALL-121` | array literal elements disagree on length |
 | `E-SLICE-BOUND` | slice bound is invalid |
 | `E-SLICE-ORDER` | slice bounds descend |
 | `E-SLICE-STEP` | slice or loop step is invalid |

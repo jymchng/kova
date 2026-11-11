@@ -1,0 +1,1 @@
+error[E-CALL-121]: an array literal's elements must all have the same type and, for a nested array, the same length: element 2 has type \[i32; 1\], but element 1 has type \[i32; 2\]

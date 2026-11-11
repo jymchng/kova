@@ -682,6 +682,21 @@ func (c *checker) assignable(src, dest *Type) bool {
 		case TypeOption:
 			return c.typesCompatible(src.Elem, dest.Elem)
 		case TypeVec, TypeSlice, TypeArray:
+			// The length of a fixed-size array is part of its value, and a
+			// `[T; N]` is not a `[T; M]` (chapter 03 section 4.2). Comparing
+			// only the element type made every pair of arrays of one element
+			// type assignable to each other, so `let a: [[i32; 2]; 2] =
+			// [[1, 2], [3]]`, `let two: [i32; 2] = three` (a `[i32; 3]`) and a
+			// `Vec<[i32; 2]>` initialised from a `Vec<[i32; 3]>` all passed the
+			// checker and then died in the backend on a value of the wrong
+			// LLVM type. A length that is still unresolved (Len < 0) is a
+			// const generic inference has not bound yet, so it stays a
+			// wildcard - the same rule compositeArgCompatible applies to a
+			// const-generic parameter.
+			if src.Kind == TypeArray && dest.Kind == TypeArray &&
+				src.Len >= 0 && dest.Len >= 0 && src.Len != dest.Len {
+				return false
+			}
 			return c.typesCompatible(src.Elem, dest.Elem)
 		case TypeHashMap, TypeSet:
 			return c.typesCompatible(src.Elem, dest.Elem) && c.typesCompatible(src.Output, dest.Output)

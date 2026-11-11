@@ -1,0 +1,9 @@
+// The same jagged literal under an annotation that promises the shape it does
+// not have: the annotation makes each element's slot `[i32; 2]`, and the second
+// nested literal is still a `[i32; 1]`. Reporting it here means the annotated
+// spelling cannot reach llc either.
+
+fn main() {
+    let a: [[i32; 2]; 2] = [[1, 2], [3]]
+    println(a[0][0])
+}

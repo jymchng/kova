@@ -3,6 +3,8 @@ package sema
 import (
 	"strings"
 	"testing"
+
+	"github.com/kova/kova-compiler/pkg/diagnostics"
 )
 
 // TestArrayLitElementMismatch pins that the elements of an array literal are
@@ -486,6 +488,150 @@ func TestArrayRepeatCountMustBeConstant(t *testing.T) {
 			if got := len(bag.Errors()); got != c.errs {
 				t.Fatalf("got %d error(s), want %d: %v", got, c.errs, bag.Errors())
 			}
+		})
+	}
+}
+
+// TestArrayLitJaggedNestedRejected pins the length half of the array-literal
+// rule: a nested literal's elements must agree on their length as well as their
+// element type, because an array's length is part of its type (chapter 03
+// section 4.2).
+//
+// The element type of a comma-separated literal is inferred from the first
+// element that has one and `assignable` compared only the element type, so
+// `let a = [[1, 2], [3]]` type-checked cleanly (rc=0) and then died in the
+// backend with
+//
+//	'%arrval.10' defined with type '[1 x i32]' but expected '[2 x i32]'
+//
+// The diagnostic names the rule and both elements rather than only the two
+// rendered types, because the difference between `[i32; 1]` and `[i32; 2]` is
+// exactly the sentence the reader needs.
+func TestArrayLitJaggedNestedRejected(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+		want string
+	}{
+		{
+			"two-element jagged literal",
+			"fn main() { let a = [[1, 2], [3]]; println(a[0][0]) }",
+			"an array literal's elements must all have the same type and, for a nested array, the same length: element 2 has type [i32; 1], but element 1 has type [i32; 2]",
+		},
+		{
+			"jagged literal under a matching annotation",
+			"fn main() { let a: [[i32; 2]; 2] = [[1, 2], [3]]; println(a[0][0]) }",
+			"an array literal's elements must all have the same type and, for a nested array, the same length: element 2 has type [i32; 1], but element 1 has type [i32; 2]",
+		},
+		{
+			"first element shorter than the second",
+			"fn main() { let a = [[1, 2], [3, 4, 5]]; println(a[0][0]) }",
+			"an array literal's elements must all have the same type and, for a nested array, the same length: element 2 has type [i32; 3], but element 1 has type [i32; 2]",
+		},
+		{
+			"jagged element later in the literal",
+			"fn main() { let a = [[1, 2], [3, 4], [5]]; println(a[0][0]) }",
+			"an array literal's elements must all have the same type and, for a nested array, the same length: element 3 has type [i32; 1], but element 1 has type [i32; 2]",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			bag := checkCtorSrc(t, c.src)
+			if !bag.HasErrors() {
+				t.Fatalf("expected the error %q, got none", c.want)
+			}
+			var found bool
+			for _, d := range bag.Errors() {
+				if strings.Contains(d.Message, c.want) {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatalf("expected an error containing %q, got: %v", c.want, bag.Errors())
+			}
+			if code := bag.Errors()[0].Code; code != diagnostics.ECall121 {
+				t.Fatalf("Code = %s, want %s (a length disagreement is not the generic element-type mismatch)", code, diagnostics.ECall121)
+			}
+		})
+	}
+}
+
+// TestArrayLitNestedDifferentTypesKeepsTheElementMismatch pins that a nested
+// literal whose elements differ in *type* keeps the element-type diagnostic:
+// reporting the length rule there would name the wrong rule.
+func TestArrayLitNestedDifferentTypesKeepsTheElementMismatch(t *testing.T) {
+	bag := checkCtorSrc(t, "fn main() { let a = [[\"a\"], [1]]; println(a[0][0]) }")
+	requireErrorContaining(t, bag, "type mismatch in array literal: element 2 has type [i32; 1], but the array's element type is [&str; 1]")
+	for _, d := range bag.Errors() {
+		if d.Code == diagnostics.ECall121 {
+			t.Fatalf("a nested type mismatch was reported as a length disagreement: %v", d)
+		}
+	}
+}
+
+// TestArrayLitNestedSameLengthAccepted is the positive companion: a nested
+// literal whose elements agree on both the element type and the length stays
+// legal, annotated or not, and its elements keep the expected type.
+func TestArrayLitNestedSameLengthAccepted(t *testing.T) {
+	srcs := []struct {
+		name string
+		src  string
+	}{
+		{
+			"inferred",
+			"fn main() { let a = [[1, 2], [3, 4]]; println(a[1][0]) }",
+		},
+		{
+			"annotated",
+			"fn main() { let a: [[i32; 2]; 2] = [[1, 2], [3, 4]]; println(a[0][1]) }",
+		},
+		{
+			"three levels",
+			"fn main() { let a = [[[1], [2]], [[3], [4]]]; println(a[1][0][0]) }",
+		},
+	}
+	for _, c := range srcs {
+		t.Run(c.name, func(t *testing.T) {
+			_, bag := analyze(t, c.src)
+			requireNoErrors(t, bag)
+		})
+	}
+}
+
+// TestArrayLengthIsPartOfTheTypeOutsideALiteral pins the same rule at the
+// positions that are not array literals: an array of a different length is not
+// assignable to a declared array type, whether it is named directly or reached
+// through a Vec's element type.
+//
+// `assignable` compared array element types only, so these programs passed the
+// checker and then failed in llc on a value of the wrong LLVM type
+// ("'%ld.11' defined with type '[1 x [3 x i32]]' but expected '[1 x [2 x i32]]'").
+func TestArrayLengthIsPartOfTheTypeOutsideALiteral(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+		want string
+	}{
+		{
+			"declared array from a longer one",
+			"fn main() { let three: [i32; 3] = [1, 2, 3]; let two: [i32; 2] = three; println(two[0]) }",
+			"cannot assign [i32; 3] to [i32; 2]",
+		},
+		{
+			"nested array through an outer array",
+			"fn main() { let v3: [[i32; 3]; 1] = [[1, 2, 3]]; let v2: [[i32; 2]; 1] = v3; println(v2[0][0]) }",
+			"cannot assign [[i32; 3]; 1] to [[i32; 2]; 1]",
+		},
+		{
+			"array element of a Vec",
+			"fn main() { let v3: Vec<[i32; 3]> = Vec::new(); let v2: Vec<[i32; 2]> = v3; println(len(v2)) }",
+			"cannot assign Vec<[i32; 3]> to Vec<[i32; 2]>",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			_, bag := analyze(t, c.src)
+			requireErrorContaining(t, bag, c.want)
 		})
 	}
 }

@@ -600,6 +600,16 @@ func (c *checker) typesCompatible(a, b *Type) bool {
         }
         switch a.Kind {
         case TypeVec, TypeSlice, TypeArray, TypeOption, TypeResult:
+                // An array's length is part of its type, so `[T; N]` and
+                // `[T; M]` are compatible only when the lengths agree too.
+                // Comparing just the element type made `Vec<[i32; 2]>`
+                // assignable from a `Vec<[i32; 3]>`, which reached llc as
+                // "'%ld.11' defined with type '[1 x [3 x i32]]' but expected
+                // '[1 x [2 x i32]]'". A negative length is an unresolved const
+                // generic and stays a wildcard, as in assignable.
+                if a.Kind == TypeArray && a.Len >= 0 && b.Len >= 0 && a.Len != b.Len {
+                        return false
+                }
                 return c.typesCompatible(a.Elem, b.Elem)
         case TypeRef, TypePtr:
                 return c.typesCompatible(a.Elem, b.Elem)
@@ -700,6 +710,27 @@ func widerArrayElemType(a, b *Type) *Type {
 		return CommonNumericType(a, b)
 	}
 	return nil
+}
+
+// arrayElemLengthsDisagree reports whether a and b are the same array type
+// except for its length: both are `[T; N]`/`[T; M]` with element types that
+// agree and lengths that differ. It is what makes a jagged nested array literal
+// a diagnostic that names the rule instead of a plain type mismatch.
+//
+// A length that is negative is an unresolved const generic (`[T; -1]`), which
+// inference has not bound yet, so it is a wildcard here exactly as it is in
+// assignable and in compositeArgCompatible.
+func (c *checker) arrayElemLengthsDisagree(a, b *Type) bool {
+	if a == nil || b == nil || a.Kind != TypeArray || b.Kind != TypeArray {
+		return false
+	}
+	if a.Len < 0 || b.Len < 0 {
+		return false
+	}
+	if a.Len == b.Len {
+		return false
+	}
+	return c.typesCompatible(a.Elem, b.Elem)
 }
 
 // intLitTakesAnnotation returns the integer type an unsuffixed literal takes

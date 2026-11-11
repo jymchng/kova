@@ -247,7 +247,7 @@ knows to look at a call's argument list. The areas and their scopes are:
 | `ASYNC` | `await` and async context | 2 |
 | `BORROW` | moves, borrows, initialization, closure escape — retired: the numbers stay reserved and no code is emitted (A.4) | 0 |
 | `BYTES` | byte strings used as text | 1 |
-| `CALL` | calls, methods, builtins, patterns, field access, unknown names | 120 |
+| `CALL` | calls, methods, builtins, patterns, field access, unknown names | 121 |
 | `CLI` | command-line driver and external tools | 6 |
 | `CONST` | constants and const generics | 11 |
 | `CONV` | `?` error conversion and `From` impls | 13 |
@@ -497,7 +497,7 @@ condition, not the exact rendered message, which may be reworded.
 | ASSOC — Associated types | 6 | 6 | 0 |
 | ASYNC — Async/await | 2 | 2 | 0 |
 | BYTES — Byte strings | 1 | 1 | 0 |
-| CALL — Calls, methods, patterns, and builtins | 120 | 119 | 1 |
+| CALL — Calls, methods, patterns, and builtins | 121 | 120 | 1 |
 | CLI — Command-line driver | 6 | 6 | 0 |
 | CONST — Constants and const generics | 11 | 11 | 0 |
 | CONV — Error conversion (`?` and `From`) | 13 | 13 | 0 |
@@ -525,7 +525,7 @@ condition, not the exact rendered message, which may be reworded.
 | USE — Imports and visibility | 6 | 6 | 0 |
 | WHERE — `where` clauses | 4 | 4 | 0 |
 | WITH — `with` statements | 5 | 4 | 1 |
-| **Total** | **343** | **336** | **7** |
+| **Total** | **344** | **337** | **7** |
 
 The totals are the codes the registry declares, counted from
 `pkg/diagnostics/codes.go`. A retired area is not counted: the seven
@@ -712,6 +712,7 @@ correct.
 | `E-CALL-118` | error | unknown type <text> |
 | `E-CALL-119` | error | unsupported pattern form <text> |
 | `E-CALL-120` | error | the default value for parameter `<text>` has type <text>, but the parameter has type <text> |
+| `E-CALL-121` | error | an array literal's elements must all have the same type and, for a nested array, the same length: element <number> has type <text>, but element <number> has type <text> |
 | `W-CALL-001` | warning | spawn expects a Future<T>, got <text> (will still run) |
 
 ### A.7 CLI — Command-line driver

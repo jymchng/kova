@@ -1,0 +1,13 @@
+// A jagged nested array literal is a compile-time error, not a backend crash.
+//
+// The element type of a comma-separated literal was inferred from the first
+// element that had one and assignability compared only the element type, so
+// `[[1, 2], [3]]` passed `kova check` (rc=0) and then died in llc with
+//   '%arrval.10' defined with type '[1 x i32]' but expected '[2 x i32]'
+// An array's length is part of its type (spec/03 section 4.2), so the two nested
+// literals are different types and the diagnostic names both of them.
+
+fn main() {
+    let a = [[1, 2], [3]]
+    println(a[0][0])
+}

@@ -1,0 +1,12 @@
+// An array's length is part of its type outside a literal too: a `[i32; 3]` is
+// not assignable to a `[i32; 2]`, and a `[i32; 3]` nested in an array is not
+// assignable to a `[i32; 2]` slot.
+//
+// `assignable` compared only the element type, so both spellings passed the
+// checker and failed in llc on a value of the wrong LLVM type.
+
+fn main() {
+    let three: [i32; 3] = [1, 2, 3]
+    let two: [i32; 2] = three
+    println(two[0])
+}

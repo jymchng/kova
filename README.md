@@ -946,6 +946,34 @@ An array literal with no annotation is as wide as its widest element, so
 `[1, 9000000000]` is a `[i64; 2]` that prints both values (inferring the element
 type from the first element alone made the second element print `410065408`).
 
+An array's **length** is part of its type, and the elements of a nested literal
+must agree on it as well as on the element type. `[[1, 2], [3]]` was typed from
+its first element as `[[i32; 2]; 2]`, passed `kova check` (rc=0) and then died in
+`llc` with `'%arrval.10' defined with type '[1 x i32]' but expected '[2 x i32]'`;
+it is now `E-CALL-121`, which names the rule and both elements:
+
+```kova
+let a = [[1, 2], [3]]                // E-CALL-121: element 2 has type [i32; 1],
+                                     // but element 1 has type [i32; 2]
+let b = [[1, 2], [3, 4]]             // [ [i32; 2]; 2 ] - accepted
+```
+
+The same rule holds wherever one array is assigned to another, not only in a
+literal: with `three: [i32; 3]`, `let two: [i32; 2] = three` is
+`cannot assign [i32; 3] to [i32; 2]`, and a `Vec<[i32; 2]>` cannot be
+initialised from a `Vec<[i32; 3]>` (the comparison is per element, so the length
+difference is seen there too). A length that is still an unbound const generic
+(`[T; N]` before inference) stays a wildcard, so
+`fn dot[const N: usize](a: [f64; N], b: [f64; N])` is unaffected. A nested literal
+whose elements differ in *type* keeps the older, more specific `E-CALL-111`
+(`[["a"], [1]]`), because no common element type exists to compare lengths with.
+Pinned by `tests/integration/test_array_literal_jagged`,
+`test_array_literal_jagged_annotated`, `test_array_literal_jagged_mixed_type`,
+`test_array_length_assign`, the positive `test_array_literal_nested`, and
+`pkg/sema/checker_arraylit_test.go`
+(`TestArrayLitJaggedNestedRejected`, `TestArrayLengthIsPartOfTheTypeOutsideALiteral`,
+`TestArrayLitNestedSameLengthAccepted`).
+
 The same lossless join types a *float* pair: an `f32` element widens to `f64`
 (`CommonNumericType`, the rule `1.5f32 + 2.5` already follows) and the narrower
 element is converted at the store, so `[1.5f32, 2.5]` is a `[f64; 2]` whose two

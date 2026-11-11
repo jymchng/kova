@@ -110,7 +110,7 @@ func TestComprehensionVariableIsScopedToTheComprehension(t *testing.T) {
 // clause's variable rather than something resolved before the loop started.
 func TestComprehensionNestedClauseScopes(t *testing.T) {
 	prog, bag := analyze(t, `fn main() {
-    let grid = [[1, 2], [3]]
+    let grid = [[1, 2], [3, 4]]
     let flat = [cell * 2 for row in grid for cell in row if cell > 0]
     println(len(flat))
 }

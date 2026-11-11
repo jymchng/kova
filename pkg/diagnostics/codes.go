@@ -218,6 +218,7 @@ const (
 	ECall118       Code = "E-CALL-118"
 	ECall119       Code = "E-CALL-119"
 	ECall120       Code = "E-CALL-120"
+	ECall121       Code = "E-CALL-121"
 	ECliInput      Code = "E-CLI-001"
 	ECliInputRead  Code = "E-CLI-002"
 	ECliModuleLoad Code = "E-CLI-003"
@@ -700,6 +701,7 @@ var registryEntries = []Entry{
 	{Code: ECall118, Severity: SeverityError, Summary: "unknown type <text>"},
 	{Code: ECall119, Severity: SeverityError, Summary: "unsupported pattern form <text>"},
 	{Code: ECall120, Severity: SeverityError, Summary: "the default value for parameter `<text>` has type <text>, but the parameter has type <text>"},
+	{Code: ECall121, Severity: SeverityError, Summary: "an array literal's elements must all have the same type and, for a nested array, the same length: element <number> has type <text>, but element <number> has type <text>"},
 	{Code: ECliInput, Severity: SeverityError, Summary: "the command line named no input file"},
 	{Code: ECliInputRead, Severity: SeverityError, Summary: "the input file or directory could not be read"},
 	{Code: ECliModuleLoad, Severity: SeverityError, Summary: "the module graph could not be loaded"},
