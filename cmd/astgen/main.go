@@ -902,6 +902,14 @@ func scalarStyle(kova string) (dumpStyle, dumpElem, string) {
 		return dsInline, deScalarBool, "dbool"
 	case "f64", "f32", "float64", "float32":
 		return dsInline, deScalarFloat, "df64"
+	// An unsigned field prints unsigned, exactly as frontdump's reflection does
+	// for a uint64: `IntLit.UVal` holds a magnitude up to u64::MAX, so printing
+	// it through dnum would render anything above i64::MAX as a negative number.
+	// A narrower unsigned (ArmOrigin is a u8 alias) prints the same either way,
+	// but it belongs on the unsigned path so the rule is about signedness, not
+	// about which widths happen to have a fixture.
+	case "u8", "u16", "u32", "u64", "usize", "uint8", "uint16", "uint32", "uint64", "uint":
+		return dsInline, deScalarInt, "dunum"
 	}
 	return dsInline, deScalarInt, "dnum"
 }

@@ -2157,7 +2157,7 @@ fn dump_MatchArm(v: ast::MatchArm, ind: i64) {
     }
     dumpio::ind(ind + 2)
     dumpio::put("Origin: ") 
-    dumpio::dnum(v.origin)
+    dumpio::dunum(v.origin)
     dumpio::put("\n")
 }
 
@@ -2558,7 +2558,7 @@ fn dump_ByteStringLit(v: ast::ByteStringLit, ind: i64) {
     let mut i_bytes: i64 = 0
     while i_bytes < v.bytes.len() {
         dumpio::ind(ind + 6)
-        dumpio::dnum(v.bytes.get(i_bytes))
+        dumpio::dunum(v.bytes.get(i_bytes))
         dumpio::put("\n")
         i_bytes = i_bytes + 1
     }

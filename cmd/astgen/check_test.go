@@ -226,3 +226,37 @@ func TestKeywordSetCoversLexer(t *testing.T) {
 		}
 	}
 }
+
+// TestScalarStyleSeparatesSignedFromUnsigned pins the printer choice per
+// signedness, not per width.
+//
+// frontdump renders a mirrored field through reflection, so a uint64 field
+// prints unsigned: `IntLit.UVal` is the exact magnitude of an integer literal
+// and is valid up to u64::MAX. The dumper used to route every integer spelling
+// through dnum, which prints anything above i64::MAX as a negative number, so
+// commit 45f47ce hand-edited the generated line to dunum — and that edit made
+// the freshness guard fail, because regeneration wrote dnum back. The fix
+// belongs in the generator: the signedness of the mirror type decides.
+//
+// A narrower unsigned (ArmOrigin is a u8 alias) prints the same through either
+// helper, because its range cannot reach the sign bit; it is still routed
+// through dunum, so the rule is about signedness and not about which widths
+// happen to appear in a fixture today.
+func TestScalarStyleSeparatesSignedFromUnsigned(t *testing.T) {
+	unsigned := []string{"u8", "u16", "u32", "u64", "usize", "uint8", "uint16", "uint32", "uint64", "uint"}
+	for _, kova := range unsigned {
+		style, elem, fn := scalarStyle(kova)
+		if fn != "dunum" {
+			t.Errorf("scalarStyle(%q) prints through %q; an unsigned field must print unsigned (dunum)", kova, fn)
+		}
+		if style != dsInline || elem != deScalarInt {
+			t.Errorf("scalarStyle(%q) = style %d, elem %d; want an inline scalar integer", kova, style, elem)
+		}
+	}
+	signed := []string{"i8", "i16", "i32", "i64", "isize", "int", "int8", "int16", "int32", "int64"}
+	for _, kova := range signed {
+		if _, _, fn := scalarStyle(kova); fn != "dnum" {
+			t.Errorf("scalarStyle(%q) prints through %q; a signed field must print through dnum", kova, fn)
+		}
+	}
+}
