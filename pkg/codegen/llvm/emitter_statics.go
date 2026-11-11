@@ -46,9 +46,11 @@ func (e *Emitter) emitStatics() {
 
 // staticInit renders a static's initializer as an LLVM constant.
 //
-// Only the forms sema's isConstantStaticInit accepts reach here. An unsupported
-// form yields `zeroinitializer`, which is what an uninitialised static means;
-// sema has already reported the program, so the module is never used.
+// Only the forms sema's foldStaticInit accepts reach here: a literal, a `&str`
+// literal, a cast of one, or an aggregate of those, with every arithmetic,
+// comparison and shift already folded away. An unsupported form yields
+// `zeroinitializer`, which is what an uninitialised static means; sema has
+// already reported the program, so the module is never used.
 func (e *Emitter) staticInit(v sema.Expr, t *sema.Type) string {
 	zero := "zeroinitializer"
 	if v == nil || t == nil {

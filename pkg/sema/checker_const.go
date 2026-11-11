@@ -388,6 +388,20 @@ func (c *checker) foldConstIntBinary(v *BinaryExpr, l, r *IntLit) Expr {
 			return &UnitLit{SpanV: v.SpanV}
 		}
 		res = lv % rv
+	case "<<":
+		// A shift count outside 0..63 is left unfolded rather than computed:
+		// the value would be a bit pattern the language's own widths cannot
+		// represent, and shiftAmount (the AST-level folder) takes the same
+		// position, so the two agree on which counts are foldable.
+		if rv < 0 || rv > 63 {
+			return nil
+		}
+		res = lv << uint(rv)
+	case ">>":
+		if rv < 0 || rv > 63 {
+			return nil
+		}
+		res = lv >> uint(rv)
 	default:
 		return nil
 	}

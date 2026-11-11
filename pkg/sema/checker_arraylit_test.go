@@ -451,20 +451,16 @@ func TestArrayRepeatCountMustBeConstant(t *testing.T) {
 			1,
 		},
 		{
-			"arithmetic count",
-			"fn main() { let r = [7; 2 + 1]; println(r[0]) }",
-			"array repeat count must be an integer literal constant",
-			1,
-		},
-		{
 			"call count",
 			"fn n() -> i32 { return 3 }\nfn main() { let r = [7; n()]; println(r[0]) }",
 			"array repeat count must be an integer literal constant",
 			1,
 		},
 		{
-			"annotated arithmetic count",
-			"fn main() { let r: [i32; 3] = [7; 2 + 1]; println(r[2]) }",
+			// A comparison is not a count: it folds to a bool, and a length
+			// cannot be a bool.
+			"comparison count",
+			"fn main() { let r = [7; 2 < 3]; println(r[0]) }",
 			"array repeat count must be an integer literal constant",
 			1,
 		},

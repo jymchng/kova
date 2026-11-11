@@ -552,8 +552,12 @@ inference) is a wildcard. An array whose element types differ only in length is
 reported the same way wherever one array is assigned to another (`[i32; 3]` to
 `[i32; 2]`, inside a `Vec` as well).
 
-The repeat form requires `count` to be a non-negative integer literal constant
-(`E-CALL-071`, `E-CALL-072`), at most 2^20 (`E-CALL-070`).
+The repeat form requires `count` to be a non-negative integer constant
+expression: a literal, a named `const`, or arithmetic or a shift over those,
+folded by the same evaluator a `const` initializer uses (chapter 05 §7.1), so
+`[0; 4 + 4]` and `const N: i32 = 8; [0; N]` size the array identically. A
+variable or a call has no value the checker can know, and is `E-CALL-071`; a
+negative count is `E-CALL-072` and the maximum is 2^20 (`E-CALL-070`).
 
 ### 8.4 Comprehensions
 

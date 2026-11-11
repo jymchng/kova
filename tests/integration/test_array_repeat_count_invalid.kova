@@ -1,10 +1,14 @@
 // test_array_repeat_count_invalid.kova - negative test.
 //
 // The count of `[val; count]` fixes the length of the array's *type*
-// (`[T; count]`), so it has to be an integer literal constant: this language
-// has no const evaluation in the checker and no runtime-sized arrays. A
-// variable, an arithmetic expression or a call cannot supply it, and the
-// checker reports that at the count's own source position.
+// (`[T; count]`), so it has to be a compile-time integer: this language has no
+// runtime-sized arrays. A variable and a call cannot supply it, and the checker
+// reports that at the count's own source position.
+//
+// A count written as arithmetic over literals (`[0; 4 + 4]`) or through a named
+// `const` *is* such an integer - the same folder a `const` initializer uses
+// reduces it - so those spellings work and are pinned as positive cases by
+// test_array_repeat_count_arithmetic.kova and test_static_folded_init.kova.
 //
 // It used to fall back to a length of zero instead, so this program - whose
 // count `k` is a variable - typed the array as a `[i32; 0]` and let

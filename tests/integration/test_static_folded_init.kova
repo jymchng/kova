@@ -1,0 +1,66 @@
+// A `static` initializer is folded by the same evaluator a `const` uses.
+//
+// The initializer of a static has to be known before `main` runs, but "known" is
+// not the same as "written as a literal": `1024 * 1024`, `1 << 20` and a named
+// `const` are all compile-time values. Before this the static position had its
+// own narrower rule that accepted only a literal, a cast or a negation of one, so
+// a runtime threshold had to be spelled as a folded decimal - a number nobody can
+// check by eye - while the identical `const` declaration folded without
+// complaint. The folder is now the shared one (checker_const.go), so the two
+// positions cannot disagree.
+//
+// What is pinned:
+//
+//   - a folded scalar (`1024 * 1024`, `1 << 20`, `1024 >> 3`, `-(2 + 3)`, a
+//     comparison, and arithmetic on a named `const`) holds its *computed* value
+//     in the global, not zero;
+//   - a folded struct field: module state is still one object, and the fields are
+//     computed rather than written out;
+//   - an array initializer whose elements and repeat count are both expressions
+//     (`[2 * 3; 4 + 4]`), so the count that sizes the storage is folded too;
+//   - the storage is still writable storage: a field and an array element written
+//     in `main` are read back after the initialization folded at compile time.
+struct Cfg { threshold: i64, bits: i32, enabled: bool }
+
+const BASE: i32 = 40
+
+static mut CFG: Cfg = Cfg { threshold: 512 * 2, bits: 5 << 1, enabled: 1 < 2 }
+static THRESHOLD: i32 = 1024 * 1024
+static BITS: i32 = 1 << 20
+static SHIFTED_DOWN: i32 = 1024 >> 3
+static NEGATED: i32 = -(2 + 3)
+static COMPARED: bool = 2 * 2 == 4
+static VIA_CONST: i32 = BASE + 2
+static A: [i32; 2] = [2 * 3, 10 - 4]
+static mut BUF: [u8; 4 + 4] = [2 * 3; 4 + 4]
+
+fn main() {
+    // Folded struct fields, in declared order.
+    println(CFG.threshold)
+    println(CFG.bits)
+    println(CFG.enabled)
+
+    // Folded scalars: multiplication, shifts, negation, comparison and a
+    // constant.
+    println(THRESHOLD)
+    println(BITS)
+    println(SHIFTED_DOWN)
+    println(NEGATED)
+    println(COMPARED)
+    println(VIA_CONST)
+
+    // Folded array elements.
+    println(A[0])
+    println(A[1])
+
+    // A folded repeat count sizes the storage: eight slots of a folded value.
+    println(len(BUF))
+    println(BUF[0])
+    println(BUF[7])
+
+    // The folded initializer is still ordinary storage.
+    CFG.bits = 5
+    println(CFG.bits)
+    BUF[3] = 200
+    println(BUF[3])
+}

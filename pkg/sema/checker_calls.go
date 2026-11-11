@@ -2062,6 +2062,20 @@ func (c *checker) arrayRepeatCount(cnt ast.Expr, ce Expr) (int, bool) {
 	}
 	mag, ok := intLitMagOf(ce)
 	if !ok {
+		// A count written as arithmetic over literals (`[0; 4 + 4]`) or as a
+		// shift (`[0; 1 << 6]`) is a compile-time integer just as much as a
+		// literal or a named `const` is, and the same folder a `const`
+		// initializer is checked with reduces it here. Without this the two
+		// spellings disagreed: `const N: i32 = 4; [0; N]` worked while
+		// `[0; 2 + 2]` was rejected with the message below, which tells the
+		// reader their count is not a constant when a `const` with the same
+		// expression is one.
+		if folded := c.foldConstExpr(ce); folded != nil {
+			ce = folded
+			mag, ok = intLitMagOf(ce)
+		}
+	}
+	if !ok {
 		got := ce.Type()
 		if got == nil {
 			got = c.prog.Types.Unit

@@ -783,9 +783,13 @@ static mut STATE: GcState = GcState { head: 0 as *u8, live: 0, threshold: 1024, 
 ```
 
 An aggregate literal is a legal initializer because it is itself a constant
-expression: every field is one, recursively (chapter 05 §8). A `String` field
-would make the literal non-constant as well as the type unstorable, and both
-checks agree rather than one masking the other.
+expression: every field is one, recursively (chapter 05 §8). The recursion is over
+the *same* rule the children obey - a field may be a literal, arithmetic, a
+comparison or a shift over literals, a cast or negation of one, or a nested
+aggregate - because one folder decides for both positions, so a field that a
+`const` would accept cannot be refused here. A `String` field would make the
+literal non-constant as well as the type unstorable, and both checks agree rather
+than one masking the other.
 
 ## 10. Subtyping and variance
 

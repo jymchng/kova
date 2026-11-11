@@ -5,14 +5,23 @@
 // initializer rather than at the offending field, because the rule is about the
 // initializer as a whole: the storage exists before any code runs, so there is
 // no moment at which `make_state()` could be called.
+//
+// Two things are deliberately *not* rejected here, and the pair is the point of
+// the rule: arithmetic, comparison and shifts over literals (`1024 * 1024`,
+// `1 << 20`) are folded at compile time and are constants, while a call and a
+// read of module state are not - `DERIVED` reads another static, whose value
+// exists only once some function has run, so no amount of folding can produce it.
 struct Pair { a: i32, b: i32 }
 
 fn make_state() -> i32 {
     return 3
 }
 
+static mut BASE: i32 = 2
 static mut P: Pair = Pair { a: make_state(), b: 1 }
+static mut DERIVED: i32 = BASE + 1
 
 fn main() {
     println(P.a)
+    println(DERIVED)
 }

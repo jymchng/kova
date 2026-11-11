@@ -168,7 +168,9 @@ const NOTBIG: bool = !(K > 0)
 const BOTH: bool = BIG && true
 const U: u64 = u64::MAX
 const MIN: i32 = i32::MIN
-fn main() { println(K) println(R) println(NEG) println(BIG) println(NOTBIG) println(BOTH) println(U) println(MIN) }
+const SHL: i32 = 1 << 20
+const SHR: i32 = 1024 >> 3
+fn main() { println(K) println(R) println(NEG) println(BIG) println(NOTBIG) println(BOTH) println(U) println(MIN) println(SHL) println(SHR) }
 `
 	prog, bag := analyze(t, src)
 	requireNoErrors(t, bag)
@@ -197,6 +199,15 @@ fn main() { println(K) println(R) println(NEG) println(BIG) println(NOTBIG) prin
 	}
 	if lit := constByName(t, prog, "MIN").Value.(*IntLit); lit.Val != math.MinInt32 {
 		t.Errorf("MIN = %d, want %d", lit.Val, int64(math.MinInt32))
+	}
+	// A shift is folded by the same folder, so `1 << 20` is a constant value and
+	// not a "not a constant expression" rejection - which is what made a static
+	// threshold have to be written as a folded decimal.
+	if lit := constByName(t, prog, "SHL").Value.(*IntLit); lit.Val != 1<<20 {
+		t.Errorf("SHL = %d, want %d", lit.Val, 1<<20)
+	}
+	if lit := constByName(t, prog, "SHR").Value.(*IntLit); lit.Val != 128 {
+		t.Errorf("SHR = %d, want 128", lit.Val)
 	}
 }
 

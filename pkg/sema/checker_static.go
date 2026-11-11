@@ -20,10 +20,15 @@ import (
 // checkStatic types a `static` item and lowers its initializer.
 //
 // The initializer must be a **constant expression**, because the storage exists
-// before any code runs: a literal, a cast of one, a `&str` literal, or an
-// aggregate (struct, tuple or array) whose every part is one of those.
-// Computing it at run time would need an entry point that runs before `main`,
-// and an ordering guarantee against every function that might read the static.
+// before any code runs: a literal, a `&str` literal, arithmetic, comparison or
+// shift over those, a cast or negation of one, or an aggregate (struct, tuple or
+// array) whose every part is a constant. It is folded here to the literal or
+// aggregate of literals it stands for, using the same evaluator a `const`
+// initializer is checked with, so `static THRESHOLD: i32 = 1024 * 1024` and
+// `const THRESHOLD: i32 = 1024 * 1024` cannot disagree about what is constant.
+// Computing the value at run time would need an entry point that runs before
+// `main`, and an ordering guarantee against every function that might read the
+// static.
 //
 // A static may not hold an owned handle either. A global is an owner that no
 // scope ends for, so a `String`, `Vec`, `Set`, `HashMap`, closure environment
@@ -51,11 +56,13 @@ func (c *checker) checkStatic(s *Static) {
 	// does not have.
 	val := c.checkExprAs(s.Decl.Value, s.Type, nil)
 	val = c.checkDeclaredValue(val, s.Type, s.Decl.Value.Span())
-	s.Value = val
-	if !isConstantStaticInit(val) {
+	if folded := c.foldStaticInit(val); folded != nil {
+		val = folded
+	} else if _, alreadyReported := val.(*UnitLit); !alreadyReported {
 		c.bag.Error(diagnostics.EConstUnsupported, s.Decl.Value.Span(),
-			"a `static` initializer must be a constant expression (a literal, a cast or negation of one, or a struct, tuple or array literal whose every field is one): the storage exists before any code runs, so it cannot be computed")
+			"a `static` initializer must be a constant expression (a literal, arithmetic, comparison or shift over literals, a cast or negation of one, or a struct, tuple or array literal whose every field is one): the storage exists before any code runs, so it cannot be computed")
 	}
+	s.Value = val
 }
 
 // staticTypeAllowed reports whether a `static` of type t is storable: no owned
@@ -117,77 +124,119 @@ func staticTypeAllowedSeen(t *Type, seen map[*Type]bool) bool {
 	return true
 }
 
-// isConstantStaticInit reports whether a lowered static initializer can be
-// emitted as an LLVM global initializer.
+// foldStaticInit reduces a lowered static initializer to the constant form
+// codegen can write as an LLVM global initializer, or returns nil when the
+// initializer is not a constant at all.
 //
-// Only forms whose value is known before the program starts are accepted: the
-// scalars, `&str` literals (the bytes live in .rodata), and a cast or negation
-// of one of them - a cast of a literal is how a pointer global is initialized
-// (`0 as *Node`), and negation is how a signed floor value is written.
+// The rule is the *same* rule a `const` initializer uses, and it is the same
+// code: foldConstExpr (checker_const.go) is what a `const` is checked with, and
+// this function reuses it for every leaf. Sharing the evaluator is the point -
+// before this the static position had a second, narrower predicate that accepted
+// only a literal, a cast or negation of one, so the two positions disagreed:
+// `const N: i32 = 1024 * 1024` folded while `static N: i32 = 1024 * 1024` was
+// E-CONST-UNSUPPORTED, and a runtime threshold had to be spelled as a folded
+// decimal. They can no longer drift, because there is one folder.
 //
-// An aggregate is a constant exactly when every part of it is: a struct literal
-// whose every field initializer is a constant, a tuple literal of constants, and
-// an array literal of constants (including the `[v; N]` repeat form, whose count
-// must be an integer literal because the initializer has to fix the storage's
-// length). This is what lets module state be *one* global of the shape the code
-// wants rather than several scalars that every reader has to reassemble:
-// `static GC: GcState = GcState { threshold: 1024, live: 0 }` is one address.
+// Three shapes are added on top of the scalar folder, and each is judged by the
+// same rule recursively:
 //
-// The rule is recursive rather than a whitelist of shapes because a global
-// initializer is recursive in exactly the same way: LLVM writes a constant
-// aggregate as its element constants, and a nested struct is no different from a
-// nested array.
-func isConstantStaticInit(e Expr) bool {
-	switch v := e.(type) {
-	case *IntLit, *FloatLit, *BoolLit, *CharLit, *UnitLit, *StringLit:
-		return true
-	case *UnaryExpr:
-		return v.Op == "-" && isConstantStaticInit(v.X)
-	case *CastExpr:
-		return isConstantStaticInit(v.X)
-	case *StructLit:
-		for _, f := range v.Fields {
-			if !isConstantStaticInit(f.Value) {
-				return false
-			}
-		}
-		return true
-	case *TupleLit:
-		for _, el := range v.Elems {
-			if !isConstantStaticInit(el) {
-				return false
-			}
-		}
-		return true
-	case *ArrayLit:
-		if v.RepeatVal != nil {
-			return isConstantStaticInit(v.RepeatVal) && isConstantArrayCount(v.RepeatCnt)
-		}
-		// An empty `[]` names no element type and cannot size a global.
-		if len(v.Elems) == 0 {
-			return false
-		}
-		for _, el := range v.Elems {
-			if !isConstantStaticInit(el) {
-				return false
-			}
-		}
-		return true
+//   - a cast (`0 as *Node`, the null a pointer global starts as) is a constant
+//     when its operand is;
+//   - a struct or tuple literal is a constant when every field is, so
+//     `static GC: GcState = GcState { threshold: 1024 * 1024, live: 0 }` is one
+//     global of the aggregate's shape;
+//   - an array literal is a constant when every element is, and the `[v; N]`
+//     repeat form additionally needs a count that folds to a non-negative
+//     integer, because the length is part of the storage's type.
+//
+// A call, a read of a local or a field access folds to nothing, which is the
+// rejection: the storage exists before any code runs, so there is no moment at
+// which such an expression could be evaluated. The refusal of an initializer
+// that needs *storage* (a `String`, `Vec`, ...) happens earlier, on the declared
+// type, in checkStatic.
+func (c *checker) foldStaticInit(e Expr) Expr {
+	if e == nil {
+		return nil
 	}
-	return false
+	// The scalar folder: literals, signed literals, `!`, and arithmetic,
+	// comparison, bitwise or shift over those. A failed reduction that has
+	// already been reported (division by zero, a value that does not fit) comes
+	// back as a *UnitLit, which is deliberately treated as "folded" so the
+	// caller does not add a second, less specific message about it.
+	if folded := c.foldConstExpr(e); folded != nil {
+		return folded
+	}
+	switch v := e.(type) {
+	case *CastExpr:
+		inner := c.foldStaticInit(v.X)
+		if inner == nil {
+			return nil
+		}
+		cp := *v
+		cp.X = inner
+		return &cp
+	case *StructLit:
+		fields := make([]StructLitField, len(v.Fields))
+		for i, f := range v.Fields {
+			val := c.foldStaticInit(f.Value)
+			if val == nil {
+				return nil
+			}
+			fields[i] = StructLitField{Field: f.Field, Value: val}
+		}
+		cp := *v
+		cp.Fields = fields
+		return &cp
+	case *TupleLit:
+		elems := make([]Expr, len(v.Elems))
+		for i, el := range v.Elems {
+			folded := c.foldStaticInit(el)
+			if folded == nil {
+				return nil
+			}
+			elems[i] = folded
+		}
+		cp := *v
+		cp.Elems = elems
+		return &cp
+	case *ArrayLit:
+		return c.foldStaticArray(v)
+	}
+	return nil
 }
 
-// isConstantArrayCount reports whether an array repeat count is a compile-time
-// integer. The count sizes the storage, so it cannot be computed at run time:
-// the global's type is `[N x T]` and N is part of it.
-func isConstantArrayCount(e Expr) bool {
-	switch v := e.(type) {
-	case *IntLit:
-		return v.Val >= 0
-	case *CastExpr:
-		return isConstantArrayCount(v.X)
+// foldStaticArray is the array half of foldStaticInit: every element must fold,
+// and the repeat form's count must fold to a non-negative integer literal.
+func (c *checker) foldStaticArray(v *ArrayLit) Expr {
+	cp := *v
+	if v.RepeatVal != nil {
+		val := c.foldStaticInit(v.RepeatVal)
+		if val == nil {
+			return nil
+		}
+		cnt := c.foldConstExpr(v.RepeatCnt)
+		n, ok := cnt.(*IntLit)
+		if val == nil || !ok || n.Val < 0 {
+			return nil
+		}
+		cp.RepeatVal = val
+		cp.RepeatCnt = cnt
+		return &cp
 	}
-	return false
+	// An empty `[]` names no element type and cannot size a global.
+	if len(v.Elems) == 0 {
+		return nil
+	}
+	elems := make([]Expr, len(v.Elems))
+	for i, el := range v.Elems {
+		folded := c.foldStaticInit(el)
+		if folded == nil {
+			return nil
+		}
+		elems[i] = folded
+	}
+	cp.Elems = elems
+	return &cp
 }
 
 // staticRef builds the expression a use of a static lowers to. It is a var

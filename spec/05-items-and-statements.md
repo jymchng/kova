@@ -412,8 +412,9 @@ The initializer MUST be a **constant expression**:
 - a signed literal;
 - another constant, including one declared later in the same module;
 - an associated integer constant such as `u64::MAX` or `i32::MIN`;
-- arithmetic (`+`, `-`, `*`, `/`, `%`) or comparison (`==`, `!=`, `<`, `<=`,
-  `>`, `>=`) over constant expressions.
+- arithmetic (`+`, `-`, `*`, `/`, `%`), a shift (`<<`, `>>`, with a count in
+  `0`-`63`), or comparison (`==`, `!=`, `<`, `<=`, `>`, `>=`) over constant
+  expressions.
 
 Anything else is `E-CONST-004` at the declaration. A constant defined in terms of
 itself, directly or through a cycle, is reported as a cycle. Division by zero in
@@ -483,22 +484,31 @@ static mut HEAD: *Node = 0 as *Node      // the null a list head starts as
 static GREETING: &str = "static"         // {pointer, length} over .rodata
 ```
 
-The initializer is a **constant expression** - a literal, a `&str` literal, a
-cast or negation of one, or an **aggregate literal whose every field is itself
-one of those** - because the storage exists before `main` runs, so there is no
-moment at which a computed initializer could execute. Anything else is
-`E-CONST-UNSUPPORTED`.
+The initializer is a **constant expression**, folded at compile time by the same
+evaluator a `const` initializer uses (§7.1), so the two positions cannot
+disagree about what is constant. It may be a literal, a `&str` literal,
+arithmetic, comparison or shift over those, a cast or negation of one, or an
+**aggregate literal whose every field is itself one of those**, and it is folded
+to the literal or aggregate of literals it stands for. `static THRESHOLD: i32 =
+1024 * 1024` and `const THRESHOLD: i32 = 1024 * 1024` are the same value, and
+the computed form is preferred to a folded decimal nobody can check by eye.
+Anything the folder cannot reduce - a call, a read of another static, a field
+access - is `E-CONST-UNSUPPORTED`, because the storage exists before `main`
+runs, so there is no moment at which such an expression could be evaluated.
 
 ```kova
 struct Pair { a: i32, b: i32 }
 struct GcState { head: *u8, live: i64, threshold: i64, tracing: bool }
 
+const BASE: i32 = 40
+
 static mut COUNT: i64 = 0
 static mut PAIR: Pair = Pair { a: 10, b: 20 }                      // struct literal
-static mut STATE: GcState = GcState { head: 0 as *u8, live: 0, threshold: 1024, tracing: false }
-static mut ORDER: (i32, f64, bool) = (7, 2.5, true)               // tuple literal
+static mut STATE: GcState = GcState { head: 0 as *u8, live: 0, threshold: 1024 * 1024, tracing: false }
+static mut ORDER: (i32, f64, bool) = (7, 2.5, 1 < 2)              // tuple literal, folded
 static mut BUF: [u8; 4] = [1, 2, 3, 4]                           // array literal
-static mut ZEROED: [u8; 64] = [0; 64]                            // repeat form
+static mut ZEROED: [u8; 64] = [0; 8 * 8]                          // repeat form, folded count
+static mut DERIVED: i32 = BASE + 2                                // a named constant
 ```
 
 An aggregate is a constant exactly when every part of it is, and the rule is
