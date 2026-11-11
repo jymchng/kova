@@ -411,6 +411,15 @@ function instead.
 printable types and concatenate their printed forms without a separator. A
 program that wants a separator writes it explicitly.
 
+The destination belongs to the builtin, not to the argument's type: `print` and
+`println` write descriptor 1 and `eprint` and `eprintln` write descriptor 2 for
+*every* printable type, so `eprint(2.5)`, `eprint(7)`, `eprint(true)`,
+`eprint('c')` and `eprint("text")` all leave stdout untouched. A program can
+therefore keep its diagnostics out of the data it pipes to another process. The
+runtime keeps one formatter per type and one exported binding per descriptor
+(`kova_print_*` for stdout, `kova_eprint_*` for stderr), so the two builtins
+cannot disagree about how a value is spelled - only about where the bytes go.
+
 A float prints as its decimal value whatever its width. `f16` and `f32` are
 widened to `f64` before they reach the printing helper, whose parameter is a
 `double` (chapter 08 §5.1), and the widening is exact - every `f16` and `f32`

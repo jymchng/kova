@@ -1,0 +1,46 @@
+// `print`/`println` write fd 1, `eprint`/`eprintln` write fd 2 - for every type
+// they accept, not only for text.
+//
+// The emitter used to honour its `stream` argument in the string case only, so
+// the integer, float, bool and char cases called the stdout helpers no matter
+// which builtin was being lowered: `eprint(2.5)` put the digits on stdout and
+// only the newline that followed on stderr, while this chapter of the standard
+// library documents `eprint(args...)` as "writes to stderr". A program could not
+// keep a diagnostic out of its data unless the diagnostic happened to be a
+// string.
+//
+// This case ships a `.stderr` file as well as a `.expected` one, so the harness
+// runs the program with the two descriptors kept apart and compares each file
+// separately: "out:" and 42 may appear in stdout only, "err:" and every
+// diagnostic value in stderr only. A merged capture could not tell the
+// difference - the bytes, and their order against stdout, are the same either
+// way.
+fn main() {
+    print("out:")
+    println(42)
+
+    eprint("err:")
+    eprint(7)
+    eprint(" ")
+    eprint(-9)
+    eprint(" ")
+    eprint(2.5)
+    eprint(" ")
+    eprint(1.25f32)
+    // An f16 is the width that used to fail in llc outright (goal: f16 print),
+    // so it belongs in the stream check too: it must reach stderr widened.
+    let h: f16 = 3.5 as f16
+    eprint(" ")
+    eprint(h)
+    eprint(" ")
+    eprint(true)
+    eprint(" ")
+    eprint(false)
+    eprint(" ")
+    eprint('x')
+    eprint(" ")
+    // The unsigned path goes through its own helper, so it can be lost on its
+    // own: a u64 above i64::MAX is the value kova_print_int cannot spell.
+    eprint(18446744073709551615u64)
+    eprintln("")
+}

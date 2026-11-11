@@ -165,6 +165,11 @@ func TestPortedSymbolsAreKova(t *testing.T) {
 		"kova_print_str", "kova_println_str", "kova_print_int", "kova_print_u64",
 		"kova_print_float", "kova_print_bool", "kova_print_bool_int",
 		"kova_print_char", "kova_eprint_str", "kova_eprintln_str",
+		// The stderr half of the print surface. `eprint` honours its stream for
+		// text only if no other type has a stderr binding, so every printable
+		// type gets one, and the emitter picks the family from the builtin.
+		"kova_eprint_int", "kova_eprint_u64", "kova_eprint_float",
+		"kova_eprint_bool", "kova_eprint_char",
 		"kova_panic", "kova_abort_with_msg",
 		"kova_vec_contains", "kova_vec_index_of", "kova_io_write_bytes",
 		// Eighth tranche: std.fs and the stdin half of std.io. The C versions

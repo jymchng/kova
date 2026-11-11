@@ -22,6 +22,13 @@
 #                              into the same object), so the marker no longer
 #                              changes anything; it is kept so the fixtures that
 #                              carry it - the libc-only programs - stay labelled.
+#   - <test>.stderr        : a second expected file, for a program whose stdout
+#                              and stderr must be judged separately. The
+#                              .expected file is then the program's stdout only
+#                              and this one is its stderr; a run passes only if
+#                              each matches its own file. Without it the two
+#                              streams are merged, which cannot tell a write to
+#                              fd 1 from the same bytes on fd 2.
 #   - <test>.stdin_closed  : the program runs with stdin closed (0<&-), which
 #                            is how the std::io error path is exercised
 #                            (read_line_result() must return Err, not EOF)
@@ -376,11 +383,25 @@ guard_run() {
         # and a shell that owns a job prints a job notice into the test output
         # when it reaps one).
         set +m 2>/dev/null
-        case "$stdin_mode" in
-            closed) "$@" 0<&- ;;
-            pipe)   "$@" < "$STDIN_FILE" ;;
-            *)      "$@" ;;
-        esac > "$TIMED_OUTPUT_FILE" 2>&1 &
+        if [ -n "${GUARD_STDERR_FILE:-}" ]; then
+            # The caller wants the two streams judged separately, so stderr goes
+            # to its own file instead of into the combined one (see the
+            # ".stderr fixtures" section below).
+            case "$stdin_mode" in
+                closed) "$@" 0<&- ;;
+                pipe)   "$@" < "$STDIN_FILE" ;;
+                *)      "$@" ;;
+            esac > "$TIMED_OUTPUT_FILE" 2> "$GUARD_STDERR_FILE" &
+        else
+            # The default: both streams into one file, so a fixture that writes
+            # to each sees the bytes in call order, which is what every other
+            # case in the suite compares.
+            case "$stdin_mode" in
+                closed) "$@" 0<&- ;;
+                pipe)   "$@" < "$STDIN_FILE" ;;
+                *)      "$@" ;;
+            esac > "$TIMED_OUTPUT_FILE" 2>&1 &
+        fi
         guard_step=$!
         printf '%s\n' "$guard_step" > "$TIMED_PID_FILE"
         wait "$guard_step"
@@ -445,8 +466,18 @@ run_program_in_scratch() {
 # so a program that never exits fails its own case instead of stalling the run.
 # Its output is echoed and its exit status returned (124 when it had to be
 # killed), which is what the callers' `actual=$(run_program 2>&1)` captures.
+#
+# STDERR_SPLIT_FILE, when the caller sets it, is where the program's stderr goes
+# instead of into the combined output (see the ".stderr fixtures" section
+# below). guard_run honours it for whichever step is running, and the only step
+# a caller splits is the program's own, so the assignment cannot leak into the
+# compiler steps: run_program is always reached through `$(...)`, which is a
+# subshell.
 run_program() {
     local status out
+    if [ -n "${STDERR_SPLIT_FILE:-}" ]; then
+        GUARD_STDERR_FILE="$STDERR_SPLIT_FILE"
+    fi
     guard_run "$STDIN_MODE" run_program_in_scratch "$PROGRAM_EXE"
     status=$?
     out=$(<"$TIMED_OUTPUT_FILE")
@@ -837,6 +868,18 @@ run_test() {
     else
         local STDIN_MODE=none
     fi
+
+    # A fixture that ships a ".stderr" file wants the two streams judged
+    # separately instead of merged: the .expected file is then the *stdout* and
+    # the .stderr file is the stderr, and neither may contain the other's bytes.
+    # This is the only way to test which descriptor a write reached, because a
+    # merged capture cannot tell `eprint(2.5)` on fd 2 from the same digits on
+    # fd 1 - the bytes, and even their order relative to stdout, are identical.
+    local EXPECTED_ERR_FILE="${test_file%.kova}.stderr"
+    local STDERR_SPLIT_FILE=""
+    if [ -f "$EXPECTED_ERR_FILE" ]; then
+        STDERR_SPLIT_FILE="$tmpdir/program.stderr"
+    fi
     actual=$(run_program 2>&1)
     exit_code=$?
 
@@ -847,12 +890,33 @@ run_test() {
         FAIL=$((FAIL + 1))
         FAILED_TESTS+=("$test_name")
     elif [ "$actual" == "$expected" ] && [ $exit_code -eq 0 ]; then
-        echo "PASS: $test_name"
-        PASS=$((PASS + 1))
+        if [ -n "$STDERR_SPLIT_FILE" ]; then
+            local expected_err actual_err
+            expected_err=$(cat "$EXPECTED_ERR_FILE")
+            actual_err=$(cat "$STDERR_SPLIT_FILE" 2>/dev/null)
+            if [ "$actual_err" == "$expected_err" ]; then
+                echo "PASS: $test_name (stdout and stderr)"
+                PASS=$((PASS + 1))
+            else
+                echo "FAIL: $test_name (stderr)"
+                echo "  Expected stderr: $expected_err"
+                echo "  Got stderr:      $actual_err"
+                echo "  (stdout matched its .expected file)"
+                FAIL=$((FAIL + 1))
+                FAILED_TESTS+=("$test_name")
+            fi
+        else
+            echo "PASS: $test_name"
+            PASS=$((PASS + 1))
+        fi
     else
         echo "FAIL: $test_name"
         echo "  Expected: $expected"
         echo "  Got:      $actual"
+        if [ -n "$STDERR_SPLIT_FILE" ]; then
+            echo "  Expected stderr: $(cat "$EXPECTED_ERR_FILE")"
+            echo "  Got stderr:      $(cat "$STDERR_SPLIT_FILE" 2>/dev/null)"
+        fi
         echo "  Exit:     $exit_code"
         FAIL=$((FAIL + 1))
         FAILED_TESTS+=("$test_name")

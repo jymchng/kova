@@ -1067,17 +1067,34 @@ func (e *Emitter) buildString(ptr, length string) string {
         return r3
 }
 
+// printArg writes one argument of print/println/eprint/eprintln to `stream`.
+//
+// The stream is a property of the call, not of the value, so it is chosen once
+// here and every case below spells its helper from that one name. It used to be
+// honoured in the string case only: the integer, float, bool and char cases
+// called the stdout helpers unconditionally, so `eprint(2.5)` put its digits on
+// stdout and only the surrounding newline on stderr, while spec/10 documents
+// `eprint(args...)` as "write to stderr". A program could not separate its
+// diagnostics from its data for any type but text. The runtime keeps one
+// formatter per type and one binding per descriptor (std/runtime/format.kova),
+// so `print` and `eprint` can now differ only in where the bytes go.
 func (e *Emitter) printArg(arg sema.Expr, stream string) {
         ty := arg.Type()
         if ty == nil {
                 return
         }
+        // The helper family for this stream: `kova_print_*` writes fd 1,
+        // `kova_eprint_*` writes fd 2. Both are defined for every printable
+        // type, so no case has to know which stream it is on.
+        sink := "kova_print"
+        if stream != "stdout" {
+                sink = "kova_eprint"
+        }
         val := e.lowerExpr(arg)
         lt := e.llvmType(ty)
-        reg := e.fresh("p")
         switch {
         case ty.IsInteger():
-                // An unsigned value prints through kova_print_u64: kova_print_int
+                // An unsigned value prints through the u64 helper: the signed one
                 // takes an int64_t and formats it with %lld, so a u64 above
                 // i64::MAX printed as a negative number (`18446744073709551615u64`
                 // printed -1). Below i64::MAX both helpers print the same digits,
@@ -1088,12 +1105,12 @@ func (e *Emitter) printArg(arg sema.Expr, stream string) {
                                 u64Reg = e.fresh("u64")
                                 e.emitf("%s = zext %s %s to i64", u64Reg, lt, val)
                         }
-                        e.emitf("call void @kova_print_u64(i64 %s)", u64Reg)
+                        e.emitf("call void @%s_u64(i64 %s)", sink, u64Reg)
                         break
                 }
                 // Cast to i64 for printing (but skip if already i64)
                 if lt == "i64" {
-                        e.emitf("call void @kova_print_int(i64 %s)", val)
+                        e.emitf("call void @%s_int(i64 %s)", sink, val)
                 } else {
                         i64Reg := e.fresh("i64")
                         if ty.IsSigned() {
@@ -1101,10 +1118,10 @@ func (e *Emitter) printArg(arg sema.Expr, stream string) {
                         } else {
                                 e.emitf("%s = zext %s %s to i64", i64Reg, lt, val)
                         }
-                        e.emitf("call void @kova_print_int(i64 %s)", i64Reg)
+                        e.emitf("call void @%s_int(i64 %s)", sink, i64Reg)
                 }
         case ty.IsFloat():
-                // Every float prints through kova_print_float, whose parameter is
+                // Every float prints through the float helper, whose parameter is
                 // a double, so anything narrower has to be widened first. This
                 // used to test `ty.Kind == sema.TypeF32` only, which left an f16
                 // (`half` in IR) passed unconverted: `let h: f16 = 2.5 as f16;
@@ -1118,28 +1135,22 @@ func (e *Emitter) printArg(arg sema.Expr, stream string) {
                         f64Reg = e.fresh("f64")
                         e.emitf("%s = fpext %s %s to double", f64Reg, lt, val)
                 }
-                e.emitf("call void @kova_print_float(double %s)", f64Reg)
+                e.emitf("call void @%s_float(double %s)", sink, f64Reg)
         case ty.IsBool():
-                // zext i1 to i32 before calling print_bool(int)
+                // zext i1 to i32 before calling the bool helper, whose parameter
+                // is the C `int` a comparison produces.
                 b32 := e.fresh("b32")
                 e.emitf("%s = zext i1 %s to i32", b32, val)
-                e.emitf("call void @kova_print_bool(i32 %s)", b32)
+                e.emitf("call void @%s_bool(i32 %s)", sink, b32)
         case ty.Kind == sema.TypeChar:
-                e.emitf("call void @kova_print_char(i32 %s)", val)
+                e.emitf("call void @%s_char(i32 %s)", sink, val)
         case ty.Kind == sema.TypeStrRef, ty.Kind == sema.TypeString:
                 ptrReg := e.fresh("sptr")
                 lenReg := e.fresh("slen")
                 e.emitf("%s = extractvalue %s %s, 0", ptrReg, lt, val)
                 e.emitf("%s = extractvalue %s %s, 1", lenReg, lt, val)
-                if stream == "stdout" {
-                        e.emitf("call void @kova_print_str(i8* %s, i64 %s)", ptrReg, lenReg)
-                } else {
-                        // stderr goes through the same Kova writer as stdout,
-                        // so `eprint` and `print` cannot disagree about order.
-                        e.emitf("call void @kova_eprint_str(i8* %s, i64 %s)", ptrReg, lenReg)
-                }
+                e.emitf("call void @%s_str(i8* %s, i64 %s)", sink, ptrReg, lenReg)
         }
-        _ = reg
 }
 
 // lowerInterp builds a String from interpolation parts. The result is a

@@ -85,17 +85,25 @@ func resultTypeOf(rhs string) string {
 
 // printFloatOperand extracts the register a kova_print_float call received.
 func printFloatOperand(call string) string {
-	const marker = "call void @kova_print_float(double "
-	i := strings.Index(call, marker)
-	if i < 0 {
-		return ""
+	// Both streams have their own float helper (std/runtime/format.kova binds one
+	// formatter to fd 1 and fd 2), and both take a double, so a call to either is
+	// a place where a narrow float has to have been widened.
+	for _, marker := range []string{
+		"call void @kova_print_float(double ",
+		"call void @kova_eprint_float(double ",
+	} {
+		i := strings.Index(call, marker)
+		if i < 0 {
+			continue
+		}
+		rest := call[i+len(marker):]
+		end := strings.IndexAny(rest, "),")
+		if end < 0 {
+			return ""
+		}
+		return strings.TrimSpace(rest[:end])
 	}
-	rest := call[i+len(marker):]
-	end := strings.IndexAny(rest, "),")
-	if end < 0 {
-		return ""
-	}
-	return strings.TrimSpace(rest[:end])
+	return ""
 }
 
 // TestF16PrintWidensToDouble checks that an f16 reaches kova_print_float as a

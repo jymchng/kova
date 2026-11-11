@@ -527,41 +527,38 @@ pub extern "C" fn kova_fmt_str(s: *u8, slen: i64, width: i64, align: i64, fill: 
 }
 
 // ---- print surface ----
+//
+// A value is spelled once and written to whichever descriptor the caller asked
+// for: `fmt_print_*` take the fd, and the exported `kova_print_*` /
+// `kova_eprint_*` symbols are one-line bindings of one formatter to fd 1 or fd
+// 2. Keeping the spelling in a single place is what stops `print` and `eprint`
+// from disagreeing about a value; keeping the *stream* in one place is what
+// stops them from disagreeing about the descriptor. They did: the emitter
+// passed `stream` to its string case only, so `eprint(2.5)` put the digits on
+// stdout and just the newline on stderr.
 
-pub extern "C" fn kova_print_str(ptr: *u8, len: i64) {
+fn fmt_print_str(fd: i32, ptr: *u8, len: i64) {
     if len > 0 {
-        fmt_write_all(1, ptr, len)
+        fmt_write_all(fd, ptr, len)
     }
 }
 
-pub extern "C" fn kova_println_str(ptr: *u8, len: i64) {
-    if len > 0 {
-        fmt_write_all(1, ptr, len)
-    }
-    fmt_newline(1)
-}
-
-// kova_print_int writes a signed integer directly, with no managed allocation:
-// an integer that is only being printed should not create an object the
-// collector has to account for.
-pub extern "C" fn kova_print_int(v: i64) {
+fn fmt_print_int(fd: i32, v: i64) {
     let p: *u8 = fmt_scratch_base() + fmt_print_off
     let n: i64 = fmt_int_body(p, v, 10, 0)
-    fmt_write_all(1, p, n)
+    fmt_write_all(fd, p, n)
 }
 
-// kova_print_u64 is the unsigned counterpart, for the values kova_print_int
-// cannot spell.
-pub extern "C" fn kova_print_u64(v: u64) {
+fn fmt_print_u64(fd: i32, v: u64) {
     let p: *u8 = fmt_scratch_base() + fmt_print_off
     let n: i64 = 0
     n = kova_fmt_magnitude(v, 10, 0, p)
-    fmt_write_all(1, p, n)
+    fmt_write_all(fd, p, n)
 }
 
-// kova_print_float is `%g`, the shortest spelling that round-trips the value
-// the way `{}` prints a float.
-pub extern "C" fn kova_print_float(v: f64) {
+// fmt_print_float is `%g`, the shortest spelling that round-trips the value the
+// way `{}` prints a float.
+fn fmt_print_float(fd: i32, v: f64) {
     let body: *u8 = fmt_scratch_base() + fmt_body_off
     let spec: *u8 = fmt_scratch_base() + fmt_spec_off
     fmt_float_spec(spec, 0 - 1, 103)
@@ -570,26 +567,62 @@ pub extern "C" fn kova_print_float(v: f64) {
     if n32 > 0 {
         n = n32 as i64
     }
-    fmt_write_all(1, body, n)
+    fmt_write_all(fd, body, n)
 }
 
-// fmt_write_word writes "true" or "false".
-fn fmt_write_word(v: i64) {
+// fmt_print_word writes "true" or "false".
+fn fmt_print_word(fd: i32, v: i64) {
     let p: *u8 = fmt_scratch_base() + fmt_print_off
     if v != 0 {
         (*(p)) = 116
         (*(p + 1)) = 114
         (*(p + 2)) = 117
         (*(p + 3)) = 101
-        fmt_write_all(1, p, 4)
+        fmt_write_all(fd, p, 4)
     } else {
         (*(p)) = 102
         (*(p + 1)) = 97
         (*(p + 2)) = 108
         (*(p + 3)) = 115
         (*(p + 4)) = 101
-        fmt_write_all(1, p, 5)
+        fmt_write_all(fd, p, 5)
     }
+}
+
+// fmt_print_char encodes the char as UTF-8 and writes those bytes, so
+// `println(c)` and `println(f"{c}")` cannot disagree about what a char prints.
+fn fmt_print_char(fd: i32, c: i32) {
+    let p: *u8 = fmt_scratch_base() + fmt_print_off
+    let n: i64 = kova_char_to_utf8(c, p)
+    if n > 0 {
+        fmt_write_all(fd, p, n)
+    }
+}
+
+// stdout: the helpers `print`, `println` and interpolation call. Each writes no
+// managed memory of its own - an integer that is only being printed should not
+// create an object the collector has to account for.
+pub extern "C" fn kova_print_str(ptr: *u8, len: i64) {
+    fmt_print_str(1, ptr, len)
+}
+
+pub extern "C" fn kova_println_str(ptr: *u8, len: i64) {
+    fmt_print_str(1, ptr, len)
+    fmt_newline(1)
+}
+
+pub extern "C" fn kova_print_int(v: i64) {
+    fmt_print_int(1, v)
+}
+
+// kova_print_u64 is the unsigned counterpart, for the values kova_print_int
+// cannot spell.
+pub extern "C" fn kova_print_u64(v: u64) {
+    fmt_print_u64(1, v)
+}
+
+pub extern "C" fn kova_print_float(v: f64) {
+    fmt_print_float(1, v)
 }
 
 // kova_print_bool takes the C `int` a comparison produces; kova_print_bool_int
@@ -597,34 +630,47 @@ fn fmt_write_word(v: i64) {
 // separate symbols because the emitter declares both, and both mean the same
 // thing.
 pub extern "C" fn kova_print_bool(v: i32) {
-    fmt_write_word(v as i64)
+    fmt_print_word(1, v as i64)
 }
 
 extern "C" fn kova_print_bool_int(v: i32) {
-    fmt_write_word(v as i64)
+    fmt_print_word(1, v as i64)
 }
 
-// kova_print_char encodes the char as UTF-8 and writes those bytes, so
-// `println(c)` and `println(f"{c}")` cannot disagree about what a char prints.
 pub extern "C" fn kova_print_char(c: i32) {
-    let p: *u8 = fmt_scratch_base() + fmt_print_off
-    let n: i64 = kova_char_to_utf8(c, p)
-    if n > 0 {
-        fmt_write_all(1, p, n)
-    }
+    fmt_print_char(1, c)
 }
 
+// stderr: the same spellings, written to fd 2. `eprint`/`eprintln` use these for
+// every type they accept, so a program can keep its diagnostics and its data
+// apart no matter what the diagnostic is made of.
 pub extern "C" fn kova_eprint_str(ptr: *u8, len: i64) {
-    if len > 0 {
-        fmt_write_all(2, ptr, len)
-    }
+    fmt_print_str(2, ptr, len)
 }
 
 extern "C" fn kova_eprintln_str(ptr: *u8, len: i64) {
-    if len > 0 {
-        fmt_write_all(2, ptr, len)
-    }
+    fmt_print_str(2, ptr, len)
     fmt_newline(2)
+}
+
+pub extern "C" fn kova_eprint_int(v: i64) {
+    fmt_print_int(2, v)
+}
+
+pub extern "C" fn kova_eprint_u64(v: u64) {
+    fmt_print_u64(2, v)
+}
+
+pub extern "C" fn kova_eprint_float(v: f64) {
+    fmt_print_float(2, v)
+}
+
+pub extern "C" fn kova_eprint_bool(v: i32) {
+    fmt_print_word(2, v as i64)
+}
+
+pub extern "C" fn kova_eprint_char(c: i32) {
+    fmt_print_char(2, c)
 }
 
 // kova_io_write_bytes is std.io's raw write to stdout. It lives here because a
