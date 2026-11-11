@@ -1631,6 +1631,16 @@ fn pos_make(sl: i64, sc: i64, so: i64) -> ast::Position {
     return ast::Position { file: "", line: sl, column: sc, offset: so }
 }
 
+// note_start records a start position for a node that is about to be built
+// without passing through mk (parse_lit builds every literal at one point, so
+// it records the token's position once at entry).
+fn note_start(at_i: i64) {
+    let p = pos_start(at_i)
+    ps_e_sl = p.line
+    ps_e_sc = p.column
+    ps_e_so = p.offset
+}
+
 // mk records an expression node's start, then hands the node back.
 fn mk(e: ast::Expr, at_i: i64) -> ast::Expr {
     let p = pos_start(at_i)
@@ -3237,6 +3247,7 @@ fn rune_value(raw: &str, from: i64, to: i64) -> i64 {
 // own span, not spanFrom, because a literal ends where its token ends.
 fn parse_lit() -> ast::Expr {
     let i = ps_pos
+    note_start(i)
     let raw = text_of(i)
     let n = byte_len(raw)
     let b = ast::Base { s: tok_span(i) }
