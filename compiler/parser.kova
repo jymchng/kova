@@ -1844,15 +1844,24 @@ fn parse_type() -> ast::Type {
             bump()
         }
         expect(")")
-        let mut ret: Vec<ast::Type> = one_type(unit_type())
+        // Two whole branches, because `let mut ret = unit(); if at("->") { ret =
+        // parse_type() }` is the conditionally reassigned `let mut` Vec local
+        // that is miscompiled today (goal #52): it left the FnType holding a
+        // dangling element and every dump of a `fn(..) -> ..` type segfaulted.
         if at("->") {
             bump()
-            ret = one_type(parse_type())
+            let ret = parse_type()
+            return mkt(ast::Type::FnType(ast::FnType {
+                base: base_from(start),
+                params: params,
+                ret: one_type(ret),
+                is_async: false,
+            }), start)
         }
         return mkt(ast::Type::FnType(ast::FnType {
             base: base_from(start),
             params: params,
-            ret: ret,
+            ret: one_type(unit_type()),
             is_async: false,
         }), start)
     }
@@ -3271,6 +3280,105 @@ fn parse_mul_tail(left: ast::Expr, lp: ast::Position, op: String, right: ast::Ex
     return node
 }
 
+// ---- closures ----
+//
+// parse_closure is parseClosure plus parseClosureZeroParam: the parameter names
+// between two `|`s, or the single `||` token, then an optional `-> T` and a body
+// that is either a block or a single expression. `move` and `async` are booleans
+// on the one node rather than wrappers (stage-0 sets IsMove on the ClosureExpr
+// returned by parseClosure), so `move |x| x` dumps a ClosureExpr with
+// IsMove: true and no MoveExpr above it.
+//
+// A closure parameter may omit its type (`|x| x`), which is what makes it a
+// different production from parse_param: there the `:` is required.
+fn parse_closure(is_async: bool, is_move: bool) -> ast::Expr {
+    let start = ps_pos
+    if at("||") {
+        bump()
+        return closure_tail(start, new_params(), is_async, is_move)
+    }
+    expect("|")
+    let mut params: Vec<ast::Param> = new_params()
+    while !at("|") && !at("EOF") {
+        let name_i = expect_ident()
+        // Two whole branches rather than `let mut ty = ...; if .. { ty = .. }`,
+        // because a conditionally reassigned `let mut` Vec local is miscompiled
+        // today (see the constructor comment above new_params).
+        if at(":") {
+            bump()
+            params.push(ast::Param {
+                span_: tok_span(name_i),
+                name: text_of(name_i),
+                type_: one_type(parse_type()),
+                default: new_exprs(),
+                is_self: false,
+                is_ref_self: false,
+                is_mut_self: false,
+            })
+        } else {
+            params.push(ast::Param {
+                span_: tok_span(name_i),
+                name: text_of(name_i),
+                type_: new_types(),
+                default: new_exprs(),
+                is_self: false,
+                is_ref_self: false,
+                is_mut_self: false,
+            })
+        }
+        if !at(",") {
+            break
+        }
+        bump()
+    }
+    expect("|")
+    return closure_tail(start, params, is_async, is_move)
+}
+
+// closure_tail reads the optional return type and the body, then builds the
+// node with spanFrom(startTok) taken *after* the body, as stage-0 does. The two
+// branches exist so no `let mut` Vec local is reassigned conditionally.
+fn closure_tail(start: i64, params: Vec<ast::Param>, is_async: bool, is_move: bool) -> ast::Expr {
+    if at("->") {
+        bump()
+        let ret = parse_type()
+        let body = closure_body()
+        return mk(ast::Expr::ClosureExpr(ast::ClosureExpr {
+            base: ast::Base { s: span_from(start) },
+            params: params,
+            ret: one_type(ret),
+            body: one_expr(body),
+            is_move: is_move,
+            is_async: is_async,
+        }), start)
+    }
+    let body = closure_body()
+    return mk(ast::Expr::ClosureExpr(ast::ClosureExpr {
+        base: ast::Base { s: span_from(start) },
+        params: params,
+        ret: new_types(),
+        body: one_expr(body),
+        is_move: is_move,
+        is_async: is_async,
+    }), start)
+}
+
+// closure_body is the `{ .. }` or single-expression body. A block body is
+// wrapped in a BlockExpr whose base is the *block's* span, which is how stage-0
+// builds it (`&ast.BlockExpr{Base: ast.Base{S: blk.S}, Block: blk}`), so the
+// wrapper starts at the `{` rather than after it.
+fn closure_body() -> ast::Expr {
+    if at("{") {
+        let brace_i = ps_pos
+        let blk = parse_block()
+        return mk(ast::Expr::BlockExpr(ast::BlockExpr {
+            base: ast::Base { s: blk.base.s },
+            block: one_block(blk),
+        }), brace_i)
+    }
+    return parse_expr()
+}
+
 // parse_unary is parseUnary: the operators that bind tighter than a binary one.
 // Each node's base is spanFrom(startTok), taken after the operand is parsed.
 fn parse_unary() -> ast::Expr {
@@ -3312,6 +3420,10 @@ fn parse_unary() -> ast::Expr {
     }
     if at("move") {
         bump()
+        // `move |x| x` is a MoveExpr wrapping the closure, not a ClosureExpr
+        // with IsMove: parseUnary runs before the primary dispatcher in
+        // stage-0, so its KwMove arm always wins over the primary's
+        // move-closure spelling (which is therefore dead for `move |..|`).
         let x = parse_unary()
         return mk(ast::Expr::MoveExpr(ast::MoveExpr {
             base: ast::Base { s: span_from(start) },
@@ -3668,8 +3780,21 @@ fn parse_primary() -> ast::Expr {
     if at("if") || at("for") || at("match") || at("while") || at("loop") || at("try") {
         refuse("this keyword in expression position")
     }
-    if at("|") || at("||") {
-        refuse("a closure")
+    if at("||") {
+        return parse_closure(false, false)
+    }
+    if at("|") {
+        return parse_closure(false, false)
+    }
+    if at("async") {
+        bump()
+        if at("||") || at("|") {
+            return parse_closure(true, false)
+        }
+        if at("{") {
+            return closure_body()
+        }
+        refuse("`async` before anything but a closure or a block")
     }
     refuse("this expression")
     return ast::Expr::UnitLit(ast::UnitLit { base: base_from(start) })

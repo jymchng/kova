@@ -143,27 +143,47 @@ which one it speaks:
   `compiler/parser.kova` builds `compiler/ast.kova` values from the lexer's
   recorded token stream and `compiler/dump.kova` mirrors the structural dump
   above. It covers `fn`/`struct`/`use`/`mod`/`type`/`const`/`static` items, the
-  primitive, named, reference, pointer, array and tuple types, the `let`,
+  primitive, named, reference, pointer, array, tuple and function (`fn(T) -> R`)
+  types, the `let`,
   expression, `return`, `if`, `while`, `break`, `continue`, `loop`, `for`,
   `match`, `try`/`catch`/`finally`, `with`, `comptime if`, `comptime for`,
   assignment and block statements, the whole pattern grammar (ident, wild,
   literal, `mut`, or, `&`, tuple with `..`, array with `..name`, tuple-variant
   enum patterns with `..`, struct patterns with shorthand fields and `..`, and
-  unit enum paths), and the expression ladder through literals, paths, parens,
+  unit enum paths), the closure productions (`|a, b: T| expr`, `|| expr`, an
+  optional `-> T`, a block body wrapped in a `BlockExpr`, `move |..|` as a
+  `MoveExpr` around the closure because stage-0's unary arm for `move` runs
+  before its primary dispatcher, and `async |..|` / `async { .. }`), and the
+  expression ladder through literals, paths, parens,
   calls, field access, indexing, casts, ranges, slices, the `try` operator and
   the unary operators. Grammar outside that slice makes the driver
   exit 2 with a message naming this file rather than emitting a partial `@AST`
   section, because a partial section could diff clean against stage-0's full one
   and report agreement that does not exist. The slice is held to byte parity on
   a curated fixture list in `pkg/harness/frontend_parity_ast_test.go` (both
-  emitting modes) and the refusal is pinned there too. Known residue on the way
+  emitting modes), on the pattern program in
+  `frontend_parity_patterns_test.go` and on the closure/function-type program in
+  `frontend_parity_closures_test.go`, and the refusal is pinned in the first.
+  Known residue on the way
   to the full grammar, measured with `scripts/parity-corpus.py` against a
   `frontdump` and a `kfront` both freshly built from this tree at commit 3e600cc
-  plus the pattern landing: of the 848 corpus files 327 are byte-identical, 127
-  are accepted but dump differently (the parser accepts a construct it does not
-  yet mirror), 390 are refused with exit 2 and 4 crash instead of refusing. The
-  divergences and the crashes are the next parser goals; none of them is
+  plus the pattern, closure and function-type landings: of the 848 corpus files
+  349 are byte-identical, 133 are accepted but dump differently (the parser
+  accepts a construct it does not yet mirror), 365 are refused with exit 2 and 1
+  crashes instead of refusing. The
+  divergences and the last crash are the next parser goals; none of them is
   agreement.
+
+  The function-type production also carried the language defect the generics
+  goal tracks: `let mut ret: Vec<ast::Type> = one_type(unit_type())` followed by
+  `if at("->") { ret = one_type(parse_type()) }` is the conditionally reassigned
+  `let mut` Vec local, and it left the `FnType` holding a dangling element, so
+  *every* dump of a `fn(..) -> ..` type segfaulted the driver. Built in two whole
+  branches instead, that class is gone: the corpus crashes fell from 4 to 1, and
+  the files that used to die before printing a byte
+  (`test_decorator_arg`, `test_decorator_cycle`, `test_decorator_type`,
+  `test_int_lit_u64_into_i64`) now dump cleanly.
+
 
   Three span rules were wrong and are now the ones stage-0 uses. A node that
   stage-0 constructs through its opening delimiter -- a tuple, array, enum or
