@@ -177,12 +177,29 @@ which one it speaks:
   Known residue on the way
   to the full grammar, measured with `scripts/parity-corpus.py` against a
   `frontdump` and a `kfront` both freshly built from this tree after the
-  expression-position control-flow and NamedType-span landings on top of
-  `de22229`: of the 848 corpus files 388 are byte-identical, 152 are accepted but
-  dump differently (the parser accepts a construct it does not yet mirror), 307
-  are refused with exit 2 and 1 crashes instead of refusing. The
-  divergences and the last crash are the next parser goals; none of them is
+  expression-position control-flow, NamedType-span and call-argument-widening
+  landings on top of `de22229`: of the 849 corpus files 438 are byte-identical,
+  103 are accepted but dump differently (the parser accepts a construct it does
+  not yet mirror), 307 are refused with exit 2 and 1 crashes instead of refusing.
+  The divergences and the last crash are the next parser goals; none of them is
   agreement.
+
+  The call-argument widening landing removed 50 divergences that were never a
+  parser defect at all. Every fixture that differed first on a `MatchArm.Origin`
+  line (51 of them) was the host compiler miscompiling the driver: `take(x.o)`
+  with `o: u8` and `take(n: i64)` was emitted as
+  `call i64 @kova___take(i8 %fld.10)` against
+  `define i64 @kova___take(i64 %arg.0)`, because the argument was printed at its
+  own width. llc accepts that, and the callee reads the register's undefined
+  upper bytes, so an `Origin: u8` holding 0 arrived as 20224 (and 2048/2304 for
+  other arms). The conversion now happens at the call site through the same
+  helper the explicit cast uses: `zext` for an unsigned source, `sext` for a
+  signed one, and nothing at all when the argument's type already matches the
+  parameter's (converting the *spelling* without the value broke three fixtures
+  whose `Ok(...)` argument is an aggregate whose inferred type differs from the
+  parameter's, which is how that half was caught). Pinned by
+  tests/integration/test_field_widen_arg.kova and
+  pkg/e2e/e2e_call_arg_widen_test.go.
 
   The NamedType landing fixed the largest divergence class, 93 of the 183
   divergences, and retires a span rule that had been assumed rather than read:

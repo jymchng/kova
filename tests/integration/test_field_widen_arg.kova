@@ -1,0 +1,68 @@
+// test_field_widen_arg.kova - a narrow field widened to a wider parameter.
+//
+// `take(x.o)` with `o: u8` and `n: i64` type-checks: the checker accepts an
+// implicit integer widening in argument position. The emitter, though, printed
+// the argument at its *own* width, so the module contained
+//
+//     %fld.10 = extractvalue {i64, i8, i64} %ld.9, 1
+//     %call.11 = call i64 @kova___take(i8 %fld.10)
+//
+// against a callee defined as `define i64 @kova___take(i64 %arg.0)`. That is
+// not a call llc should accept, but it did, and the callee read the register's
+// undefined upper bytes: a stored 0 printed as 2467710464. `println(x.o)` was
+// correct the whole time because the print path widens the value itself, which
+// is why the bug looked like a load-width defect rather than a call-argument
+// one.
+//
+// Every case below is a width whose extension differs from i64's, and the
+// signed ones exist because the extension must be `sext`: -2 in an i8 has to
+// arrive as -2, not 254.
+
+struct Narrow {
+    head: i64,
+    u8f: u8,
+    i8f: i8,
+    u16f: u16,
+    i16f: i16,
+    u32f: u32,
+    i32f: i32,
+    tail: i64,
+}
+
+fn take_i64(n: i64) -> i64 {
+    return n
+}
+
+fn take_u64(n: u64) -> u64 {
+    return n
+}
+
+fn main() {
+    let s = Narrow {
+        head: 1,
+        u8f: 0u8,
+        i8f: 0i8 - 2i8,
+        u16f: 65535u16,
+        i16f: 0i16 - 300i16,
+        u32f: 4294967295u32,
+        i32f: 0i32 - 70000i32,
+        tail: 2,
+    }
+
+    // Zero in a u8 must stay zero: this is the value the bug reported.
+    println(take_i64(s.u8f))
+    println(take_i64(s.head))
+    println(take_i64(s.tail))
+
+    // Signedness: the extension has to preserve the value, not the bits.
+    println(take_i64(s.i8f))
+    println(take_i64(s.u16f))
+    println(take_i64(s.i16f))
+    println(take_i64(s.u32f))
+    println(take_i64(s.i32f))
+
+    // The same widening into the unsigned parameter type, where a value above
+    // i64's signed range must survive.
+    println(take_u64(s.u32f))
+    println(take_u64(s.u8f))
+}

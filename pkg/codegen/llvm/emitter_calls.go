@@ -182,10 +182,30 @@ func (e *Emitter) lowerCall(v *sema.CallExpr) string {
         // caller drops the reference once the call returns, nothing ever does.
         mark := e.tempMark()
         var args []string
-        for _, a := range v.Args {
+        for i, a := range v.Args {
                 val := e.lowerExpr(a)
                 e.noteCallTemp(a, val)
-                args = append(args, e.llvmType(a.Type())+" "+val)
+                argTy := a.Type()
+                // The value is emitted at the *argument's* type, which is the
+                // parameter's type only when sema inserted a conversion.
+                // Implicit integer widening in argument position (`take(x.o)`
+                // with `o: u8` and `n: i64`) is accepted by the checker and
+                // leaves the argument an i8, so the call used to pass
+                // `i8 %fld` to a function defined with an i64 parameter: llc
+                // kept the module and the callee read the register's undefined
+                // upper bytes (a stored 0 printed as 2467710464). Convert
+                // here, with the same helper the explicit cast and the
+                // arithmetic promotions use, and pass the value at the
+                // parameter's type.
+                if v.Callee != nil && i < len(v.Callee.Params) && v.Callee.Params[i] != nil {
+                        if paramTy := v.Callee.Params[i].Type; paramTy != nil {
+                                if conv := e.numericConvert(val, "argcv", argTy, paramTy); conv != val {
+                                        val = conv
+                                        argTy = paramTy
+                                }
+                        }
+                }
+                args = append(args, e.llvmType(argTy)+" "+val)
         }
         // If the callee is a method and async, the receiver is the first arg.
         if v.Callee.IsMethod && v.Callee.Receiver != nil {
