@@ -139,14 +139,16 @@ which one it speaks:
   `pkg/lexer/lexer.go`, and its token stream is byte-identical to stage-0's for
   every one of the 849 `.kova` files under `tests/integration` and
   `tests/acceptance` (kinds, spans and escaped values alike).
-* `MODE ast` / `MODE both` -- **the first slice is done, the rest is refused**.
+* `MODE ast` / `MODE both` -- **a growing slice is done, the rest is refused**.
   `compiler/parser.kova` builds `compiler/ast.kova` values from the lexer's
   recorded token stream and `compiler/dump.kova` mirrors the structural dump
   above. It covers `fn`/`struct`/`use`/`mod`/`type`/`const`/`static` items, the
   primitive, named, reference, pointer, array and tuple types, the `let`,
-  expression, `return`, `if`, `while`, assignment and block statements, and the
-  expression ladder through literals, paths, parens, calls, field access,
-  indexing and the unary operators. Grammar outside that slice makes the driver
+  expression, `return`, `if`, `while`, `break`, `continue`, `loop`, `for`,
+  `match`, `try`/`catch`/`finally`, `with`, `comptime if`, `comptime for`,
+  assignment and block statements, and the expression ladder through literals,
+  paths, parens, calls, field access, indexing, casts, ranges, slices, the `try`
+  operator and the unary operators. Grammar outside that slice makes the driver
   exit 2 with a message naming this file rather than emitting a partial `@AST`
   section, because a partial section could diff clean against stage-0's full one
   and report agreement that does not exist. The slice is held to byte parity on
@@ -154,16 +156,24 @@ which one it speaks:
   emitting modes) and the refusal is pinned there too. Known residue on the way
   to the full grammar, measured with `scripts/parity-corpus.py` against a
   `frontdump` and a `kfront` both freshly built from this tree: of the 848 corpus
-  files 270 are byte-identical, 117 are accepted but dump differently (the parser
-  accepts a construct it does not yet mirror), 457 are refused with exit 2 and 4
+  files 281 are byte-identical, 127 are accepted but dump differently (the parser
+  accepts a construct it does not yet mirror), 436 are refused with exit 2 and 4
   crash instead of refusing. The divergences and the crashes are the next parser
   goals; none of them is agreement.
 
+  Two span rules were wrong and are now the ones stage-0 uses. A literal
+  pattern's base is the literal token's own span, not `spanFrom`, so
+  `let 1 = x` stops at the token's end. And a block or statement wrapped around
+  an arm's single expression inherits that expression's *own* base
+  (`span_of_expr`), which for every postfix node starts at its operator -- a
+  `CallExpr` at its `(`, not at the callee.
+
   The largest refusal groups name the grammar still missing, in the order the
-  script prints them: f-string interpolation (142 files, which needs the
+  script prints them: f-string interpolation (159 files, which needs the
   per-token body offsets the recorded token stream does not carry yet), a
-  statement keyword (107), a keyword in expression position (70, mostly `match`),
-  closures (39), the array repeat form (10) and `if let` (7).
+  keyword in expression position (71, mostly `match`/`if`/`for` as values), a
+  path/struct/enum pattern (69), closures (42), the array repeat form (10) and
+  `if let` (7).
 
   The remaining crashes are all SIGSEGV. One crash class is fixed rather than
   diagnosed: a float literal used to abort the driver inside glibc `strtod`
@@ -171,14 +181,23 @@ which one it speaks:
   out-parameter, which glibc writes through; the copy now lives in a reused
   module static and the out-parameter is null.
 
-  The largest remaining divergence class is not a span rule: a declaration's
-  generic parameter list is often the one from a *later* declaration (measured on
+  Two divergence classes account for most of the rest. A declaration's generic
+  parameter list is often the one from a *later* declaration (measured on
   `tests/integration/test_const_generics.kova`, where `fn dot[const N: i32]`
-  declares `N` at 17:14 and dumps the parameter declared at 32:18). That is the
-  known miscompile of a conditionally reassigned `let mut Vec` local -- the
-  shape goal #52 pins -- at the `let mut generics = new_generics(); if at("[") {
-  generics = parse_generic_params() }` sites, so a generic declaration can
-  inherit a neighbour's parameters until the language defect is fixed.
+  declares `N` at 17:14 and dumps the parameter declared at 32:18): the known
+  miscompile of a conditionally reassigned `let mut Vec` local -- the shape the
+  plan pins -- at the `let mut generics = new_generics(); if at("[") { generics
+  = parse_generic_params() }` sites, so a generic declaration can inherit a
+  neighbour's parameters until the language defect is fixed.
+
+  The other is a backend defect, not a parser one: a `u8` struct field widened
+  to a wider integer reads the wrong bytes, so `MatchArm.Origin` (an `u8`
+  alias) dumps `2048` or `2304` where stage-0 dumps `0`. Measured independently
+  of the parser -- `struct S { a: i64, o: u8, b: i64 }`, `take(x.o)` with
+  `fn take(n: i64)` prints `780954368` for a field holding `0` -- so every
+  `match` arm's `Origin` line differs until the load is taken at the field's own
+  width. Four fixtures differ *only* on that line.
+
 
 ### Reference-side requirements the corpus exposed
 

@@ -1967,8 +1967,11 @@ fn parse_stmt() -> ast::Stmt {
     if at("return") {
         return parse_return()
     }
-    if at("break") || at("continue") {
-        refuse("`break` or `continue`")
+    if at("break") {
+        return parse_break()
+    }
+    if at("continue") {
+        return parse_continue()
     }
     if at("if") {
         return parse_if_stmt()
@@ -1976,11 +1979,29 @@ fn parse_stmt() -> ast::Stmt {
     if at("while") {
         return parse_while_stmt()
     }
+    if at("loop") {
+        return parse_loop()
+    }
+    if at("for") {
+        return parse_for_stmt()
+    }
+    if at("match") {
+        return parse_match_stmt()
+    }
+    if at("try") {
+        return parse_try_stmt()
+    }
+    if at("with") {
+        return parse_with_stmt()
+    }
     if at("{") {
         return ast::Stmt::Block(parse_block())
     }
-    if at("const") || at("match") || at("for") || at("loop") || at("try") || at("with") {
-        refuse("this statement keyword")
+    if at("const") {
+        // Stage-0 reports E-PARSE-003 here and then consumes the declaration for
+        // recovery. Without a diagnostic sink this file cannot reproduce that, so
+        // the construct stays refused rather than silently dropping the item.
+        refuse("a `const` declaration in statement position")
     }
     if at("async") {
         refuse("an `async` statement")
@@ -1990,7 +2011,13 @@ fn parse_stmt() -> ast::Stmt {
         if at("let") {
             return ast::Stmt::LetStmt(parse_comptime_let())
         }
-        refuse("`comptime if` or `comptime for`")
+        if at("if") {
+            return parse_comptime_if()
+        }
+        if at("for") {
+            return parse_comptime_for()
+        }
+        refuse("`comptime` before anything but `let`, `if` or `for`")
     }
     return parse_expr_stmt()
 }
@@ -2110,6 +2137,439 @@ fn parse_while_stmt() -> ast::Stmt {
         body: one_block(body),
         label: "",
     })
+}
+
+// ---- loops, match, try and with ----
+//
+// pkg/parser/parser_statements.go. Every production below captures its base span
+// through base_from(start) at the same point stage-0 calls spanFrom, because the
+// dump prints the span and a capture taken later would add the construct's own
+// trailing tokens to it. None of them needs a conditionally reassigned `let mut`
+// local, which is still miscompiled (see the constructor comment above).
+
+fn break_value() -> Vec<ast::Expr> {
+    if at(";") || at("}") || at("EOF") {
+        return new_exprs()
+    }
+    return one_expr(parse_expr())
+}
+
+fn parse_break() -> ast::Stmt {
+    let start = ps_pos
+    expect("break")
+    let val: Vec<ast::Expr> = break_value()
+    if at(";") {
+        bump()
+    }
+    return ast::Stmt::BreakStmt(ast::BreakStmt {
+        base: base_from(start),
+        value: val,
+        label: "",
+    })
+}
+
+fn parse_continue() -> ast::Stmt {
+    let start = ps_pos
+    expect("continue")
+    if at(";") {
+        bump()
+    }
+    return ast::Stmt::ContinueStmt(ast::ContinueStmt { base: base_from(start), label: "" })
+}
+
+fn parse_loop() -> ast::Stmt {
+    let start = ps_pos
+    expect("loop")
+    let body = parse_block()
+    return ast::Stmt::LoopStmt(ast::LoopStmt {
+        base: base_from(start),
+        body: one_block(body),
+        label: "",
+    })
+}
+
+fn parse_for_stmt() -> ast::Stmt {
+    let start = ps_pos
+    expect("for")
+    let pat = parse_pattern()
+    expect("in")
+    let iter = parse_expr()
+    let body = parse_block()
+    return ast::Stmt::ForStmt(ast::ForStmt {
+        base: base_from(start),
+        pattern: one_pattern(pat),
+        iter: one_expr(iter),
+        body: one_block(body),
+        label: "",
+    })
+}
+
+fn arm_guard() -> Vec<ast::Expr> {
+    if !at("if") {
+        return new_exprs()
+    }
+    bump()
+    return one_expr(parse_expr())
+}
+
+// parse_arm_body is parseMatchArm's body: a block, one statement (a `return`,
+// `break` or `continue` arm), or a single expression arm. Stage-0 wraps each in
+// a block whose base is the wrapped node's own span, which is span_from(the
+// first token of the wrapped node) computed after it is consumed.
+fn parse_arm_body() -> ast::Block {
+    if at("{") {
+        return parse_block()
+    }
+    if at("return") || at("break") || at("continue") {
+        let ti = ps_pos
+        let s = parse_stmt()
+        return ast::Block { base: base_from(ti), stmts: one_stmt(s) }
+    }
+    let x = parse_expr()
+    let bl = ast::Base { s: span_of_expr(x) }
+    return ast::Block {
+        base: bl,
+        stmts: one_stmt(ast::Stmt::ExprStmt(ast::ExprStmt {
+            base: bl,
+            x: one_expr(x),
+            semi: false,
+        })),
+    }
+}
+
+// parse_match_arm's span runs from the first pattern token to the end of the arm
+// body, and its origin is ArmWritten: only the `if let` desugaring sets the
+// other origins.
+fn parse_match_arm() -> ast::MatchArm {
+    let start = ps_pos
+    let pat = parse_pattern()
+    let guard: Vec<ast::Expr> = arm_guard()
+    expect("=>")
+    let body = parse_arm_body()
+    return ast::MatchArm {
+        span_: ast::Span { start: pos_start(start), end: cur_start() },
+        pattern: one_pattern(pat),
+        guard: guard,
+        body: one_block(body),
+        origin: ast::ArmWritten,
+    }
+}
+
+// parse_match_stmt captures its base span right after the `{` is consumed and
+// never revisits it, because that is what stage-0 does: the node is built there
+// and Base is left alone while Arms is filled, so the span ends at the brace.
+fn parse_match_stmt() -> ast::Stmt {
+    let start = ps_pos
+    expect("match")
+    let scrut = parse_expr()
+    expect("{")
+    let mb = base_from(start)
+    let mut arms: Vec<ast::MatchArm> = new_matcharms()
+    while !at("}") && !at("EOF") {
+        arms.push(parse_match_arm())
+        if at(",") {
+            bump()
+        } else if at("}") || at("EOF") {
+            break
+        }
+    }
+    expect("}")
+    return ast::Stmt::MatchStmt(ast::MatchStmt {
+        base: mb,
+        scrutinee: one_expr(scrut),
+        arms: arms,
+    })
+}
+
+fn binding_name(txt: &str) -> String {
+    if ttext(txt, "_") {
+        return ""
+    }
+    return txt
+}
+
+// parse_catch_clause is `catch <name>: <Type> { .. }`. A `_` binding is recorded
+// as no name at all (the AST contract) but keeps its span.
+fn parse_catch_clause() -> ast::CatchClause {
+    let start = ps_pos
+    bump()
+    let nt = expect_ident()
+    let nm = binding_name(text_of(nt))
+    let bs = tok_span(nt)
+    expect(":")
+    let ty = parse_type()
+    let body = parse_block()
+    return ast::CatchClause {
+        base: base_from(start),
+        binding: nm,
+        bind_span: bs,
+        err_type: one_type(ty),
+        body: one_block(body),
+    }
+}
+
+fn finally_block() -> Vec<ast::Block> {
+    if !at("finally") {
+        return new_blocks()
+    }
+    bump()
+    return one_block(parse_block())
+}
+
+fn parse_try_stmt() -> ast::Stmt {
+    let start = ps_pos
+    expect("try")
+    let body = parse_block()
+    let mut catches: Vec<ast::CatchClause> = new_catches()
+    while at("catch") {
+        catches.push(parse_catch_clause())
+    }
+    let fin: Vec<ast::Block> = finally_block()
+    return ast::Stmt::TryCatch(ast::TryCatch {
+        base: base_from(start),
+        body: one_block(body),
+        catches: catches,
+        finally_: fin,
+    })
+}
+
+fn parse_with_binding() -> ast::WithBinding {
+    let bt = ps_pos
+    let mut is_mut: bool = false
+    if at("mut") {
+        is_mut = true
+        bump()
+    }
+    let nt = expect_ident()
+    let nm = text_of(nt)
+    expect("=")
+    let v = parse_expr()
+    return ast::WithBinding {
+        base: ast::Base { s: tok_span(bt) },
+        name: nm,
+        is_mut: is_mut,
+        value: one_expr(v),
+    }
+}
+
+fn parse_with_stmt() -> ast::Stmt {
+    let start = ps_pos
+    expect("with")
+    let mut binds: Vec<ast::WithBinding> = new_with_binds()
+    while at("IDENT") || at("mut") {
+        binds.push(parse_with_binding())
+        if at(",") {
+            bump()
+        } else {
+            break
+        }
+    }
+    let body = parse_block()
+    return ast::Stmt::WithStmt(ast::WithStmt {
+        base: base_from(start),
+        bindings: binds,
+        body: one_block(body),
+    })
+}
+
+fn comptime_else() -> Vec<ast::Stmt> {
+    if !at("else") {
+        return new_stmts()
+    }
+    bump()
+    if at("if") {
+        return one_stmt(parse_comptime_if())
+    }
+    return one_stmt(ast::Stmt::Block(parse_block()))
+}
+
+// parse_comptime_if's `if` is the token the caller stopped on, so the span starts
+// there and not at `comptime`: stage-0 builds the node from the `if` token.
+fn parse_comptime_if() -> ast::Stmt {
+    let start = ps_pos
+    expect("if")
+    let cond = parse_expr()
+    let then = parse_block()
+    let els: Vec<ast::Stmt> = comptime_else()
+    return ast::Stmt::ComptimeIfStmt(ast::ComptimeIfStmt {
+        base: base_from(start),
+        cond: one_expr(cond),
+        then: one_block(then),
+        else_: els,
+    })
+}
+
+fn zero_int_lit() -> ast::Expr {
+    return ast::Expr::IntLit(ast::IntLit {
+        base: zero_base(),
+        raw: "",
+        value: 0,
+        u_val: 0,
+        big: false,
+    })
+}
+
+// parse_comptime_for takes its bounds from the range when the iterable is one,
+// and stands a zero literal in for the low bound when it is a single expression
+// (stage-0 builds `&ast.IntLit{Value: 0}` with no span at all), so a
+// `comptime for i in 4` counts up to 4.
+fn parse_comptime_for() -> ast::Stmt {
+    let start = ps_pos
+    expect("for")
+    let vt = expect_ident()
+    let vname = text_of(vt)
+    expect("in")
+    let r = parse_expr()
+    let body = parse_block()
+    let b = base_from(start)
+    match r {
+        ast::Expr::RangeExpr(re) => {
+            return ast::Stmt::ComptimeForStmt(ast::ComptimeForStmt {
+                base: b,
+                var_name: vname,
+                lo: re.lo,
+                hi: re.hi,
+                step: re.step,
+                body: one_block(body),
+            })
+        },
+        other => {
+            return ast::Stmt::ComptimeForStmt(ast::ComptimeForStmt {
+                base: b,
+                var_name: vname,
+                lo: one_expr(zero_int_lit()),
+                hi: one_expr(other),
+                step: new_exprs(),
+                body: one_block(body),
+            })
+        },
+    }
+    return ast::Stmt::Block(body)
+}
+
+// span_of_expr is ast.Expr.Span(): the node's own Base span, not a spanFrom over
+// the tokens it occupied. The difference matters for every postfix node, whose
+// base stage-0 starts at its operator (a CallExpr at its `(`), so a block or
+// statement wrapped around one inherits the operator's start rather than the
+// callee's. Mirrors the same match in compiler/dump.kova.
+fn span_of_expr(e: ast::Expr) -> ast::Span {
+    match e {
+        ast::Expr::Ident(n) => {
+            return n.base.s
+        },
+        ast::Expr::IntLit(n) => {
+            return n.base.s
+        },
+        ast::Expr::FloatLit(n) => {
+            return n.base.s
+        },
+        ast::Expr::StringLit(n) => {
+            return n.base.s
+        },
+        ast::Expr::ByteStringLit(n) => {
+            return n.base.s
+        },
+        ast::Expr::InterpString(n) => {
+            return n.base.s
+        },
+        ast::Expr::BoolLit(n) => {
+            return n.base.s
+        },
+        ast::Expr::CharLit(n) => {
+            return n.base.s
+        },
+        ast::Expr::UnitLit(n) => {
+            return n.base.s
+        },
+        ast::Expr::ArrayLit(n) => {
+            return n.base.s
+        },
+        ast::Expr::TupleLit(n) => {
+            return n.base.s
+        },
+        ast::Expr::BinaryExpr(n) => {
+            return n.base.s
+        },
+        ast::Expr::UnaryExpr(n) => {
+            return n.base.s
+        },
+        ast::Expr::RefExpr(n) => {
+            return n.base.s
+        },
+        ast::Expr::DerefExpr(n) => {
+            return n.base.s
+        },
+        ast::Expr::CallExpr(n) => {
+            return n.base.s
+        },
+        ast::Expr::MethodCallExpr(n) => {
+            return n.base.s
+        },
+        ast::Expr::FieldExpr(n) => {
+            return n.base.s
+        },
+        ast::Expr::IndexExpr(n) => {
+            return n.base.s
+        },
+        ast::Expr::SliceExpr(n) => {
+            return n.base.s
+        },
+        ast::Expr::IfExpr(n) => {
+            return n.base.s
+        },
+        ast::Expr::MatchExpr(n) => {
+            return n.base.s
+        },
+        ast::Expr::BlockExpr(n) => {
+            return n.base.s
+        },
+        ast::Expr::ForExpr(n) => {
+            return n.base.s
+        },
+        ast::Expr::ClosureExpr(n) => {
+            return n.base.s
+        },
+        ast::Expr::AwaitExpr(n) => {
+            return n.base.s
+        },
+        ast::Expr::TryExpr(n) => {
+            return n.base.s
+        },
+        ast::Expr::TryCatch(n) => {
+            return n.base.s
+        },
+        ast::Expr::MoveExpr(n) => {
+            return n.base.s
+        },
+        ast::Expr::CastExpr(n) => {
+            return n.base.s
+        },
+        ast::Expr::AssignExpr(n) => {
+            return n.base.s
+        },
+        ast::Expr::RangeExpr(n) => {
+            return n.base.s
+        },
+        ast::Expr::TupleFieldExpr(n) => {
+            return n.base.s
+        },
+        ast::Expr::StructLit(n) => {
+            return n.base.s
+        },
+        ast::Expr::MacroCallExpr(n) => {
+            return n.base.s
+        },
+        ast::Expr::MacroRepeatExpr(n) => {
+            return n.base.s
+        },
+        ast::Expr::PanicExpr(n) => {
+            return n.base.s
+        },
+        ast::Expr::ComprehensionExpr(n) => {
+            return n.base.s
+        },
+    }
+    return zero_span()
 }
 
 fn is_assign_op() -> bool {
@@ -2257,7 +2717,12 @@ fn parse_pattern_atom() -> ast::Pattern {
     }
     if is_lit_token() {
         let lit = parse_lit()
-        return ast::Pattern::LitPattern(ast::LitPattern { base: base_from(start), value: one_expr(lit) })
+        // A literal pattern's base is the literal's own span (stage-0 reuses
+        // il.S/sl.S here), not spanFrom, so it stops at the token's end.
+        return ast::Pattern::LitPattern(ast::LitPattern {
+            base: ast::Base { s: tok_span(start) },
+            value: one_expr(lit),
+        })
     }
     if at("(") {
         bump()
