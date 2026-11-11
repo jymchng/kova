@@ -177,12 +177,23 @@ which one it speaks:
   Known residue on the way
   to the full grammar, measured with `scripts/parity-corpus.py` against a
   `frontdump` and a `kfront` both freshly built from this tree after the
-  expression-position control-flow landing on top of `de22229`: of the 848 corpus
-  files 357 are byte-identical, 183 are accepted but dump differently (the parser
-  accepts a construct it does not yet mirror), 307 are refused with exit 2 and 1
-  crashes instead of refusing. The
+  expression-position control-flow and NamedType-span landings on top of
+  `de22229`: of the 848 corpus files 388 are byte-identical, 152 are accepted but
+  dump differently (the parser accepts a construct it does not yet mirror), 307
+  are refused with exit 2 and 1 crashes instead of refusing. The
   divergences and the last crash are the next parser goals; none of them is
   agreement.
+
+  The NamedType landing fixed the largest divergence class, 93 of the 183
+  divergences, and retires a span rule that had been assumed rather than read:
+  stage-0 constructs `&ast.NamedType{Base: ast.Base{S: p.spanFrom(startTok)}}`
+  *before* it reads the generic arguments and never widens the base afterwards,
+  so `let grown: Vec<i32>` dumps a type whose span is `Vec` alone (123:20-123:23)
+  and not the whole `Vec<i32>` (123:20-123:29). Building the base after the
+  argument list -- which this parser did -- made every annotated generic type in
+  the corpus differ, and nothing but a corpus diff could show it, because the
+  node's *shape* was right. The base is now captured before the loop, the way
+  stage-0 captures it, and 31 of the 93 files became byte-identical outright.
 
   The control-flow landing is what moved 66 files out of the refusal column:
   before it, `if`, `match`, `for`, `try`, `{` and `while`/`loop` in expression

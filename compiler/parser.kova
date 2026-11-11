@@ -1922,6 +1922,12 @@ fn parse_type() -> ast::Type {
                 ret: ret,
             }), start)
         }
+        // Stage-0 builds the NamedType's Base *before* it reads the generic
+        // arguments (pkg/parser/parser_types.go: `nt := &ast.NamedType{Base:
+        // ast.Base{S: p.spanFrom(startTok)}}` then appends to nt.Args), and
+        // never widens it afterwards, so `Vec<i32>` spans just `Vec`. The base
+        // has to be captured here, before the args loop moves the cursor.
+        let nt_base = base_from(start)
         let mut args: Vec<ast::Type> = new_types()
         if at("[") || at("<") {
             let angle = at("<")
@@ -1954,7 +1960,7 @@ fn parse_type() -> ast::Type {
                 expect("]")
             }
         }
-        return mkt(ast::Type::NamedType(ast::NamedType { base: base_from(start), path: path, args: args }), start)
+        return mkt(ast::Type::NamedType(ast::NamedType { base: nt_base, path: path, args: args }), start)
     }
     refuse("this type")
     return mkt(ast::Type::UnitType(ast::UnitType { base: base_from(start) }), start)
