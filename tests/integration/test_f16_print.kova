@@ -1,0 +1,69 @@
+// test_f16_print.kova - printing an `f16` value.
+//
+// Every float prints through `kova_print_float`, whose parameter is a `double`.
+// The emitter widened an `f32` and passed everything else through unchanged, so
+// this program type-checked cleanly and then never linked:
+//
+//     $ kova check f16.kova        # OK: 1 file(s) type-checked
+//     $ kova run f16.kova
+//     error[E-CLI-004]: llc: exit status 1
+//     llc: error: '%ld.3' defined with type 'half' but expected 'double'
+//          call void @kova_print_float(double %ld.3)
+//
+// An f16 is `half` in IR, so it has to be `fpext`'d to double before it reaches
+// the helper. The Go test pkg/e2e/e2e_f16_print_test.go asserts the operand type
+// in the emitted IR; this fixture is the executable half - it links the module
+// and pins the digits, so a widening that compiles but loses precision is caught
+// too.
+//
+// The f16 values below are all exactly representable, so the printed digits are
+// the same ones an f32 or f64 with that value prints.
+
+fn describe(h: f16) {
+    print(h)
+    println("")
+    println(h)
+    // The formatted path already widened; it is here so the two paths are
+    // compared on the same value and cannot drift apart again. (The digits a
+    // spec asks for are the format chapter's subject, not this fixture's, so the
+    // spec below is one whose width is unambiguous.)
+    println(f"{h}")
+    println(f"{h:>8.1f}")
+}
+
+fn main() {
+    let h: f16 = 2.5 as f16
+    println(h)
+    describe(h)
+
+    // Zero, a negative value and the extremes of what f16 can hold exactly.
+    let z: f16 = 0.0 as f16
+    let n: f16 = -(0.5 as f16)
+    let big: f16 = 1024.0 as f16
+    let small: f16 = 0.125 as f16
+    println(z)
+    println(n)
+    println(big)
+    println(small)
+
+    // Values that arrive without a local, and a width that already worked, so
+    // the fix is not a special case for one variable.
+    println(1.5 as f16)
+    println((0.25 as f16) + (0.5 as f16))
+    let f: f32 = 1.25f32
+    let d: f64 = 3.75
+    println(f)
+    println(d)
+
+    // Through a container and a tuple field, which is how a printed f16 usually
+    // arrives in real code.
+    let xs = Vec::new[f16]()
+    xs.push(h)
+    xs.push(0.25 as f16)
+    for v in xs {
+        println(v)
+    }
+    let pair: (f16, i32) = (1.5 as f16, 7)
+    println(pair.0)
+    println(pair.1)
+}

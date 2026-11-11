@@ -307,7 +307,7 @@ Runtime entry points that generated code calls directly include:
 | `kova_str_eq` | `int32_t (...)` | string equality |
 | `kova_print_str` / `kova_println_str` | `void (const char *, int64_t)` | print text |
 | `kova_print_int` | `void (int64_t)` | print an integer |
-| `kova_print_float` | `void (double)` | print a float |
+| `kova_print_float` | `void (double)` | print a float; a narrower argument is `fpext`'d to `double` by the caller |
 | `kova_print_bool` | `void (int)` | print a boolean |
 | `kova_print_char` | `void (int32_t)` | print a character |
 | `kova_fmt_int` / `kova_fmt_uint` / `kova_fmt_f64` / `kova_fmt_str` | formatting helpers | f-string formatting |

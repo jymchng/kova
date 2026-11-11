@@ -411,6 +411,14 @@ function instead.
 printable types and concatenate their printed forms without a separator. A
 program that wants a separator writes it explicitly.
 
+A float prints as its decimal value whatever its width. `f16` and `f32` are
+widened to `f64` before they reach the printing helper, whose parameter is a
+`double` (chapter 08 §5.1), and the widening is exact - every `f16` and `f32`
+value is representable as an `f64` - so `let h: f16 = 2.5 as f16; println(h)`
+prints `2.5` and a program never has to convert before printing. The same
+widening applies inside an interpolation (`f"{h}"`) and to a value that arrives
+from a field, an element or a tuple.
+
 `len(x)` is a builtin rather than a method; `len(x)` is the only spelling for
 arrays and slices. `String`, `Vec`, `HashMap`, and `Set` also have `.len()`.
 

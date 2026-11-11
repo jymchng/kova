@@ -118,8 +118,10 @@ and `f64` select the type (chapter 01).
 `f16` is a recognized type kind with a 2-byte representation, but it has no
 literal suffix and the checker does not accept an `f64` literal where `f16` is
 declared. It is usable only through an explicit `as f16` conversion and is not
-part of the conforming surface (chapter 11). `f128` is recognized as a name but
-resolves to `()`.
+part of the conforming surface (chapter 11). Once a value is an `f16` it is a
+float like any other: it compares in the float domain, and it prints by being
+widened to `f64` at the print call (chapter 10). `f128` is recognized as a name
+but resolves to `()`.
 
 Float comparison follows IEEE-754: `NaN` compares unequal to everything,
 including itself. There is no total-order comparison operator.

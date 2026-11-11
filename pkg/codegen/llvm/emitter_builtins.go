@@ -1104,11 +1104,19 @@ func (e *Emitter) printArg(arg sema.Expr, stream string) {
                         e.emitf("call void @kova_print_int(i64 %s)", i64Reg)
                 }
         case ty.IsFloat():
-                f64Reg := e.fresh("f64")
-                if ty.Kind == sema.TypeF32 {
+                // Every float prints through kova_print_float, whose parameter is
+                // a double, so anything narrower has to be widened first. This
+                // used to test `ty.Kind == sema.TypeF32` only, which left an f16
+                // (`half` in IR) passed unconverted: `let h: f16 = 2.5 as f16;
+                // println(h)` checked clean and then died in llc with "'%ld.3'
+                // defined with type 'half' but expected 'double'". Widening on
+                // the IR type instead of on the sema kind is the same rule
+                // lowerFormattedNumber already uses, so a new float width cannot
+                // reintroduce the gap in one path and not the other.
+                f64Reg := val
+                if lt != "double" {
+                        f64Reg = e.fresh("f64")
                         e.emitf("%s = fpext %s %s to double", f64Reg, lt, val)
-                } else {
-                        f64Reg = val
                 }
                 e.emitf("call void @kova_print_float(double %s)", f64Reg)
         case ty.IsBool():
