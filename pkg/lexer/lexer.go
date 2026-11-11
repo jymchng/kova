@@ -298,7 +298,13 @@ var kindNames = []string{
         "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=",
         "?", "::", ":", ";", ".", "..", "..=", ",", "(", ")", "{", "}", "[", "]",
         "@", "$", "_", "#",
-        "static", "extern", "dyn",
+        // `nova` was appended to the enum without a matching entry here, so
+        // every kind after it printed as its predecessor: KwNova as
+        // "BYTESTRING", TokenByteString as "RAWBYTESTRING", and
+        // TokenRawByteString as the out-of-range "TOK?". compiler/PARITY.md
+        // names the three correct spellings (`nova`, `BYTESTRING`,
+        // `RAWBYTESTRING`), so the table was the side that was wrong.
+        "static", "extern", "dyn", "nova",
         "BYTESTRING", "RAWBYTESTRING",
 }
 

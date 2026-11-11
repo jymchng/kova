@@ -1,0 +1,116 @@
+// main.kova - the Kova side of the front-end parity protocol (compiler/PARITY.md).
+//
+// Stage-1's driver. It reads the mode and the file list from stdin, lexes each
+// file with compiler/lexer.kova and writes one protocol block per file to
+// stdout, which is what makes parity against `./frontdump` a byte diff:
+//
+//	printf 'MODE tokens\nstd/runtime/io.kova\n' | ./kfront
+//
+// What is implemented today is the `tokens` mode, i.e. the lexer half of the
+// contract: every token's kind, span and value, byte for byte. The `ast` and
+// `both` modes belong to the parser (compiler/PARITY.md, "Reference
+// implementation"), and this driver says so loudly instead of printing a block
+// that would pass a diff by being empty.
+//
+// A file that cannot be read produces no block and a non-zero exit status, the
+// same shape as stage-0: a missing file is an environment error, not a token
+// difference, and the harness has to be able to tell them apart.
+
+mod lexer;
+
+use std::io;
+use std::fs;
+
+extern "C" fn exit(code: i32);
+
+// Mode codes: 1 = tokens, 2 = ast, 3 = both (the default, as in stage-0).
+const mode_tokens: i64 = 1
+const mode_ast: i64 = 2
+const mode_both: i64 = 3
+
+// next_line is read_line_result without the Result in the caller's face: the
+// protocol has no way to ask for a line twice, so an I/O error ends the stream
+// exactly as EOF does.
+fn next_line() -> Option<String> {
+    let r = io::read_line_result()
+    if r.is_err() {
+        return None[String]()
+    }
+    return r.unwrap()
+}
+
+// mode_of returns the mode code for the text after "MODE ", or 0 when the word
+// is not one of the three the protocol defines.
+fn mode_of(line: &str) -> i64 {
+    let n = byte_len(line)
+    if lexer::span_eq_text(line, 5, n, "tokens") {
+        return mode_tokens
+    }
+    if lexer::span_eq_text(line, 5, n, "ast") {
+        return mode_ast
+    }
+    if lexer::span_eq_text(line, 5, n, "both") {
+        return mode_both
+    }
+    return 0
+}
+
+// emit_file lexes one path and writes its block. A read failure is reported on
+// stderr and turns into exit status 1, with no block emitted.
+fn emit_file(path: String) -> bool {
+    let res = fs::read_to_string(path)
+    if res.is_err() {
+        io::eprintln("kfront: cannot read " + path)
+        return false
+    }
+    let src = res.unwrap()
+    lexer::reset()
+    lexer::put("@@FILE ")
+    lexer::put(path)
+    lexer::put("\n@TOKENS\n")
+    lexer::lex(src)
+    lexer::put("@@END\n")
+    lexer::flush()
+    return true
+}
+
+fn main() {
+    let mut mode: i64 = mode_both
+    let mut first: bool = true
+    let mut status: i64 = 0
+    let mut go: bool = true
+    while go {
+        let cur = next_line()
+        if cur.is_none() {
+            go = false
+        } else {
+            let line = cur.unwrap()
+            if byte_len(line) > 0 {
+                if first && lexer::prefix_eq(line, "MODE ") {
+                    first = false
+                    mode = mode_of(line)
+                    if mode == 0 {
+                        io::eprintln("kfront: unknown mode")
+                        exit(2)
+                    }
+                } else {
+                    first = false
+                    if mode == mode_tokens {
+                        if !emit_file(line) {
+                            status = 1
+                        }
+                    } else {
+                        // The parser half of the contract is not here yet. An
+                        // empty block would diff clean against nothing and hide
+                        // that, so this refuses instead.
+                        io::eprintln("kfront: mode ast/both is not implemented yet; the lexer half speaks `MODE tokens` (compiler/PARITY.md)")
+                        exit(2)
+                    }
+                }
+            }
+        }
+    }
+    if status != 0 {
+        exit(status as i32)
+    }
+}

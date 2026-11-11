@@ -114,8 +114,54 @@ with this exact escaping, on both sides:
 
 ## Reference implementation
 
-`./frontdump` (built from `cmd/frontdump`) is the stage-0 side of the protocol.
-`compiler/main.kova` is the Kova side, built with `./kova build
-compiler/main.kova -o /tmp/kfront`. `pkg/harness/frontend_parity_test.go` runs
-both over the fixture corpus and fails on the first divergence, reporting the
-file, the line and the construct.
+`./frontdump` (built from `cmd/frontdump`) is the stage-0 side of the protocol,
+and `pkg/frontdump` is the same implementation as a library, which is how
+`pkg/harness/frontend_parity_test.go` calls it (in-process, so a parity failure
+is never an exec failure). `compiler/main.kova` plus `compiler/lexer.kova` are
+the Kova side, built with the compiler under test:
+
+```
+./kova build compiler/main.kova -o /tmp/kfront
+printf 'MODE tokens\ncompiler/main.kova\n' | /tmp/kfront
+```
+
+`pkg/harness/frontend_parity_test.go` runs both over the fixture corpus and
+fails on the first divergence, reporting the file, the line inside that file's
+block and the construct (the token's kind and span) together with both sides of
+the line.
+
+### Staged state
+
+The contract is implemented in two halves, and the driver is explicit about
+which one it speaks:
+
+* `MODE tokens` -- **done**. `compiler/lexer.kova` is a port of
+  `pkg/lexer/lexer.go`, and its token stream is byte-identical to stage-0's for
+  every one of the 849 `.kova` files under `tests/integration` and
+  `tests/acceptance` (kinds, spans and escaped values alike).
+* `MODE ast` / `MODE both` -- **not written yet**. The parser half needs
+  `compiler/parser.kova` to build `compiler/ast.kova` values and mirror the
+  structural dump above. Until it exists the driver exits 2 with a message
+  naming this file rather than emitting an empty `@AST` section, because an
+  empty section would diff clean against nothing and report agreement that does
+  not exist.
+
+### Reference-side requirements the corpus exposed
+
+Two defects in the reference side had to be fixed before a corpus-wide diff
+could mean anything:
+
+* `pkg/frontdump` could not render a file holding a float literal:
+  `ast.FloatLit.Value` is a `float64`, `isScalar` did not list float kinds, and
+  the dump aborted with `frontdump: unhandled field kind float64 in Value of
+  FloatLit` on 33 of the 849 fixtures. Floats are scalars now and print as Go's
+  `%g`.
+* `pkg/lexer`'s positional `kindNames` table had no entry for `nova`, so every
+  kind after it printed as its predecessor -- `KwNova` as `BYTESTRING`,
+  `TokenByteString` as `RAWBYTESTRING`, `TokenRawByteString` as `TOK?`. The
+  spellings this file specifies are the correct ones, so the table carries
+  `nova` and `pkg/lexer/lexer_kindname_test.go` fails if a kind is ever added
+  without a name again.
+
+A `.kova` entry that is a directory (`tests/integration/test_module_read_error/
+child.kova`) is skipped by the harness, not fed to either side.

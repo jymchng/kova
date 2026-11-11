@@ -105,7 +105,15 @@ func isScalar(v reflect.Value) bool {
 	switch v.Kind() {
 	case reflect.String, reflect.Bool,
 		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
-		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
+		// A float field is a scalar too: ast.FloatLit.Value is a float64, and
+		// leaving it out here made every file holding a float literal abort the
+		// whole dump ("frontdump: unhandled field kind float64 in Value of
+		// FloatLit") -- 33 of the 849 fixtures, so the reference side could not
+		// render the corpus it is supposed to be the reference for. scalarText
+		// already knows how to print one (%g, as Go's strconv does), so the
+		// only missing line was this case.
+		reflect.Float32, reflect.Float64:
 		return true
 	}
 	return false

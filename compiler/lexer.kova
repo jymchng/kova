@@ -1,0 +1,1409 @@
+// lexer.kova - the Kova-written Kova lexer, stage-1 of the parity contract.
+//
+// This file is the Kova side of compiler/PARITY.md: it turns one source file
+// into the protocol's token lines, which is what makes front-end parity a plain
+// byte diff against stage-0 (`./frontdump`).
+//
+// It is a port of pkg/lexer/lexer.go, function for function, because "close
+// enough" is not a test: the token *value*, the byte-exact span and the kind
+// spelling all have to match, including the corners stage-0 got from Go's
+// library --
+//
+//   * `string(rune)` for a code point above U+10FFFF or a surrogate writes
+//     U+FFFD, so an escape that names one writes EF BF BD and not a wide
+//     encoding;
+//   * `utf8.DecodeRuneInString` reports an invalid or truncated sequence as
+//     (U+FFFD, 1), consuming exactly one byte, which is what a rune literal
+//     holding a stray byte does;
+//   * a f-string keeps `{{` in its value and does not treat a quote inside an
+//     interpolation body as the end of the literal, so the scanner needs the
+//     same brace-depth and nested-literal heuristics.
+//
+// The output path is byte-level on purpose. A token line is up to ~90 bytes and
+// the corpus has hundreds of thousands of tokens, so lines are built in one
+// growable buffer (one `malloc`'d block, doubled on demand) and flushed with a
+// single write(2); nothing here allocates a String per token.
+//
+// Scratch that is not a String, and would either leak or need a release at
+// every return, lives in module statics: the two buffers and the scanner's
+// position. `pub fn reset()` clears the per-file parts, so one process can lex
+// the whole corpus.
+
+// ---- libc ----
+
+extern "C" fn __write(fd: i32, buf: *u8, n: i64) -> i64;
+extern "C" fn malloc(n: usize) -> *u8;
+
+// ---- output buffer ----
+
+static lx_ob: *u8 = 0 as *u8
+static lx_ob_len: i64 = 0
+static lx_ob_cap: i64 = 0
+
+// ---- literal-value buffer ----
+
+static lx_vb: *u8 = 0 as *u8
+static lx_vb_len: i64 = 0
+static lx_vb_cap: i64 = 0
+
+// ---- scanner state ----
+
+// lx_n is the source length; lx_pos the byte offset of the next byte to look
+// at; lx_line/lx_line_start the 1-indexed line and the offset where it begins.
+static lx_n: i64 = 0
+static lx_pos: i64 = 0
+static lx_line: i64 = 1
+static lx_line_start: i64 = 0
+
+// lx_seen is how far resolve() has walked. Every span query is non-decreasing
+// (a token's end, then the next token's start), so one forward walk per file is
+// enough and no line table has to be built.
+static lx_seen: i64 = 0
+static lx_rline: i64 = 1
+static lx_rcol: i64 = 1
+
+// utf8_decode leaves its two results here: the code point (U+FFFD when the
+// bytes are not a valid sequence) and how many bytes it consumed.
+static lx_dec_code: i64 = 0
+static lx_dec_size: i64 = 1
+
+// ---- buffers ----
+
+// ob_ensure makes room for `need` bytes, doubling so a file that streams a few
+// megabytes of token lines does not reallocate once per byte.
+fn ob_ensure(need: i64) {
+    if need <= lx_ob_cap {
+        return
+    }
+    let mut want = lx_ob_cap * 2
+    if want < 4096 {
+        want = 4096
+    }
+    while want < need {
+        want = want * 2
+    }
+    let np: *u8 = malloc(want as usize)
+    let i: i64 = 0
+    while i < lx_ob_len {
+        (*(np + i)) = *(lx_ob + i)
+        i = i + 1
+    }
+    lx_ob = np
+    lx_ob_cap = want
+}
+
+fn ob_byte(b: i64) {
+    ob_ensure(lx_ob_len + 1)
+    (*(lx_ob + lx_ob_len)) = b as u8
+    lx_ob_len = lx_ob_len + 1
+}
+
+fn ob_str(s: &str) {
+    let n = byte_len(s)
+    let i: i64 = 0
+    while i < n {
+        ob_byte(byte_at(s, i) as i64)
+        i = i + 1
+    }
+}
+
+// ob_num writes a non-negative decimal. Spans, lines and counts are all
+// non-negative, and a negative offset is clamped to 0 before it gets here.
+fn ob_num(n: i64) {
+    if n == 0 {
+        ob_byte(48)
+        return
+    }
+    let tmp: *u8 = malloc(24)
+    let mut m = n
+    let mut k: i64 = 0
+    while m > 0 {
+        (*(tmp + k)) = (48 + (m % 10)) as u8
+        m = m / 10
+        k = k + 1
+    }
+    let mut i: i64 = 0
+    while i < k {
+        ob_byte((*(tmp + (k - 1 - i))) as i64)
+        i = i + 1
+    }
+}
+
+fn vb_ensure(need: i64) {
+    if need <= lx_vb_cap {
+        return
+    }
+    let mut want = lx_vb_cap * 2
+    if want < 1024 {
+        want = 1024
+    }
+    while want < need {
+        want = want * 2
+    }
+    let np: *u8 = malloc(want as usize)
+    let i: i64 = 0
+    while i < lx_vb_len {
+        (*(np + i)) = *(lx_vb + i)
+        i = i + 1
+    }
+    lx_vb = np
+    lx_vb_cap = want
+}
+
+fn vb_byte(b: i64) {
+    vb_ensure(lx_vb_len + 1)
+    (*(lx_vb + lx_vb_len)) = b as u8
+    lx_vb_len = lx_vb_len + 1
+}
+
+// vb_rune appends the UTF-8 encoding of `code`. Go's `string(rune(v))` -- which
+// is what stage-0's WriteRune and string(r) do -- substitutes U+FFFD for a
+// surrogate or for anything above U+10FFFF, so this does too instead of
+// emitting a 5- or 6-byte sequence the language has no spelling for.
+fn vb_rune(code: i64) {
+    let mut c = code
+    if c < 0 {
+        c = 65533
+    }
+    if c >= 55296 && c <= 57343 {
+        c = 65533
+    }
+    if c > 1114111 {
+        c = 65533
+    }
+    if c < 128 {
+        vb_byte(c)
+        return
+    }
+    if c < 2048 {
+        vb_byte(192 + (c / 64))
+        vb_byte(128 + (c % 64))
+        return
+    }
+    if c < 65536 {
+        vb_byte(224 + (c / 4096))
+        vb_byte(128 + ((c / 64) % 64))
+        vb_byte(128 + (c % 64))
+        return
+    }
+    vb_byte(240 + (c / 262144))
+    vb_byte(128 + ((c / 4096) % 64))
+    vb_byte(128 + ((c / 64) % 64))
+    vb_byte(128 + (c % 64))
+}
+
+// ---- protocol plumbing (called by main.kova) ----
+
+// reset clears the output buffer. The scanner state is reset by lex() itself,
+// so a failed read cannot leave half a file's position behind.
+pub fn reset() {
+    lx_ob_len = 0
+}
+
+// put appends protocol text (a header, a newline) to the output buffer.
+pub fn put(s: &str) {
+    ob_str(s)
+}
+
+// put_num appends a decimal number to the output buffer.
+pub fn put_num(n: i64) {
+    ob_num(n)
+}
+
+// put_span appends a byte range of `s` without copying it into a String.
+pub fn put_span(s: &str, from: i64, to: i64) {
+    let mut i = from
+    while i < to {
+        ob_byte(byte_at(s, i) as i64)
+        i = i + 1
+    }
+}
+
+// flush writes everything buffered so far to stdout in one call, then empties
+// the buffer so memory stays proportional to one file, not to the corpus.
+pub fn flush() {
+    if lx_ob_len > 0 {
+        __write(1, lx_ob, lx_ob_len)
+    }
+    lx_ob_len = 0
+}
+
+// ---- spans ----
+
+// resolve turns a byte offset into the 1-indexed line/column pair the protocol
+// prints, leaving them in lx_rline/lx_rcol. It is pkg/source's Resolve: the
+// column counts bytes from the start of the line, so a tab is one column.
+fn resolve(s: &str, off0: i64) {
+    let mut off = off0
+    if off < 0 {
+        off = 0
+    }
+    if off > lx_n {
+        off = lx_n
+    }
+    while lx_seen < off {
+        if (byte_at(s, lx_seen) as i64) == 10 {
+            lx_line = lx_line + 1
+            lx_line_start = lx_seen + 1
+        }
+        lx_seen = lx_seen + 1
+    }
+    lx_rline = lx_line
+    lx_rcol = off - lx_line_start + 1
+}
+
+// ---- token emission ----
+
+// head writes `t <sl>:<sc>-<el>:<ec>@<so>-<eo> <KIND> ` up to the value.
+fn head(s: &str, kind: &str, start: i64, end: i64) {
+    ob_str("t ")
+    resolve(s, start)
+    ob_num(lx_rline)
+    ob_byte(58)
+    ob_num(lx_rcol)
+    ob_byte(45)
+    resolve(s, end)
+    ob_num(lx_rline)
+    ob_byte(58)
+    ob_num(lx_rcol)
+    ob_byte(64)
+    ob_num(start)
+    ob_byte(45)
+    ob_num(end)
+    ob_byte(32)
+    ob_str(kind)
+    ob_byte(32)
+}
+
+// esc_byte writes one byte of a value in the protocol's escaping: the four
+// named escapes, printable ASCII as itself, and \xNN for everything else so a
+// byte string that is not valid UTF-8 still round-trips.
+fn esc_byte(b: i64) {
+    if b == 92 {
+        ob_str("\\\\")
+        return
+    }
+    if b == 34 {
+        ob_str("\\\"")
+        return
+    }
+    if b == 10 {
+        ob_str("\\n")
+        return
+    }
+    if b == 13 {
+        ob_str("\\r")
+        return
+    }
+    if b == 9 {
+        ob_str("\\t")
+        return
+    }
+    if b >= 32 && b <= 126 {
+        ob_byte(b)
+        return
+    }
+    ob_str("\\x")
+    ob_hex_digit((b / 16) % 16)
+    ob_hex_digit(b % 16)
+}
+
+fn ob_hex_digit(d: i64) {
+    if d < 10 {
+        ob_byte(48 + d)
+        return
+    }
+    ob_byte(97 + d - 10)
+}
+
+// emit_none writes a token whose value is empty: every operator and delimiter.
+fn emit_none(s: &str, kind: &str, start: i64, end: i64) {
+    head(s, kind, start, end)
+    ob_str("\"\"\n")
+}
+
+// emit_src writes a token whose value is the source text of [from,to): a name,
+// a numeric literal or a keyword.
+fn emit_src(s: &str, kind: &str, start: i64, end: i64, from: i64, to: i64) {
+    head(s, kind, start, end)
+    ob_byte(34)
+    let mut i = from
+    while i < to {
+        esc_byte(byte_at(s, i) as i64)
+        i = i + 1
+    }
+    ob_str("\"\n")
+}
+
+// emit_val writes a token whose value the scanner decoded into the value
+// buffer: a string, raw string, byte string, f-string or rune literal.
+fn emit_val(s: &str, kind: &str, start: i64, end: i64) {
+    head(s, kind, start, end)
+    ob_byte(34)
+    let i: i64 = 0
+    while i < lx_vb_len {
+        esc_byte((*(lx_vb + i)) as i64)
+        i = i + 1
+    }
+    ob_str("\"\n")
+}
+
+// emit_at writes an attribute token: its value is the marker plus the name, so
+// `@derive.Foo` is the value "@derive.Foo" and a bare `@` is "@".
+fn emit_at(s: &str, kind: &str, start: i64, end: i64, from: i64, to: i64) {
+    head(s, kind, start, end)
+    ob_byte(34)
+    ob_byte(64)
+    let mut i = from
+    while i < to {
+        esc_byte(byte_at(s, i) as i64)
+        i = i + 1
+    }
+    ob_str("\"\n")
+}
+
+// ---- byte classes ----
+
+fn peek(s: &str, off: i64) -> i64 {
+    let p = lx_pos + off
+    if p < 0 {
+        return 0
+    }
+    if p >= lx_n {
+        return 0
+    }
+    return byte_at(s, p) as i64
+}
+
+fn ident_start(c: i64) -> bool {
+    if c >= 97 && c <= 122 {
+        return true
+    }
+    if c >= 65 && c <= 90 {
+        return true
+    }
+    return c == 95
+}
+
+fn ident_cont(c: i64) -> bool {
+    if ident_start(c) {
+        return true
+    }
+    return c >= 48 && c <= 57
+}
+
+fn is_digit(c: i64) -> bool {
+    return c >= 48 && c <= 57
+}
+
+fn is_hex_digit(c: i64) -> bool {
+    if is_digit(c) {
+        return true
+    }
+    if c >= 97 && c <= 102 {
+        return true
+    }
+    return c >= 65 && c <= 70
+}
+
+fn is_octal(c: i64) -> bool {
+    return c >= 48 && c <= 55
+}
+
+// hex_val is the digit value of a hex character, or -1 when it is not one.
+fn hex_val(c: i64) -> i64 {
+    if c >= 48 && c <= 57 {
+        return c - 48
+    }
+    if c >= 97 && c <= 102 {
+        return c - 97 + 10
+    }
+    if c >= 65 && c <= 70 {
+        return c - 65 + 10
+    }
+    return -1
+}
+
+// span_eq compares the source range [from,to) with a literal, so a keyword can
+// be recognised without building a String.
+fn span_eq(s: &str, from: i64, to: i64, lit: &str) -> bool {
+    let n = to - from
+    if n != byte_len(lit) {
+        return false
+    }
+    let mut i: i64 = 0
+    while i < n {
+        if (byte_at(s, from + i) as i64) != (byte_at(lit, i) as i64) {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+// prefix_eq reports whether `s` starts with `p`.
+pub fn prefix_eq(s: &str, p: &str) -> bool {
+    let n = byte_len(p)
+    if byte_len(s) < n {
+        return false
+    }
+    return span_eq(s, 0, n, p)
+}
+
+// span_eq_text is span_eq for callers outside this module.
+pub fn span_eq_text(s: &str, from: i64, to: i64, lit: &str) -> bool {
+    return span_eq(s, from, to, lit)
+}
+
+// keyword_kind returns the token-kind spelling of a keyword, or "" when the
+// span is an ordinary identifier. `true`/`false` lex as BOOL and `null` as
+// NULL, exactly as pkg/lexer's keywordMap does; every other keyword's kind
+// spelling is the keyword itself.
+fn keyword_kind(s: &str, from: i64, to: i64) -> &str {
+    let n = to - from
+    if n < 2 || n > 11 {
+        return ""
+    }
+    if span_eq(s, from, to, "fn") {
+        return "fn"
+    }
+    if span_eq(s, from, to, "let") {
+        return "let"
+    }
+    if span_eq(s, from, to, "mut") {
+        return "mut"
+    }
+    if span_eq(s, from, to, "const") {
+        return "const"
+    }
+    if span_eq(s, from, to, "struct") {
+        return "struct"
+    }
+    if span_eq(s, from, to, "enum") {
+        return "enum"
+    }
+    if span_eq(s, from, to, "trait") {
+        return "trait"
+    }
+    if span_eq(s, from, to, "impl") {
+        return "impl"
+    }
+    if span_eq(s, from, to, "if") {
+        return "if"
+    }
+    if span_eq(s, from, to, "else") {
+        return "else"
+    }
+    if span_eq(s, from, to, "match") {
+        return "match"
+    }
+    if span_eq(s, from, to, "while") {
+        return "while"
+    }
+    if span_eq(s, from, to, "for") {
+        return "for"
+    }
+    if span_eq(s, from, to, "in") {
+        return "in"
+    }
+    if span_eq(s, from, to, "loop") {
+        return "loop"
+    }
+    if span_eq(s, from, to, "break") {
+        return "break"
+    }
+    if span_eq(s, from, to, "continue") {
+        return "continue"
+    }
+    if span_eq(s, from, to, "return") {
+        return "return"
+    }
+    if span_eq(s, from, to, "async") {
+        return "async"
+    }
+    if span_eq(s, from, to, "await") {
+        return "await"
+    }
+    if span_eq(s, from, to, "comptime") {
+        return "comptime"
+    }
+    if span_eq(s, from, to, "attribute") {
+        return "attribute"
+    }
+    if span_eq(s, from, to, "macro") {
+        return "macro"
+    }
+    if span_eq(s, from, to, "pub") {
+        return "pub"
+    }
+    if span_eq(s, from, to, "use") {
+        return "use"
+    }
+    if span_eq(s, from, to, "mod") {
+        return "mod"
+    }
+    if span_eq(s, from, to, "as") {
+        return "as"
+    }
+    if span_eq(s, from, to, "where") {
+        return "where"
+    }
+    if span_eq(s, from, to, "move") {
+        return "move"
+    }
+    if span_eq(s, from, to, "ref") {
+        return "ref"
+    }
+    if span_eq(s, from, to, "type") {
+        return "type"
+    }
+    if span_eq(s, from, to, "true") {
+        return "BOOL"
+    }
+    if span_eq(s, from, to, "false") {
+        return "BOOL"
+    }
+    if span_eq(s, from, to, "null") {
+        return "NULL"
+    }
+    if span_eq(s, from, to, "self") {
+        return "self"
+    }
+    if span_eq(s, from, to, "Self") {
+        return "Self"
+    }
+    if span_eq(s, from, to, "super") {
+        return "super"
+    }
+    if span_eq(s, from, to, "unreachable") {
+        return "unreachable"
+    }
+    if span_eq(s, from, to, "try") {
+        return "try"
+    }
+    if span_eq(s, from, to, "catch") {
+        return "catch"
+    }
+    if span_eq(s, from, to, "finally") {
+        return "finally"
+    }
+    if span_eq(s, from, to, "with") {
+        return "with"
+    }
+    if span_eq(s, from, to, "extern") {
+        return "extern"
+    }
+    if span_eq(s, from, to, "static") {
+        return "static"
+    }
+    if span_eq(s, from, to, "dyn") {
+        return "dyn"
+    }
+    if span_eq(s, from, to, "nova") {
+        return "nova"
+    }
+    return ""
+}
+
+// ---- UTF-8 decoding ----
+
+// utf8_decode decodes one scalar at `off` into lx_dec_code/lx_dec_size, with
+// Go's utf8.DecodeRuneInString semantics: an invalid, overlong, surrogate or
+// truncated sequence decodes as U+FFFD and consumes exactly one byte.
+fn utf8_decode(s: &str, off: i64) {
+    lx_dec_code = 65533
+    lx_dec_size = 1
+    if off >= lx_n {
+        lx_dec_code = 0
+        lx_dec_size = 0
+        return
+    }
+    let b0 = byte_at(s, off) as i64
+    if b0 < 128 {
+        lx_dec_code = b0
+        lx_dec_size = 1
+        return
+    }
+    if b0 < 194 || b0 > 244 {
+        return
+    }
+    if b0 <= 223 {
+        if off + 1 >= lx_n {
+            return
+        }
+        let b1 = byte_at(s, off + 1) as i64
+        if b1 < 128 || b1 > 191 {
+            return
+        }
+        lx_dec_code = (b0 - 192) * 64 + (b1 - 128)
+        lx_dec_size = 2
+        return
+    }
+    if b0 <= 239 {
+        if off + 2 >= lx_n {
+            return
+        }
+        let b1 = byte_at(s, off + 1) as i64
+        let b2 = byte_at(s, off + 2) as i64
+        if b2 < 128 || b2 > 191 {
+            return
+        }
+        let mut lo = 128
+        let mut hi = 191
+        if b0 == 224 {
+            lo = 160
+        }
+        if b0 == 237 {
+            hi = 159
+        }
+        if b1 < lo || b1 > hi {
+            return
+        }
+        lx_dec_code = (b0 - 224) * 4096 + (b1 - 128) * 64 + (b2 - 128)
+        lx_dec_size = 3
+        return
+    }
+    if off + 3 >= lx_n {
+        return
+    }
+    let b1 = byte_at(s, off + 1) as i64
+    let b2 = byte_at(s, off + 2) as i64
+    let b3 = byte_at(s, off + 3) as i64
+    if b2 < 128 || b2 > 191 {
+        return
+    }
+    if b3 < 128 || b3 > 191 {
+        return
+    }
+    let mut lo = 128
+    let mut hi = 191
+    if b0 == 240 {
+        lo = 144
+    }
+    if b0 == 244 {
+        hi = 143
+    }
+    if b1 < lo || b1 > hi {
+        return
+    }
+    lx_dec_code = (b0 - 240) * 262144 + (b1 - 128) * 4096 + (b2 - 128) * 64 + (b3 - 128)
+    lx_dec_size = 4
+}
+
+// ---- the scanner ----
+
+// lex tokenizes `s`, appending the protocol's token lines to the output buffer.
+// It is pkg/lexer's Lex: comments and whitespace are skipped, a newline is not
+// a token, and the stream ends with EOF at the file's last offset.
+pub fn lex(s: &str) {
+    lx_n = byte_len(s)
+    lx_pos = 0
+    lx_line = 1
+    lx_line_start = 0
+    lx_seen = 0
+    while lx_pos < lx_n {
+        let c = byte_at(s, lx_pos) as i64
+
+        // Whitespace: '\r' is skipped like a space, and a newline produces no
+        // token because nothing in this front end sets keepNL.
+        if c == 32 || c == 9 || c == 13 {
+            lx_pos = lx_pos + 1
+            continue
+        }
+        if c == 10 {
+            lx_pos = lx_pos + 1
+            continue
+        }
+        // Line comment: to the newline, which the loop then skips.
+        if c == 47 && peek(s, 1) == 47 {
+            while lx_pos < lx_n && (byte_at(s, lx_pos) as i64) != 10 {
+                lx_pos = lx_pos + 1
+            }
+            continue
+        }
+        // Block comment, nesting, unterminated allowed to run to end of file.
+        if c == 47 && peek(s, 1) == 42 {
+            lx_pos = lx_pos + 2
+            let mut depth: i64 = 1
+            while lx_pos < lx_n && depth > 0 {
+                if (byte_at(s, lx_pos) as i64) == 47 && peek(s, 1) == 42 {
+                    depth = depth + 1
+                    lx_pos = lx_pos + 2
+                } else if (byte_at(s, lx_pos) as i64) == 42 && peek(s, 1) == 47 {
+                    depth = depth - 1
+                    lx_pos = lx_pos + 2
+                } else {
+                    lx_pos = lx_pos + 1
+                }
+            }
+            continue
+        }
+
+        let start = lx_pos
+
+        // A literal prefix has to be committed to whole: `r`, `b` and `br` are
+        // all identifier starts, so `let b = 2` must not become a byte string.
+        if c == 114 && peek(s, 1) == 34 {
+            lx_pos = lx_pos + 2
+            lex_string(s, start, true, false, false)
+            continue
+        }
+        if c == 114 && peek(s, 1) == 35 {
+            let hashes = raw_delim_at(s, lx_pos + 1)
+            if hashes > 0 {
+                lx_pos = lx_pos + 1 + hashes + 1
+                lex_raw_delim(s, start, hashes, false)
+                continue
+            }
+        }
+        if c == 98 && peek(s, 1) == 34 {
+            lx_pos = lx_pos + 2
+            lex_string(s, start, false, false, true)
+            continue
+        }
+        if c == 98 && peek(s, 1) == 114 {
+            if peek(s, 2) == 34 {
+                lx_pos = lx_pos + 3
+                lex_string(s, start, true, false, true)
+                continue
+            }
+            if peek(s, 2) == 35 {
+                let hashes = raw_delim_at(s, lx_pos + 2)
+                if hashes > 0 {
+                    lx_pos = lx_pos + 2 + hashes + 1
+                    lex_raw_delim(s, start, hashes, true)
+                    continue
+                }
+            }
+        }
+        if c == 102 && peek(s, 1) == 34 {
+            lx_pos = lx_pos + 2
+            lex_string(s, start, false, true, false)
+            continue
+        }
+        if ident_start(c) {
+            lex_ident(s, start)
+            continue
+        }
+        if is_digit(c) {
+            lex_number(s, start)
+            continue
+        }
+        if c == 34 {
+            lx_pos = lx_pos + 1
+            lex_string(s, start, false, false, false)
+            continue
+        }
+        if c == 39 {
+            lex_rune(s, start)
+            continue
+        }
+        if c == 64 {
+            lex_at(s, start)
+            continue
+        }
+        lex_op(s, start)
+    }
+    emit_none(s, "EOF", lx_pos, lx_pos)
+}
+
+fn lex_ident(s: &str, start: i64) {
+    while lx_pos < lx_n && ident_cont(byte_at(s, lx_pos) as i64) {
+        lx_pos = lx_pos + 1
+    }
+    let kind = keyword_kind(s, start, lx_pos)
+    if byte_len(kind) == 0 {
+        emit_src(s, "IDENT", start, lx_pos, start, lx_pos)
+        return
+    }
+    emit_src(s, kind, start, lx_pos, start, lx_pos)
+}
+
+fn lex_int_suffix(s: &str) {
+    while lx_pos < lx_n && ident_cont(byte_at(s, lx_pos) as i64) {
+        lx_pos = lx_pos + 1
+    }
+}
+
+fn lex_number(s: &str, start: i64) {
+    // The three base prefixes, then the decimal path. A prefix keeps consuming
+    // its own digits; a suffix is always allowed to follow (0xFFu8, 0b101i32).
+    if (byte_at(s, lx_pos) as i64) == 48 && lx_pos + 1 < lx_n {
+        let next = byte_at(s, lx_pos + 1) as i64
+        if next == 120 || next == 88 {
+            lx_pos = lx_pos + 2
+            while lx_pos < lx_n && is_hex_digit(byte_at(s, lx_pos) as i64) {
+                lx_pos = lx_pos + 1
+            }
+            lex_int_suffix(s)
+            emit_src(s, "INT", start, lx_pos, start, lx_pos)
+            return
+        }
+        if next == 111 || next == 79 {
+            lx_pos = lx_pos + 2
+            while lx_pos < lx_n && is_octal(byte_at(s, lx_pos) as i64) {
+                lx_pos = lx_pos + 1
+            }
+            lex_int_suffix(s)
+            emit_src(s, "INT", start, lx_pos, start, lx_pos)
+            return
+        }
+        if next == 98 || next == 66 {
+            lx_pos = lx_pos + 2
+            while lx_pos < lx_n {
+                let b = byte_at(s, lx_pos) as i64
+                if b != 48 && b != 49 {
+                    break
+                }
+                lx_pos = lx_pos + 1
+            }
+            lex_int_suffix(s)
+            emit_src(s, "INT", start, lx_pos, start, lx_pos)
+            return
+        }
+    }
+    while lx_pos < lx_n && is_digit(byte_at(s, lx_pos) as i64) {
+        lx_pos = lx_pos + 1
+    }
+    let mut is_float: bool = false
+    // A fraction needs a digit after the dot, so `1.foo` stays `1` `.` `foo`
+    // and `a..b` never enters the number path.
+    if lx_pos + 1 < lx_n {
+        if (byte_at(s, lx_pos) as i64) == 46 && is_digit(byte_at(s, lx_pos + 1) as i64) {
+            is_float = true
+            lx_pos = lx_pos + 1
+            while lx_pos < lx_n && is_digit(byte_at(s, lx_pos) as i64) {
+                lx_pos = lx_pos + 1
+            }
+        }
+    }
+    if lx_pos < lx_n {
+        let e = byte_at(s, lx_pos) as i64
+        if e == 101 || e == 69 {
+            is_float = true
+            lx_pos = lx_pos + 1
+            if lx_pos < lx_n {
+                let sg = byte_at(s, lx_pos) as i64
+                if sg == 43 || sg == 45 {
+                    lx_pos = lx_pos + 1
+                }
+            }
+            while lx_pos < lx_n && is_digit(byte_at(s, lx_pos) as i64) {
+                lx_pos = lx_pos + 1
+            }
+        }
+    }
+    lex_int_suffix(s)
+    if is_float {
+        emit_src(s, "FLOAT", start, lx_pos, start, lx_pos)
+        return
+    }
+    emit_src(s, "INT", start, lx_pos, start, lx_pos)
+}
+
+// interp_quote_starts_literal reports whether the quote at lx_pos can open a
+// string literal where it stands. A literal is preceded by `(`, `,`, an
+// operator, whitespace and so on -- never by the end of an identifier or of
+// another expression -- and that is exactly how stage-0 tells the closing quote
+// of an unterminated body from a nested literal.
+fn interp_quote_starts_literal(s: &str) -> bool {
+    if lx_pos == 0 {
+        return true
+    }
+    let prev = byte_at(s, lx_pos - 1) as i64
+    if prev >= 97 && prev <= 122 {
+        return false
+    }
+    if prev >= 65 && prev <= 90 {
+        return false
+    }
+    if prev >= 48 && prev <= 57 {
+        return false
+    }
+    if prev == 95 || prev == 41 || prev == 93 || prev == 34 || prev == 39 {
+        return false
+    }
+    return true
+}
+
+// nested_string_end returns the offset just past a string literal nested in an
+// interpolation body, or 0 when the quote at lx_pos is not one. A nested
+// literal closes on the same line and a `}` has to follow it, which is what
+// keeps `f"abc{def"` an unterminated body instead of a literal that swallowed
+// the rest of the line.
+fn nested_string_end(s: &str) -> i64 {
+    let mut end: i64 = 0
+    let mut i = lx_pos + 1
+    while i < lx_n && end == 0 {
+        let b = byte_at(s, i) as i64
+        if b == 92 {
+            i = i + 2
+        } else if b == 34 {
+            end = i + 1
+        } else if b == 10 {
+            return 0
+        } else {
+            i = i + 1
+        }
+    }
+    if end == 0 {
+        return 0
+    }
+    let mut k = end
+    while k < lx_n {
+        let b = byte_at(s, k) as i64
+        if b == 125 {
+            return end
+        }
+        if b == 10 {
+            return 0
+        }
+        k = k + 1
+    }
+    return 0
+}
+
+// lex_string scans a string literal. On entry lx_pos is just past the opening
+// quote (or past `r"`/`f"`/`b"`); `start` is the position of the first
+// character of the whole token.
+fn lex_string(s: &str, start: i64, raw: bool, interp: bool, bytes_lit: bool) {
+    lx_vb_len = 0
+    // depth counts the braces of an f-string body, so a quote inside
+    // `f"{f("a:b")}"` opens a nested literal instead of ending the f-string.
+    let mut depth: i64 = 0
+    while lx_pos < lx_n {
+        let c = byte_at(s, lx_pos) as i64
+        if interp {
+            // `{{` is an escaped brace in the literal text, not a body.
+            if c == 123 && depth == 0 && peek(s, 1) == 123 {
+                vb_byte(123)
+                vb_byte(123)
+                lx_pos = lx_pos + 2
+                continue
+            }
+            if c == 34 && depth > 0 && interp_quote_starts_literal(s) {
+                let end = nested_string_end(s)
+                if end > 0 {
+                    let mut i = lx_pos
+                    while i < end {
+                        vb_byte(byte_at(s, i) as i64)
+                        i = i + 1
+                    }
+                    lx_pos = end
+                    continue
+                }
+            }
+            if c == 123 {
+                depth = depth + 1
+            } else if c == 125 && depth > 0 {
+                depth = depth - 1
+            }
+        }
+        if c == 34 {
+            lx_pos = lx_pos + 1
+            if bytes_lit && raw {
+                emit_val(s, "RAWBYTESTRING", start, lx_pos)
+                return
+            }
+            if bytes_lit {
+                emit_val(s, "BYTESTRING", start, lx_pos)
+                return
+            }
+            if raw {
+                emit_val(s, "RAWSTRING", start, lx_pos)
+                return
+            }
+            if interp {
+                emit_val(s, "FSTRING", start, lx_pos)
+                return
+            }
+            emit_val(s, "STRING", start, lx_pos)
+            return
+        }
+        // A newline ends a non-raw literal: an error, and no token, exactly as
+        // stage-0 leaves the stream (the parser then reports the unterminated
+        // literal from what it has).
+        if c == 10 && !raw {
+            return
+        }
+        if raw {
+            vb_byte(c)
+            lx_pos = lx_pos + 1
+            continue
+        }
+        if c == 92 {
+            lx_pos = lx_pos + 1
+            if lx_pos >= lx_n {
+                return
+            }
+            let esc = byte_at(s, lx_pos) as i64
+            if esc == 110 {
+                vb_byte(10)
+            } else if esc == 116 {
+                vb_byte(9)
+            } else if esc == 114 {
+                vb_byte(13)
+            } else if esc == 92 {
+                vb_byte(92)
+            } else if esc == 34 {
+                vb_byte(34)
+            } else if esc == 39 {
+                vb_byte(39)
+            } else if esc == 48 {
+                vb_byte(0)
+            } else if esc == 120 {
+                // \xNN: two hex digits, both required. A bad one leaves the
+                // escape unconsumed, which is what stage-0 does too.
+                if lx_pos + 2 < lx_n {
+                    let hi = hex_val(byte_at(s, lx_pos + 1) as i64)
+                    let lo = hex_val(byte_at(s, lx_pos + 2) as i64)
+                    if hi >= 0 && lo >= 0 {
+                        vb_byte(hi * 16 + lo)
+                        lx_pos = lx_pos + 2
+                    }
+                }
+            } else if esc == 117 {
+                // \u{...}: 1 to 8 hex digits between braces.
+                if peek(s, 1) == 123 {
+                    let mut end = lx_pos + 2
+                    while end < lx_n && (byte_at(s, end) as i64) != 125 {
+                        end = end + 1
+                    }
+                    if end < lx_n {
+                        let hexlen = end - (lx_pos + 2)
+                        let mut ok = hexlen > 0 && hexlen <= 8
+                        let mut v: i64 = 0
+                        let mut i = lx_pos + 2
+                        while i < end {
+                            let d = hex_val(byte_at(s, i) as i64)
+                            if d < 0 {
+                                ok = false
+                            } else {
+                                v = v * 16 + d
+                            }
+                            i = i + 1
+                        }
+                        if ok {
+                            vb_rune(v)
+                        }
+                        lx_pos = end
+                    }
+                }
+            } else {
+                vb_byte(esc)
+            }
+            lx_pos = lx_pos + 1
+            continue
+        }
+        vb_byte(c)
+        lx_pos = lx_pos + 1
+    }
+    // Unterminated: an error, and no token.
+}
+
+// hash_run_at counts the '#' bytes starting at `off`.
+fn hash_run_at(s: &str, off: i64) -> i64 {
+    let mut n: i64 = 0
+    while off + n < lx_n && (byte_at(s, off + n) as i64) == 35 {
+        n = n + 1
+    }
+    return n
+}
+
+// raw_delim_at reports the number of '#' in a raw-string opening delimiter at
+// `off` (one or more '#' immediately followed by `"`), or 0 when there is none.
+fn raw_delim_at(s: &str, off: i64) -> i64 {
+    let n = hash_run_at(s, off)
+    if n == 0 {
+        return 0
+    }
+    if off + n < lx_n && (byte_at(s, off + n) as i64) == 34 {
+        return n
+    }
+    return 0
+}
+
+// closing_delim_at reports whether `"` followed by exactly `hashes` '#' sits at
+// `off`. "Exactly" is what makes `r#"a"##` an unterminated one-'#' string.
+fn closing_delim_at(s: &str, off: i64, hashes: i64) -> bool {
+    if off >= lx_n {
+        return false
+    }
+    if (byte_at(s, off) as i64) != 34 {
+        return false
+    }
+    return hash_run_at(s, off + 1) == hashes
+}
+
+// lex_raw_delim scans `r#"..."#` and `br#"..."#`: raw means no escapes and a
+// newline is ordinary content; only the matching closing delimiter ends it.
+fn lex_raw_delim(s: &str, start: i64, hashes: i64, bytes_lit: bool) {
+    lx_vb_len = 0
+    while lx_pos < lx_n {
+        if closing_delim_at(s, lx_pos, hashes) {
+            lx_pos = lx_pos + 1 + hashes
+            if bytes_lit {
+                emit_val(s, "RAWBYTESTRING", start, lx_pos)
+                return
+            }
+            emit_val(s, "RAWSTRING", start, lx_pos)
+            return
+        }
+        vb_byte(byte_at(s, lx_pos) as i64)
+        lx_pos = lx_pos + 1
+    }
+    // Unterminated: an error, and no token.
+}
+
+// lex_rune scans a rune literal: one escaped byte, or one UTF-8 scalar.
+fn lex_rune(s: &str, start: i64) {
+    lx_pos = lx_pos + 1
+    if lx_pos >= lx_n {
+        return
+    }
+    let mut r: i64 = 0
+    if (byte_at(s, lx_pos) as i64) == 92 {
+        lx_pos = lx_pos + 1
+        if lx_pos >= lx_n {
+            return
+        }
+        let esc = byte_at(s, lx_pos) as i64
+        if esc == 110 {
+            r = 10
+        } else if esc == 116 {
+            r = 9
+        } else if esc == 114 {
+            r = 13
+        } else if esc == 92 {
+            r = 92
+        } else if esc == 39 {
+            r = 39
+        } else if esc == 34 {
+            r = 34
+        } else if esc == 48 {
+            r = 0
+        } else {
+            r = esc
+        }
+        lx_pos = lx_pos + 1
+    } else {
+        utf8_decode(s, lx_pos)
+        r = lx_dec_code
+        lx_pos = lx_pos + lx_dec_size
+    }
+    if lx_pos >= lx_n {
+        return
+    }
+    if (byte_at(s, lx_pos) as i64) != 39 {
+        return
+    }
+    lx_pos = lx_pos + 1
+    lx_vb_len = 0
+    vb_rune(r)
+    emit_val(s, "RUNE", start, lx_pos)
+}
+
+// lex_at scans an attribute marker: `@` alone, `@Name`, or `@Namespace.Name`.
+// The token's value is the marker plus the name, because that is what the
+// parser reads back out of it.
+fn lex_at(s: &str, start: i64) {
+    lx_pos = lx_pos + 1
+    if lx_pos < lx_n && ident_start(byte_at(s, lx_pos) as i64) {
+        let id_start = lx_pos
+        while lx_pos < lx_n && ident_cont(byte_at(s, lx_pos) as i64) {
+            lx_pos = lx_pos + 1
+        }
+        if lx_pos + 1 < lx_n {
+            if (byte_at(s, lx_pos) as i64) == 46 && ident_start(byte_at(s, lx_pos + 1) as i64) {
+                lx_pos = lx_pos + 1
+                while lx_pos < lx_n && ident_cont(byte_at(s, lx_pos) as i64) {
+                    lx_pos = lx_pos + 1
+                }
+            }
+        }
+        emit_at(s, "@", start, lx_pos, id_start, lx_pos)
+        return
+    }
+    emit_at(s, "@", start, lx_pos, lx_pos, lx_pos)
+}
+
+// two emits the two-character form of an operator when `want` follows, and the
+// one-character form otherwise; `lx_pos` is already past the first character.
+fn two(s: &str, start: i64, want: i64, two_kind: &str, one_kind: &str) {
+    if lx_pos < lx_n && (byte_at(s, lx_pos) as i64) == want {
+        lx_pos = lx_pos + 1
+        emit_none(s, two_kind, start, lx_pos)
+        return
+    }
+    emit_none(s, one_kind, start, lx_pos)
+}
+
+// two3 is `two` for a three-character form: `<<=` first, then `<<`, then `<`.
+fn two3(s: &str, start: i64, b1: i64, b2: i64, three_kind: &str, two_kind: &str, one_kind: &str) {
+    if lx_pos < lx_n && (byte_at(s, lx_pos) as i64) == b1 {
+        if lx_pos + 1 < lx_n && (byte_at(s, lx_pos + 1) as i64) == b2 {
+            lx_pos = lx_pos + 2
+            emit_none(s, three_kind, start, lx_pos)
+            return
+        }
+        lx_pos = lx_pos + 1
+        emit_none(s, two_kind, start, lx_pos)
+        return
+    }
+    emit_none(s, one_kind, start, lx_pos)
+}
+
+// lex_op scans one operator or delimiter, longest form first.
+fn lex_op(s: &str, start: i64) {
+    let c = byte_at(s, lx_pos) as i64
+    lx_pos = lx_pos + 1
+    if c == 45 {
+        if peek(s, 0) == 62 {
+            lx_pos = lx_pos + 1
+            emit_none(s, "->", start, lx_pos)
+            return
+        }
+        two(s, start, 61, "-=", "-")
+        return
+    }
+    if c == 61 {
+        if peek(s, 0) == 61 {
+            lx_pos = lx_pos + 1
+            emit_none(s, "==", start, lx_pos)
+            return
+        }
+        two(s, start, 62, "=>", "=")
+        return
+    }
+    if c == 33 {
+        two(s, start, 61, "!=", "!")
+        return
+    }
+    if c == 60 {
+        if peek(s, 0) == 60 {
+            lx_pos = lx_pos + 1
+            two(s, start, 61, "<<=", "<<")
+            return
+        }
+        two(s, start, 61, "<=", "<")
+        return
+    }
+    if c == 62 {
+        if peek(s, 0) == 62 {
+            lx_pos = lx_pos + 1
+            two(s, start, 61, ">>=", ">>")
+            return
+        }
+        two(s, start, 61, ">=", ">")
+        return
+    }
+    if c == 43 {
+        two(s, start, 61, "+=", "+")
+        return
+    }
+    if c == 42 {
+        two(s, start, 61, "*=", "*")
+        return
+    }
+    if c == 47 {
+        two(s, start, 61, "/=", "/")
+        return
+    }
+    if c == 37 {
+        two(s, start, 61, "%=", "%")
+        return
+    }
+    if c == 38 {
+        if peek(s, 0) == 38 {
+            lx_pos = lx_pos + 1
+            emit_none(s, "&&", start, lx_pos)
+            return
+        }
+        two(s, start, 61, "&=", "&")
+        return
+    }
+    if c == 124 {
+        if peek(s, 0) == 124 {
+            lx_pos = lx_pos + 1
+            emit_none(s, "||", start, lx_pos)
+            return
+        }
+        two(s, start, 61, "|=", "|")
+        return
+    }
+    if c == 94 {
+        two(s, start, 61, "^=", "^")
+        return
+    }
+    if c == 58 {
+        two(s, start, 58, "::", ":")
+        return
+    }
+    if c == 46 {
+        if peek(s, 0) == 46 {
+            lx_pos = lx_pos + 1
+            if peek(s, 0) == 61 {
+                lx_pos = lx_pos + 1
+                emit_none(s, "..=", start, lx_pos)
+                return
+            }
+            emit_none(s, "..", start, lx_pos)
+            return
+        }
+        emit_none(s, ".", start, lx_pos)
+        return
+    }
+    if c == 59 {
+        emit_none(s, ";", start, lx_pos)
+        return
+    }
+    if c == 44 {
+        emit_none(s, ",", start, lx_pos)
+        return
+    }
+    if c == 40 {
+        emit_none(s, "(", start, lx_pos)
+        return
+    }
+    if c == 41 {
+        emit_none(s, ")", start, lx_pos)
+        return
+    }
+    if c == 123 {
+        emit_none(s, "{", start, lx_pos)
+        return
+    }
+    if c == 125 {
+        emit_none(s, "}", start, lx_pos)
+        return
+    }
+    if c == 91 {
+        emit_none(s, "[", start, lx_pos)
+        return
+    }
+    if c == 93 {
+        emit_none(s, "]", start, lx_pos)
+        return
+    }
+    if c == 63 {
+        emit_none(s, "?", start, lx_pos)
+        return
+    }
+    if c == 36 {
+        emit_none(s, "$", start, lx_pos)
+        return
+    }
+    if c == 95 {
+        emit_none(s, "_", start, lx_pos)
+        return
+    }
+    if c == 35 {
+        emit_none(s, "#", start, lx_pos)
+        return
+    }
+    if c == 126 {
+        emit_none(s, "~", start, lx_pos)
+        return
+    }
+    // Anything else is an error with no token, as in stage-0.
+}
