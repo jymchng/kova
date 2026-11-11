@@ -739,26 +739,24 @@ The principal expression diagnostics are:
    `bool` operands.
 2. **Unary `-` and `!` do not validate their operand types.** `-true` is
    accepted; `!5` is a bitwise complement.
-3. **Array literal length is not checked against a declared array type.** A
-   `[i32; 3]` literal assigned to `[i32; 2]` passes `check` and fails in `llc`.
-4. **`Vec` cannot be indexed directly**; `v[i]` is `E-CALL-077`, and `v[..][i]`
+3. **`Vec` cannot be indexed directly**; `v[i]` is `E-CALL-077`, and `v[..][i]`
    is the spelling.
-5. **`?` accepts only `Result`, not `Option`.**
-6. **`break` never carries a value.**
-7. **`try` catch dispatch is static by error type**, not a run-time exception
+4. **`?` accepts only `Result`, not `Option`.**
+5. **`break` never carries a value.**
+6. **`try` catch dispatch is static by error type**, not a run-time exception
    mechanism.
-8. **`with` is a statement**, not an expression.
-9. **Capturing closure to `fn` uses one global slot per coercion site**, so
+7. **`with` is a statement**, not an expression.
+8. **Capturing closure to `fn` uses one global slot per coercion site**, so
    multiple returned closures from the same site share the latest environment.
-10. **Closure escape is diagnosed only at `return`**, and not through containers
+9. **Closure escape is diagnosed only at `return`**, and not through containers
     or globals.
-11. **Async futures never answer `Pending`**; the resume path is present but
+10. **Async futures never answer `Pending`**; the resume path is present but
     unreachable. A no-await async fn is sync-downgraded to return `T`.
-12. **No structural equality** for structs or enums; `==` is not defined for
+11. **No structural equality** for structs or enums; `==` is not defined for
     them.
-13. **Integer overflow and division by zero are not trapped**; division by zero
+12. **Integer overflow and division by zero are not trapped**; division by zero
     is undefined behavior at the LLVM level.
-14. **`as` is unchecked for non-numeric conversions.**
+13. **`as` is unchecked for non-numeric conversions.**
 
 ## 14. Implementation evidence
 
