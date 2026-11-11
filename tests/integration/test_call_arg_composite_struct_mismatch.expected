@@ -1,1 +1,1 @@
-error[E-CALL-112]: type mismatch in call to `take`: argument 1 has type .::B, but the parameter has type .::A
+error[E-CALL-112]: type mismatch in call to `take`: argument 1 has type B, but the parameter has type A

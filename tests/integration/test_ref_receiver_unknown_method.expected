@@ -1,1 +1,1 @@
-error[E-CALL-116]: unknown method missing on type &.::Rect
+error[E-CALL-116]: unknown method missing on type &Rect

@@ -50,12 +50,12 @@ func TestArrayRepeatRejectsOwningElement(t *testing.T) {
 		{
 			"struct whose field owns heap storage",
 			"struct Holder { name: String }\nfn main() { let a = [Holder { name: \"x\" }; 4]; println(a[0].name) }",
-			"cannot repeat a non-Copy element 4 times: the element type .::Holder owns heap storage",
+			"cannot repeat a non-Copy element 4 times: the element type Holder owns heap storage",
 		},
 		{
 			"nested struct that owns heap storage transitively",
 			"struct Inner { name: String }\nstruct Outer { inner: Inner }\nfn main() { let o = Outer { inner: Inner { name: \"x\" } }; let a = [o; 2]; println(a[0].inner.name) }",
-			"cannot repeat a non-Copy element 2 times: the element type .::Outer owns heap storage",
+			"cannot repeat a non-Copy element 2 times: the element type Outer owns heap storage",
 		},
 		{
 			"tuple that owns heap storage",

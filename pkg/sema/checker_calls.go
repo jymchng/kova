@@ -2378,14 +2378,11 @@ func (c *checker) checkInterpFormat(part *InterpPart, ex Expr, p ast.InterpPart)
 }
 
 // interpolatableName renders a type the way a reader writes it, for
-// E-FMT-DISPLAY. A named type's recorded path carries the module prefix the
-// resolver uses internally (`.::Point` for a struct in the root module), which
-// is noise in a message about the type itself.
+// E-FMT-DISPLAY. Type.String is already that spelling: it renders a named type
+// by its bare name when it belongs to the root module (whose qualifier names no
+// module - see displayTypePath) and keeps the qualifier of any other module.
 func interpolatableName(t *Type) string {
-	name := t.String()
-	name = strings.TrimPrefix(name, ".::")
-	name = strings.TrimPrefix(name, "::")
-	return name
+	return t.String()
 }
 
 // checkPatternTypeArgs validates the explicit type arguments written on an

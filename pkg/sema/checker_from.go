@@ -73,8 +73,8 @@ type genericFromImpl struct {
 	Fn *Function
 	// SrcPat and DstPat are the conversion's source and destination patterns
 	// with every type parameter of the impl bound to an opaque placeholder:
-	// `T` and `.::AppErr` for `impl[T] From<T> for AppErr`, or `Vec<T>` and
-	// `.::AppErr` for `impl[T] From<Vec<T>> for AppErr`. They are what the
+	// `T` and `AppErr` for `impl[T] From<T> for AppErr`, or `Vec<T>` and
+	// `AppErr` for `impl[T] From<Vec<T>> for AppErr`. They are what the
 	// concrete types at the `?` site are unified against.
 	SrcPat *Type
 	DstPat *Type

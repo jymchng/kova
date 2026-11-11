@@ -213,8 +213,9 @@ func (c *checker) reportConstNotConstant(con *Const, declared *Type, span diagno
 // generic annotation keeps the resolved spelling (`Vec<i32>`, not the bare
 // `Vec` the annotation's own path records without its arguments), and a
 // same-named type is named once, so a nominal type is not reported as
-// "`P`, which denotes `.::P`" - that module qualifier is a display defect of its
-// own and this message must not inherit it.
+// "`P`, which denotes `P`" - Type.String already drops a root-module type's
+// qualifier (see displayTypePath), and this message must not add a second
+// spelling for one type.
 func constDeclaredTypeLabel(con *Const, resolved *Type) string {
 	resolvedName := resolved.String()
 	if con.Decl != nil {
@@ -233,7 +234,7 @@ func constDeclaredTypeLabel(con *Const, resolved *Type) string {
 }
 
 // constTypeBaseName strips the generic arguments and the module qualifier from a
-// rendered type, leaving the name the type is declared under: `.::Pair<i32>`
+// rendered type, leaving the name the type is declared under: `Pair<i32>`
 // becomes `Pair`.
 func constTypeBaseName(name string) string {
 	if i := strings.IndexByte(name, '<'); i >= 0 {

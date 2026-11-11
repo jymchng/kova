@@ -6,7 +6,7 @@
 // silently running the impl that happened to be registered last.
 //
 // The two candidates are distinguished by the implemented trait and its type
-// arguments - `C::conv(.::A) [Conv[A]]` vs `C::conv(.::A) [Conv[B]]` - because
+// arguments - `C::conv(A) [Conv[A]]` vs `C::conv(A) [Conv[B]]` - because
 // their declared parameter types alone render identically. The .expected file
 // pins that full message; it is matched as a grep pattern, so the literal
 // brackets of the trait label are escaped there (`\[Conv\[A\]\]`).

@@ -115,7 +115,7 @@ fn main() { println(C::conv(A { x: 10 })) }
 	_, bag := analyze(t, src)
 	requireErrorContaining(t, bag, "ambiguous call to C::conv")
 	requireErrorContaining(t, bag,
-		"ambiguous call to C::conv: 2 impl methods accept the argument types (C::conv(.::A) [Conv[A]], C::conv(.::A) [Conv[B]]); the arguments do not select one")
+		"ambiguous call to C::conv: 2 impl methods accept the argument types (C::conv(A) [Conv[A]], C::conv(A) [Conv[B]]); the arguments do not select one")
 }
 
 // TestStaticOverloadAmbiguousLabelsIdentifyImpls is the regression guard for the
@@ -133,8 +133,8 @@ impl Conv[B] for C { fn conv(v: A) -> i32 { return v.x + 2; } }
 fn main() { println(C::conv(A { x: 10 })) }
 `
 	_, bag := analyze(t, twoTraitImpls)
-	requireErrorContaining(t, bag, "C::conv(.::A) [Conv[A]]")
-	requireErrorContaining(t, bag, "C::conv(.::A) [Conv[B]]")
+	requireErrorContaining(t, bag, "C::conv(A) [Conv[A]]")
+	requireErrorContaining(t, bag, "C::conv(A) [Conv[B]]")
 }
 
 // TestStaticOverloadInherentMethodWins: an inherent (non-trait) method of a
@@ -193,7 +193,7 @@ fn main() { println(C::conv(5)) }
 `
 	_, bag := analyze(t, src)
 	requireErrorContaining(t, bag, "no impl method C::conv matches the argument types (i32)")
-	requireErrorContaining(t, bag, "candidates are C::conv(.::A) [Conv[A]], C::conv(.::B) [Conv[B]]")
+	requireErrorContaining(t, bag, "candidates are C::conv(A) [Conv[A]], C::conv(B) [Conv[B]]")
 }
 
 // TestStaticOverloadSingleCandidateUnaffected: an inherent impl method with a

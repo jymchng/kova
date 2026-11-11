@@ -1,1 +1,1 @@
-error[E-CONV-001]: ? operator error conversion from .::IoErr to .::AppErr is ambiguous: 2 `impl From` conversions match
+error[E-CONV-001]: ? operator error conversion from IoErr to AppErr is ambiguous: 2 `impl From` conversions match

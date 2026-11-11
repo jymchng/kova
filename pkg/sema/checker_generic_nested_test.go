@@ -14,7 +14,7 @@ import (
 // below was rejected with
 //
 //	error[E-CALL-112]: type mismatch in call to `id`:
-//	    argument 1 has type .::Box, but the parameter has type i32
+//	    argument 1 has type Box, but the parameter has type i32
 //
 // and the two instantiations of one generic function at two different
 // *composite* type arguments mangled to one symbol (`id$Box`), so the second

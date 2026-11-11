@@ -12,7 +12,7 @@ import (
 // so it cannot be registered like `impl From<IoErr> for AppErr`. It used to be
 // dropped by the registry entirely, and a program that declared
 // `impl[T] From[T] for AppErr` and used `?` from an i32 error was rejected with
-// the ordinary "no `impl From<i32> for .::AppErr` conversion is declared"
+// the ordinary "no `impl From<i32> for AppErr` conversion is declared"
 // message. The `?` site now instantiates the generic impl for the concrete
 // source type it sees, so the conversion really runs.
 
@@ -183,7 +183,7 @@ fn run() -> Result<i32, AppErr> {
 
 fn main() { println("x"); }
 `,
-			"`from` must return the implementing type .::AppErr, but it returns i32",
+			"`from` must return the implementing type AppErr, but it returns i32",
 		},
 		{
 			"a type parameter the source type does not determine is never instantiated",
@@ -214,7 +214,7 @@ fn run() -> Result<i32, AppErr> {
 
 fn main() { println("x"); }
 `,
-			"no `impl From<i32> for .::AppErr` conversion is declared",
+			"no `impl From<i32> for AppErr` conversion is declared",
 		},
 		{
 			"missing from method",

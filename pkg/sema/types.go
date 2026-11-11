@@ -274,12 +274,12 @@ func (t *Type) String() string {
                 return "(" + strings.Join(parts, ", ") + ")"
         case TypeStruct:
                 if t.Named != nil {
-                        return t.Named.Path
+                        return displayTypePath(t.Named.Path)
                 }
                 return "struct"
         case TypeEnum:
                 if t.Named != nil {
-                        return t.Named.Path
+                        return displayTypePath(t.Named.Path)
                 }
                 return "enum"
         case TypeRef:
@@ -358,6 +358,24 @@ func (t *Type) String() string {
             return "dyn _"
         }
         return "<unknown>"
+}
+
+// displayTypePath renders a named type's fully qualified path for a
+// diagnostic.
+//
+// The resolver qualifies every declaration with its module (`net::Socket`), so
+// two same-named types stay distinguishable. The root module's name is the
+// empty string, and mangleName derives its qualifier from
+// filepath.Base("") - which is "." - so a type declared in the root module
+// carries the path `.::S`. That prefix names no module a reader can write, and
+// it made every nominal type in a type-mismatch message read as
+// `cannot assign i32 to .::S` (E-TYPE-014) or `the parameter has type .::S`
+// (E-CALL-112). It is trimmed here, at the one place diagnostics render a
+// type; a non-root module keeps its qualifier, and nested renderings
+// (`&.::S`, `[.::S; 2]`) inherit the trimmed form because they recurse through
+// String.
+func displayTypePath(path string) string {
+        return strings.TrimPrefix(path, ".::")
 }
 
 func itoa(n int) string {

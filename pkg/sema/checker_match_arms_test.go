@@ -494,7 +494,7 @@ fn f(n: i32) -> i32 {
 fn main() {
     println(f(0))
 }`,
-			"match arm result type .::Square does not match the other arms' type .::Circle",
+			"match arm result type Square does not match the other arms' type Circle",
 			"0 => Circle { r: 2 },",
 		},
 		{
@@ -522,7 +522,7 @@ fn f(n: i32) -> dyn Shape {
 fn main() {
     println(f(0).area())
 }`,
-			"match arm result type .::Cube does not match the other arms' type .::Circle",
+			"match arm result type Cube does not match the other arms' type Circle",
 			"return match n { 0 => Circle { r: 2 }, _ => Cube { c: 3 } };",
 		},
 		{
@@ -540,7 +540,7 @@ fn main() {
     match n { 0 => Circle { r: 2 }, _ => Square { s: 3 } }
     println(1)
 }`,
-			"match arm result type .::Square does not match the other arms' type .::Circle",
+			"match arm result type Square does not match the other arms' type Circle",
 			"_ => Square { s: 3 } }",
 		},
 		{
@@ -561,7 +561,7 @@ fn f(n: i32) -> i32 {
 fn main() {
     println(f(0))
 }`,
-			"match arm result type .::Square does not match the other arms' type .::Circle",
+			"match arm result type Square does not match the other arms' type Circle",
 			"_ => Square { s: 3 } };",
 		},
 	}

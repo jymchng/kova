@@ -1,1 +1,1 @@
-error[E-CONV-006]: `from` takes i32, but this impl declares `From<.::IoErr>`
+error[E-CONV-006]: `from` takes i32, but this impl declares `From<IoErr>`

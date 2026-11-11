@@ -138,10 +138,10 @@ func (c *checker) checkWith(v *ast.WithStmt) Stmt {
 		default:
 			closeFn = c.withCloseMethod(ty, trait)
 			if closeFn == nil {
-				// The bare name, not typeLabel: rendering a named struct goes
-				// through NamedType.Path and prints `.::S` (recorded as its own
-				// defect), and this message asks the reader to paste the name
-				// into an `impl`, so it has to be the name they would write.
+				// The bare name, not typeLabel: this message asks the reader to paste
+				// the type into an `impl`, so it has to be the name they would write.
+				// (Type.String trims a root-module type's qualifier - see
+				// displayTypePath - but keeps a generic instantiation's arguments.)
 				name := assocTypeName(ty)
 				c.bag.Error(diagnostics.EWithTrait, ab.Span(),
 					"`with` resource type `%s` does not implement `ContextManager`, so there is no cleanup to run: add `impl ContextManager for %s { fn close(self) { .. } }`",

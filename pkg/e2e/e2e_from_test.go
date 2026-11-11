@@ -78,7 +78,7 @@ fn run() -> Result<i32, AppErr> {
 
 fn main() { println(1); }
 `)
-	if !HasErrorContaining(r.Bag, "and no `impl From<.::IoErr> for .::AppErr` conversion is declared") {
+	if !HasErrorContaining(r.Bag, "and no `impl From<IoErr> for AppErr` conversion is declared") {
 		t.Fatalf("expected a missing-conversion error, got: %v", r.Bag.All())
 	}
 }

@@ -320,7 +320,7 @@ fn main() {
     println(f(0).area())
 }
 `)
-	if !HasErrorContaining(r.Bag, "match arm result type .::Cube does not match the other arms' type .::Circle") {
+	if !HasErrorContaining(r.Bag, "match arm result type Cube does not match the other arms' type Circle") {
 		t.Fatalf("expected a match arm type mismatch error, got: %v", r.Bag.All())
 	}
 }
@@ -358,7 +358,7 @@ fn main() {
     println(f(0))
 }
 `)
-	if !HasErrorContaining(r.Bag, "match arm result type .::Square does not match the other arms' type .::Circle") {
+	if !HasErrorContaining(r.Bag, "match arm result type Square does not match the other arms' type Circle") {
 		t.Fatalf("expected a match arm type mismatch error, got: %v", r.Bag.All())
 	}
 }

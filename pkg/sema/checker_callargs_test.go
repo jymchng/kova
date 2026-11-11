@@ -157,7 +157,7 @@ fn main() {
 }
 `
 	_, bag := analyze(t, src)
-	requireErrorContaining(t, bag, "type mismatch in call to `f`: argument 1 has type .::P, but the parameter has type i64")
+	requireErrorContaining(t, bag, "type mismatch in call to `f`: argument 1 has type P, but the parameter has type i64")
 }
 
 // The same for an array argument, which used to print its first element (`1`),
@@ -285,7 +285,7 @@ fn main() {
 }
 `
 	_, bag := analyze(t, src)
-	requireErrorContaining(t, bag, "type mismatch in call to `take`: argument 1 has type .::B, but the parameter has type .::A")
+	requireErrorContaining(t, bag, "type mismatch in call to `take`: argument 1 has type B, but the parameter has type A")
 }
 
 // The same mismatch through the static impl-method spelling (`C::take`), which
@@ -302,7 +302,7 @@ fn main() {
 }
 `
 	_, bag := analyze(t, src)
-	requireErrorContaining(t, bag, "type mismatch in call to `take`: argument 1 has type .::B, but the parameter has type .::A")
+	requireErrorContaining(t, bag, "type mismatch in call to `take`: argument 1 has type B, but the parameter has type A")
 }
 
 // A reference is a bare pointer and `assignable` accepts any two references
@@ -318,7 +318,7 @@ fn main() {
 }
 `
 	_, bag := analyze(t, src)
-	requireErrorContaining(t, bag, "type mismatch in call to `take`: argument 1 has type &.::B, but the parameter has type &.::A")
+	requireErrorContaining(t, bag, "type mismatch in call to `take`: argument 1 has type &B, but the parameter has type &A")
 }
 
 // A tuple's element widths are part of its value: the aggregate is passed
@@ -377,7 +377,7 @@ fn main() {
 }
 `
 	_, bag := analyze(t, src)
-	requireErrorContaining(t, bag, "type mismatch in call to `take`: argument 1 has type [i32; 2], but the parameter has type .::A")
+	requireErrorContaining(t, bag, "type mismatch in call to `take`: argument 1 has type [i32; 2], but the parameter has type A")
 	requireErrorContaining(t, bag, "type mismatch in call to `count`: argument 1 has type [i32; 3], but the parameter has type Vec<i32>")
 }
 
@@ -392,7 +392,7 @@ fn main() {
 }
 `
 	_, bag := analyze(t, src)
-	requireErrorContaining(t, bag, "type mismatch in call to `take`: argument 1 has type i32, but the parameter has type .::A")
+	requireErrorContaining(t, bag, "type mismatch in call to `take`: argument 1 has type i32, but the parameter has type A")
 }
 
 // Every accepted composite form must keep working. This mirrors

@@ -1182,7 +1182,7 @@ fn main() {
 ```
 
 ```
-error: type mismatch in call to `f`: argument 1 has type .::P, but the parameter has type i64
+error: type mismatch in call to `f`: argument 1 has type P, but the parameter has type i64
 ```
 
 The comparison is limited to arguments no coercion could place at the parameter:
@@ -1215,7 +1215,7 @@ fn main() {
 ```
 
 ```
-error: type mismatch in call to `take`: argument 1 has type .::B, but the parameter has type .::A
+error: type mismatch in call to `take`: argument 1 has type B, but the parameter has type A
 ```
 
 Every supported conversion is consulted first, so a matching struct, tuple,
@@ -3626,20 +3626,20 @@ by the `from` method; that is the spelling the older programs and
 
 | Program | Diagnostic |
 | --- | --- |
-| no usable conversion | ``? operator error type .::IoErr does not match the enclosing function's error type .::AppErr and no `impl From<.::IoErr> for .::AppErr` conversion is declared`` |
-| `fn from` parameter is not the impl's source type | `` `from` takes i32, but this impl declares `From<.::ParseErr>` `` |
+| no usable conversion | ``? operator error type IoErr does not match the enclosing function's error type AppErr and no `impl From<IoErr> for AppErr` conversion is declared`` |
+| `fn from` parameter is not the impl's source type | `` `from` takes i32, but this impl declares `From<ParseErr>` `` |
 | an `impl From<X> for Y` whose `From` trait is not declared in the program | ``the `From` trait is not declared, so `impl From<IoErr> for AppErr` cannot be used as an error conversion`` — reported at the impl's trait reference, with a note naming the declaration to add |
 | an `impl` of a trait that is not declared anywhere (e.g. `impl NopeTrait for C { .. }`) | ``unknown trait `NopeTrait`: no trait named `NopeTrait` is declared in this program`` |
 | an `impl` whose trait name resolves to a non-trait (`impl NotATrait for C` where `NotATrait` is a struct) | ``` `NotATrait` is not a trait, so `impl NotATrait for C` cannot be checked ``` |
 | a second `impl From` for the same source → target pair (duplicate impl) | ``conflicting implementations of trait `From<IoErr>` for type `AppErr``` — reported at the duplicate declaration, with a note pointing at the first impl |
 | a second `impl` of any trait for the same type (e.g. `impl Drawable for Circle` twice) | ``conflicting implementations of trait `Drawable` for type `Circle``` |
 | a generic `impl[T] From[..] for X` whose `from` does not take the type the impl converts from | ``` `from` takes i32, but this impl declares `From<T>` ``` — reported at the impl's `from` parameter, even if no `?` operator uses the impl |
-| a generic `impl[T] From[T] for X` whose `from` does not return `X` | ``` `from` must return the implementing type `.::AppErr`, but it returns i32 ``` |
+| a generic `impl[T] From[T] for X` whose `from` does not return `X` | ``` `from` must return the implementing type `AppErr`, but it returns i32 ``` |
 | a generic `impl[T] From[T] for X` whose *implementing* type is itself generic (`impl[T] From<T> for Wrap[T]`) | **supported**: the conversion is instantiated for the concrete source type, and its monomorphised `from` returns the substituted owner (`Wrap$i32`), so `?` into `Result<i32, Wrap[i32]>` calls it and `err.value` prints the converted payload (`tests/integration/test_from_generic_owner`) |
-| a generic `impl[T] From[i32] for Wrap[T]` whose `T` only appears in the target (not derivable from the source type) | ``? operator error type i32 does not match the enclosing function's error type .::Wrap and no `impl From<i32> for .::Wrap` conversion is declared`` — reported at the `?` site |
+| a generic `impl[T] From[i32] for Wrap[T]` whose `T` only appears in the target (not derivable from the source type) | ``? operator error type i32 does not match the enclosing function's error type Wrap and no `impl From<i32> for Wrap` conversion is declared`` — reported at the `?` site |
 
 When several conversions apply to one `?` site the program is **rejected**, never
-resolved by picking one: ``? operator error conversion from .::IoErr to .::AppErr
+resolved by picking one: ``? operator error conversion from IoErr to AppErr
 is ambiguous: 2 `impl From` conversions match`` (`E-CONV-001`), reported at the
 `?` operator and naming both types and the number of matching impls
 (`tests/integration/test_from_ambiguous_xmod`,
@@ -3737,8 +3737,8 @@ the code, not just the message.
 > `error: no impl method C::conv matches the argument types (i32)`
 > (`tests/integration/test_static_overload_no_match`), rather than compiling
 > against an arbitrary impl. Every candidate in those lists is labelled with the
-> implementing trait and its type arguments - `C::conv(.::A) [Conv[A]]` versus
-> `C::conv(.::A) [Conv[B]]`, or `[inherent]` for an inherent impl method - so two
+> implementing trait and its type arguments - `C::conv(A) [Conv[A]]` versus
+> `C::conv(A) [Conv[B]]`, or `[inherent]` for an inherent impl method - so two
 > impls that differ *only* in the trait's type arguments (whose declared
 > parameter types render identically) can still be told apart; a duplicate
 > (trait, owner) pair is rejected as a conflicting impl, so the label names
@@ -4200,10 +4200,12 @@ pointer itself as the address. Each spelling therefore behaves the same whether
 the call is dispatched statically or through a `dyn Trait`.
 
 **The diagnostic names the type the program wrote.** `p.missing()` on a
-`&Rect` reports ``unknown method missing on type &.::Rect`` (`E-CALL-116`) - the
+`&Rect` reports ``unknown method missing on type &Rect`` (`E-CALL-116`) - the
 pointee the lookup used internally is an implementation detail and blaming it
-would point at a type that does not appear at the call site. (The `.::` is the
-root-module path prefix every Kova diagnostic prints.)
+would point at a type that does not appear at the call site. A type from another
+module keeps its qualifier (`&net::Socket`), because there the module *is* part
+of what the reader wrote; a root-module type is printed by its bare name, since
+the resolver's own prefix for that module (`.::`) spells no module at all.
 
 This is independent of the deviation below: an *impl* may still spell the
 receiver differently from its trait declaration, and both spellings now work
@@ -5060,7 +5062,7 @@ Every rejection names the element or the field it is about.
 | ---------- | ---- |
 | ``error[E-UNPACK-ARITY]: tuple pattern binds 2 element(s), but the value is a 3-tuple (use `..` to ignore the tail)`` | the pattern and the value disagree on arity |
 | ``error[E-UNPACK-ARITY]: array pattern binds 2 element(s), but the value has 4 (use `..` to ignore the tail)`` | the same for an array whose length is known |
-| `error[E-UNPACK-ARITY]: tuple pattern requires a tuple value, but this is .::Point` | a tuple pattern on a non-tuple |
+| `error[E-UNPACK-ARITY]: tuple pattern requires a tuple value, but this is Point` | a tuple pattern on a non-tuple |
 | `error[E-UNPACK-ARITY]: a destructuring assignment needs a tuple or an array on the right, but this is i32` | `(a, b) = 3` |
 | `error[E-UNPACK-FIELD]: unknown field `z` in pattern for Point` | a struct pattern names a field the struct does not have |
 | ``error[E-UNPACK-FIELD]: struct pattern binds 1 of Point's 2 field(s); write `..` to ignore the rest`` | a struct pattern omits a field without `..` |
@@ -6570,7 +6572,7 @@ type that stores itself inline is rejected instead of producing an infinite
 layout. Two things from PRD p4-09 are **not** implemented:
 
 - **Structural equality.** `==` on two structs of the same type is still
-  `E-TYPE-012` (`cannot compare .::V with .::V`). p4-09 section 12 asks for it, and
+  `E-TYPE-012` (`cannot compare V with V`). p4-09 section 12 asks for it, and
   the code it would need (`E-ARCH-EQ`) is deliberately not registered: a
   registered code with no emit site is a promise the compiler does not keep.
 - **Classes and identity equality.** Kova has no `class` and no inheritance, so
@@ -7571,7 +7573,7 @@ make examples                    # 20 example programs (single-file + multi-file
 | — | An assignment to a local of a declared type behaves like a `let` initialiser: a concrete value assigned to a `dyn Trait` local is boxed (`v = Square { s: 3 }` after `let mut v: dyn Shape`), a `char`/`i32` pair is accepted as the backend identity, and a value with no conversion (including a narrowing integer *value*) is reported with a source-spanned `cannot assign X to Y` naming the target type | ✅ | `tests/integration/test_assign_dyn_trait`, `test_assign_dyn_trait_mismatch` (negative), `test_assign_narrowing_int` (negative), `test_int_literal_assign_out_of_range` (negative), `test_assign_int_value_ok`, `pkg/sema/checker_assign_test.go` | a declared *return* boundary keeps its documented integer leniency (`fn f(b: i64) -> i32 { return b }` still truncates); an assignment and a `let` do not |
 | — | A *value* at a declared return boundary keeps its documented integer leniency: an integer of any width or signedness is converted by the backend (`trunc` when it is narrowed, `sext`/`zext` when it is widened, and nothing at all when the LLVM register widths already match, so a same-width signedness change reinterprets the bits), and the `char`/`i32` pair is accepted as the backend identity (`char` is one `i32` register), so `fn f(b: i64) -> i32 { return b }` prints `410065408` for `9000000000`, `fn size(s: String) -> i32 { return len(s) }` stays legal, and the codepoint a `for ch in s.chars()` loop read may be returned from a `-> i32` function (and an `i32` codepoint from a `-> char` one); a `bool`, a string, a struct and `char` against a *different* width are still `cannot return X from a function declared to return Y`, the float pair is split (the value-preserving `f32 -> f64` widening is converted with `fpext` at every declared boundary - including a closure's own `ret`, so `|| -> f64 { b }` no longer dies in `llc` - while the lossy `f64 -> f32` keeps the diagnostic and has to be written `x as f32`), and a *literal* the declared type cannot represent is still `integer literal N does not fit in T` (the literal-fit check runs first) | ✅ | `tests/integration/test_return_value_conversion_rule`, `test_return_value_rule_non_integer` (negative), `test_return_float_widening`, `test_return_float_narrowing` (negative), `test_return_int_coercion`, `test_declared_boundary_value_conversion`, `pkg/sema/checker_return_rule_test.go` | the conversion is implicit but the loss is not silent: `return x as i32` is how a program states a narrowing; an assignment and a `let` are stricter and report the disagreement (`cannot assign i64 to i32`) |
 | — | A trait may be implemented for a given type only once: a duplicate `impl` is rejected at its declaration, naming the trait and the owner type, instead of silently overwriting the earlier impl's methods and emitting a duplicate mangled symbol | ✅ | `tests/integration/test_duplicate_impl`, `tests/integration/test_from_duplicate_impl` (negative), `pkg/sema` and `pkg/e2e` unit tests | the conflict is checked per module, and its key is the source spelling of the trait and its type arguments, so differently-spelled duplicates of the same type can still reach the `?`-site ambiguity error rather than the declaration check |
-| — | Impl-method LLVM symbols include the implemented trait's type arguments, so distinct impls of one trait for one owner type (`impl From<IoErr> for AppErr` and `impl From<ParseErr> for AppErr`, `impl Conv<A> for C` / `impl Conv<B> for C`) no longer emit duplicate definitions; the (trait, concrete type) vtable is emitted once | ✅ | `tests/integration/test_from_two_sources`, `tests/integration/test_static_overload_dispatch`, `test_static_overload_inherent`, `test_static_overload_xmod`, `test_static_overload_ambiguous` and `test_static_overload_no_match` (negative), `pkg/sema/resolver_mangle_test.go`, `pkg/sema/checker_static_overload_test.go`, `pkg/e2e/e2e_from_test.go`, `pkg/e2e/e2e_features_test.go` (`TestStaticImplMethodOverloadDispatch`, `TestStaticImplMethodOverloadAmbiguousRejected`) | a *static* `Owner::method` call shared by several trait impls is dispatched by the argument types, not by registration order (see the "A *static* call through a method that several impls of one trait for one owner type provide" paragraph above); an argument type that selects no impl, or more than one, is rejected at check time (`ambiguous call to C::conv` / `no impl method C::conv matches the argument types`) instead of silently binding to the last-registered one, and an inherent (non-trait) method of a given name on the owner takes priority over a trait-impl method of the same name, regardless of declaration order (`tests/integration/test_static_overload_inherent`, `pkg/sema/checker_static_overload_test.go`, `TestStaticOverloadInherentMethodWins`); the reported candidates are labelled with the implementing trait and its type arguments (`C::conv(.::A) [Conv[A]]` versus `[Conv[B]]`) so impls that differ only there are still told apart (`pkg/sema/checker_static_overload_test.go`, `TestStaticOverloadAmbiguousLabelsIdentifyImpls`) |
+| — | Impl-method LLVM symbols include the implemented trait's type arguments, so distinct impls of one trait for one owner type (`impl From<IoErr> for AppErr` and `impl From<ParseErr> for AppErr`, `impl Conv<A> for C` / `impl Conv<B> for C`) no longer emit duplicate definitions; the (trait, concrete type) vtable is emitted once | ✅ | `tests/integration/test_from_two_sources`, `tests/integration/test_static_overload_dispatch`, `test_static_overload_inherent`, `test_static_overload_xmod`, `test_static_overload_ambiguous` and `test_static_overload_no_match` (negative), `pkg/sema/resolver_mangle_test.go`, `pkg/sema/checker_static_overload_test.go`, `pkg/e2e/e2e_from_test.go`, `pkg/e2e/e2e_features_test.go` (`TestStaticImplMethodOverloadDispatch`, `TestStaticImplMethodOverloadAmbiguousRejected`) | a *static* `Owner::method` call shared by several trait impls is dispatched by the argument types, not by registration order (see the "A *static* call through a method that several impls of one trait for one owner type provide" paragraph above); an argument type that selects no impl, or more than one, is rejected at check time (`ambiguous call to C::conv` / `no impl method C::conv matches the argument types`) instead of silently binding to the last-registered one, and an inherent (non-trait) method of a given name on the owner takes priority over a trait-impl method of the same name, regardless of declaration order (`tests/integration/test_static_overload_inherent`, `pkg/sema/checker_static_overload_test.go`, `TestStaticOverloadInherentMethodWins`); the reported candidates are labelled with the implementing trait and its type arguments (`C::conv(A) [Conv[A]]` versus `[Conv[B]]`) so impls that differ only there are still told apart (`pkg/sema/checker_static_overload_test.go`, `TestStaticOverloadAmbiguousLabelsIdentifyImpls`) |
 | — | An impl's trait reference is validated once every module is resolved: `impl From<X> for Y` without a declared `trait From[T]` is rejected at the impl (with a note naming the declaration to add) instead of being accepted silently and surfacing as a misleading `?`-site "no `impl From` conversion is declared"; an impl of a trait that does not exist (`unknown trait` for the missing name) or whose name is not a trait is rejected too, and an impl written *before* its `trait` declaration is still linked to it (so `dyn` dispatch works) | ✅ | `tests/integration/test_from_trait_not_declared` (negative), `tests/integration/test_impl_trait_declared_later`, `pkg/sema/resolver_impltrait_test.go` | the check is source-spelling based and per program; the built-in `@derive(Debug\|Clone\|PartialEq)` impls the compiler synthesises are exempt because those traits are compiler-provided |
 | — | A type that stores itself by value (directly or transitively) is rejected at check time with ``recursive enum `Expr` has infinite size (cycle: Expr -> Expr::Neg -> Expr)`` (the same rule covers structs and cycles across two declarations) instead of emitting IR that `llc` rejects; an indirection (`&Expr`) or a heap container (`Vec[Expr]`) keeps the type finite. Generic enums are declared `enum List[T]`, and a generic *variant constructor* needs an explicit turbofish (`Maybe::Nothing[i32]`, `Maybe::Just[i32](21)`, `Maybe[i32]::Just(21)`); the same turbofish is accepted in patterns (`Shape::Circle[i32](r)`, `Maybe[i32]::Just(x)`) and on struct literals in any position including a call argument (`Box2[i32] { v: 7 }`) | ✅ | `tests/integration/test_recursive_enum_inline`, `tests/integration/test_recursive_enum_generic`, `tests/integration/test_recursive_enum_alias`, `tests/integration/test_recursive_enum_indirected`, `pkg/sema/checker_rectypes_test.go` | `type A = B` aliases are followed (an alias chain and a generic alias too), so a cycle spelled through one is diagnosed; `Option[T]` / `Result[T, E]` are laid out inline and do not break a cycle |
 | — | The runtime is Kova source compiled into the program, not a C archive: `std/runtime/*.kova` defines every `kova_*` symbol as an `extern "C" fn` **with a body**, so the definition keeps the C symbol name the emitter declares; `pkg/rtsrc` finds the sources through the same search that resolves `use std::` (`pkg/modloader`) and appends them to the compilation, so the runtime is type-checked by the same checker and emitted into the program's own module, and a linked executable needs only libc. `runtime/kova.c`, `runtime/kova.h`, `runtime/libkova.a`, `make runtime`, `--no-runtime`, `$KOVA_RUNTIME` / `$KOVA_RUNTIME_DIR` and the `buildRuntimeDir` ldflag are all gone, and `make install` installs `std/` instead of a runtime archive | ✅ | `pkg/rtsrc/rtsrc_test.go` (`TestRuntimeHasKovaSources`, `TestPortedSymbolsAreKova`, `TestNoRuntimeSymbolIsDefinedTwice`), `pkg/harness/no_c_runtime_test.go` (`TestCRuntimeFilesAreGone`, `TestNoBuildStepCompilesACRuntime`, `TestMakefileHasNoRuntimeTarget`, `TestCleanTargetRemovesNoRuntimeArtifacts`), `pkg/e2e/e2e_no_c_runtime_test.go` (`TestEveryEmittedKovaSymbolIsDefinedInTheModule`, `TestRuntimeIsKovaSourceNotAnArchive`), `pkg/e2e/e2e_runtime_port_test.go`, `pkg/harness/cli_runtime_test.go`, `pkg/harness/readme_no_c_runtime_test.go` (`TestReadmeDropsRetiredCRuntimeInstructions`, `TestReadmeMentionsMakeRuntimeOnlyAsRetired`, `TestReadmeEnvironmentTableHasNoRuntimeOverride`, `TestReadmeFlagsTableHasNoNoRuntimeFlag`, `TestReadmeMakefileRowNamesRealTargets`, `TestReadmeRuntimeRowListsEveryRuntimeSource`) -- the page is a claim like any other, so the instructions it gives are pinned too | finding the runtime is finding `std/` (the next row), so `$KOVA_STD` overrides it; a missing runtime is reported as `no Kova runtime source found` plus every directory searched, never as a `cc1:` error, because no C compiler is in the build path |

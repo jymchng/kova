@@ -60,9 +60,9 @@ func typeDesc(ty *Type) string {
 //
 // Before the fix the alias name resolved to an opaque NamedType of kind
 // NamedAlias, so every arm was rejected with "pattern `Shape::Circle` is an
-// enum variant, but the scrutinee has type .::ShapeAlias" plus one "undefined
+// enum variant, but the scrutinee has type ShapeAlias" plus one "undefined
 // name r" per bound payload, and `let a: ShapeAlias = Shape::Circle(2)` failed
-// with "cannot assign .::Shape to .::ShapeAlias".
+// with "cannot assign Shape to ShapeAlias".
 func TestTypeAliasExpandsToEnumScrutinee(t *testing.T) {
 	prog, bag := analyzeAliasSrc(t, `
 enum Shape {

@@ -266,9 +266,9 @@ func (c *checker) checkAssocBound(im *Impl, at *ast.TypeAliasDecl) {
 }
 
 // assocTypeName renders a type for an associated-type diagnostic. A declared
-// type prints as its bare name: Type.String renders a named struct through
-// NamedType.Path, which is module-qualified, and in a message about "which type
-// did you bind" the module prefix is noise (`\.::Plain`).
+// type prints as its bare name: these messages ask the reader to name a type in
+// an `impl` head, and in a message about "which type did you bind" a module
+// prefix is noise.
 func assocTypeName(t *Type) string {
 	if t == nil {
 		return "?"

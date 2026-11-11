@@ -52,7 +52,7 @@ func TestArrayLitElementMismatch(t *testing.T) {
 		{
 			"two different struct elements",
 			"struct A { x: i32 }\nstruct B { y: i32 }\nfn main() { let a = [A { x: 1 }, B { y: 2 }]; println(a[0].x) }",
-			"type mismatch in array literal: element 2 has type .::B, but the array's element type is .::A",
+			"type mismatch in array literal: element 2 has type B, but the array's element type is A",
 		},
 		{
 			"mismatch in the middle of a longer array",

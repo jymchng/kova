@@ -81,7 +81,7 @@ func TestFromConversionAmbiguousRejected(t *testing.T) {
 	}
 	// Section 9 / section 12: the message must name both types, so the user can
 	// see which pair is ambiguous, and the count of matching impls.
-	for _, want := range []string{".::IoErr", ".::AppErr", "2"} {
+	for _, want := range []string{"IoErr", "AppErr", "2"} {
 		if !strings.Contains(d.Message, want) {
 			t.Errorf("ambiguity message %q does not contain %q", d.Message, want)
 		}

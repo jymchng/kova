@@ -115,8 +115,10 @@ fn main() {
 		t.Fatalf("a `with` over a type with no ContextManager impl was accepted: %v", bag.All())
 	}
 	// The message asks the reader to paste the type into an `impl`, so it has
-	// to name the type as they wrote it - not the `.::Plain` spelling a few
-	// diagnostics still produce (recorded as its own defect).
+	// to name the type as they wrote it: the bare name, with no module
+	// qualifier. (A root-module type's recorded path is `.::Plain`, and every
+	// diagnostic that printed a type used to inherit that prefix; Type.String
+	// now trims it - see displayTypePath - so the qualifier must not reappear.)
 	if msg := bag.All()[0].Message; !strings.Contains(msg, "Plain") || strings.Contains(msg, ".::") {
 		t.Errorf("E-WITH-TRAIT should name the type as `Plain`, got %q", msg)
 	}

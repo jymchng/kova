@@ -29,8 +29,8 @@ trait From[T] { fn from(v: T) -> Self; }
 // comparison used when a Result value is rebuilt. `Err(IoErr { .. })` has type
 // `Result<(), IoErr>` (the Ok slot is an unresolved placeholder) and must be
 // rebuildable into the declared `Result<i32, IoErr>`. It used to be rejected
-// with "cannot return Result<(), .::IoErr> from a function declared to return
-// Result<i32, .::IoErr>" because the slot comparison used pointer identity and
+// with "cannot return Result<(), IoErr> from a function declared to return
+// Result<i32, IoErr>" because the slot comparison used pointer identity and
 // every named type resolution returns a fresh *Type wrapper.
 func TestFromReturnsNamedErrorType(t *testing.T) {
 	bag := checkCtorSrc(t, `
@@ -158,7 +158,7 @@ fn run() -> Result<i32, AppErr> {
 
 fn main() { println("x"); }
 `,
-			"and no `impl From<.::IoErr> for .::AppErr` conversion is declared",
+			"and no `impl From<IoErr> for AppErr` conversion is declared",
 		},
 		{
 			// Two identical `impl From<IoErr> for AppErr` blocks used to be
@@ -206,7 +206,7 @@ impl From<IoErr> for AppErr {
 
 fn main() { println("x"); }
 `,
-			"`from` takes i32, but this impl declares `From<.::IoErr>`",
+			"`from` takes i32, but this impl declares `From<IoErr>`",
 		},
 		{
 			"missing from method",

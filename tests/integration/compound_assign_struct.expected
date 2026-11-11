@@ -1,1 +1,1 @@
-error[E-TYPE-044]: cannot apply '+=' to .::Pair
+error[E-TYPE-044]: cannot apply '+=' to Pair
