@@ -494,7 +494,7 @@ func (c *checker) typeAccessible(nt *NamedType, span diagnostics.Span) bool {
 		return true
 	}
 	c.bag.Error(diagnostics.EUsePrivate, span,
-		"type %s is private and cannot be accessed from module %s", nt.Path, c.cur.FullPath)
+		"type %s is private and cannot be accessed from module %s", displayTypePath(nt.Path), c.cur.FullPath)
 	return false
 }
 // lookupNamedType resolves a (possibly module-qualified) type name against the

@@ -87,6 +87,31 @@ fn main() {
 	}
 }
 
+// TestPrivateRootModuleTypeRendersWithoutQualifier covers the one diagnostic
+// that prints a named type's path itself rather than going through
+// Type.String: E-USE-PRIVATE. Reaching a root-module type from a child module
+// spells it `nova::Secret`, and the message must name the type as `Secret`, not
+// by the resolver's `.::` prefix.
+func TestPrivateRootModuleTypeRendersWithoutQualifier(t *testing.T) {
+	modSrc := `pub fn peek(s: nova::Secret) -> i32 { return s.v }
+`
+	mainSrc := `
+struct Secret { v: i32 }
+mod inner
+
+fn main() {
+    println(inner::peek(0))
+}
+`
+	bag, _ := analyzeModulePair(t, "inner", modSrc, mainSrc)
+	requireErrorContaining(t, bag, "type Secret is private and cannot be accessed from module inner")
+	for _, d := range bag.All() {
+		if strings.Contains(d.Message, ".::") {
+			t.Fatalf("diagnostic still carries the root module's qualifier: %q", d.Message)
+		}
+	}
+}
+
 // TestNonRootModuleTypeKeepsQualifier is the other half of the rule: trimming
 // the root module's empty qualifier must not drop a real one, because
 // `inner::T` and a root-module `T` are different types and the message has to
