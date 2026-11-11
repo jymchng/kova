@@ -3180,8 +3180,12 @@ fn parse_range_tail(left: ast::Expr) -> ast::Expr {
     let inc = at("..=")
     let lp = lstart()
     bump()
-    // One branch per shape: a conditionally reassigned `let mut Vec` local is
-    // miscompiled by this compiler until goal #52, so no field is assigned twice.
+    // One branch per shape, so every field of the node is assigned exactly
+    // once. A conditionally reassigned `let mut Vec` accumulator was miscompiled
+    // until goal #52 (the emitter registered the slot for release a second time
+    // in the assigning block's scope); the branch-per-shape style predates that
+    // fix and is kept because it reads more clearly than mutating a local and
+    // trusting the two paths to agree - not because the pattern is still broken.
     if at(";") || at(")") || at("}") || at(",") || at("]") || at("EOF") {
         return mkp(ast::Expr::RangeExpr(ast::RangeExpr {
             base: ast::Base { s: ast::Span { start: lp, end: cur_start() } },
@@ -3491,8 +3495,11 @@ fn parse_closure(is_async: bool, is_move: bool) -> ast::Expr {
     while !at("|") && !at("EOF") {
         let name_i = expect_ident()
         // Two whole branches rather than `let mut ty = ...; if .. { ty = .. }`,
-        // because a conditionally reassigned `let mut` Vec local was miscompiled
-        // today (see the constructor comment above new_params).
+        // which assigns each parameter's type once and reads as one shape per
+        // spelling. The conditionally reassigned form this replaces was
+        // miscompiled until goal #52 (see the constructor comment above
+        // new_params); the explicit branches are kept for clarity, not because
+        // the reassignment would still lose the value.
         if at(":") {
             bump()
             params.push(ast::Param {

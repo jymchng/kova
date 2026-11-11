@@ -233,14 +233,22 @@ which one it speaks:
   `IndexExpr` around the callee.
 
   A caveat that matters for any harness built on this corpus: the driver's dump
-  is not yet deterministic for some fixtures. Running `kfront` eight times on
-  `tests/integration/test_vec_algorithms.kova` yields eight different dumps -
-  `Method: "get"` becomes `Method: "acc"`, an `Op: "=="` becomes `Op: "ac"`, an
-  `Ident` becomes an `IntLit` - so a single corpus pass can report a fixture as
-  byte-identical in one run and divergent in the next. This is the same host
-  miscompile family as the conditionally-reassigned `let mut` that goals #52 and
-  #61 track, and no parity assertion over the full corpus can be green while it
-  stands: the harness would flap on files that agree.
+  is not yet deterministic for some fixtures. Running `kfront` on
+  `tests/integration/test_vec_algorithms.kova` still yields different dumps on
+  successive runs - `Method: "get"` becomes `Method: "acc"`, an `Op: "=="`
+  becomes `Op: "ac"`, an `Ident` becomes an `IntLit` - so a single corpus pass
+  can report a fixture as byte-identical in one run and divergent in the next,
+  and no parity assertion over the full corpus can be green while it stands.
+
+  Its cause is *not* the conditionally-reassigned `let mut Vec` miscompile this
+  chapter used to name: that host defect was found and fixed (the emitter
+  registered a reassigned handle slot for release a second time in the assigning
+  block's scope, so the block's exit freed the value the local still held), and
+  the fixture above was re-measured afterwards at HEAD with a freshly built
+  driver - eight runs produced five distinct dumps, so the flapping survives the
+  fix and is a separate, still unidentified uninitialised or freed read. Until it
+  is found, quote a corpus count only together with the commit it was measured
+  on, twice in a row.
 
   Two of the dump rules the corpus pinned down are worth naming, because both
   were invisible in the tree's shape and only a byte diff could show them. A
@@ -348,22 +356,28 @@ which one it speaks:
   out-parameter, which glibc writes through; the copy now lives in a reused
   module static and the out-parameter is null.
 
-  Two divergence classes account for most of the rest. A declaration's generic
-  parameter list is often the one from a *later* declaration (measured on
+  Two divergence classes accounted for most of the rest, and both are now
+  closed on the host side. A declaration's generic parameter list used to be the
+  one from a *later* declaration (measured on
   `tests/integration/test_const_generics.kova`, where `fn dot[const N: i32]`
-  declares `N` at 17:14 and dumps the parameter declared at 32:18): the known
-  miscompile of a conditionally reassigned `let mut Vec` local -- the shape the
-  plan pins -- at the `let mut generics = new_generics(); if at("[") { generics
-  = parse_generic_params() }` sites, so a generic declaration can inherit a
-  neighbour's parameters until the language defect is fixed.
+  declared `N` at 17:14 but dumped the parameter declared at 32:18): that was the
+  conditionally reassigned `let mut Vec` host miscompile, so the
+  `let mut generics = new_generics(); if at("[") { generics = ... }` sites lost
+  the list they had just built. With the emitter fix in place the fixture's whole
+  `MODE both` block (2186 lines) is byte-identical to `frontdump`, so the class
+  is gone; the branch-per-shape style at those sites is kept for clarity, not
+  because the reassignment would still lose the value.
 
-  The other is a backend defect, not a parser one: a `u8` struct field widened
-  to a wider integer reads the wrong bytes, so `MatchArm.Origin` (an `u8`
-  alias) dumps `2048` or `2304` where stage-0 dumps `0`. Measured independently
-  of the parser -- `struct S { a: i64, o: u8, b: i64 }`, `take(x.o)` with
-  `fn take(n: i64)` prints `780954368` for a field holding `0` -- so every
-  `match` arm's `Origin` line differs until the load is taken at the field's own
-  width. Four fixtures differ *only* on that line.
+  The other was a backend defect, not a parser one: a `u8` struct field widened
+  to a wider integer read the wrong bytes, so `MatchArm.Origin` (a `u8` alias)
+  dumped `2048` or `2304` where stage-0 dumps `0`. Measured independently of the
+  parser at the time - `struct S { a: i64, o: u8, b: i64 }` with `take(x.o)` and
+  `fn take(n: i64)` printed `780954368` for a field holding `0`. The argument is
+  now widened at the call site (`zext` for an unsigned source, `sext` for a
+  signed one, nothing when the types already match), and the same probe prints
+  `0` and `7`; the four fixtures that differed only on that line are expected to
+  be byte-identical now, which the next full corpus pass should confirm rather
+  than assume.
 
 
 ### Reference-side requirements the corpus exposed
