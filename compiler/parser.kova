@@ -1,0 +1,3187 @@
+// parser.kova - the Kova-written Kova parser.
+//
+// This is stage-1's parser half (compiler/PARITY.md): it walks the recorded
+// token stream that compiler/lexer.kova keeps (tk_count/tk_kind_id/tk_sl...) and
+// builds compiler/ast.kova values, which compiler/dump.kova then renders in
+// stage-0's structural dump. Tokens carry no values, so identifier and literal
+// text is read by slicing the source at a token's byte offsets - the recorded
+// stream has exactly the offsets stage-0's tokens have, so the slice is the same
+// text the reference lexer put in the token.
+//
+// The grammar is pkg/parser's, production for production, because what the dump
+// prints is the AST and every node's shape and span is decided here. Where the
+// reference implementation recovers from malformed input by reporting a
+// diagnostic and rebuilding a node, this file refuses instead: a diagnostic is
+// the @DIAG half of the protocol, which is a separate piece of work, and a
+// driver that printed a *rebuilt* node without printing the diagnostic would
+// diff clean against nothing. So a construct that only appears in erroneous
+// input (an item with no name, a `const` inside a block, an `else` that is
+// neither a block nor an `if`) makes the driver exit 2 rather than produce an
+// AST the reference would have reported.
+//
+// The span rules are pkg/parser's, and they are not the obvious ones:
+//
+//   * spanFrom(start) ends at the *start of the next unconsumed token*, not at
+//     the end of the last one. That is why `fn main() { .. }` has a span ending
+//     on the EOF token's position, one past the closing brace.
+//   * a block's span is recomputed after its `}` is consumed, so it covers the
+//     brace.
+//   * a call's span starts at its `(`, a field access's at its `.`, a cast's at
+//     its `as` - the operator, not the callee - because those are the tokens
+//     spanFrom is handed.
+//   * a binary node's span starts at the start of its *left operand*, not at
+//     the token the precedence level began at (expr_start below).
+//
+// Three behavioural rules of stage-0's parser are reproduced because they change
+// the token cursor, not just a span:
+//
+//   * a `(` or `[` on a line after the previous token does not continue the
+//     expression (`let a = 1` then `(a, b) = (b, a)` is two statements);
+//   * `*` at the start of a line followed by an assignment on that line begins a
+//     statement (`*p = v`) instead of multiplying (parse_mul's guard);
+//   * `>>` closing a nested angle argument list is split, one `>` for each list,
+//     because the lexer merges the two characters.
+
+mod lexer;
+mod ast;
+
+use std::io;
+
+extern "C" fn exit(code: i32);
+extern "C" fn malloc(n: usize) -> *u8;
+extern "C" fn strtod(s: *u8, end: *u8) -> f64;
+
+// ---- parser state ----
+//
+// One file is parsed at a time, and the driver prints the block before reading
+// the next path, so the cursor and the source can live in module statics. The
+// source is a borrowed view of the caller's String (a `&str` static is not an
+// owner, so nothing here needs a release).
+
+static ps_src: &str = ""
+static ps_pos: i64 = 0
+static ps_n: i64 = 0
+
+// ps_vgt is how many synthetic `>` tokens are left over from a `>>` that closed
+// one angle-bracket argument list; ps_vgt_i is that token, whose start position
+// is what the synthetic token spans (stage-0 pushBack's prevSpan).
+static ps_vgt: i64 = 0
+static ps_vgt_i: i64 = 0
+
+// reset prepares the parser for one file: the source text and the token count of
+// the stream compiler/lexer.kova just recorded.
+pub fn reset(s: &str) {
+    ps_src = s
+    ps_pos = 0
+    ps_n = lexer::tk_count()
+    ps_vgt = 0
+    ps_vgt_i = 0
+}
+
+// ---- refusal ----
+
+// refuse reports a construct this parser does not carry and stops. The driver
+// exits 2 with a message naming PARITY.md, the same status stage-0's driver uses
+// for an unknown mode, so a partial AST can never be mistaken for agreement.
+fn refuse(what: &str) {
+    let mut m: String = "kfront: the parser does not cover "
+    m = m + what
+    m = m + "; see compiler/PARITY.md"
+    io::eprintln(m)
+    exit(2)
+}
+
+// ---- tokens ----
+
+// kd is token i's kind spelling (stage-0's own), or "" past the end.
+fn kd(i: i64) -> &str {
+    if i < 0 || i >= ps_n {
+        return ""
+    }
+    return lexer::tk_kind_name(i)
+}
+
+// k_is compares token i's kind against a spelling without allocating.
+fn k_is(i: i64, s: &str) -> bool {
+    let nm = kd(i)
+    return lexer::span_eq_text(nm, 0, byte_len(nm), s)
+}
+
+// at asks the same question of the cursor. A leftover synthetic `>` from a split
+// `>>` answers `>` before the real token is looked at.
+fn at(s: &str) -> bool {
+    if ps_vgt > 0 {
+        return lexer::span_eq_text(s, 0, byte_len(s), ">")
+    }
+    return k_is(ps_pos, s)
+}
+
+// k2 is the kind of the token n positions ahead, which is how stage-0's peekN
+// lookahead is spelled here.
+fn k2(n: i64) -> &str {
+    if ps_vgt > 0 {
+        return kd(ps_pos)
+    }
+    return kd(ps_pos + n)
+}
+
+fn bump() {
+    if ps_vgt > 0 {
+        ps_vgt = ps_vgt - 1
+        return
+    }
+    ps_pos = ps_pos + 1
+}
+
+// text_of is the token's text: the source bytes it covers. For an identifier or
+// a numeric literal that is exactly the token's value in stage-0's lexer.
+fn text_of(i: i64) -> &str {
+    if i < 0 || i >= ps_n {
+        return ""
+    }
+    return ps_src[lexer::tk_so(i)..lexer::tk_eo(i)]
+}
+
+// ttext compares a text against a literal without allocating.
+fn ttext(s: &str, lit: &str) -> bool {
+    return lexer::span_eq_text(s, 0, byte_len(s), lit)
+}
+
+// expect consumes the current token when it is the named kind. A construct is
+// only ever announced as covered when it parses, so a mismatch here is grammar
+// this parser does not carry, not a diagnostic to print.
+fn expect(s: &str) {
+    if at(s) {
+        bump()
+        return
+    }
+    refuse("the token `" + s + "` here")
+}
+
+fn expect_ident() -> i64 {
+    if at("IDENT") {
+        let i = ps_pos
+        bump()
+        return i
+    }
+    refuse("an identifier here")
+    return ps_pos
+}
+
+// ---- positions and spans ----
+
+fn zero_pos() -> ast::Position {
+    return ast::Position { file: "", line: 0, column: 0, offset: 0 }
+}
+
+fn pos_start(i: i64) -> ast::Position {
+    if i < 0 || i >= ps_n {
+        return zero_pos()
+    }
+    return ast::Position {
+        file: "",
+        line: lexer::tk_sl(i),
+        column: lexer::tk_sc(i),
+        offset: lexer::tk_so(i),
+    }
+}
+
+fn pos_end(i: i64) -> ast::Position {
+    if i < 0 || i >= ps_n {
+        return zero_pos()
+    }
+    return ast::Position {
+        file: "",
+        line: lexer::tk_el(i),
+        column: lexer::tk_ec(i),
+        offset: lexer::tk_eo(i),
+    }
+}
+
+// tok_span is one token's own span (its start to its end).
+fn tok_span(i: i64) -> ast::Span {
+    return ast::Span { start: pos_start(i), end: pos_end(i) }
+}
+
+// cur_start is the position spanFrom ends at: the synthetic `>` a split `>>`
+// left behind means the `>>` token itself, so the span is the one stage-0's
+// pushBack'd token carries.
+fn cur_start() -> ast::Position {
+    if ps_vgt > 0 {
+        return pos_start(ps_vgt_i)
+    }
+    return pos_start(ps_pos)
+}
+
+// span_from is pkg/parser's spanFrom: from the start token to the start of the
+// next unconsumed token.
+fn span_from(i: i64) -> ast::Span {
+    return ast::Span { start: pos_start(i), end: cur_start() }
+}
+
+// span_from_pos is spanFromPos, for a span that has to start at an embedded
+// position rather than at a token of its own (a tuple index inside a float
+// token).
+fn span_from_pos(p: ast::Position) -> ast::Span {
+    return ast::Span { start: p, end: cur_start() }
+}
+
+// span_from_base is spanFromExpr: a span starting where an already-built
+// expression starts.
+fn span_from_base(b: ast::Base) -> ast::Span {
+    return ast::Span { start: b.s.start, end: cur_start() }
+}
+
+fn base_from(i: i64) -> ast::Base {
+    return ast::Base { s: span_from(i) }
+}
+
+fn zero_span() -> ast::Span {
+    return ast::Span { start: zero_pos(), end: zero_pos() }
+}
+
+fn zero_base() -> ast::Base {
+    return ast::Base { s: zero_span() }
+}
+
+// ---- small constructors ----
+//
+// Every optional child in the mirror is a Vec (astgen indirects a directly-typed
+// interface field through one), so `nil` is the empty Vec and `one_x` is the
+// one-element Vec. Building the Vec in the branch that has the value matters:
+// a conditionally reassigned `let mut` Vec local is miscompiled today, and a
+// wrong element here is a wrong span in the dump, not a crash, so it would hide
+// behind a byte diff.
+
+fn new_types() -> Vec<ast::Type> {
+    return Vec::new[ast::Type]()
+}
+
+fn new_exprs() -> Vec<ast::Expr> {
+    return Vec::new[ast::Expr]()
+}
+
+fn new_patterns() -> Vec<ast::Pattern> {
+    return Vec::new[ast::Pattern]()
+}
+
+fn new_items() -> Vec<ast::Item> {
+    return Vec::new[ast::Item]()
+}
+
+fn new_stmts() -> Vec<ast::Stmt> {
+    return Vec::new[ast::Stmt]()
+}
+
+fn new_blocks() -> Vec<ast::Block> {
+    return Vec::new[ast::Block]()
+}
+
+fn new_attrs() -> Vec<ast::Attribute> {
+    return Vec::new[ast::Attribute]()
+}
+
+fn new_keyvals() -> Vec<ast::KeyValue> {
+    return Vec::new[ast::KeyValue]()
+}
+
+fn new_generics() -> Vec<ast::GenericParam> {
+    return Vec::new[ast::GenericParam]()
+}
+
+fn new_where() -> Vec<ast::WhereClause> {
+    return Vec::new[ast::WhereClause]()
+}
+
+fn new_fields() -> Vec<ast::FieldDecl> {
+    return Vec::new[ast::FieldDecl]()
+}
+
+fn new_variants() -> Vec<ast::EnumVariant> {
+    return Vec::new[ast::EnumVariant]()
+}
+
+fn new_members() -> Vec<ast::TraitMember> {
+    return Vec::new[ast::TraitMember]()
+}
+
+fn new_fn_decls() -> Vec<ast::FnDecl> {
+    return Vec::new[ast::FnDecl]()
+}
+
+fn new_alias_decls() -> Vec<ast::TypeAliasDecl> {
+    return Vec::new[ast::TypeAliasDecl]()
+}
+
+fn new_params() -> Vec<ast::Param> {
+    return Vec::new[ast::Param]()
+}
+
+fn new_strings() -> Vec<String> {
+    return Vec::new[String]()
+}
+
+fn new_callargs() -> Vec<ast::CallArg> {
+    return Vec::new[ast::CallArg]()
+}
+
+fn new_matcharms() -> Vec<ast::MatchArm> {
+    return Vec::new[ast::MatchArm]()
+}
+
+fn new_turbofish() -> Vec<ast::TurbofishArg> {
+    return Vec::new[ast::TurbofishArg]()
+}
+
+fn new_use_paths() -> Vec<ast::UsePath> {
+    return Vec::new[ast::UsePath]()
+}
+
+fn new_struct_lit_fields() -> Vec<ast::StructLitField> {
+    return Vec::new[ast::StructLitField]()
+}
+
+fn new_struct_pat_fields() -> Vec<ast::StructPatternField> {
+    return Vec::new[ast::StructPatternField]()
+}
+
+fn new_clauses() -> Vec<ast::ComprehensionClause> {
+    return Vec::new[ast::ComprehensionClause]()
+}
+
+fn new_catches() -> Vec<ast::CatchClause> {
+    return Vec::new[ast::CatchClause]()
+}
+
+fn new_with_binds() -> Vec<ast::WithBinding> {
+    return Vec::new[ast::WithBinding]()
+}
+
+fn new_macro_params() -> Vec<ast::MacroParam> {
+    return Vec::new[ast::MacroParam]()
+}
+
+fn new_filters() -> Vec<ast::Expr> {
+    return Vec::new[ast::Expr]()
+}
+
+fn one_type(t: ast::Type) -> Vec<ast::Type> {
+    let mut v: Vec<ast::Type> = new_types()
+    v.push(t)
+    return v
+}
+
+fn one_expr(e: ast::Expr) -> Vec<ast::Expr> {
+    let mut v: Vec<ast::Expr> = new_exprs()
+    v.push(e)
+    return v
+}
+
+fn one_block(b: ast::Block) -> Vec<ast::Block> {
+    let mut v: Vec<ast::Block> = new_blocks()
+    v.push(b)
+    return v
+}
+
+fn one_pattern(p: ast::Pattern) -> Vec<ast::Pattern> {
+    let mut v: Vec<ast::Pattern> = new_patterns()
+    v.push(p)
+    return v
+}
+
+fn one_stmt(s: ast::Stmt) -> Vec<ast::Stmt> {
+    let mut v: Vec<ast::Stmt> = new_stmts()
+    v.push(s)
+    return v
+}
+
+fn one_str(s: &str) -> Vec<String> {
+    let mut v: Vec<String> = new_strings()
+    v.push(s)
+    return v
+}
+
+fn one_node(n: ast::Node) -> Vec<ast::Node> {
+    let mut v: Vec<ast::Node> = Vec::new[ast::Node]()
+    v.push(n)
+    return v
+}
+
+fn one_param(p: ast::Param) -> Vec<ast::Param> {
+    let mut v: Vec<ast::Param> = new_params()
+    v.push(p)
+    return v
+}
+
+fn one_turbofish(t: ast::TurbofishArg) -> Vec<ast::TurbofishArg> {
+    let mut v: Vec<ast::TurbofishArg> = new_turbofish()
+    v.push(t)
+    return v
+}
+
+// ---- file ----
+
+pub fn parse_file(path: &str) -> ast::File {
+    let mut items: Vec<ast::Item> = new_items()
+    while !at("EOF") {
+        if at(";") {
+            bump()
+            continue
+        }
+        let start = ps_pos
+        items.push(parse_item())
+        if ps_pos == start {
+            refuse("this top-level item")
+        }
+    }
+    return ast::File {
+        base: ast::Base { s: ast::Span { start: zero_pos(), end: zero_pos() } },
+        path: path,
+        items: items,
+        module_docs: "",
+    }
+}
+
+// ---- attributes ----
+
+// parse_attributes consumes any leading `@Name` / `@Name(args)` markers. The
+// lexer joins the marker and the name into one `@` token whose text always
+// starts with `@`, so the marker is simply skipped here.
+fn parse_attributes() -> Vec<ast::Attribute> {
+    let mut out: Vec<ast::Attribute> = new_attrs()
+    while at("@") {
+        out.push(parse_attribute())
+    }
+    return out
+}
+
+fn parse_attribute() -> ast::Attribute {
+    let i = ps_pos
+    bump()
+    let raw = text_of(i)
+    let n = byte_len(raw)
+    let body: &str = raw[1..n]
+    let mut a = ast::Attribute {
+        span_: tok_span(i),
+        name: "",
+        namespace: "",
+        args: new_keyvals(),
+        pos_args: new_exprs(),
+        parsed: false,
+        is_builtin: false,
+        is_annotation: false,
+    }
+    let bn = byte_len(body)
+    let mut dot: i64 = -1
+    let mut k: i64 = 0
+    while k < bn {
+        if byte_at(body, k) == 46 as u8 {
+            dot = k
+            break
+        }
+        k = k + 1
+    }
+    if dot > 0 {
+        a.namespace = body[0..dot]
+        a.name = body[dot + 1..bn]
+    } else {
+        a.name = body
+    }
+    if at("(") {
+        bump()
+        a.parsed = true
+        while !at(")") && !at("EOF") {
+            if at("IDENT") && k_is(ps_pos + 1, ":") {
+                let key_i = ps_pos
+                bump()
+                bump()
+                let val = parse_expr()
+                a.args.push(ast::KeyValue {
+                    span_: tok_span(ps_pos),
+                    key: text_of(key_i),
+                    value: one_expr(val),
+                })
+            } else {
+                a.pos_args.push(parse_expr())
+            }
+            if !at(",") {
+                break
+            }
+            bump()
+        }
+        expect(")")
+    }
+    return a
+}
+
+// ---- items ----
+
+fn parse_item() -> ast::Item {
+    let attrs = parse_attributes()
+    let mut vis: i64 = 0
+    if at("pub") {
+        vis = 1
+        bump()
+    }
+    if at("fn") {
+        return ast::Item::FnDecl(parse_fn(attrs, vis))
+    }
+    if at("struct") {
+        return ast::Item::StructDecl(parse_struct(attrs, vis))
+    }
+    if at("enum") {
+        return ast::Item::EnumDecl(parse_enum(attrs, vis))
+    }
+    if at("trait") {
+        return ast::Item::TraitDecl(parse_trait(attrs, vis))
+    }
+    if at("impl") {
+        return ast::Item::ImplDecl(parse_impl(attrs, vis))
+    }
+    if at("const") {
+        return ast::Item::ConstDecl(parse_const(attrs, vis))
+    }
+    if at("static") {
+        return ast::Item::StaticDecl(parse_static(attrs, vis))
+    }
+    if at("type") {
+        return ast::Item::TypeAliasDecl(parse_type_alias(attrs, vis))
+    }
+    if at("mod") {
+        return ast::Item::ModDecl(parse_mod(attrs, vis))
+    }
+    if at("macro") {
+        return ast::Item::MacroDef(parse_macro_def())
+    }
+    if at("use") {
+        return ast::Item::UseDecl(parse_use(attrs, vis))
+    }
+    if at("comptime") {
+        bump()
+        if at("fn") {
+            let mut f = parse_fn(attrs, vis)
+            f.is_comptime = true
+            return ast::Item::FnDecl(f)
+        }
+        if at("const") {
+            let mut c = parse_const(attrs, vis)
+            c.is_comptime = true
+            return ast::Item::ConstDecl(c)
+        }
+        if at("let") {
+            return ast::Item::LetStmt(parse_comptime_let())
+        }
+        refuse("`comptime` before anything but `fn`, `const` or `let`")
+    }
+    if at("async") {
+        bump()
+        if at("fn") {
+            let mut f = parse_fn(attrs, vis)
+            f.is_async = true
+            return ast::Item::FnDecl(f)
+        }
+        refuse("`async` before anything but `fn` at item level")
+    }
+    if at("extern") {
+        bump()
+        if at("STRING") || at("-") {
+            bump()
+        }
+        if at("fn") {
+            let mut f = parse_fn(attrs, vis)
+            f.is_extern = true
+            return ast::Item::FnDecl(f)
+        }
+        refuse("`extern` before anything but `fn`")
+    }
+    refuse("this top-level item")
+    return ast::Item::ModDecl(parse_mod(attrs, vis))
+}
+
+fn parse_fn(attrs: Vec<ast::Attribute>, vis: i64) -> ast::FnDecl {
+    let start = ps_pos
+    expect("fn")
+    let name_i = expect_ident()
+    let name = text_of(name_i)
+    let mut generics: Vec<ast::GenericParam> = new_generics()
+    if at("[") {
+        generics = parse_generic_params()
+    }
+    let mut params: Vec<ast::Param> = new_params()
+    expect("(")
+    while !at(")") && !at("EOF") {
+        params.push(parse_param())
+        if !at(",") {
+            break
+        }
+        bump()
+    }
+    expect(")")
+    let ret: Vec<ast::Type> = optional_ret_type()
+    let mut where_c: Vec<ast::WhereClause> = new_where()
+    if at("where") {
+        where_c = parse_where_clauses()
+    }
+    let mut body: Vec<ast::Block> = new_blocks()
+    if at(";") {
+        bump()
+        return ast::FnDecl {
+            base: base_from(start),
+            visibility: vis,
+            is_async: false,
+            is_comptime: false,
+            is_extern: false,
+            attrs: attrs,
+            name: name,
+            generics: generics,
+            params: params,
+            ret_type: ret,
+            body: body,
+            where_clauses: where_c,
+        }
+    }
+    if !at("{") {
+        refuse("a function without a body or `;`")
+    }
+    body.push(parse_block())
+    return ast::FnDecl {
+        base: base_from(start),
+        visibility: vis,
+        is_async: false,
+        is_comptime: false,
+        is_extern: false,
+        attrs: attrs,
+        name: name,
+        generics: generics,
+        params: params,
+        ret_type: ret,
+        body: body,
+        where_clauses: where_c,
+    }
+}
+
+// The optional pieces of an item or statement are returned as a whole Vec rather
+// than assigned into a `let mut` declared before the `if`: a conditionally
+// reassigned `let mut Vec` local is miscompiled today (its element ends up
+// pointing at a slot the next statement reuses), and a wrong element here is a
+// wrong span or type in the dump, not a crash, so it would hide behind a byte
+// diff.
+fn optional_type() -> Vec<ast::Type> {
+    if at(":") {
+        bump()
+        return one_type(parse_type())
+    }
+    return new_types()
+}
+
+fn optional_expr() -> Vec<ast::Expr> {
+    if at("=") {
+        bump()
+        return one_expr(parse_expr())
+    }
+    return new_exprs()
+}
+
+fn optional_ret_type() -> Vec<ast::Type> {
+    if at("->") {
+        bump()
+        return one_type(parse_type())
+    }
+    return new_types()
+}
+
+fn parse_param() -> ast::Param {
+    if at("self") {
+        let i = ps_pos
+        bump()
+        return ast::Param {
+            span_: tok_span(i),
+            name: "self",
+            type_: new_types(),
+            default: new_exprs(),
+            is_self: true,
+            is_ref_self: false,
+            is_mut_self: false,
+        }
+    }
+    let mut and_i: i64 = -1
+    if at("&") {
+        and_i = ps_pos
+        bump()
+        let mut is_mut: bool = false
+        if at("mut") {
+            is_mut = true
+            bump()
+        }
+        if at("self") {
+            let s_i = ps_pos
+            bump()
+            return ast::Param {
+                span_: ast::Span { start: pos_start(and_i), end: pos_end(s_i) },
+                name: "self",
+                type_: new_types(),
+                default: new_exprs(),
+                is_self: false,
+                is_ref_self: true,
+                is_mut_self: is_mut,
+            }
+        }
+        // An ordinary parameter written with a leading `&`: pkg/parser drops the
+        // `&` and reads the name that follows, so the same text does here.
+    }
+    let name_i = expect_ident()
+    let name = text_of(name_i)
+    expect(":")
+    let ty = parse_type()
+    let def: Vec<ast::Expr> = optional_expr()
+    return ast::Param {
+        span_: tok_span(name_i),
+        name: name,
+        type_: one_type(ty),
+        default: def,
+        is_self: false,
+        is_ref_self: false,
+        is_mut_self: false,
+    }
+}
+
+// parse_generic_params reads `[T: Bound = Default, comptime N: i64, infer U,
+// ...Ts]`. Two spellings denote a compile-time value parameter: `comptime name:
+// type` and `const name: type`.
+fn parse_generic_params() -> Vec<ast::GenericParam> {
+    expect("[")
+    let mut out: Vec<ast::GenericParam> = new_generics()
+    while !at("]") && !at("EOF") {
+        if at("comptime") || at("const") {
+            bump()
+            let name_i = expect_ident()
+            let mut gp = ast::GenericParam {
+                span_: tok_span(name_i),
+                name: text_of(name_i),
+                bounds: new_types(),
+                default: new_types(),
+                is_comptime_value: true,
+                value_type: new_types(),
+                default_expr: new_exprs(),
+                infer_only: false,
+                is_variadic: false,
+            }
+            expect(":")
+            gp.value_type = one_type(parse_type())
+            if at("=") {
+                bump()
+                gp.default_expr = one_expr(parse_expr())
+            }
+            out.push(gp)
+            if !at(",") {
+                break
+            }
+            bump()
+            continue
+        }
+        if at("IDENT") && ttext(text_of(ps_pos), "infer") {
+            bump()
+            let name_i = expect_ident()
+            let mut gp = ast::GenericParam {
+                span_: tok_span(name_i),
+                name: text_of(name_i),
+                bounds: new_types(),
+                default: new_types(),
+                is_comptime_value: false,
+                value_type: new_types(),
+                default_expr: new_exprs(),
+                infer_only: true,
+                is_variadic: false,
+            }
+            if at(":") {
+                bump()
+                while !at(",") && !at("]") && !at("EOF") {
+                    gp.bounds.push(parse_type())
+                    if !at("+") {
+                        break
+                    }
+                    bump()
+                }
+            }
+            out.push(gp)
+            if !at(",") {
+                break
+            }
+            bump()
+            continue
+        }
+        if at("..") && k_is(ps_pos + 1, ".") {
+            bump()
+            bump()
+            let name_i = expect_ident()
+            let mut gp = ast::GenericParam {
+                span_: tok_span(name_i),
+                name: text_of(name_i),
+                bounds: new_types(),
+                default: new_types(),
+                is_comptime_value: false,
+                value_type: new_types(),
+                default_expr: new_exprs(),
+                infer_only: false,
+                is_variadic: true,
+            }
+            out.push(gp)
+            if !at(",") {
+                break
+            }
+            bump()
+            continue
+        }
+        let name_i = expect_ident()
+        let mut gp = ast::GenericParam {
+            span_: tok_span(name_i),
+            name: text_of(name_i),
+            bounds: new_types(),
+            default: new_types(),
+            is_comptime_value: false,
+            value_type: new_types(),
+            default_expr: new_exprs(),
+            infer_only: false,
+            is_variadic: false,
+        }
+        if at(":") {
+            bump()
+            while !at(",") && !at("]") && !at("EOF") {
+                gp.bounds.push(parse_type())
+                if !at("+") {
+                    break
+                }
+                bump()
+            }
+        }
+        if at("=") {
+            bump()
+            gp.default = one_type(parse_type())
+        }
+        out.push(gp)
+        if !at(",") {
+            break
+        }
+        bump()
+    }
+    expect("]")
+    return out
+}
+
+// parse_where_clauses parses `where` and the comma-separated predicate list that
+// follows it; a second `where` after the list is accepted as well, as in
+// pkg/parser.
+fn parse_where_clauses() -> Vec<ast::WhereClause> {
+    let mut out: Vec<ast::WhereClause> = new_where()
+    while at("where") {
+        bump()
+        if at("{") || at(";") || at("EOF") {
+            refuse("a `where` clause with no bound or predicate")
+        }
+        while true {
+            out.push(parse_where_predicate())
+            if !at(",") {
+                break
+            }
+            bump()
+            if at("{") || at(";") || at("EOF") {
+                break
+            }
+        }
+    }
+    return out
+}
+
+// parse_where_predicate parses ONE predicate: a trait constraint (`T: Clone +
+// Debug`) or a compile-time predicate (`N > 0`). The span is the predicate's
+// first token, not the `where` keyword.
+fn parse_where_predicate() -> ast::WhereClause {
+    let start = ps_pos
+    // A comptime predicate (`where N > 0`) is decided by lookahead: a one-segment
+    // path followed directly by a comparison operator cannot be a type followed
+    // by anything else, because a type in this position is followed by `:`, `,`,
+    // `{`, `;` or `where`. pkg/parser decides it by parsing the type and looking
+    // at what follows, then rebuilds the left side as an Ident with no span and
+    // the comparison as a BinaryExpr with no span; the same two nodes are built
+    // here, with the same absent spans.
+    let mut op: String = ""
+    if at("IDENT") {
+        let nx = k2(1)
+        if ttext(nx, "<=") {
+            op = "<="
+        } else if ttext(nx, ">=") {
+            op = ">="
+        } else if ttext(nx, "<") {
+            op = "<"
+        } else if ttext(nx, ">") {
+            op = ">"
+        } else if ttext(nx, "==") {
+            op = "=="
+        } else if ttext(nx, "!=") {
+            op = "!="
+        }
+    }
+    if byte_len(op) > 0 {
+        let name_i = ps_pos
+        bump()
+        bump()
+        let rhs = parse_expr()
+        let ident = ast::Expr::Ident(ast::Ident {
+            base: zero_base(),
+            path: one_str(text_of(name_i)),
+            turbofish_type_args: new_types(),
+            turbofish_args: new_turbofish(),
+        })
+        let b = ast::Expr::BinaryExpr(ast::BinaryExpr {
+            base: zero_base(),
+            op: op,
+            l: one_expr(ident),
+            r: one_expr(rhs),
+        })
+        return ast::WhereClause {
+            span_: tok_span(start),
+            target: new_types(),
+            bounds: new_types(),
+            predicate: one_expr(b),
+            is_predicate: true,
+        }
+    }
+    let target = parse_type()
+    if at(":") {
+        bump()
+        let mut wc = ast::WhereClause {
+            span_: tok_span(start),
+            target: one_type(target),
+            bounds: new_types(),
+            predicate: new_exprs(),
+            is_predicate: false,
+        }
+        while !at("{") && !at(";") && !at(",") && !at("EOF") {
+            wc.bounds.push(parse_type())
+            if !at("+") {
+                break
+            }
+            bump()
+        }
+        return wc
+    }
+    return ast::WhereClause {
+        span_: tok_span(start),
+        target: one_type(target),
+        bounds: new_types(),
+        predicate: new_exprs(),
+        is_predicate: false,
+    }
+}
+
+fn parse_struct(attrs: Vec<ast::Attribute>, vis: i64) -> ast::StructDecl {
+    let start = ps_pos
+    expect("struct")
+    let name_i = expect_ident()
+    let name = text_of(name_i)
+    let mut is_attr: bool = false
+    let mut ai: i64 = 0
+    while ai < (attrs.len()) as i64 {
+        let an = attrs.get(ai).name
+        if ttext(an, "attribute") || ttext(an, "annotation") {
+            is_attr = true
+        }
+        ai = ai + 1
+    }
+    let mut generics: Vec<ast::GenericParam> = new_generics()
+    if at("[") {
+        generics = parse_generic_params()
+    }
+    let mut where_c: Vec<ast::WhereClause> = new_where()
+    if at("where") {
+        where_c = parse_where_clauses()
+    }
+    if at(";") {
+        bump()
+        return ast::StructDecl {
+            base: base_from(start),
+            visibility: vis,
+            is_attribute: is_attr,
+            attrs: attrs,
+            name: name,
+            generics: generics,
+            fields: new_fields(),
+            where_clauses: where_c,
+        }
+    }
+    expect("{")
+    let mut fields: Vec<ast::FieldDecl> = new_fields()
+    while !at("}") && !at("EOF") {
+        let mut is_pub: bool = false
+        if at("pub") {
+            is_pub = true
+            bump()
+        }
+        let f_i = expect_ident()
+        let fname = text_of(f_i)
+        expect(":")
+        let fty = parse_type()
+        let mut fdef: Vec<ast::Expr> = new_exprs()
+        if at("=") {
+            bump()
+            fdef = one_expr(parse_expr())
+        }
+        if at(",") {
+            bump()
+        }
+        fields.push(ast::FieldDecl {
+            span_: tok_span(f_i),
+            name: fname,
+            type_: one_type(fty),
+            default: fdef,
+            attrs: new_attrs(),
+            is_pub: is_pub,
+        })
+    }
+    expect("}")
+    return ast::StructDecl {
+        base: base_from(start),
+        visibility: vis,
+        is_attribute: is_attr,
+        attrs: attrs,
+        name: name,
+        generics: generics,
+        fields: fields,
+        where_clauses: where_c,
+    }
+}
+
+fn parse_enum(attrs: Vec<ast::Attribute>, vis: i64) -> ast::EnumDecl {
+    let start = ps_pos
+    expect("enum")
+    let name_i = expect_ident()
+    let name = text_of(name_i)
+    let mut generics: Vec<ast::GenericParam> = new_generics()
+    if at("[") {
+        generics = parse_generic_params()
+    }
+    let mut where_c: Vec<ast::WhereClause> = new_where()
+    if at("where") {
+        where_c = parse_where_clauses()
+    }
+    expect("{")
+    let mut variants: Vec<ast::EnumVariant> = new_variants()
+    while !at("}") && !at("EOF") {
+        let v_i = expect_ident()
+        let mut v = ast::EnumVariant {
+            span_: tok_span(v_i),
+            name: text_of(v_i),
+            fields: new_fields(),
+            is_tuple: false,
+            is_unit: true,
+            discrim: new_exprs(),
+        }
+        if at("(") {
+            bump()
+            v.is_tuple = true
+            v.is_unit = false
+            while !at(")") && !at("EOF") {
+                let ft = parse_type()
+                v.fields.push(ast::FieldDecl {
+                    span_: span_of_type(ft),
+                    name: "",
+                    type_: one_type(ft),
+                    default: new_exprs(),
+                    attrs: new_attrs(),
+                    is_pub: false,
+                })
+                if !at(",") {
+                    break
+                }
+                bump()
+            }
+            expect(")")
+        } else if at("{") {
+            v.is_unit = false
+            bump()
+            while !at("}") && !at("EOF") {
+                let f_i = ps_pos
+                let fname = text_of(expect_ident())
+                expect(":")
+                let ft = parse_type()
+                v.fields.push(ast::FieldDecl {
+                    span_: tok_span(f_i),
+                    name: fname,
+                    type_: one_type(ft),
+                    default: new_exprs(),
+                    attrs: new_attrs(),
+                    is_pub: false,
+                })
+                if at(",") {
+                    bump()
+                }
+            }
+            expect("}")
+        }
+        if at("=") {
+            bump()
+            v.discrim = one_expr(parse_expr())
+        }
+        if at(",") {
+            bump()
+        }
+        variants.push(v)
+    }
+    expect("}")
+    return ast::EnumDecl {
+        base: base_from(start),
+        visibility: vis,
+        attrs: attrs,
+        name: name,
+        generics: generics,
+        variants: variants,
+        where_clauses: where_c,
+    }
+}
+
+fn parse_trait(attrs: Vec<ast::Attribute>, vis: i64) -> ast::TraitDecl {
+    let start = ps_pos
+    expect("trait")
+    let name_i = expect_ident()
+    let name = text_of(name_i)
+    let mut generics: Vec<ast::GenericParam> = new_generics()
+    if at("[") {
+        generics = parse_generic_params()
+    }
+    let mut supers: Vec<ast::Type> = new_types()
+    if at(":") {
+        bump()
+        while !at("{") && !at("EOF") {
+            supers.push(parse_type())
+            if !at("+") {
+                break
+            }
+            bump()
+        }
+    }
+    let mut where_c: Vec<ast::WhereClause> = new_where()
+    if at("where") {
+        where_c = parse_where_clauses()
+    }
+    expect("{")
+    let mut members: Vec<ast::TraitMember> = new_members()
+    let mut assoc: Vec<ast::TypeAliasDecl> = new_alias_decls()
+    while !at("}") && !at("EOF") {
+        let m_attrs = parse_attributes()
+        let mut m_vis: i64 = 0
+        if at("pub") {
+            m_vis = 1
+            bump()
+        }
+        if at("fn") {
+            members.push(ast::TraitMember { node: one_node(ast::Node::FnDecl(parse_fn(m_attrs, m_vis))) })
+            continue
+        }
+        if at("const") {
+            members.push(ast::TraitMember { node: one_node(ast::Node::ConstDecl(parse_const(m_attrs, m_vis))) })
+            continue
+        }
+        if at("type") {
+            assoc.push(parse_assoc_type(m_attrs, m_vis))
+            continue
+        }
+        refuse("a trait body member that is not `fn`, `const` or `type`")
+    }
+    expect("}")
+    return ast::TraitDecl {
+        base: base_from(start),
+        visibility: vis,
+        attrs: attrs,
+        name: name,
+        generics: generics,
+        supertraits: supers,
+        members: members,
+        where_clauses: where_c,
+        assoc_types: assoc,
+    }
+}
+
+fn parse_impl(attrs: Vec<ast::Attribute>, vis: i64) -> ast::ImplDecl {
+    let start = ps_pos
+    expect("impl")
+    let mut generics: Vec<ast::GenericParam> = new_generics()
+    if at("[") {
+        generics = parse_generic_params()
+    }
+    let t1 = parse_type()
+    let mut trait_t: Vec<ast::Type> = new_types()
+    let mut self_t: Vec<ast::Type> = new_types()
+    if at("for") {
+        bump()
+        trait_t = one_type(t1)
+        self_t = one_type(parse_type())
+    } else {
+        self_t = one_type(t1)
+    }
+    let mut where_c: Vec<ast::WhereClause> = new_where()
+    if at("where") {
+        where_c = parse_where_clauses()
+    }
+    expect("{")
+    let mut methods: Vec<ast::FnDecl> = new_fn_decls()
+    let mut assoc: Vec<ast::TypeAliasDecl> = new_alias_decls()
+    while !at("}") && !at("EOF") {
+        let m_attrs = parse_attributes()
+        let mut m_vis: i64 = 0
+        if at("pub") {
+            m_vis = 1
+            bump()
+        }
+        let mut is_async: bool = false
+        let mut is_comptime: bool = false
+        while true {
+            if at("async") {
+                is_async = true
+                bump()
+                continue
+            }
+            if at("comptime") {
+                is_comptime = true
+                bump()
+                continue
+            }
+            break
+        }
+        if at("type") {
+            assoc.push(parse_assoc_type(m_attrs, m_vis))
+            continue
+        }
+        if !at("fn") {
+            refuse("an impl body member that is not `fn` or `type`")
+        }
+        let mut f = parse_fn(m_attrs, m_vis)
+        f.is_async = is_async
+        f.is_comptime = is_comptime
+        methods.push(f)
+    }
+    expect("}")
+    return ast::ImplDecl {
+        base: base_from(start),
+        visibility: vis,
+        attrs: attrs,
+        trait_: trait_t,
+        type_: self_t,
+        generics: generics,
+        methods: methods,
+        where_clauses: where_c,
+        assoc_types: assoc,
+    }
+}
+
+fn parse_const(attrs: Vec<ast::Attribute>, vis: i64) -> ast::ConstDecl {
+    let start = ps_pos
+    expect("const")
+    let name_i = expect_ident()
+    let name = text_of(name_i)
+    let ty: Vec<ast::Type> = optional_type()
+    expect("=")
+    let value = parse_expr()
+    if at(";") {
+        bump()
+    }
+    return ast::ConstDecl {
+        base: base_from(start),
+        visibility: vis,
+        is_comptime: false,
+        attrs: attrs,
+        name: name,
+        type_: ty,
+        value: one_expr(value),
+    }
+}
+
+fn parse_static(attrs: Vec<ast::Attribute>, vis: i64) -> ast::StaticDecl {
+    let start = ps_pos
+    expect("static")
+    let mut is_mut: bool = false
+    if at("mut") {
+        is_mut = true
+        bump()
+    }
+    let name_i = expect_ident()
+    let name = text_of(name_i)
+    expect(":")
+    let ty = parse_type()
+    expect("=")
+    let value = parse_expr()
+    if at(";") {
+        bump()
+    }
+    return ast::StaticDecl {
+        base: base_from(start),
+        visibility: vis,
+        is_mut: is_mut,
+        attrs: attrs,
+        name: name,
+        type_: one_type(ty),
+        value: one_expr(value),
+    }
+}
+
+fn parse_type_alias(attrs: Vec<ast::Attribute>, vis: i64) -> ast::TypeAliasDecl {
+    let start = ps_pos
+    expect("type")
+    let name_i = expect_ident()
+    let name = text_of(name_i)
+    let mut generics: Vec<ast::GenericParam> = new_generics()
+    if at("[") {
+        generics = parse_generic_params()
+    }
+    expect("=")
+    let ty = parse_type()
+    if at(";") {
+        bump()
+    }
+    return ast::TypeAliasDecl {
+        base: base_from(start),
+        visibility: vis,
+        attrs: attrs,
+        name: name,
+        generics: generics,
+        type_: one_type(ty),
+        bounds: new_types(),
+    }
+}
+
+// parse_assoc_type parses an associated-type member of a trait or impl body:
+// `type Item`, `type Item: Copy`, `type Item = i32`, and in a trait also the
+// defaulted `type Item: Copy = i32`. The `=` is optional because a trait
+// declares the type and its impls supply it.
+fn parse_assoc_type(attrs: Vec<ast::Attribute>, vis: i64) -> ast::TypeAliasDecl {
+    let start = ps_pos
+    expect("type")
+    let name_i = expect_ident()
+    let name = text_of(name_i)
+    let mut bounds: Vec<ast::Type> = new_types()
+    if at(":") {
+        bump()
+        while true {
+            bounds.push(parse_type())
+            if !at("+") {
+                break
+            }
+            bump()
+        }
+    }
+    let mut ty: Vec<ast::Type> = new_types()
+    if at("=") {
+        bump()
+        ty = one_type(parse_type())
+    }
+    if at(";") {
+        bump()
+    }
+    return ast::TypeAliasDecl {
+        base: base_from(start),
+        visibility: vis,
+        attrs: attrs,
+        name: name,
+        generics: new_generics(),
+        type_: ty,
+        bounds: bounds,
+    }
+}
+
+fn parse_mod(attrs: Vec<ast::Attribute>, vis: i64) -> ast::ModDecl {
+    let start = ps_pos
+    expect("mod")
+    let name_i = expect_ident()
+    let name = text_of(name_i)
+    if at(";") {
+        bump()
+        return ast::ModDecl {
+            base: base_from(start),
+            visibility: vis,
+            attrs: attrs,
+            name: name,
+            inline: false,
+            items: new_items(),
+        }
+    }
+    let mut items: Vec<ast::Item> = new_items()
+    let mut inline: bool = false
+    if at("{") {
+        inline = true
+        bump()
+        while !at("}") && !at("EOF") {
+            if at(";") {
+                bump()
+                continue
+            }
+            let s = ps_pos
+            items.push(parse_item())
+            if ps_pos == s {
+                refuse("this item in a module body")
+            }
+        }
+        expect("}")
+    }
+    return ast::ModDecl {
+        base: base_from(start),
+        visibility: vis,
+        attrs: attrs,
+        name: name,
+        inline: inline,
+        items: items,
+    }
+}
+
+fn parse_comptime_let() -> ast::LetStmt {
+    let start = ps_pos
+    expect("let")
+    let pat = parse_pattern()
+    let ty: Vec<ast::Type> = optional_type()
+    let init: Vec<ast::Expr> = optional_expr()
+    if at(";") {
+        bump()
+    }
+    return ast::LetStmt {
+        base: base_from(start),
+        is_mut: false,
+        is_comptime: true,
+        pattern: one_pattern(pat),
+        type_: ty,
+        init: init,
+    }
+}
+
+// use_segment reads one segment of a use path: an identifier, `self`, `super` or
+// `nova` (pkg/parser's parseUseSegment).
+fn use_segment() -> String {
+    let i = ps_pos
+    if at("IDENT") || at("self") || at("super") || at("nova") {
+        bump()
+        return text_of(i)
+    }
+    refuse("this use-path segment")
+    return ""
+}
+
+fn parse_use_path() -> ast::UsePath {
+    let start_i = ps_pos
+    let mut parts: Vec<String> = new_strings()
+    parts.push(use_segment())
+    let mut glob: bool = false
+    let mut group: Vec<ast::UsePath> = new_use_paths()
+    while at("::") {
+        bump()
+        if at("*") {
+            bump()
+            glob = true
+            break
+        }
+        if at("{") {
+            bump()
+            while !at("}") && !at("EOF") {
+                group.push(parse_use_path())
+                if !at(",") {
+                    break
+                }
+                bump()
+            }
+            expect("}")
+            break
+        }
+        parts.push(use_segment())
+    }
+    let mut alias: String = ""
+    if at("as") {
+        bump()
+        let a_i = expect_ident()
+        alias = text_of(a_i)
+    }
+    return ast::UsePath {
+        span_: tok_span(start_i),
+        parts: parts,
+        alias: alias,
+        glob: glob,
+        group: group,
+    }
+}
+
+fn parse_use(attrs: Vec<ast::Attribute>, vis: i64) -> ast::UseDecl {
+    let start = ps_pos
+    expect("use")
+    let mut paths: Vec<ast::UsePath> = new_use_paths()
+    paths.push(parse_use_path())
+    while at(",") {
+        bump()
+        paths.push(parse_use_path())
+    }
+    if at(";") {
+        bump()
+    }
+    return ast::UseDecl {
+        base: base_from(start),
+        visibility: vis,
+        attrs: attrs,
+        paths: paths,
+    }
+}
+
+// parse_macro_def parses `macro name($a:frag, $($x:frag),*) { body }`, whose body
+// is a list of expression templates (a `$name` in the body is a substitution
+// variable, which parse_primary reads when ps_in_macro is set).
+fn parse_macro_def() -> ast::MacroDef {
+    let start = ps_pos
+    expect("macro")
+    let name_i = expect_ident()
+    let name = text_of(name_i)
+    let mut params: Vec<ast::MacroParam> = new_macro_params()
+    expect("(")
+    while !at(")") && !at("EOF") {
+        if at("$") && k_is(ps_pos + 1, "(") {
+            bump()
+            expect("(")
+            expect("$")
+            let iname = text_of(expect_ident())
+            expect(":")
+            let ifrag = text_of(expect_ident())
+            expect(")")
+            let mut sep: String = ""
+            if at(",") {
+                sep = ","
+                bump()
+            } else if at(";") {
+                sep = ";"
+                bump()
+            }
+            let mut min_count: i64 = 0
+            if at("*") {
+                bump()
+            } else if at("+") {
+                bump()
+                min_count = 1
+            } else {
+                refuse("a repetition pattern with no `*` or `+`")
+            }
+            params.push(ast::MacroParam {
+                name: iname,
+                fragment: ifrag,
+                is_repetition: true,
+                separator: sep,
+                min_count: min_count,
+            })
+        } else {
+            expect("$")
+            let pname = text_of(expect_ident())
+            expect(":")
+            let pfrag = text_of(expect_ident())
+            params.push(ast::MacroParam {
+                name: pname,
+                fragment: pfrag,
+                is_repetition: false,
+                separator: "",
+                min_count: 0,
+            })
+        }
+        if !at(",") {
+            break
+        }
+        bump()
+    }
+    expect(")")
+    expect("{")
+    ps_in_macro = true
+    let mut body: Vec<ast::Expr> = new_exprs()
+    while !at("}") && !at("EOF") {
+        body.push(parse_expr())
+        if at(";") {
+            bump()
+        }
+    }
+    ps_in_macro = false
+    expect("}")
+    return ast::MacroDef {
+        base: base_from(start),
+        name: name,
+        params: params,
+        body: body,
+    }
+}
+
+// ps_in_macro is pkg/parser's inMacroBody: inside a macro definition's body a
+// `$name` is a substitution variable rather than a macro invocation.
+static ps_in_macro: bool = false
+
+// ---- expression and type start positions ----
+//
+// pkg/parser's spanFromExpr and a node's own `Span()` both need the start
+// position of a value that is about to be moved into a field, and Kova moves on
+// assignment. Every expression and type this file builds is therefore funnelled
+// through mk/mkt, which record the node's start in these statics, so a caller
+// can capture the three i64s before it gives the value away. The statics hold
+// integers only: a Position carries a String, so a static one could not be read
+// without moving out of it.
+
+static ps_e_sl: i64 = 0
+static ps_e_sc: i64 = 0
+static ps_e_so: i64 = 0
+
+static ps_t_sl: i64 = 0
+static ps_t_sc: i64 = 0
+static ps_t_so: i64 = 0
+
+fn pos_make(sl: i64, sc: i64, so: i64) -> ast::Position {
+    return ast::Position { file: "", line: sl, column: sc, offset: so }
+}
+
+// mk records an expression node's start, then hands the node back.
+fn mk(e: ast::Expr, at_i: i64) -> ast::Expr {
+    let p = pos_start(at_i)
+    ps_e_sl = p.line
+    ps_e_sc = p.column
+    ps_e_so = p.offset
+    return e
+}
+
+// mkp records a start position that is not a token of its own.
+fn mkp(e: ast::Expr, p: ast::Position) -> ast::Expr {
+    ps_e_sl = p.line
+    ps_e_sc = p.column
+    ps_e_so = p.offset
+    return e
+}
+
+// mkt records a type node's start, then hands the node back.
+fn mkt(t: ast::Type, at_i: i64) -> ast::Type {
+    let p = pos_start(at_i)
+    ps_t_sl = p.line
+    ps_t_sc = p.column
+    ps_t_so = p.offset
+    return t
+}
+
+// tspan is the span of the type just built: its base is spanFrom(startTok), and
+// the cursor has not moved since, so this is the node's own Span().
+fn tspan() -> ast::Span {
+    return ast::Span { start: pos_make(ps_t_sl, ps_t_sc, ps_t_so), end: cur_start() }
+}
+
+// ---- types ----
+
+fn is_primitive_name(s: &str) -> bool {
+    if ttext(s, "i8") || ttext(s, "i16") || ttext(s, "i32") || ttext(s, "i64") {
+        return true
+    }
+    if ttext(s, "i128") || ttext(s, "isize") || ttext(s, "u8") || ttext(s, "u16") {
+        return true
+    }
+    if ttext(s, "u32") || ttext(s, "u64") || ttext(s, "u128") || ttext(s, "usize") {
+        return true
+    }
+    if ttext(s, "f16") || ttext(s, "f32") || ttext(s, "f64") || ttext(s, "f128") {
+        return true
+    }
+    if ttext(s, "bool") || ttext(s, "char") || ttext(s, "str") || ttext(s, "unit") {
+        return true
+    }
+    return false
+}
+
+// is_fn_trait_name reports whether s names one of the built-in callable traits,
+// which take parenthesised parameter types instead of generic arguments.
+fn is_fn_trait_name(s: &str) -> bool {
+    if ttext(s, "Fn") || ttext(s, "FnMut") || ttext(s, "FnOnce") {
+        return true
+    }
+    return false
+}
+
+// dyn_wrap turns `dyn Trait` into the NamedType whose path starts with "dyn",
+// which is the shape the checker recognises as a trait object. A `dyn` in front
+// of anything else is dropped, exactly as pkg/parser drops it.
+fn dyn_wrap(inner: ast::Type, start: i64) -> ast::Type {
+    match inner {
+        ast::Type::NamedType(nt) => {
+            let mut path: Vec<String> = new_strings()
+            path.push("dyn")
+            let mut k: i64 = 0
+            while k < (nt.path.len()) as i64 {
+                path.push(nt.path.get(k))
+                k = k + 1
+            }
+            return ast::Type::NamedType(ast::NamedType {
+                base: base_from(start),
+                path: path,
+                args: new_types(),
+            })
+        },
+        other => {
+            return other
+        },
+    }
+    return ast::Type::UnitType(ast::UnitType { base: base_from(start) })
+}
+
+fn unit_type() -> ast::Type {
+    return ast::Type::UnitType(ast::UnitType { base: zero_base() })
+}
+
+fn parse_type() -> ast::Type {
+    let start = ps_pos
+    // `<T as Trait>::Item` - the explicit associated-type projection. The `<`
+    // cannot begin any other type in this position, so the form is unambiguous.
+    if at("<") {
+        bump()
+        let qual = parse_type()
+        let mut trait_name: String = ""
+        if at("as") {
+            bump()
+            trait_name = text_of(expect_ident())
+            while at("::") {
+                bump()
+                trait_name = text_of(expect_ident())
+            }
+        }
+        expect(">")
+        expect("::")
+        let name_i = expect_ident()
+        return mkt(ast::Type::ProjectionType(ast::ProjectionType {
+            base: base_from(start),
+            qualifier: one_type(qual),
+            qualifier_name: "",
+            trait_: trait_name,
+            name: text_of(name_i),
+        }), start)
+    }
+    // dyn Trait - trait object (fat pointer)
+    if at("dyn") {
+        bump()
+        let inner = parse_type()
+        return dyn_wrap(inner, start)
+    }
+    if at("&") {
+        bump()
+        let mut is_mut: bool = false
+        if at("mut") {
+            is_mut = true
+            bump()
+        }
+        let inner = parse_type()
+        return mkt(ast::Type::RefType(ast::RefType {
+            base: base_from(start),
+            inner: one_type(inner),
+            is_mut: is_mut,
+            lifetime: "",
+        }), start)
+    }
+    if at("*") {
+        bump()
+        let mut is_mut: bool = false
+        if at("mut") {
+            is_mut = true
+            bump()
+        }
+        let inner = parse_type()
+        return mkt(ast::Type::PtrType(ast::PtrType {
+            base: base_from(start),
+            inner: one_type(inner),
+            is_mut: is_mut,
+        }), start)
+    }
+    if at("[") {
+        bump()
+        let elem = parse_type()
+        if at(";") {
+            bump()
+            let len = parse_expr()
+            expect("]")
+            return mkt(ast::Type::ArrayType(ast::ArrayType {
+                base: base_from(start),
+                elem: one_type(elem),
+                len: one_expr(len),
+            }), start)
+        }
+        expect("]")
+        return mkt(ast::Type::SliceType(ast::SliceType { base: base_from(start), elem: one_type(elem) }), start)
+    }
+    if at("(") {
+        bump()
+        if at(")") {
+            bump()
+            return mkt(ast::Type::UnitType(ast::UnitType { base: base_from(start) }), start)
+        }
+        let mut members: Vec<ast::Type> = new_types()
+        while true {
+            members.push(parse_type())
+            if !at(",") {
+                break
+            }
+            bump()
+            if at(")") {
+                break
+            }
+        }
+        expect(")")
+        return mkt(ast::Type::TupleType(ast::TupleType { base: base_from(start), members: members }), start)
+    }
+    // Function type: fn(T, U) -> R
+    if at("fn") {
+        bump()
+        expect("(")
+        let mut params: Vec<ast::Type> = new_types()
+        while !at(")") && !at("EOF") {
+            params.push(parse_type())
+            if !at(",") {
+                break
+            }
+            bump()
+        }
+        expect(")")
+        let mut ret: Vec<ast::Type> = one_type(unit_type())
+        if at("->") {
+            bump()
+            ret = one_type(parse_type())
+        }
+        return mkt(ast::Type::FnType(ast::FnType {
+            base: base_from(start),
+            params: params,
+            ret: ret,
+            is_async: false,
+        }), start)
+    }
+    // Self, or the associated-type projection `Self::Item`
+    if at("Self") {
+        let tok = ps_pos
+        bump()
+        if at("::") {
+            bump()
+            let name_i = expect_ident()
+            return mkt(ast::Type::ProjectionType(ast::ProjectionType {
+                base: base_from(start),
+                qualifier: new_types(),
+                qualifier_name: "Self",
+                trait_: "",
+                name: text_of(name_i),
+            }), start)
+        }
+        return mkt(ast::Type::SelfType(ast::SelfType { base: ast::Base { s: tok_span(tok) } }), start)
+    }
+    if at("IDENT") || at("nova") {
+        let head_i = ps_pos
+        let head = text_of(head_i)
+        if ttext(head, "crate") {
+            refuse("the retired root-path prefix (`crate` is not a module root; write `nova::`)")
+        }
+        let mut path: Vec<String> = new_strings()
+        path.push(head)
+        bump()
+        while at("::") {
+            bump()
+            path.push(text_of(expect_ident()))
+        }
+        if path.len() == 1 && is_primitive_name(head) {
+            return mkt(ast::Type::PrimitiveType(ast::PrimitiveType { base: base_from(start), name: head }), start)
+        }
+        // Fn/FnMut/FnOnce callable trait objects: `Fn(i32) -> i32`.
+        if path.len() == 1 && is_fn_trait_name(head) && at("(") {
+            bump()
+            let mut params: Vec<ast::Type> = new_types()
+            while !at(")") && !at("EOF") {
+                params.push(parse_type())
+                if !at(",") {
+                    break
+                }
+                bump()
+            }
+            expect(")")
+            let mut ret: Vec<ast::Type> = one_type(unit_type())
+            if at("->") {
+                bump()
+                ret = one_type(parse_type())
+            }
+            return mkt(ast::Type::FnTraitType(ast::FnTraitType {
+                base: base_from(start),
+                kind: head,
+                params: params,
+                ret: ret,
+            }), start)
+        }
+        let mut args: Vec<ast::Type> = new_types()
+        if at("[") || at("<") {
+            let angle = at("<")
+            bump()
+            while !at("EOF") {
+                if angle && at(">>") {
+                    refuse("a `>>` closing two generic argument lists")
+                }
+                if (angle && at(">")) || (!angle && at("]")) {
+                    break
+                }
+                if at("INT") || at("true") || at("false") {
+                    let arg_i = ps_pos
+                    let e = parse_expr()
+                    args.push(ast::Type::ComptimeTypeArg(ast::ComptimeTypeArg {
+                        base: ast::Base { s: tok_span(arg_i) },
+                        expr: one_expr(e),
+                    }))
+                } else {
+                    args.push(parse_type())
+                }
+                if !at(",") {
+                    break
+                }
+                bump()
+            }
+            if angle {
+                expect(">")
+            } else {
+                expect("]")
+            }
+        }
+        return mkt(ast::Type::NamedType(ast::NamedType { base: base_from(start), path: path, args: args }), start)
+    }
+    refuse("this type")
+    return mkt(ast::Type::UnitType(ast::UnitType { base: base_from(start) }), start)
+}
+
+// ---- statements ----
+//
+// pkg/parser/parser_statements.go, production for production. A construct this
+// file does not carry is refused by name rather than mis-parsed, so a fixture
+// outside the slice exits 2 instead of dumping a node stage-0 would not build.
+
+// parse_stmt is pkg/parser's parseStmt: the keyword dispatch runs before any
+// expression is parsed, so a bare `if`, `for` or `{` is a statement and not the
+// value form of the same keyword.
+fn parse_stmt() -> ast::Stmt {
+    if at("let") {
+        return parse_let()
+    }
+    if at("return") {
+        return parse_return()
+    }
+    if at("break") || at("continue") {
+        refuse("`break` or `continue`")
+    }
+    if at("if") {
+        return parse_if_stmt()
+    }
+    if at("while") {
+        return parse_while_stmt()
+    }
+    if at("{") {
+        return ast::Stmt::Block(parse_block())
+    }
+    if at("const") || at("match") || at("for") || at("loop") || at("try") || at("with") {
+        refuse("this statement keyword")
+    }
+    if at("async") {
+        refuse("an `async` statement")
+    }
+    if at("comptime") {
+        bump()
+        if at("let") {
+            return ast::Stmt::LetStmt(parse_comptime_let())
+        }
+        refuse("`comptime if` or `comptime for`")
+    }
+    return parse_expr_stmt()
+}
+
+// parse_block is parseBlock: the base span is recomputed after the `}` is
+// consumed, so it covers the closing brace.
+fn parse_block() -> ast::Block {
+    let start = ps_pos
+    expect("{")
+    let mut stmts: Vec<ast::Stmt> = new_stmts()
+    while !at("}") && !at("EOF") {
+        stmts.push(parse_stmt())
+    }
+    expect("}")
+    return ast::Block { base: ast::Base { s: span_from(start) }, stmts: stmts }
+}
+
+// let_value is parseLet's optional initialiser. It is a function rather than a
+// `let mut` Vec in the caller because a conditionally reassigned `let mut` Vec
+// local is miscompiled today (see the constructor comment above).
+fn let_value() -> Vec<ast::Expr> {
+    if at("=") {
+        bump()
+        return one_expr(parse_expr())
+    }
+    return new_exprs()
+}
+
+fn parse_let() -> ast::Stmt {
+    let start = ps_pos
+    expect("let")
+    let mut is_mut: bool = false
+    if at("mut") {
+        is_mut = true
+        bump()
+    }
+    let pat = parse_pattern()
+    let ty: Vec<ast::Type> = optional_type()
+    let init: Vec<ast::Expr> = let_value()
+    if at(";") {
+        bump()
+    }
+    return ast::Stmt::LetStmt(ast::LetStmt {
+        base: base_from(start),
+        is_mut: is_mut,
+        is_comptime: false,
+        pattern: one_pattern(pat),
+        type_: ty,
+        init: init,
+    })
+}
+
+// return_value is parseStmt's `return` operand: absent before `;`, `}` or EOF.
+fn return_value() -> Vec<ast::Expr> {
+    if at(";") || at("}") || at("EOF") {
+        return new_exprs()
+    }
+    return one_expr(parse_expr())
+}
+
+fn parse_return() -> ast::Stmt {
+    let start = ps_pos
+    expect("return")
+    let val: Vec<ast::Expr> = return_value()
+    if at(";") {
+        bump()
+    }
+    return ast::Stmt::ReturnStmt(ast::ReturnStmt { base: base_from(start), value: val })
+}
+
+// else_branch is parseIfLike's `else`: an `if` (an `else if` chain nests a whole
+// IfStmt) or a block. Anything else is E-PARSE-014 in stage-0, which this file
+// refuses because the reference recovers from it.
+fn else_branch() -> Vec<ast::Stmt> {
+    if !at("else") {
+        return new_stmts()
+    }
+    bump()
+    if at("if") {
+        return one_stmt(parse_if_stmt())
+    }
+    if at("{") {
+        return one_stmt(ast::Stmt::Block(parse_block()))
+    }
+    refuse("an `else` that is neither a block nor an `if`")
+    return new_stmts()
+}
+
+fn parse_if_stmt() -> ast::Stmt {
+    let start = ps_pos
+    expect("if")
+    if at("let") {
+        refuse("`if let`")
+    }
+    let cond = parse_expr()
+    let then = parse_block()
+    let els: Vec<ast::Stmt> = else_branch()
+    return ast::Stmt::IfStmt(ast::IfStmt {
+        base: base_from(start),
+        cond: one_expr(cond),
+        then: one_block(then),
+        else_: els,
+    })
+}
+
+fn parse_while_stmt() -> ast::Stmt {
+    let start = ps_pos
+    expect("while")
+    if at("let") {
+        refuse("`while let`")
+    }
+    let cond = parse_expr()
+    let body = parse_block()
+    return ast::Stmt::WhileStmt(ast::WhileStmt {
+        base: base_from(start),
+        cond: one_expr(cond),
+        body: one_block(body),
+        label: "",
+    })
+}
+
+fn is_assign_op() -> bool {
+    if at("=") || at("+=") || at("-=") || at("*=") || at("/=") || at("%=") {
+        return true
+    }
+    if at("&=") || at("|=") || at("^=") || at("<<=") || at(">>=") {
+        return true
+    }
+    return false
+}
+
+fn assign_op_text() -> String {
+    if at("+=") {
+        return "+="
+    }
+    if at("-=") {
+        return "-="
+    }
+    if at("*=") {
+        return "*="
+    }
+    if at("/=") {
+        return "/="
+    }
+    if at("%=") {
+        return "%="
+    }
+    if at("&=") {
+        return "&="
+    }
+    if at("|=") {
+        return "|="
+    }
+    if at("^=") {
+        return "^="
+    }
+    if at("<<=") {
+        return "<<="
+    }
+    if at(">>=") {
+        return ">>="
+    }
+    return "="
+}
+
+// parse_expr_stmt is parseExprStmt: an assignment is statement-level only, so the
+// expression is parsed first and the operator decides which node is built. The
+// base span is taken after the `;` is consumed, as spanFrom(startTok) is.
+fn parse_expr_stmt() -> ast::Stmt {
+    let start = ps_pos
+    let x = parse_expr()
+    if is_assign_op() {
+        let op = assign_op_text()
+        bump()
+        let v = parse_expr()
+        if at(";") {
+            bump()
+        }
+        return ast::Stmt::AssignStmt(ast::AssignStmt {
+            base: base_from(start),
+            target: one_expr(x),
+            op: op,
+            value: one_expr(v),
+        })
+    }
+    let mut semi: bool = false
+    if at(";") {
+        semi = true
+        bump()
+    }
+    return ast::Stmt::ExprStmt(ast::ExprStmt { base: base_from(start), x: one_expr(x), semi: semi })
+}
+
+// ---- patterns ----
+//
+// The subset the statements above need: `_`, an identifier binding (with `mut`),
+// a literal, and a tuple. Everything else in pkg/parser's pattern grammar
+// (struct, enum, array, range, `@` bindings, `..` rest) is refused.
+
+fn parse_pattern() -> ast::Pattern {
+    let start = ps_pos
+    let pat = parse_pattern_atom()
+    if at("|") {
+        let mut alts: Vec<ast::Pattern> = new_patterns()
+        alts.push(pat)
+        while at("|") {
+            bump()
+            alts.push(parse_pattern_atom())
+        }
+        return ast::Pattern::OrPattern(ast::OrPattern {
+            base: ast::Base { s: ast::Span { start: pos_start(start), end: cur_start() } },
+            alts: alts,
+        })
+    }
+    return pat
+}
+
+fn is_lit_token() -> bool {
+    if at("INT") || at("FLOAT") || at("BOOL") || at("NULL") {
+        return true
+    }
+    if at("STRING") || at("RAWSTRING") || at("RUNE") {
+        return true
+    }
+    return false
+}
+
+fn parse_pattern_atom() -> ast::Pattern {
+    let start = ps_pos
+    if at("_") {
+        bump()
+        return ast::Pattern::WildPattern(ast::WildPattern { base: base_from(start) })
+    }
+    if at("mut") {
+        bump()
+        if !at("IDENT") {
+            refuse("`mut` in a pattern followed by anything but a name")
+        }
+        let name_i = ps_pos
+        bump()
+        return ast::Pattern::IdentPattern(ast::IdentPattern {
+            base: base_from(start),
+            name: text_of(name_i),
+            is_mut: true,
+            is_ref: false,
+            is_wild: false,
+        })
+    }
+    if at("IDENT") {
+        let name_i = ps_pos
+        bump()
+        // A path after a name (`Shape::Circle(..)`) is an enum pattern, and a
+        // `{` after it is a struct pattern; both are outside this slice.
+        if at("::") || at("{") || at("(") || at("[") {
+            refuse("a path, struct or enum pattern")
+        }
+        return ast::Pattern::IdentPattern(ast::IdentPattern {
+            base: base_from(start),
+            name: text_of(name_i),
+            is_mut: false,
+            is_ref: false,
+            is_wild: false,
+        })
+    }
+    if is_lit_token() {
+        let lit = parse_lit()
+        return ast::Pattern::LitPattern(ast::LitPattern { base: base_from(start), value: one_expr(lit) })
+    }
+    if at("(") {
+        bump()
+        let mut subs: Vec<ast::Pattern> = new_patterns()
+        while !at(")") && !at("EOF") {
+            subs.push(parse_pattern())
+            if !at(",") {
+                break
+            }
+            bump()
+        }
+        expect(")")
+        return ast::Pattern::TuplePattern(ast::TuplePattern {
+            base: base_from(start),
+            subs: subs,
+            has_rest: false,
+            rest_index: -1,
+        })
+    }
+    refuse("this pattern")
+    return ast::Pattern::WildPattern(ast::WildPattern { base: base_from(start) })
+}
+
+// ---- expressions ----
+//
+// pkg/parser/parser_expressions.go. The ladder is written as one function per
+// precedence level, each consuming its operator and recursing for the rest of the
+// chain, because a conditionally reassigned `let mut` local is miscompiled today;
+// the accumulator is the argument of the recursive call instead.
+
+// lstart is the start position of the expression just built. Every construction
+// below funnels through mk/mkp, so this is the node's own start.
+fn lstart() -> ast::Position {
+    return pos_make(ps_e_sl, ps_e_sc, ps_e_so)
+}
+
+// mk_bin builds a BinaryExpr whose base is spanFromExpr(left): it starts where
+// the left operand starts and ends where the next unconsumed token starts.
+fn mk_bin(left: ast::Expr, lp: ast::Position, op: &str, right: ast::Expr) -> ast::Expr {
+    return mkp(ast::Expr::BinaryExpr(ast::BinaryExpr {
+        base: ast::Base { s: ast::Span { start: lp, end: cur_start() } },
+        op: op,
+        l: one_expr(left),
+        r: one_expr(right),
+    }), lp)
+}
+
+fn parse_expr() -> ast::Expr {
+    let left = parse_or()
+    if at("..") || at("..=") {
+        refuse("a range expression")
+    }
+    return left
+}
+
+fn parse_or() -> ast::Expr {
+    let left = parse_and()
+    if at("||") {
+        let lp = lstart()
+        bump()
+        return parse_or_tail(left, lp, parse_and())
+    }
+    return left
+}
+
+fn parse_or_tail(left: ast::Expr, lp: ast::Position, right: ast::Expr) -> ast::Expr {
+    let node = mk_bin(left, lp, "||", right)
+    if at("||") {
+        let np = lstart()
+        bump()
+        return parse_or_tail(node, np, parse_and())
+    }
+    return node
+}
+
+fn parse_and() -> ast::Expr {
+    let left = parse_equality()
+    if at("&&") {
+        let lp = lstart()
+        bump()
+        return parse_and_tail(left, lp, parse_equality())
+    }
+    return left
+}
+
+fn parse_and_tail(left: ast::Expr, lp: ast::Position, right: ast::Expr) -> ast::Expr {
+    let node = mk_bin(left, lp, "&&", right)
+    if at("&&") {
+        let np = lstart()
+        bump()
+        return parse_and_tail(node, np, parse_equality())
+    }
+    return node
+}
+
+fn parse_equality() -> ast::Expr {
+    let left = parse_comparison()
+    if at("==") || at("!=") {
+        let mut op: String = "=="
+        if at("!=") {
+            op = "!="
+        }
+        let lp = lstart()
+        bump()
+        return parse_equality_tail(left, lp, op, parse_comparison())
+    }
+    return left
+}
+
+fn parse_equality_tail(left: ast::Expr, lp: ast::Position, op: String, right: ast::Expr) -> ast::Expr {
+    let node = mk_bin(left, lp, op, right)
+    if at("==") || at("!=") {
+        let mut nop: String = "=="
+        if at("!=") {
+            nop = "!="
+        }
+        let np = lstart()
+        bump()
+        return parse_equality_tail(node, np, nop, parse_comparison())
+    }
+    return node
+}
+
+fn comparison_op() -> String {
+    if at("<=") {
+        return "<="
+    }
+    if at(">=") {
+        return ">="
+    }
+    if at("<") {
+        return "<"
+    }
+    if at(">") {
+        return ">"
+    }
+    return ""
+}
+
+fn parse_comparison() -> ast::Expr {
+    let left = parse_bit_or()
+    let op = comparison_op()
+    if byte_len(op) > 0 {
+        let lp = lstart()
+        bump()
+        return parse_comparison_tail(left, lp, op, parse_bit_or())
+    }
+    return left
+}
+
+fn parse_comparison_tail(left: ast::Expr, lp: ast::Position, op: String, right: ast::Expr) -> ast::Expr {
+    let node = mk_bin(left, lp, op, right)
+    let nop = comparison_op()
+    if byte_len(nop) > 0 {
+        let np = lstart()
+        bump()
+        return parse_comparison_tail(node, np, nop, parse_bit_or())
+    }
+    return node
+}
+
+fn parse_bit_or() -> ast::Expr {
+    let left = parse_bit_xor()
+    if at("|") {
+        let lp = lstart()
+        bump()
+        return parse_bit_or_tail(left, lp, parse_bit_xor())
+    }
+    return left
+}
+
+fn parse_bit_or_tail(left: ast::Expr, lp: ast::Position, right: ast::Expr) -> ast::Expr {
+    let node = mk_bin(left, lp, "|", right)
+    if at("|") {
+        let np = lstart()
+        bump()
+        return parse_bit_or_tail(node, np, parse_bit_xor())
+    }
+    return node
+}
+
+fn parse_bit_xor() -> ast::Expr {
+    let left = parse_bit_and()
+    if at("^") {
+        let lp = lstart()
+        bump()
+        return parse_bit_xor_tail(left, lp, parse_bit_and())
+    }
+    return left
+}
+
+fn parse_bit_xor_tail(left: ast::Expr, lp: ast::Position, right: ast::Expr) -> ast::Expr {
+    let node = mk_bin(left, lp, "^", right)
+    if at("^") {
+        let np = lstart()
+        bump()
+        return parse_bit_xor_tail(node, np, parse_bit_and())
+    }
+    return node
+}
+
+fn parse_bit_and() -> ast::Expr {
+    let left = parse_shift()
+    if at("&") {
+        let lp = lstart()
+        bump()
+        return parse_bit_and_tail(left, lp, parse_shift())
+    }
+    return left
+}
+
+fn parse_bit_and_tail(left: ast::Expr, lp: ast::Position, right: ast::Expr) -> ast::Expr {
+    let node = mk_bin(left, lp, "&", right)
+    if at("&") {
+        let np = lstart()
+        bump()
+        return parse_bit_and_tail(node, np, parse_shift())
+    }
+    return node
+}
+
+fn parse_shift() -> ast::Expr {
+    let left = parse_add()
+    if at("<<") || at(">>") {
+        let mut op: String = "<<"
+        if at(">>") {
+            op = ">>"
+        }
+        let lp = lstart()
+        bump()
+        return parse_shift_tail(left, lp, op, parse_add())
+    }
+    return left
+}
+
+fn parse_shift_tail(left: ast::Expr, lp: ast::Position, op: String, right: ast::Expr) -> ast::Expr {
+    let node = mk_bin(left, lp, op, right)
+    if at("<<") || at(">>") {
+        let mut nop: String = "<<"
+        if at(">>") {
+            nop = ">>"
+        }
+        let np = lstart()
+        bump()
+        return parse_shift_tail(node, np, nop, parse_add())
+    }
+    return node
+}
+
+fn parse_add() -> ast::Expr {
+    let left = parse_mul()
+    if at("+") || at("-") {
+        let mut op: String = "+"
+        if at("-") {
+            op = "-"
+        }
+        let lp = lstart()
+        bump()
+        return parse_add_tail(left, lp, op, parse_mul())
+    }
+    return left
+}
+
+fn parse_add_tail(left: ast::Expr, lp: ast::Position, op: String, right: ast::Expr) -> ast::Expr {
+    let node = mk_bin(left, lp, op, right)
+    if at("+") || at("-") {
+        let mut nop: String = "+"
+        if at("-") {
+            nop = "-"
+        }
+        let np = lstart()
+        bump()
+        return parse_add_tail(node, np, nop, parse_mul())
+    }
+    return node
+}
+
+fn mul_op() -> String {
+    if at("*") {
+        return "*"
+    }
+    if at("/") {
+        return "/"
+    }
+    if at("%") {
+        return "%"
+    }
+    return ""
+}
+
+fn parse_mul() -> ast::Expr {
+    let left = parse_unary()
+    let op = mul_op()
+    if byte_len(op) > 0 {
+        let lp = lstart()
+        bump()
+        return parse_mul_tail(left, lp, op, parse_unary())
+    }
+    return left
+}
+
+fn parse_mul_tail(left: ast::Expr, lp: ast::Position, op: String, right: ast::Expr) -> ast::Expr {
+    let node = mk_bin(left, lp, op, right)
+    let nop = mul_op()
+    if byte_len(nop) > 0 {
+        let np = lstart()
+        bump()
+        return parse_mul_tail(node, np, nop, parse_unary())
+    }
+    return node
+}
+
+// parse_unary is parseUnary: the operators that bind tighter than a binary one.
+// Each node's base is spanFrom(startTok), taken after the operand is parsed.
+fn parse_unary() -> ast::Expr {
+    let start = ps_pos
+    if at("-") || at("!") {
+        let mut op: String = "-"
+        if at("!") {
+            op = "!"
+        }
+        bump()
+        let x = parse_unary()
+        return mk(ast::Expr::UnaryExpr(ast::UnaryExpr {
+            base: ast::Base { s: span_from(start) },
+            op: op,
+            x: one_expr(x),
+        }), start)
+    }
+    if at("&") {
+        bump()
+        let mut is_mut: bool = false
+        if at("mut") {
+            is_mut = true
+            bump()
+        }
+        let x = parse_unary()
+        return mk(ast::Expr::RefExpr(ast::RefExpr {
+            base: ast::Base { s: span_from(start) },
+            inner: one_expr(x),
+            is_mut: is_mut,
+        }), start)
+    }
+    if at("*") {
+        bump()
+        let x = parse_unary()
+        return mk(ast::Expr::DerefExpr(ast::DerefExpr {
+            base: ast::Base { s: span_from(start) },
+            inner: one_expr(x),
+        }), start)
+    }
+    if at("move") {
+        bump()
+        let x = parse_unary()
+        return mk(ast::Expr::MoveExpr(ast::MoveExpr {
+            base: ast::Base { s: span_from(start) },
+            inner: one_expr(x),
+        }), start)
+    }
+    if at("await") {
+        bump()
+        let x = parse_unary()
+        return mk(ast::Expr::AwaitExpr(ast::AwaitExpr {
+            base: ast::Base { s: span_from(start) },
+            inner: one_expr(x),
+        }), start)
+    }
+    return parse_postfix()
+}
+
+// bracket_on_new_line is pkg/parser's bracketOnNewLine: a `(` or `[` on a line
+// after the previous token's end begins a new statement instead of continuing the
+// expression, which is what lets `(a, b) = (b, a)` follow `let a = 1`.
+fn bracket_on_new_line() -> bool {
+    if ps_pos == 0 {
+        return false
+    }
+    return lexer::tk_sl(ps_pos) > lexer::tk_el(ps_pos - 1)
+}
+
+fn parse_postfix() -> ast::Expr {
+    let x = parse_primary()
+    return apply_postfix(x)
+}
+
+// parse_call_args is parseCallArgs: each argument is `ident: expr` or `expr`, and
+// both the structured RawArgs (source order, named/positional kept apart) and the
+// flat ordered Args list are built, because the dump prints both.
+fn parse_call_args() -> Vec<ast::CallArg> {
+    let mut raw: Vec<ast::CallArg> = new_callargs()
+    while !at(")") && !at("EOF") {
+        if at("IDENT") && ttext(k2(1), ":") {
+            let name_i = ps_pos
+            bump()
+            bump()
+            let v = parse_expr()
+            raw.push(ast::CallArg { span_: tok_span(name_i), name: text_of(name_i), expr: one_expr(v) })
+        } else {
+            let a_i = ps_pos
+            let v = parse_expr()
+            raw.push(ast::CallArg { span_: tok_span(a_i), name: "", expr: one_expr(v) })
+        }
+        if !at(",") {
+            break
+        }
+        bump()
+    }
+    expect(")")
+    return raw
+}
+
+// arg_exprs is the flat Args list of a parsed argument list: the same values, in
+// source order. It reads each expression back out of the RawArgs entry rather
+// than moving it, because the CallExpr carries both lists.
+fn arg_exprs(raw: Vec<ast::CallArg>) -> Vec<ast::Expr> {
+    let mut out: Vec<ast::Expr> = new_exprs()
+    let mut i: i64 = 0
+    while i < (raw.len()) as i64 {
+        out.push(raw.get(i).expr.get(0))
+        i = i + 1
+    }
+    return out
+}
+
+fn int_of_digits(s: &str) -> i64 {
+    let n = byte_len(s)
+    let mut i: i64 = 0
+    let mut acc: i64 = 0
+    while i < n {
+        let c = byte_at(s, i) as i64
+        if c < 48 || c > 57 {
+            break
+        }
+        acc = acc * 10 + (c - 48)
+        i = i + 1
+    }
+    return acc
+}
+
+// apply_postfix is applyPostfix: calls, field and tuple-field access, method calls
+// and indexing, each node's base starting at its operator token. The loop is
+// recursion over the expression built so far.
+fn apply_postfix(x: ast::Expr) -> ast::Expr {
+    if at("(") || at("[") {
+        if bracket_on_new_line() {
+            return x
+        }
+    }
+    if at("(") {
+        let pt = ps_pos
+        bump()
+        let raw = parse_call_args()
+        let ordered = arg_exprs(raw)
+        return apply_postfix(mk(ast::Expr::CallExpr(ast::CallExpr {
+            base: ast::Base { s: span_from(pt) },
+            callee: one_expr(x),
+            args: ordered,
+            raw_args: raw,
+        }), pt))
+    }
+    if at("[") {
+        let pt = ps_pos
+        bump()
+        let idx = parse_expr()
+        expect("]")
+        return apply_postfix(mk(ast::Expr::IndexExpr(ast::IndexExpr {
+            base: ast::Base { s: span_from(pt) },
+            recv: one_expr(x),
+            idx: one_expr(idx),
+        }), pt))
+    }
+    if at(".") {
+        let pt = ps_pos
+        bump()
+        if at("INT") {
+            let t_i = ps_pos
+            bump()
+            return apply_postfix(mk(ast::Expr::TupleFieldExpr(ast::TupleFieldExpr {
+                base: ast::Base { s: span_from(pt) },
+                recv: one_expr(x),
+                idx: int_of_digits(text_of(t_i)),
+            }), pt))
+        }
+        if at("IDENT") {
+            let name_i = ps_pos
+            bump()
+            let name = text_of(name_i)
+            if at("(") {
+                bump()
+                let raw = parse_call_args()
+                let ordered = arg_exprs(raw)
+                return apply_postfix(mk(ast::Expr::MethodCallExpr(ast::MethodCallExpr {
+                    base: ast::Base { s: span_from(pt) },
+                    recv: one_expr(x),
+                    method: name,
+                    args: ordered,
+                    raw_args: raw,
+                    generic_args: new_types(),
+                }), pt))
+            }
+            return apply_postfix(mk(ast::Expr::FieldExpr(ast::FieldExpr {
+                base: ast::Base { s: span_from(pt) },
+                recv: one_expr(x),
+                field: name,
+            }), pt))
+        }
+        refuse("this field access")
+    }
+    if at("?") {
+        refuse("the `?` operator")
+    }
+    if at("as") {
+        refuse("a cast")
+    }
+    return x
+}
+
+// ---- primary expressions ----
+
+fn parse_primary() -> ast::Expr {
+    let start = ps_pos
+    if is_lit_token() {
+        return parse_lit()
+    }
+    if at("FSTRING") {
+        refuse("an interpolated f-string")
+    }
+    if at("BYTESTRING") || at("RAWBYTESTRING") {
+        refuse("a byte-string literal")
+    }
+    if at("IDENT") || at("nova") || at("self") || at("Self") {
+        return parse_path_expr()
+    }
+    if at("(") {
+        bump()
+        if at(")") {
+            bump()
+            return mk(ast::Expr::UnitLit(ast::UnitLit { base: ast::Base { s: span_from(start) } }), start)
+        }
+        let first = parse_expr()
+        if at("for") {
+            refuse("a tuple comprehension")
+        }
+        if at(",") {
+            let mut elems: Vec<ast::Expr> = new_exprs()
+            elems.push(first)
+            while at(",") {
+                bump()
+                if at(")") {
+                    break
+                }
+                elems.push(parse_expr())
+            }
+            expect(")")
+            return mk(ast::Expr::TupleLit(ast::TupleLit {
+                base: ast::Base { s: span_from(start) },
+                elems: elems,
+            }), start)
+        }
+        expect(")")
+        return first
+    }
+    if at("[") {
+        bump()
+        let first = parse_expr()
+        if at(";") {
+            refuse("the array repeat form")
+        }
+        if at("for") {
+            refuse("an array comprehension")
+        }
+        let mut elems: Vec<ast::Expr> = new_exprs()
+        elems.push(first)
+        while at(",") {
+            bump()
+            if at("]") {
+                break
+            }
+            elems.push(parse_expr())
+        }
+        expect("]")
+        return mk(ast::Expr::ArrayLit(ast::ArrayLit {
+            base: ast::Base { s: span_from(start) },
+            elems: elems,
+            repeat_val: new_exprs(),
+            repeat_cnt: new_exprs(),
+        }), start)
+    }
+    if at("{") {
+        refuse("a block, set or map comprehension in expression position")
+    }
+    if at("if") || at("for") || at("match") || at("while") || at("loop") || at("try") {
+        refuse("this keyword in expression position")
+    }
+    if at("|") || at("||") {
+        refuse("a closure")
+    }
+    refuse("this expression")
+    return ast::Expr::UnitLit(ast::UnitLit { base: base_from(start) })
+}
+
+// parse_path_expr reads a path expression: one or more segments joined by `::`.
+// A turbofish type-argument list or a struct-literal body after the path is
+// outside this slice.
+fn parse_path_expr() -> ast::Expr {
+    let start = ps_pos
+    let mut parts: Vec<String> = new_strings()
+    parts.push(text_of(ps_pos))
+    bump()
+    while at("::") {
+        bump()
+        if at("IDENT") || at("self") || at("Self") || at("nova") || at("super") {
+            parts.push(text_of(ps_pos))
+            bump()
+            continue
+        }
+        refuse("this path segment")
+    }
+    if at("[") {
+        refuse("a turbofish type-argument list")
+    }
+    if at("{") {
+        refuse("a struct literal")
+    }
+    return mk(ast::Expr::Ident(ast::Ident {
+        base: ast::Base { s: span_from(start) },
+        path: parts,
+        turbofish_type_args: new_types(),
+        turbofish_args: new_turbofish(),
+    }), start)
+}
+
+// ---- literals ----
+
+// digit_val is one digit's value in any base up to 16, or -1 when c is not a
+// digit (the start of a type suffix, or the end of the magnitude).
+fn digit_val(c: i64) -> i64 {
+    if c >= 48 && c <= 57 {
+        return c - 48
+    }
+    if c >= 97 && c <= 102 {
+        return c - 87
+    }
+    if c >= 65 && c <= 70 {
+        return c - 55
+    }
+    return -1
+}
+
+// int_magnitude is pkg/lexer's integer value: the digits of the literal in its
+// own base (0x/0o/0b prefixes, `_` separators skipped), stopping at the type
+// suffix. It is unsigned because u64 is wider than i64 (parseIntRaw).
+fn int_magnitude(raw: &str) -> u64 {
+    let n = byte_len(raw)
+    let mut i: i64 = 0
+    let mut base: u64 = 10
+    if n >= 2 && byte_at(raw, 0) as i64 == 48 {
+        let c1 = byte_at(raw, 1) as i64
+        if c1 == 120 {
+            base = 16
+            i = 2
+        } else if c1 == 111 {
+            base = 8
+            i = 2
+        } else if c1 == 98 {
+            base = 2
+            i = 2
+        }
+    }
+    let mut acc: u64 = 0
+    while i < n {
+        let c = byte_at(raw, i) as i64
+        if c == 95 {
+            i = i + 1
+            continue
+        }
+        let d = digit_val(c)
+        if d < 0 {
+            break
+        }
+        if d as u64 >= base {
+            break
+        }
+        acc = acc * base + d as u64
+        i = i + 1
+    }
+    return acc
+}
+
+// float_prefix_len is how much of a float literal is its number: everything up to
+// the `f32`/`f64` suffix, which strtod would not accept.
+fn float_prefix_len(raw: &str) -> i64 {
+    let n = byte_len(raw)
+    if n >= 3 {
+        let a = byte_at(raw, n - 3) as i64
+        let b = byte_at(raw, n - 2) as i64
+        let c = byte_at(raw, n - 1) as i64
+        if a == 102 && (b == 51 || b == 54) && c == 50 {
+            return n - 3
+        }
+    }
+    return n
+}
+
+// float_value is the literal's f64 value, read by strtod over a NUL-terminated
+// copy of the number, which is exactly what strconv.ParseFloat does for the
+// spellings the lexer accepts.
+fn float_value(raw: &str) -> f64 {
+    let n = float_prefix_len(raw)
+    let buf = malloc((n + 1) as usize)
+    let mut i: i64 = 0
+    while i < n {
+        *(buf + i) = byte_at(raw, i)
+        i = i + 1
+    }
+    *(buf + n) = 0u8
+    return strtod(buf, buf)
+}
+
+// decode_string is the decoded value of a string literal: the text between the
+// quotes with the escapes pkg/lexer resolves. `\x`/`\u{}` escapes are refused
+// rather than guessed at, because the dump prints the decoded bytes.
+fn decode_string(raw: &str, from: i64, to: i64) -> String {
+    let mut out: String = String::new()
+    let mut i: i64 = from
+    let mut run: i64 = from
+    while i < to {
+        if byte_at(raw, i) as i64 == 92 {
+            if run < i {
+                out.push_str(raw[run..i])
+            }
+            if i + 1 >= to {
+                refuse("a trailing backslash in a string literal")
+            }
+            let e = byte_at(raw, i + 1) as i64
+            if e == 110 {
+                out.push_str("\n")
+            } else if e == 116 {
+                out.push_str("\t")
+            } else if e == 114 {
+                out.push_str("\r")
+            } else if e == 92 {
+                out.push_str("\\")
+            } else if e == 34 {
+                out.push_str("\"")
+            } else if e == 39 {
+                out.push_str("'")
+            } else {
+                refuse("this escape sequence in a string literal")
+            }
+            i = i + 2
+            run = i
+            continue
+        }
+        i = i + 1
+    }
+    if run < to {
+        out.push_str(raw[run..to])
+    }
+    return out
+}
+
+// rune_value decodes the single character between a rune literal's quotes into
+// its scalar value. The escapes pkg/lexer resolves are the same set the string
+// decoder handles.
+fn rune_value(raw: &str, from: i64, to: i64) -> i64 {
+    if from >= to {
+        return 0
+    }
+    if byte_at(raw, from) as i64 == 92 {
+        let e = byte_at(raw, from + 1) as i64
+        if e == 110 {
+            return 10
+        }
+        if e == 116 {
+            return 9
+        }
+        if e == 114 {
+            return 13
+        }
+        if e == 92 {
+            return 92
+        }
+        if e == 34 {
+            return 34
+        }
+        if e == 39 {
+            return 39
+        }
+        if e == 48 {
+            return 0
+        }
+        refuse("this escape sequence in a character literal")
+    }
+    let b0 = byte_at(raw, from) as i64
+    if b0 < 128 {
+        return b0
+    }
+    if b0 >= 194 && b0 <= 223 && from + 1 < to {
+        return (b0 - 192) * 64 + ((byte_at(raw, from + 1) as i64) - 128)
+    }
+    if b0 >= 224 && b0 <= 239 && from + 2 < to {
+        return (b0 - 224) * 4096 + ((byte_at(raw, from + 1) as i64) - 128) * 64 + ((byte_at(raw, from + 2) as i64) - 128)
+    }
+    if b0 >= 240 && from + 3 < to {
+        return (b0 - 240) * 262144 + ((byte_at(raw, from + 1) as i64) - 128) * 4096 + ((byte_at(raw, from + 2) as i64) - 128) * 64 + ((byte_at(raw, from + 3) as i64) - 128)
+    }
+    return 65533
+}
+
+// parse_lit is parseLit: one literal token to its node. The base is the token's
+// own span, not spanFrom, because a literal ends where its token ends.
+fn parse_lit() -> ast::Expr {
+    let i = ps_pos
+    let raw = text_of(i)
+    let n = byte_len(raw)
+    let b = ast::Base { s: tok_span(i) }
+    if at("INT") {
+        bump()
+        let v = int_magnitude(raw)
+        let mut value: i64 = 0
+        let mut big: bool = false
+        if v <= 9223372036854775807 {
+            value = v as i64
+        } else {
+            big = true
+        }
+        return ast::Expr::IntLit(ast::IntLit { base: b, raw: raw, value: value, u_val: v, big: big })
+    }
+    if at("FLOAT") {
+        bump()
+        return ast::Expr::FloatLit(ast::FloatLit { base: b, raw: raw, value: float_value(raw) })
+    }
+    if at("STRING") {
+        bump()
+        return ast::Expr::StringLit(ast::StringLit {
+            base: b,
+            value: decode_string(raw, 1, n - 1),
+        })
+    }
+    if at("RAWSTRING") {
+        bump()
+        // An `r"..."` / `r#"..."#` has no escapes: its value is the raw text
+        // between the quotes, with the `r` and any `#` delimiters removed.
+        let mut from: i64 = 1
+        while from < n && byte_at(raw, from) as i64 == 35 {
+            from = from + 1
+        }
+        let mut to: i64 = n - 1
+        while to > from && byte_at(raw, to) as i64 == 35 {
+            to = to - 1
+        }
+        if from < n && byte_at(raw, from) as i64 == 34 {
+            from = from + 1
+        }
+        return ast::Expr::StringLit(ast::StringLit { base: b, value: decode_string(raw, from, to) })
+    }
+    if at("RUNE") {
+        bump()
+        return ast::Expr::CharLit(ast::CharLit {
+            base: b,
+            value: rune_value(raw, 1, n - 1) as i32,
+        })
+    }
+    if at("BOOL") {
+        bump()
+        let mut t: bool = false
+        if ttext(raw, "true") {
+            t = true
+        }
+        return ast::Expr::BoolLit(ast::BoolLit { base: b, value: t })
+    }
+    if at("NULL") {
+        bump()
+        return ast::Expr::Ident(ast::Ident {
+            base: b,
+            path: one_str("null"),
+            turbofish_type_args: new_types(),
+            turbofish_args: new_turbofish(),
+        })
+    }
+    refuse("this literal")
+    return ast::Expr::UnitLit(ast::UnitLit { base: b })
+}
+
+// ---- type spans ----
+
+// span_of_type is ast.Type's Span(): every type node embeds a Base, so its span
+// is that base's span. It is an accessor because Kova has no methods on the
+// generated enum.
+fn span_of_type(t: ast::Type) -> ast::Span {
+    match t {
+        ast::Type::NamedType(n) => {
+            return n.base.s
+        },
+        ast::Type::PrimitiveType(n) => {
+            return n.base.s
+        },
+        ast::Type::RefType(n) => {
+            return n.base.s
+        },
+        ast::Type::PtrType(n) => {
+            return n.base.s
+        },
+        ast::Type::ArrayType(n) => {
+            return n.base.s
+        },
+        ast::Type::SliceType(n) => {
+            return n.base.s
+        },
+        ast::Type::TupleType(n) => {
+            return n.base.s
+        },
+        ast::Type::FnType(n) => {
+            return n.base.s
+        },
+        ast::Type::FnTraitType(n) => {
+            return n.base.s
+        },
+        ast::Type::GenericTypeParam(n) => {
+            return n.base.s
+        },
+        ast::Type::SelfType(n) => {
+            return n.base.s
+        },
+        ast::Type::UnitType(n) => {
+            return n.base.s
+        },
+        ast::Type::ComptimeTypeArg(n) => {
+            return n.base.s
+        },
+        ast::Type::ProjectionType(n) => {
+            return n.base.s
+        },
+    }
+    return zero_span()
+}

@@ -1,0 +1,99 @@
+// tokdump.kova - print the *recorded* token stream, not the printed one.
+//
+// compiler/lexer.kova has two outputs for the same scan: the protocol lines
+// (`t <span> <KIND> "<value>"`, what `MODE tokens` writes, verified against
+// stage-0 by pkg/harness/frontend_parity_test.go) and the record it keeps for
+// the parser (`tk_count()` plus the kind and span accessors). The record exists
+// so compiler/parser.kova can look a token up by index instead of re-lexing, and
+// the danger it introduces is drift: a second description of the same tokens
+// that nobody checks.
+//
+// This program is the check. It lexes each path from stdin, throws the protocol
+// text away with lexer::reset(), and prints one line per *recorded* token --
+// span and kind rebuilt from the record alone. pkg/harness/token_record_test.go
+// compares those lines against stage-0's for every fixture, so a record that
+// disagrees with the printed stream (a wrong kind id, a span taken before
+// resolve() moved, an off-by-one in the slot layout) fails there and names the
+// token.
+//
+// Values are deliberately not printed: the record holds kinds and spans, and the
+// parser reads text by slicing the source at a token's offsets, so there is no
+// value to compare.
+
+mod lexer;
+
+use std::io;
+use std::fs;
+
+extern "C" fn exit(code: i32);
+
+// next_line is read_line_result with I/O errors treated as end of stream: the
+// protocol has no way to ask for a line twice.
+fn next_line() -> Option<String> {
+    let r = io::read_line_result()
+    if r.is_err() {
+        return None[String]()
+    }
+    return r.unwrap()
+}
+
+// dump_file lexes one path and prints its recorded tokens. A read failure is
+// reported on stderr and turns into a non-zero exit status, the same shape as
+// compiler/main.kova: a missing file is an environment error, not a token
+// difference.
+fn dump_file(path: String) -> bool {
+    let res = fs::read_to_string(path)
+    if res.is_err() {
+        io::eprintln("tokdump: cannot read " + path)
+        return false
+    }
+    let src = res.unwrap()
+    lexer::reset()
+    lexer::lex(src)
+    // Drop the protocol text: this program reports the record, and printing both
+    // would let one mask a bug in the other.
+    lexer::reset()
+    let n = lexer::tk_count()
+    let mut i: i64 = 0
+    while i < n {
+        lexer::put("t ")
+        lexer::put_num(lexer::tk_sl(i))
+        lexer::put(":")
+        lexer::put_num(lexer::tk_sc(i))
+        lexer::put("-")
+        lexer::put_num(lexer::tk_el(i))
+        lexer::put(":")
+        lexer::put_num(lexer::tk_ec(i))
+        lexer::put("@")
+        lexer::put_num(lexer::tk_so(i))
+        lexer::put("-")
+        lexer::put_num(lexer::tk_eo(i))
+        lexer::put(" ")
+        lexer::put(lexer::tk_kind_name(i))
+        lexer::put("\n")
+        i = i + 1
+    }
+    lexer::flush()
+    return true
+}
+
+fn main() {
+    let mut status: i64 = 0
+    let mut go: bool = true
+    while go {
+        let cur = next_line()
+        if cur.is_none() {
+            go = false
+        } else {
+            let line = cur.unwrap()
+            if byte_len(line) > 0 {
+                if !dump_file(line) {
+                    status = 1
+                }
+            }
+        }
+    }
+    if status != 0 {
+        exit(status as i32)
+    }
+}

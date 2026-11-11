@@ -20,6 +20,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/kova/kova-compiler/pkg/lexer"
 )
 
 // repoRoot returns the directory holding go.mod, which is the working directory
@@ -126,5 +128,101 @@ func TestUpToDateMirrorProducesNoReport(t *testing.T) {
 	}
 	if report := checkStale(dir, files); report != "" {
 		t.Fatalf("a re-written mirror was reported stale:\n%s", report)
+	}
+}
+
+// TestDumpEntryNamesAvoidKeywords pins the second way the generated files went
+// stale: compiler/dump.kova did not parse at all.
+//
+// The freshness guard above compares generated text with committed text, so it
+// was perfectly happy with a file that no Kova compiler could read. The entry
+// points were named by lowercasing the node type (`Attribute` -> `attribute`,
+// `Type` -> `type`, `Match` -> `match`, ...) and Kova rejects a function named
+// by a reserved word: importing the module failed with
+//
+//	E-PARSE-006: expected function name, found keyword `attribute`
+//
+// at line 40 and the same for `type` at line 472. The fix is the `dump_` prefix
+// in entryName, and this test is what keeps it: every emitted entry point has to
+// be a `dump_`-prefixed identifier, and entryName has to stay clear of every
+// spelling in kovaKeywords even if the prefix is ever changed.
+func TestDumpEntryNamesAvoidKeywords(t *testing.T) {
+	files := generatedAt(t)
+	dump, ok := files["dump.kova"]
+	if !ok {
+		t.Fatalf("the generator produced no dump.kova")
+	}
+
+	// Every public function in the generated dumper is an entry point.
+	entries := 0
+	for _, line := range strings.Split(dump, "\n") {
+		rest, found := strings.CutPrefix(line, "pub fn ")
+		if !found {
+			continue
+		}
+		name, _, found := strings.Cut(rest, "(")
+		if !found {
+			t.Fatalf("cannot read a function name out of %q", line)
+		}
+		entries++
+		if !strings.HasPrefix(name, "dump_") {
+			t.Errorf("entry point %q does not carry the dump_ prefix: a bare lowercased node name can be a Kova keyword", name)
+		}
+		if kovaKeywords[name] {
+			t.Errorf("entry point %q is a Kova keyword: importing the module would fail with E-PARSE-006", name)
+		}
+	}
+	// The dumper is generated for every node type; a handful of entry points
+	// would mean the sweep above passed by looking at almost nothing.
+	if entries < 100 {
+		t.Fatalf("found only %d entry points in dump.kova; the keyword sweep would be vacuous", entries)
+	}
+
+	// And the naming rule itself, over the node names the generator sees, so a
+	// future edit to entryName is caught even for a node that has no wrapper
+	// (an enum, whose dump function is private).
+	ps := newParser()
+	for _, dir := range []string{"pkg/diagnostics", "pkg/ast"} {
+		if err := ps.addDir(dir); err != nil {
+			t.Fatalf("reading %s: %v", dir, err)
+		}
+	}
+	ps.build()
+	ps.resolve()
+	if len(ps.m.byName) < 100 {
+		t.Fatalf("the model holds only %d names; the entryName sweep would be vacuous", len(ps.m.byName))
+	}
+	for name := range ps.m.byName {
+		if got := entryName(name); kovaKeywords[got] {
+			t.Errorf("entryName(%q) = %q, which is a Kova keyword", name, got)
+		}
+	}
+}
+
+// TestKeywordSetCoversLexer keeps kovaKeywords honest.
+//
+// The set decides whether a generated identifier is refused, so an incomplete
+// set is a guard that cannot fire: the first hand-written copy listed 41
+// spellings and had already lost `attribute` (a node name, and the keyword the
+// original E-PARSE-006 named), `macro`, `Self`, `super` and `unreachable` —
+// five keywords the parser rejects and the generator would have accepted. It is
+// derived from pkg/lexer now; this test fails if that derivation is ever
+// replaced by a literal again.
+func TestKeywordSetCoversLexer(t *testing.T) {
+	kws := lexer.Keywords()
+	if len(kws) < 40 {
+		t.Fatalf("pkg/lexer reports only %d keywords; the coverage check would be vacuous", len(kws))
+	}
+	for _, kw := range kws {
+		if !kovaKeywords[kw] {
+			t.Errorf("keyword %q is missing from kovaKeywords: a node named after it would be emitted as an identifier Kova cannot parse", kw)
+		}
+	}
+	// The spellings that actually bit the generator, pinned by name so a
+	// regression names the construct instead of reporting a set difference.
+	for _, kw := range []string{"attribute", "type", "match", "impl", "use", "mod", "for", "if", "const", "finally"} {
+		if !kovaKeywords[kw] {
+			t.Errorf("keyword %q is missing from kovaKeywords", kw)
+		}
 	}
 }

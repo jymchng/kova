@@ -893,11 +893,14 @@ func (m *model) aliasBase(name string) string {
 // scalarClass maps a mirrored scalar type name to how it prints.
 func scalarStyle(kova string) (dumpStyle, dumpElem, string) {
 	switch kova {
-	case "String":
+	// The mirror spells these String/f64; an alias reports its Go base instead
+	// (diagnostics.Code is `string`), and frontdump prints both through the same
+	// scalarText, so both spellings have to land in the same case.
+	case "String", "string":
 		return dsInline, deScalarStr, "desc"
 	case "bool":
 		return dsInline, deScalarBool, "dbool"
-	case "f64", "f32":
+	case "f64", "f32", "float64", "float32":
 		return dsInline, deScalarFloat, "df64"
 	}
 	return dsInline, deScalarInt, "dnum"
@@ -907,6 +910,12 @@ func scalarStyle(kova string) (dumpStyle, dumpElem, string) {
 // must not paper over.
 func (m *model) fieldDump(where string, f field) (dumpStyle, dumpElem, string) {
 	r := f.Ref
+	if r.Kind == kStruct && r.Name == "Span" {
+		// `Span` spelled without the package qualifier resolves as a struct, but
+		// frontdump special-cases the type, not the spelling: a Span value is
+		// one span-text line wherever it appears.
+		r.Kind = kSpan
+	}
 	switch r.Kind {
 	case kSpan:
 		switch {
@@ -975,7 +984,12 @@ func generateDump(m *model) (string, []string) {
 		}
 		switch m.byName[name].(type) {
 		case *structT, *ifaceT:
-			fmt.Fprintf(&b, "pub fn %s(v: ast::%s) {\n    dump_%s(v, 0)\n}\n\n", entryName(name), name, name)
+			entry := entryName(name)
+			if kovaKeywords[entry] {
+				problems = append(problems, fmt.Sprintf("entry point %q for %s is a Kova keyword", entry, name))
+				continue
+			}
+			fmt.Fprintf(&b, "pub fn %s(v: ast::%s) {\n    dump_%s(v, 0)\n}\n\n", entry, name, name)
 		}
 	}
 
@@ -993,14 +1007,35 @@ func generateDump(m *model) (string, []string) {
 	return b.String(), problems
 }
 
-// entryName is the public wrapper name for a node type: `fn file(v: File)`.
+// entryName is the public wrapper name for a node type: `fn dump_file(v: File)`.
+//
+// The prefix is not cosmetic. Lowercasing the type name spelled `attribute`,
+// `type`, `match`, `use`, `mod`, `impl`, `for` and `const` for the nodes that are
+// named after their keyword, and Kova rejects a function named by a keyword:
+// importing the module failed with `E-PARSE-006: expected function name, found
+// keyword \`attribute\`` at line 40 and the same for `type` at line 472. A fixed
+// `dump_` prefix keeps every generated identifier clear of the keyword set, and
+// isKeywordName below re-checks it rather than trusting the prefix.
 func entryName(name string) string {
-	if name == "" {
-		return "value"
-	}
-	out := strings.ToLower(name[:1]) + name[1:]
-	return out
+	return "dump_" + strings.ToLower(name[:1]) + name[1:]
 }
+
+// kovaKeywords is Kova's reserved-word set. It exists so the generator refuses
+// to emit an identifier Kova cannot parse: the generated entry points are built
+// from node names, and `type`/`attribute` are node names.
+//
+// The set is read from pkg/lexer rather than copied out of the spec. A copy goes
+// stale the moment a keyword is added, and that is exactly how `finally` slipped
+// past this generator once and produced a mirror that would not compile;
+// lexer.Keywords is the same table the parser rejects names against, so the two
+// cannot disagree.
+var kovaKeywords = func() map[string]bool {
+	set := make(map[string]bool, len(lexer.Keywords()))
+	for _, kw := range lexer.Keywords() {
+		set[kw] = true
+	}
+	return set
+}()
 
 func dumpStruct(b *strings.Builder, m *model, st *structT, problems *[]string) {
 	fmt.Fprintf(b, "fn dump_%s(v: ast::%s, ind: i64) {\n", st.Name, st.Name)
@@ -1041,7 +1076,7 @@ func fieldCode(b *strings.Builder, f field, style dumpStyle, el dumpElem, fn str
 	case dsBlock:
 		head()
 		b.WriteString(":\\n\")\n")
-		fmt.Fprintf(b, "    dump_%s(%s, ind + 4)\n", f.Ref.Name, sel)
+		fmt.Fprintf(b, "    dump_%s(%s, ind + 6)\n", f.Ref.Name, sel)
 	case dsNillableBlock:
 		head()
 		b.WriteString(":\")\n")
@@ -1050,25 +1085,25 @@ func fieldCode(b *strings.Builder, f field, style dumpStyle, el dumpElem, fn str
 		b.WriteString("        dumpio::put(\"\\n\")\n")
 		switch el {
 		case deSpan:
-			fmt.Fprintf(b, "        dumpio::ind(ind + 4)\n        dumpio::span(%s.get(0))\n        dumpio::put(\"\\n\")\n", sel)
+			fmt.Fprintf(b, "        dumpio::ind(ind + 6)\n        dumpio::span(%s.get(0))\n        dumpio::put(\"\\n\")\n", sel)
 		default:
-			fmt.Fprintf(b, "        dump_%s(%s.get(0), ind + 4)\n", f.Ref.Name, sel)
+			fmt.Fprintf(b, "        dump_%s(%s.get(0), ind + 6)\n", f.Ref.Name, sel)
 		}
 		b.WriteString("    }\n")
 	case dsSlice:
 		head()
 		b.WriteString(": [\")\n")
-		fmt.Fprintf(b, "    dumpio::num(%s.len() as i64)\n", sel)
+		fmt.Fprintf(b, "    dumpio::dnum(%s.len() as i64)\n", sel)
 		b.WriteString("    dumpio::put(\"]\\n\")\n")
 		i := "i_" + f.Kova
 		fmt.Fprintf(b, "    let mut %s: i64 = 0\n    while %s < %s.len() {\n", i, i, sel)
 		switch el {
 		case deSpan:
-			fmt.Fprintf(b, "        dumpio::ind(ind + 4)\n        dumpio::span(%s.get(%s))\n        dumpio::put(\"\\n\")\n", sel, i)
+			fmt.Fprintf(b, "        dumpio::ind(ind + 6)\n        dumpio::span(%s.get(%s))\n        dumpio::put(\"\\n\")\n", sel, i)
 		case deValue:
-			fmt.Fprintf(b, "        dump_%s(%s.get(%s), ind + 4)\n", f.Ref.Name, sel, i)
+			fmt.Fprintf(b, "        dump_%s(%s.get(%s), ind + 6)\n", f.Ref.Name, sel, i)
 		default:
-			fmt.Fprintf(b, "        dumpio::ind(ind + 4)\n        dumpio::%s(%s.get(%s))\n        dumpio::put(\"\\n\")\n", fn, sel, i)
+			fmt.Fprintf(b, "        dumpio::ind(ind + 6)\n        dumpio::%s(%s.get(%s))\n        dumpio::put(\"\\n\")\n", fn, sel, i)
 		}
 		fmt.Fprintf(b, "        %s = %s + 1\n    }\n", i, i)
 	}

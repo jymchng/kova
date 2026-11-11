@@ -1,0 +1,704 @@
+// kinds.kova - the token-kind table the recorded token stream uses.
+//
+// A token that is printed is text; a token a parser walks has to be an
+// enumerable thing. compiler/lexer.kova knows each token's kind as a spelling
+// ("IDENT", "fn", "->") because that is what the protocol prints, so the
+// recorded stream stores an integer id instead and this file is the one table
+// that turns a spelling into an id and an id back into a spelling.
+//
+// The spellings are stage-0's `pkg/lexer` kindNames, which compiler/PARITY.md
+// fixes: the parser tests a token against these names, and the corpus test in
+// pkg/harness compares the recorded stream against stage-0's printed kinds, so
+// a spelling that is in neither function fails there, naming the token, rather
+// than silently becoming id 0.
+//
+// The two functions are one table in one order. Ids are never compared across a
+// table change, so the order is only required to be consistent between `id` and
+// `name`; the pair below is generated from the same list and must stay that
+// way.
+//
+// An id outside the table reports "<unknown>" and not "?": "?" is a real kind
+// (the try operator), and an unnamed kind that printed as "?" would be
+// indistinguishable from a correct one in a diff -- which is exactly how this
+// sentinel was caught.
+
+// id returns the id for a kind spelling, or 0 when it is not a kind.
+pub fn id(kind: &str) -> i64 {
+    let n = byte_len(kind)
+    if span_eq_text(kind, 0, n, "EOF") {
+        return 1
+    }
+    if span_eq_text(kind, 0, n, "ERROR") {
+        return 2
+    }
+    if span_eq_text(kind, 0, n, "NL") {
+        return 3
+    }
+    if span_eq_text(kind, 0, n, "IDENT") {
+        return 4
+    }
+    if span_eq_text(kind, 0, n, "INT") {
+        return 5
+    }
+    if span_eq_text(kind, 0, n, "FLOAT") {
+        return 6
+    }
+    if span_eq_text(kind, 0, n, "STRING") {
+        return 7
+    }
+    if span_eq_text(kind, 0, n, "RAWSTRING") {
+        return 8
+    }
+    if span_eq_text(kind, 0, n, "RUNE") {
+        return 9
+    }
+    if span_eq_text(kind, 0, n, "BOOL") {
+        return 10
+    }
+    if span_eq_text(kind, 0, n, "NULL") {
+        return 11
+    }
+    if span_eq_text(kind, 0, n, "FSTRING") {
+        return 12
+    }
+    if span_eq_text(kind, 0, n, "fn") {
+        return 13
+    }
+    if span_eq_text(kind, 0, n, "let") {
+        return 14
+    }
+    if span_eq_text(kind, 0, n, "mut") {
+        return 15
+    }
+    if span_eq_text(kind, 0, n, "const") {
+        return 16
+    }
+    if span_eq_text(kind, 0, n, "struct") {
+        return 17
+    }
+    if span_eq_text(kind, 0, n, "enum") {
+        return 18
+    }
+    if span_eq_text(kind, 0, n, "trait") {
+        return 19
+    }
+    if span_eq_text(kind, 0, n, "impl") {
+        return 20
+    }
+    if span_eq_text(kind, 0, n, "if") {
+        return 21
+    }
+    if span_eq_text(kind, 0, n, "else") {
+        return 22
+    }
+    if span_eq_text(kind, 0, n, "match") {
+        return 23
+    }
+    if span_eq_text(kind, 0, n, "while") {
+        return 24
+    }
+    if span_eq_text(kind, 0, n, "for") {
+        return 25
+    }
+    if span_eq_text(kind, 0, n, "in") {
+        return 26
+    }
+    if span_eq_text(kind, 0, n, "loop") {
+        return 27
+    }
+    if span_eq_text(kind, 0, n, "break") {
+        return 28
+    }
+    if span_eq_text(kind, 0, n, "continue") {
+        return 29
+    }
+    if span_eq_text(kind, 0, n, "return") {
+        return 30
+    }
+    if span_eq_text(kind, 0, n, "async") {
+        return 31
+    }
+    if span_eq_text(kind, 0, n, "await") {
+        return 32
+    }
+    if span_eq_text(kind, 0, n, "comptime") {
+        return 33
+    }
+    if span_eq_text(kind, 0, n, "attribute") {
+        return 34
+    }
+    if span_eq_text(kind, 0, n, "macro") {
+        return 35
+    }
+    if span_eq_text(kind, 0, n, "pub") {
+        return 36
+    }
+    if span_eq_text(kind, 0, n, "use") {
+        return 37
+    }
+    if span_eq_text(kind, 0, n, "mod") {
+        return 38
+    }
+    if span_eq_text(kind, 0, n, "as") {
+        return 39
+    }
+    if span_eq_text(kind, 0, n, "where") {
+        return 40
+    }
+    if span_eq_text(kind, 0, n, "move") {
+        return 41
+    }
+    if span_eq_text(kind, 0, n, "ref") {
+        return 42
+    }
+    if span_eq_text(kind, 0, n, "type") {
+        return 43
+    }
+    if span_eq_text(kind, 0, n, "true") {
+        return 44
+    }
+    if span_eq_text(kind, 0, n, "false") {
+        return 45
+    }
+    if span_eq_text(kind, 0, n, "null") {
+        return 46
+    }
+    if span_eq_text(kind, 0, n, "self") {
+        return 47
+    }
+    if span_eq_text(kind, 0, n, "Self") {
+        return 48
+    }
+    if span_eq_text(kind, 0, n, "super") {
+        return 49
+    }
+    if span_eq_text(kind, 0, n, "unreachable") {
+        return 50
+    }
+    if span_eq_text(kind, 0, n, "try") {
+        return 51
+    }
+    if span_eq_text(kind, 0, n, "catch") {
+        return 52
+    }
+    if span_eq_text(kind, 0, n, "finally") {
+        return 53
+    }
+    if span_eq_text(kind, 0, n, "with") {
+        return 54
+    }
+    if span_eq_text(kind, 0, n, "->") {
+        return 55
+    }
+    if span_eq_text(kind, 0, n, "=>") {
+        return 56
+    }
+    if span_eq_text(kind, 0, n, "==") {
+        return 57
+    }
+    if span_eq_text(kind, 0, n, "!=") {
+        return 58
+    }
+    if span_eq_text(kind, 0, n, "<=") {
+        return 59
+    }
+    if span_eq_text(kind, 0, n, ">=") {
+        return 60
+    }
+    if span_eq_text(kind, 0, n, "<") {
+        return 61
+    }
+    if span_eq_text(kind, 0, n, ">") {
+        return 62
+    }
+    if span_eq_text(kind, 0, n, "+") {
+        return 63
+    }
+    if span_eq_text(kind, 0, n, "-") {
+        return 64
+    }
+    if span_eq_text(kind, 0, n, "*") {
+        return 65
+    }
+    if span_eq_text(kind, 0, n, "/") {
+        return 66
+    }
+    if span_eq_text(kind, 0, n, "%") {
+        return 67
+    }
+    if span_eq_text(kind, 0, n, "=") {
+        return 68
+    }
+    if span_eq_text(kind, 0, n, "&&") {
+        return 69
+    }
+    if span_eq_text(kind, 0, n, "||") {
+        return 70
+    }
+    if span_eq_text(kind, 0, n, "&") {
+        return 71
+    }
+    if span_eq_text(kind, 0, n, "|") {
+        return 72
+    }
+    if span_eq_text(kind, 0, n, "^") {
+        return 73
+    }
+    if span_eq_text(kind, 0, n, "~") {
+        return 74
+    }
+    if span_eq_text(kind, 0, n, "!") {
+        return 75
+    }
+    if span_eq_text(kind, 0, n, "<<") {
+        return 76
+    }
+    if span_eq_text(kind, 0, n, ">>") {
+        return 77
+    }
+    if span_eq_text(kind, 0, n, "+=") {
+        return 78
+    }
+    if span_eq_text(kind, 0, n, "-=") {
+        return 79
+    }
+    if span_eq_text(kind, 0, n, "*=") {
+        return 80
+    }
+    if span_eq_text(kind, 0, n, "/=") {
+        return 81
+    }
+    if span_eq_text(kind, 0, n, "%=") {
+        return 82
+    }
+    if span_eq_text(kind, 0, n, "&=") {
+        return 83
+    }
+    if span_eq_text(kind, 0, n, "|=") {
+        return 84
+    }
+    if span_eq_text(kind, 0, n, "^=") {
+        return 85
+    }
+    if span_eq_text(kind, 0, n, "<<=") {
+        return 86
+    }
+    if span_eq_text(kind, 0, n, ">>=") {
+        return 87
+    }
+    if span_eq_text(kind, 0, n, "?") {
+        return 88
+    }
+    if span_eq_text(kind, 0, n, "::") {
+        return 89
+    }
+    if span_eq_text(kind, 0, n, ":") {
+        return 90
+    }
+    if span_eq_text(kind, 0, n, ";") {
+        return 91
+    }
+    if span_eq_text(kind, 0, n, ".") {
+        return 92
+    }
+    if span_eq_text(kind, 0, n, "..") {
+        return 93
+    }
+    if span_eq_text(kind, 0, n, "..=") {
+        return 94
+    }
+    if span_eq_text(kind, 0, n, ",") {
+        return 95
+    }
+    if span_eq_text(kind, 0, n, "(") {
+        return 96
+    }
+    if span_eq_text(kind, 0, n, ")") {
+        return 97
+    }
+    if span_eq_text(kind, 0, n, "{") {
+        return 98
+    }
+    if span_eq_text(kind, 0, n, "}") {
+        return 99
+    }
+    if span_eq_text(kind, 0, n, "[") {
+        return 100
+    }
+    if span_eq_text(kind, 0, n, "]") {
+        return 101
+    }
+    if span_eq_text(kind, 0, n, "@") {
+        return 102
+    }
+    if span_eq_text(kind, 0, n, "$") {
+        return 103
+    }
+    if span_eq_text(kind, 0, n, "_") {
+        return 104
+    }
+    if span_eq_text(kind, 0, n, "#") {
+        return 105
+    }
+    if span_eq_text(kind, 0, n, "static") {
+        return 106
+    }
+    if span_eq_text(kind, 0, n, "extern") {
+        return 107
+    }
+    if span_eq_text(kind, 0, n, "dyn") {
+        return 108
+    }
+    if span_eq_text(kind, 0, n, "nova") {
+        return 109
+    }
+    if span_eq_text(kind, 0, n, "BYTESTRING") {
+        return 110
+    }
+    if span_eq_text(kind, 0, n, "RAWBYTESTRING") {
+        return 111
+    }
+    return 0
+}
+
+// name returns the spelling for a kind id; 0 and anything outside the table
+// report "<unknown>" so a missing entry shows up in a diff instead of vanishing.
+pub fn name(id: i64) -> &str {
+    if id == 0 {
+        return "<unknown>"
+    }
+    if id == 1 {
+        return "EOF"
+    }
+    if id == 2 {
+        return "ERROR"
+    }
+    if id == 3 {
+        return "NL"
+    }
+    if id == 4 {
+        return "IDENT"
+    }
+    if id == 5 {
+        return "INT"
+    }
+    if id == 6 {
+        return "FLOAT"
+    }
+    if id == 7 {
+        return "STRING"
+    }
+    if id == 8 {
+        return "RAWSTRING"
+    }
+    if id == 9 {
+        return "RUNE"
+    }
+    if id == 10 {
+        return "BOOL"
+    }
+    if id == 11 {
+        return "NULL"
+    }
+    if id == 12 {
+        return "FSTRING"
+    }
+    if id == 13 {
+        return "fn"
+    }
+    if id == 14 {
+        return "let"
+    }
+    if id == 15 {
+        return "mut"
+    }
+    if id == 16 {
+        return "const"
+    }
+    if id == 17 {
+        return "struct"
+    }
+    if id == 18 {
+        return "enum"
+    }
+    if id == 19 {
+        return "trait"
+    }
+    if id == 20 {
+        return "impl"
+    }
+    if id == 21 {
+        return "if"
+    }
+    if id == 22 {
+        return "else"
+    }
+    if id == 23 {
+        return "match"
+    }
+    if id == 24 {
+        return "while"
+    }
+    if id == 25 {
+        return "for"
+    }
+    if id == 26 {
+        return "in"
+    }
+    if id == 27 {
+        return "loop"
+    }
+    if id == 28 {
+        return "break"
+    }
+    if id == 29 {
+        return "continue"
+    }
+    if id == 30 {
+        return "return"
+    }
+    if id == 31 {
+        return "async"
+    }
+    if id == 32 {
+        return "await"
+    }
+    if id == 33 {
+        return "comptime"
+    }
+    if id == 34 {
+        return "attribute"
+    }
+    if id == 35 {
+        return "macro"
+    }
+    if id == 36 {
+        return "pub"
+    }
+    if id == 37 {
+        return "use"
+    }
+    if id == 38 {
+        return "mod"
+    }
+    if id == 39 {
+        return "as"
+    }
+    if id == 40 {
+        return "where"
+    }
+    if id == 41 {
+        return "move"
+    }
+    if id == 42 {
+        return "ref"
+    }
+    if id == 43 {
+        return "type"
+    }
+    if id == 44 {
+        return "true"
+    }
+    if id == 45 {
+        return "false"
+    }
+    if id == 46 {
+        return "null"
+    }
+    if id == 47 {
+        return "self"
+    }
+    if id == 48 {
+        return "Self"
+    }
+    if id == 49 {
+        return "super"
+    }
+    if id == 50 {
+        return "unreachable"
+    }
+    if id == 51 {
+        return "try"
+    }
+    if id == 52 {
+        return "catch"
+    }
+    if id == 53 {
+        return "finally"
+    }
+    if id == 54 {
+        return "with"
+    }
+    if id == 55 {
+        return "->"
+    }
+    if id == 56 {
+        return "=>"
+    }
+    if id == 57 {
+        return "=="
+    }
+    if id == 58 {
+        return "!="
+    }
+    if id == 59 {
+        return "<="
+    }
+    if id == 60 {
+        return ">="
+    }
+    if id == 61 {
+        return "<"
+    }
+    if id == 62 {
+        return ">"
+    }
+    if id == 63 {
+        return "+"
+    }
+    if id == 64 {
+        return "-"
+    }
+    if id == 65 {
+        return "*"
+    }
+    if id == 66 {
+        return "/"
+    }
+    if id == 67 {
+        return "%"
+    }
+    if id == 68 {
+        return "="
+    }
+    if id == 69 {
+        return "&&"
+    }
+    if id == 70 {
+        return "||"
+    }
+    if id == 71 {
+        return "&"
+    }
+    if id == 72 {
+        return "|"
+    }
+    if id == 73 {
+        return "^"
+    }
+    if id == 74 {
+        return "~"
+    }
+    if id == 75 {
+        return "!"
+    }
+    if id == 76 {
+        return "<<"
+    }
+    if id == 77 {
+        return ">>"
+    }
+    if id == 78 {
+        return "+="
+    }
+    if id == 79 {
+        return "-="
+    }
+    if id == 80 {
+        return "*="
+    }
+    if id == 81 {
+        return "/="
+    }
+    if id == 82 {
+        return "%="
+    }
+    if id == 83 {
+        return "&="
+    }
+    if id == 84 {
+        return "|="
+    }
+    if id == 85 {
+        return "^="
+    }
+    if id == 86 {
+        return "<<="
+    }
+    if id == 87 {
+        return ">>="
+    }
+    if id == 88 {
+        return "?"
+    }
+    if id == 89 {
+        return "::"
+    }
+    if id == 90 {
+        return ":"
+    }
+    if id == 91 {
+        return ";"
+    }
+    if id == 92 {
+        return "."
+    }
+    if id == 93 {
+        return ".."
+    }
+    if id == 94 {
+        return "..="
+    }
+    if id == 95 {
+        return ","
+    }
+    if id == 96 {
+        return "("
+    }
+    if id == 97 {
+        return ")"
+    }
+    if id == 98 {
+        return "{"
+    }
+    if id == 99 {
+        return "}"
+    }
+    if id == 100 {
+        return "["
+    }
+    if id == 101 {
+        return "]"
+    }
+    if id == 102 {
+        return "@"
+    }
+    if id == 103 {
+        return "$"
+    }
+    if id == 104 {
+        return "_"
+    }
+    if id == 105 {
+        return "#"
+    }
+    if id == 106 {
+        return "static"
+    }
+    if id == 107 {
+        return "extern"
+    }
+    if id == 108 {
+        return "dyn"
+    }
+    if id == 109 {
+        return "nova"
+    }
+    if id == 110 {
+        return "BYTESTRING"
+    }
+    if id == 111 {
+        return "RAWBYTESTRING"
+    }
+    return "<unknown>"
+}

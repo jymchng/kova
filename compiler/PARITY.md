@@ -139,12 +139,23 @@ which one it speaks:
   `pkg/lexer/lexer.go`, and its token stream is byte-identical to stage-0's for
   every one of the 849 `.kova` files under `tests/integration` and
   `tests/acceptance` (kinds, spans and escaped values alike).
-* `MODE ast` / `MODE both` -- **not written yet**. The parser half needs
-  `compiler/parser.kova` to build `compiler/ast.kova` values and mirror the
-  structural dump above. Until it exists the driver exits 2 with a message
-  naming this file rather than emitting an empty `@AST` section, because an
-  empty section would diff clean against nothing and report agreement that does
-  not exist.
+* `MODE ast` / `MODE both` -- **the first slice is done, the rest is refused**.
+  `compiler/parser.kova` builds `compiler/ast.kova` values from the lexer's
+  recorded token stream and `compiler/dump.kova` mirrors the structural dump
+  above. It covers `fn`/`struct`/`use`/`mod`/`type`/`const`/`static` items, the
+  primitive, named, reference, pointer, array and tuple types, the `let`,
+  expression, `return`, `if`, `while`, assignment and block statements, and the
+  expression ladder through literals, paths, parens, calls, field access,
+  indexing and the unary operators. Grammar outside that slice makes the driver
+  exit 2 with a message naming this file rather than emitting a partial `@AST`
+  section, because a partial section could diff clean against stage-0's full one
+  and report agreement that does not exist. The slice is held to byte parity on
+  a curated fixture list in `pkg/harness/frontend_parity_ast_test.go` (both
+  emitting modes) and the refusal is pinned there too. Known residue on the way
+  to the full grammar: 84 of the 848 corpus files are already byte-identical,
+  37 are accepted but dump differently (the parser accepts a construct it does
+  not yet mirror), 659 are refused with exit 2 and 68 crash instead of refusing.
+  The divergences and the crashes are the next parser goals; none of them is agreement.
 
 ### Reference-side requirements the corpus exposed
 

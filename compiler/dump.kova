@@ -13,475 +13,475 @@ mod ast;
 mod dumpio;
 
 // Entry points. Each one renders one value at indent 0.
-pub fn entry(v: ast::Entry) {
+pub fn dump_entry(v: ast::Entry) {
     dump_Entry(v, 0)
 }
 
-pub fn position(v: ast::Position) {
+pub fn dump_position(v: ast::Position) {
     dump_Position(v, 0)
 }
 
-pub fn diagnostic(v: ast::Diagnostic) {
+pub fn dump_diagnostic(v: ast::Diagnostic) {
     dump_Diagnostic(v, 0)
 }
 
-pub fn bag(v: ast::Bag) {
+pub fn dump_bag(v: ast::Bag) {
     dump_Bag(v, 0)
 }
 
-pub fn base(v: ast::Base) {
+pub fn dump_base(v: ast::Base) {
     dump_Base(v, 0)
 }
 
-pub fn file(v: ast::File) {
+pub fn dump_file(v: ast::File) {
     dump_File(v, 0)
 }
 
-pub fn attribute(v: ast::Attribute) {
+pub fn dump_attribute(v: ast::Attribute) {
     dump_Attribute(v, 0)
 }
 
-pub fn keyValue(v: ast::KeyValue) {
+pub fn dump_keyValue(v: ast::KeyValue) {
     dump_KeyValue(v, 0)
 }
 
-pub fn fnDecl(v: ast::FnDecl) {
+pub fn dump_fnDecl(v: ast::FnDecl) {
     dump_FnDecl(v, 0)
 }
 
-pub fn genericParam(v: ast::GenericParam) {
+pub fn dump_genericParam(v: ast::GenericParam) {
     dump_GenericParam(v, 0)
 }
 
-pub fn param(v: ast::Param) {
+pub fn dump_param(v: ast::Param) {
     dump_Param(v, 0)
 }
 
-pub fn whereClause(v: ast::WhereClause) {
+pub fn dump_whereClause(v: ast::WhereClause) {
     dump_WhereClause(v, 0)
 }
 
-pub fn structDecl(v: ast::StructDecl) {
+pub fn dump_structDecl(v: ast::StructDecl) {
     dump_StructDecl(v, 0)
 }
 
-pub fn fieldDecl(v: ast::FieldDecl) {
+pub fn dump_fieldDecl(v: ast::FieldDecl) {
     dump_FieldDecl(v, 0)
 }
 
-pub fn enumDecl(v: ast::EnumDecl) {
+pub fn dump_enumDecl(v: ast::EnumDecl) {
     dump_EnumDecl(v, 0)
 }
 
-pub fn enumVariant(v: ast::EnumVariant) {
+pub fn dump_enumVariant(v: ast::EnumVariant) {
     dump_EnumVariant(v, 0)
 }
 
-pub fn traitDecl(v: ast::TraitDecl) {
+pub fn dump_traitDecl(v: ast::TraitDecl) {
     dump_TraitDecl(v, 0)
 }
 
-pub fn traitMember(v: ast::TraitMember) {
+pub fn dump_traitMember(v: ast::TraitMember) {
     dump_TraitMember(v, 0)
 }
 
-pub fn implDecl(v: ast::ImplDecl) {
+pub fn dump_implDecl(v: ast::ImplDecl) {
     dump_ImplDecl(v, 0)
 }
 
-pub fn modDecl(v: ast::ModDecl) {
+pub fn dump_modDecl(v: ast::ModDecl) {
     dump_ModDecl(v, 0)
 }
 
-pub fn useDecl(v: ast::UseDecl) {
+pub fn dump_useDecl(v: ast::UseDecl) {
     dump_UseDecl(v, 0)
 }
 
-pub fn usePath(v: ast::UsePath) {
+pub fn dump_usePath(v: ast::UsePath) {
     dump_UsePath(v, 0)
 }
 
-pub fn constDecl(v: ast::ConstDecl) {
+pub fn dump_constDecl(v: ast::ConstDecl) {
     dump_ConstDecl(v, 0)
 }
 
-pub fn staticDecl(v: ast::StaticDecl) {
+pub fn dump_staticDecl(v: ast::StaticDecl) {
     dump_StaticDecl(v, 0)
 }
 
-pub fn typeAliasDecl(v: ast::TypeAliasDecl) {
+pub fn dump_typeAliasDecl(v: ast::TypeAliasDecl) {
     dump_TypeAliasDecl(v, 0)
 }
 
-pub fn namedType(v: ast::NamedType) {
+pub fn dump_namedType(v: ast::NamedType) {
     dump_NamedType(v, 0)
 }
 
-pub fn primitiveType(v: ast::PrimitiveType) {
+pub fn dump_primitiveType(v: ast::PrimitiveType) {
     dump_PrimitiveType(v, 0)
 }
 
-pub fn refType(v: ast::RefType) {
+pub fn dump_refType(v: ast::RefType) {
     dump_RefType(v, 0)
 }
 
-pub fn ptrType(v: ast::PtrType) {
+pub fn dump_ptrType(v: ast::PtrType) {
     dump_PtrType(v, 0)
 }
 
-pub fn arrayType(v: ast::ArrayType) {
+pub fn dump_arrayType(v: ast::ArrayType) {
     dump_ArrayType(v, 0)
 }
 
-pub fn sliceType(v: ast::SliceType) {
+pub fn dump_sliceType(v: ast::SliceType) {
     dump_SliceType(v, 0)
 }
 
-pub fn tupleType(v: ast::TupleType) {
+pub fn dump_tupleType(v: ast::TupleType) {
     dump_TupleType(v, 0)
 }
 
-pub fn fnType(v: ast::FnType) {
+pub fn dump_fnType(v: ast::FnType) {
     dump_FnType(v, 0)
 }
 
-pub fn fnTraitType(v: ast::FnTraitType) {
+pub fn dump_fnTraitType(v: ast::FnTraitType) {
     dump_FnTraitType(v, 0)
 }
 
-pub fn genericTypeParam(v: ast::GenericTypeParam) {
+pub fn dump_genericTypeParam(v: ast::GenericTypeParam) {
     dump_GenericTypeParam(v, 0)
 }
 
-pub fn selfType(v: ast::SelfType) {
+pub fn dump_selfType(v: ast::SelfType) {
     dump_SelfType(v, 0)
 }
 
-pub fn unitType(v: ast::UnitType) {
+pub fn dump_unitType(v: ast::UnitType) {
     dump_UnitType(v, 0)
 }
 
-pub fn comptimeTypeArg(v: ast::ComptimeTypeArg) {
+pub fn dump_comptimeTypeArg(v: ast::ComptimeTypeArg) {
     dump_ComptimeTypeArg(v, 0)
 }
 
-pub fn projectionType(v: ast::ProjectionType) {
+pub fn dump_projectionType(v: ast::ProjectionType) {
     dump_ProjectionType(v, 0)
 }
 
-pub fn block(v: ast::Block) {
+pub fn dump_block(v: ast::Block) {
     dump_Block(v, 0)
 }
 
-pub fn letStmt(v: ast::LetStmt) {
+pub fn dump_letStmt(v: ast::LetStmt) {
     dump_LetStmt(v, 0)
 }
 
-pub fn exprStmt(v: ast::ExprStmt) {
+pub fn dump_exprStmt(v: ast::ExprStmt) {
     dump_ExprStmt(v, 0)
 }
 
-pub fn returnStmt(v: ast::ReturnStmt) {
+pub fn dump_returnStmt(v: ast::ReturnStmt) {
     dump_ReturnStmt(v, 0)
 }
 
-pub fn breakStmt(v: ast::BreakStmt) {
+pub fn dump_breakStmt(v: ast::BreakStmt) {
     dump_BreakStmt(v, 0)
 }
 
-pub fn continueStmt(v: ast::ContinueStmt) {
+pub fn dump_continueStmt(v: ast::ContinueStmt) {
     dump_ContinueStmt(v, 0)
 }
 
-pub fn assignStmt(v: ast::AssignStmt) {
+pub fn dump_assignStmt(v: ast::AssignStmt) {
     dump_AssignStmt(v, 0)
 }
 
-pub fn whileStmt(v: ast::WhileStmt) {
+pub fn dump_whileStmt(v: ast::WhileStmt) {
     dump_WhileStmt(v, 0)
 }
 
-pub fn loopStmt(v: ast::LoopStmt) {
+pub fn dump_loopStmt(v: ast::LoopStmt) {
     dump_LoopStmt(v, 0)
 }
 
-pub fn forStmt(v: ast::ForStmt) {
+pub fn dump_forStmt(v: ast::ForStmt) {
     dump_ForStmt(v, 0)
 }
 
-pub fn ifStmt(v: ast::IfStmt) {
+pub fn dump_ifStmt(v: ast::IfStmt) {
     dump_IfStmt(v, 0)
 }
 
-pub fn comptimeIfStmt(v: ast::ComptimeIfStmt) {
+pub fn dump_comptimeIfStmt(v: ast::ComptimeIfStmt) {
     dump_ComptimeIfStmt(v, 0)
 }
 
-pub fn comptimeForStmt(v: ast::ComptimeForStmt) {
+pub fn dump_comptimeForStmt(v: ast::ComptimeForStmt) {
     dump_ComptimeForStmt(v, 0)
 }
 
-pub fn matchStmt(v: ast::MatchStmt) {
+pub fn dump_matchStmt(v: ast::MatchStmt) {
     dump_MatchStmt(v, 0)
 }
 
-pub fn matchArm(v: ast::MatchArm) {
+pub fn dump_matchArm(v: ast::MatchArm) {
     dump_MatchArm(v, 0)
 }
 
-pub fn identPattern(v: ast::IdentPattern) {
+pub fn dump_identPattern(v: ast::IdentPattern) {
     dump_IdentPattern(v, 0)
 }
 
-pub fn litPattern(v: ast::LitPattern) {
+pub fn dump_litPattern(v: ast::LitPattern) {
     dump_LitPattern(v, 0)
 }
 
-pub fn tuplePattern(v: ast::TuplePattern) {
+pub fn dump_tuplePattern(v: ast::TuplePattern) {
     dump_TuplePattern(v, 0)
 }
 
-pub fn arrayPattern(v: ast::ArrayPattern) {
+pub fn dump_arrayPattern(v: ast::ArrayPattern) {
     dump_ArrayPattern(v, 0)
 }
 
-pub fn structPattern(v: ast::StructPattern) {
+pub fn dump_structPattern(v: ast::StructPattern) {
     dump_StructPattern(v, 0)
 }
 
-pub fn structPatternField(v: ast::StructPatternField) {
+pub fn dump_structPatternField(v: ast::StructPatternField) {
     dump_StructPatternField(v, 0)
 }
 
-pub fn enumPattern(v: ast::EnumPattern) {
+pub fn dump_enumPattern(v: ast::EnumPattern) {
     dump_EnumPattern(v, 0)
 }
 
-pub fn wildPattern(v: ast::WildPattern) {
+pub fn dump_wildPattern(v: ast::WildPattern) {
     dump_WildPattern(v, 0)
 }
 
-pub fn orPattern(v: ast::OrPattern) {
+pub fn dump_orPattern(v: ast::OrPattern) {
     dump_OrPattern(v, 0)
 }
 
-pub fn rangePattern(v: ast::RangePattern) {
+pub fn dump_rangePattern(v: ast::RangePattern) {
     dump_RangePattern(v, 0)
 }
 
-pub fn ident(v: ast::Ident) {
+pub fn dump_ident(v: ast::Ident) {
     dump_Ident(v, 0)
 }
 
-pub fn turbofishArg(v: ast::TurbofishArg) {
+pub fn dump_turbofishArg(v: ast::TurbofishArg) {
     dump_TurbofishArg(v, 0)
 }
 
-pub fn intLit(v: ast::IntLit) {
+pub fn dump_intLit(v: ast::IntLit) {
     dump_IntLit(v, 0)
 }
 
-pub fn floatLit(v: ast::FloatLit) {
+pub fn dump_floatLit(v: ast::FloatLit) {
     dump_FloatLit(v, 0)
 }
 
-pub fn stringLit(v: ast::StringLit) {
+pub fn dump_stringLit(v: ast::StringLit) {
     dump_StringLit(v, 0)
 }
 
-pub fn byteStringLit(v: ast::ByteStringLit) {
+pub fn dump_byteStringLit(v: ast::ByteStringLit) {
     dump_ByteStringLit(v, 0)
 }
 
-pub fn interpString(v: ast::InterpString) {
+pub fn dump_interpString(v: ast::InterpString) {
     dump_InterpString(v, 0)
 }
 
-pub fn interpPart(v: ast::InterpPart) {
+pub fn dump_interpPart(v: ast::InterpPart) {
     dump_InterpPart(v, 0)
 }
 
-pub fn boolLit(v: ast::BoolLit) {
+pub fn dump_boolLit(v: ast::BoolLit) {
     dump_BoolLit(v, 0)
 }
 
-pub fn charLit(v: ast::CharLit) {
+pub fn dump_charLit(v: ast::CharLit) {
     dump_CharLit(v, 0)
 }
 
-pub fn unitLit(v: ast::UnitLit) {
+pub fn dump_unitLit(v: ast::UnitLit) {
     dump_UnitLit(v, 0)
 }
 
-pub fn arrayLit(v: ast::ArrayLit) {
+pub fn dump_arrayLit(v: ast::ArrayLit) {
     dump_ArrayLit(v, 0)
 }
 
-pub fn tupleLit(v: ast::TupleLit) {
+pub fn dump_tupleLit(v: ast::TupleLit) {
     dump_TupleLit(v, 0)
 }
 
-pub fn binaryExpr(v: ast::BinaryExpr) {
+pub fn dump_binaryExpr(v: ast::BinaryExpr) {
     dump_BinaryExpr(v, 0)
 }
 
-pub fn unaryExpr(v: ast::UnaryExpr) {
+pub fn dump_unaryExpr(v: ast::UnaryExpr) {
     dump_UnaryExpr(v, 0)
 }
 
-pub fn refExpr(v: ast::RefExpr) {
+pub fn dump_refExpr(v: ast::RefExpr) {
     dump_RefExpr(v, 0)
 }
 
-pub fn derefExpr(v: ast::DerefExpr) {
+pub fn dump_derefExpr(v: ast::DerefExpr) {
     dump_DerefExpr(v, 0)
 }
 
-pub fn callExpr(v: ast::CallExpr) {
+pub fn dump_callExpr(v: ast::CallExpr) {
     dump_CallExpr(v, 0)
 }
 
-pub fn callArg(v: ast::CallArg) {
+pub fn dump_callArg(v: ast::CallArg) {
     dump_CallArg(v, 0)
 }
 
-pub fn methodCallExpr(v: ast::MethodCallExpr) {
+pub fn dump_methodCallExpr(v: ast::MethodCallExpr) {
     dump_MethodCallExpr(v, 0)
 }
 
-pub fn fieldExpr(v: ast::FieldExpr) {
+pub fn dump_fieldExpr(v: ast::FieldExpr) {
     dump_FieldExpr(v, 0)
 }
 
-pub fn indexExpr(v: ast::IndexExpr) {
+pub fn dump_indexExpr(v: ast::IndexExpr) {
     dump_IndexExpr(v, 0)
 }
 
-pub fn sliceExpr(v: ast::SliceExpr) {
+pub fn dump_sliceExpr(v: ast::SliceExpr) {
     dump_SliceExpr(v, 0)
 }
 
-pub fn ifExpr(v: ast::IfExpr) {
+pub fn dump_ifExpr(v: ast::IfExpr) {
     dump_IfExpr(v, 0)
 }
 
-pub fn matchExpr(v: ast::MatchExpr) {
+pub fn dump_matchExpr(v: ast::MatchExpr) {
     dump_MatchExpr(v, 0)
 }
 
-pub fn blockExpr(v: ast::BlockExpr) {
+pub fn dump_blockExpr(v: ast::BlockExpr) {
     dump_BlockExpr(v, 0)
 }
 
-pub fn forExpr(v: ast::ForExpr) {
+pub fn dump_forExpr(v: ast::ForExpr) {
     dump_ForExpr(v, 0)
 }
 
-pub fn closureExpr(v: ast::ClosureExpr) {
+pub fn dump_closureExpr(v: ast::ClosureExpr) {
     dump_ClosureExpr(v, 0)
 }
 
-pub fn awaitExpr(v: ast::AwaitExpr) {
+pub fn dump_awaitExpr(v: ast::AwaitExpr) {
     dump_AwaitExpr(v, 0)
 }
 
-pub fn tryExpr(v: ast::TryExpr) {
+pub fn dump_tryExpr(v: ast::TryExpr) {
     dump_TryExpr(v, 0)
 }
 
-pub fn catchClause(v: ast::CatchClause) {
+pub fn dump_catchClause(v: ast::CatchClause) {
     dump_CatchClause(v, 0)
 }
 
-pub fn tryCatch(v: ast::TryCatch) {
+pub fn dump_tryCatch(v: ast::TryCatch) {
     dump_TryCatch(v, 0)
 }
 
-pub fn withBinding(v: ast::WithBinding) {
+pub fn dump_withBinding(v: ast::WithBinding) {
     dump_WithBinding(v, 0)
 }
 
-pub fn withStmt(v: ast::WithStmt) {
+pub fn dump_withStmt(v: ast::WithStmt) {
     dump_WithStmt(v, 0)
 }
 
-pub fn moveExpr(v: ast::MoveExpr) {
+pub fn dump_moveExpr(v: ast::MoveExpr) {
     dump_MoveExpr(v, 0)
 }
 
-pub fn castExpr(v: ast::CastExpr) {
+pub fn dump_castExpr(v: ast::CastExpr) {
     dump_CastExpr(v, 0)
 }
 
-pub fn assignExpr(v: ast::AssignExpr) {
+pub fn dump_assignExpr(v: ast::AssignExpr) {
     dump_AssignExpr(v, 0)
 }
 
-pub fn rangeExpr(v: ast::RangeExpr) {
+pub fn dump_rangeExpr(v: ast::RangeExpr) {
     dump_RangeExpr(v, 0)
 }
 
-pub fn tupleFieldExpr(v: ast::TupleFieldExpr) {
+pub fn dump_tupleFieldExpr(v: ast::TupleFieldExpr) {
     dump_TupleFieldExpr(v, 0)
 }
 
-pub fn structLit(v: ast::StructLit) {
+pub fn dump_structLit(v: ast::StructLit) {
     dump_StructLit(v, 0)
 }
 
-pub fn structLitField(v: ast::StructLitField) {
+pub fn dump_structLitField(v: ast::StructLitField) {
     dump_StructLitField(v, 0)
 }
 
-pub fn macroDef(v: ast::MacroDef) {
+pub fn dump_macroDef(v: ast::MacroDef) {
     dump_MacroDef(v, 0)
 }
 
-pub fn macroParam(v: ast::MacroParam) {
+pub fn dump_macroParam(v: ast::MacroParam) {
     dump_MacroParam(v, 0)
 }
 
-pub fn macroCallExpr(v: ast::MacroCallExpr) {
+pub fn dump_macroCallExpr(v: ast::MacroCallExpr) {
     dump_MacroCallExpr(v, 0)
 }
 
-pub fn macroRepeatExpr(v: ast::MacroRepeatExpr) {
+pub fn dump_macroRepeatExpr(v: ast::MacroRepeatExpr) {
     dump_MacroRepeatExpr(v, 0)
 }
 
-pub fn panicExpr(v: ast::PanicExpr) {
+pub fn dump_panicExpr(v: ast::PanicExpr) {
     dump_PanicExpr(v, 0)
 }
 
-pub fn comprehensionClause(v: ast::ComprehensionClause) {
+pub fn dump_comprehensionClause(v: ast::ComprehensionClause) {
     dump_ComprehensionClause(v, 0)
 }
 
-pub fn comprehensionExpr(v: ast::ComprehensionExpr) {
+pub fn dump_comprehensionExpr(v: ast::ComprehensionExpr) {
     dump_ComprehensionExpr(v, 0)
 }
 
-pub fn node(v: ast::Node) {
+pub fn dump_node(v: ast::Node) {
     dump_Node(v, 0)
 }
 
-pub fn item(v: ast::Item) {
+pub fn dump_item(v: ast::Item) {
     dump_Item(v, 0)
 }
 
-pub fn type(v: ast::Type) {
+pub fn dump_type(v: ast::Type) {
     dump_Type(v, 0)
 }
 
-pub fn stmt(v: ast::Stmt) {
+pub fn dump_stmt(v: ast::Stmt) {
     dump_Stmt(v, 0)
 }
 
-pub fn pattern(v: ast::Pattern) {
+pub fn dump_pattern(v: ast::Pattern) {
     dump_Pattern(v, 0)
 }
 
-pub fn expr(v: ast::Expr) {
+pub fn dump_expr(v: ast::Expr) {
     dump_Expr(v, 0)
 }
 
@@ -490,7 +490,7 @@ fn dump_Entry(v: ast::Entry, ind: i64) {
     dumpio::put("Entry\n")
     dumpio::ind(ind + 2)
     dumpio::put("Code: ") 
-    dumpio::dnum(v.code)
+    dumpio::desc(v.code)
     dumpio::put("\n")
     dumpio::ind(ind + 2)
     dumpio::put("Severity: ") 
@@ -532,22 +532,23 @@ fn dump_Diagnostic(v: ast::Diagnostic, ind: i64) {
     dumpio::put("\n")
     dumpio::ind(ind + 2)
     dumpio::put("Code: ") 
-    dumpio::dnum(v.code)
+    dumpio::desc(v.code)
     dumpio::put("\n")
     dumpio::ind(ind + 2)
-    dumpio::put("Span:\n")
-    dump_Span(v.span_, ind + 4)
+    dumpio::put("Span: ") 
+    dumpio::span(v.span_)
+    dumpio::put("\n")
     dumpio::ind(ind + 2)
     dumpio::put("Message: ") 
     dumpio::desc(v.message)
     dumpio::put("\n")
     dumpio::ind(ind + 2)
     dumpio::put("Notes: [")
-    dumpio::num(v.notes.len() as i64)
+    dumpio::dnum(v.notes.len() as i64)
     dumpio::put("]\n")
     let mut i_notes: i64 = 0
     while i_notes < v.notes.len() {
-        dumpio::ind(ind + 4)
+        dumpio::ind(ind + 6)
         dumpio::desc(v.notes.get(i_notes))
         dumpio::put("\n")
         i_notes = i_notes + 1
@@ -558,7 +559,9 @@ fn dump_Diagnostic(v: ast::Diagnostic, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Span(v.related.get(0), ind + 4)
+        dumpio::ind(ind + 6)
+        dumpio::span(v.related.get(0))
+        dumpio::put("\n")
     }
     dumpio::ind(ind + 2)
     dumpio::put("RelatedNote: ") 
@@ -585,18 +588,18 @@ fn dump_File(v: ast::File, ind: i64) {
     dumpio::put("File\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Path: ") 
     dumpio::desc(v.path)
     dumpio::put("\n")
     dumpio::ind(ind + 2)
     dumpio::put("Items: [")
-    dumpio::num(v.items.len() as i64)
+    dumpio::dnum(v.items.len() as i64)
     dumpio::put("]\n")
     let mut i_items: i64 = 0
     while i_items < v.items.len() {
-        dump_Item(v.items.get(i_items), ind + 4)
+        dump_Item(v.items.get(i_items), ind + 6)
         i_items = i_items + 1
     }
     dumpio::ind(ind + 2)
@@ -622,20 +625,20 @@ fn dump_Attribute(v: ast::Attribute, ind: i64) {
     dumpio::put("\n")
     dumpio::ind(ind + 2)
     dumpio::put("Args: [")
-    dumpio::num(v.args.len() as i64)
+    dumpio::dnum(v.args.len() as i64)
     dumpio::put("]\n")
     let mut i_args: i64 = 0
     while i_args < v.args.len() {
-        dump_KeyValue(v.args.get(i_args), ind + 4)
+        dump_KeyValue(v.args.get(i_args), ind + 6)
         i_args = i_args + 1
     }
     dumpio::ind(ind + 2)
     dumpio::put("PosArgs: [")
-    dumpio::num(v.pos_args.len() as i64)
+    dumpio::dnum(v.pos_args.len() as i64)
     dumpio::put("]\n")
     let mut i_pos_args: i64 = 0
     while i_pos_args < v.pos_args.len() {
-        dump_Expr(v.pos_args.get(i_pos_args), ind + 4)
+        dump_Expr(v.pos_args.get(i_pos_args), ind + 6)
         i_pos_args = i_pos_args + 1
     }
     dumpio::ind(ind + 2)
@@ -669,7 +672,7 @@ fn dump_KeyValue(v: ast::KeyValue, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.value.get(0), ind + 4)
+        dump_Expr(v.value.get(0), ind + 6)
     }
 }
 
@@ -678,7 +681,7 @@ fn dump_FnDecl(v: ast::FnDecl, ind: i64) {
     dumpio::put("FnDecl\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Visibility: ") 
     dumpio::dnum(v.visibility)
@@ -697,11 +700,11 @@ fn dump_FnDecl(v: ast::FnDecl, ind: i64) {
     dumpio::put("\n")
     dumpio::ind(ind + 2)
     dumpio::put("Attrs: [")
-    dumpio::num(v.attrs.len() as i64)
+    dumpio::dnum(v.attrs.len() as i64)
     dumpio::put("]\n")
     let mut i_attrs: i64 = 0
     while i_attrs < v.attrs.len() {
-        dump_Attribute(v.attrs.get(i_attrs), ind + 4)
+        dump_Attribute(v.attrs.get(i_attrs), ind + 6)
         i_attrs = i_attrs + 1
     }
     dumpio::ind(ind + 2)
@@ -710,20 +713,20 @@ fn dump_FnDecl(v: ast::FnDecl, ind: i64) {
     dumpio::put("\n")
     dumpio::ind(ind + 2)
     dumpio::put("Generics: [")
-    dumpio::num(v.generics.len() as i64)
+    dumpio::dnum(v.generics.len() as i64)
     dumpio::put("]\n")
     let mut i_generics: i64 = 0
     while i_generics < v.generics.len() {
-        dump_GenericParam(v.generics.get(i_generics), ind + 4)
+        dump_GenericParam(v.generics.get(i_generics), ind + 6)
         i_generics = i_generics + 1
     }
     dumpio::ind(ind + 2)
     dumpio::put("Params: [")
-    dumpio::num(v.params.len() as i64)
+    dumpio::dnum(v.params.len() as i64)
     dumpio::put("]\n")
     let mut i_params: i64 = 0
     while i_params < v.params.len() {
-        dump_Param(v.params.get(i_params), ind + 4)
+        dump_Param(v.params.get(i_params), ind + 6)
         i_params = i_params + 1
     }
     dumpio::ind(ind + 2)
@@ -732,7 +735,7 @@ fn dump_FnDecl(v: ast::FnDecl, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Type(v.ret_type.get(0), ind + 4)
+        dump_Type(v.ret_type.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("Body:")
@@ -740,15 +743,15 @@ fn dump_FnDecl(v: ast::FnDecl, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Block(v.body.get(0), ind + 4)
+        dump_Block(v.body.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("WhereClauses: [")
-    dumpio::num(v.where_clauses.len() as i64)
+    dumpio::dnum(v.where_clauses.len() as i64)
     dumpio::put("]\n")
     let mut i_where_clauses: i64 = 0
     while i_where_clauses < v.where_clauses.len() {
-        dump_WhereClause(v.where_clauses.get(i_where_clauses), ind + 4)
+        dump_WhereClause(v.where_clauses.get(i_where_clauses), ind + 6)
         i_where_clauses = i_where_clauses + 1
     }
 }
@@ -766,11 +769,11 @@ fn dump_GenericParam(v: ast::GenericParam, ind: i64) {
     dumpio::put("\n")
     dumpio::ind(ind + 2)
     dumpio::put("Bounds: [")
-    dumpio::num(v.bounds.len() as i64)
+    dumpio::dnum(v.bounds.len() as i64)
     dumpio::put("]\n")
     let mut i_bounds: i64 = 0
     while i_bounds < v.bounds.len() {
-        dump_Type(v.bounds.get(i_bounds), ind + 4)
+        dump_Type(v.bounds.get(i_bounds), ind + 6)
         i_bounds = i_bounds + 1
     }
     dumpio::ind(ind + 2)
@@ -779,7 +782,7 @@ fn dump_GenericParam(v: ast::GenericParam, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Type(v.default.get(0), ind + 4)
+        dump_Type(v.default.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("IsComptimeValue: ") 
@@ -791,7 +794,7 @@ fn dump_GenericParam(v: ast::GenericParam, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Type(v.value_type.get(0), ind + 4)
+        dump_Type(v.value_type.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("DefaultExpr:")
@@ -799,7 +802,7 @@ fn dump_GenericParam(v: ast::GenericParam, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.default_expr.get(0), ind + 4)
+        dump_Expr(v.default_expr.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("InferOnly: ") 
@@ -828,7 +831,7 @@ fn dump_Param(v: ast::Param, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Type(v.type_.get(0), ind + 4)
+        dump_Type(v.type_.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("Default:")
@@ -836,7 +839,7 @@ fn dump_Param(v: ast::Param, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.default.get(0), ind + 4)
+        dump_Expr(v.default.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("IsSelf: ") 
@@ -865,15 +868,15 @@ fn dump_WhereClause(v: ast::WhereClause, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Type(v.target.get(0), ind + 4)
+        dump_Type(v.target.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("Bounds: [")
-    dumpio::num(v.bounds.len() as i64)
+    dumpio::dnum(v.bounds.len() as i64)
     dumpio::put("]\n")
     let mut i_bounds: i64 = 0
     while i_bounds < v.bounds.len() {
-        dump_Type(v.bounds.get(i_bounds), ind + 4)
+        dump_Type(v.bounds.get(i_bounds), ind + 6)
         i_bounds = i_bounds + 1
     }
     dumpio::ind(ind + 2)
@@ -882,7 +885,7 @@ fn dump_WhereClause(v: ast::WhereClause, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.predicate.get(0), ind + 4)
+        dump_Expr(v.predicate.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("IsPredicate: ") 
@@ -895,7 +898,7 @@ fn dump_StructDecl(v: ast::StructDecl, ind: i64) {
     dumpio::put("StructDecl\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Visibility: ") 
     dumpio::dnum(v.visibility)
@@ -906,11 +909,11 @@ fn dump_StructDecl(v: ast::StructDecl, ind: i64) {
     dumpio::put("\n")
     dumpio::ind(ind + 2)
     dumpio::put("Attrs: [")
-    dumpio::num(v.attrs.len() as i64)
+    dumpio::dnum(v.attrs.len() as i64)
     dumpio::put("]\n")
     let mut i_attrs: i64 = 0
     while i_attrs < v.attrs.len() {
-        dump_Attribute(v.attrs.get(i_attrs), ind + 4)
+        dump_Attribute(v.attrs.get(i_attrs), ind + 6)
         i_attrs = i_attrs + 1
     }
     dumpio::ind(ind + 2)
@@ -919,29 +922,29 @@ fn dump_StructDecl(v: ast::StructDecl, ind: i64) {
     dumpio::put("\n")
     dumpio::ind(ind + 2)
     dumpio::put("Generics: [")
-    dumpio::num(v.generics.len() as i64)
+    dumpio::dnum(v.generics.len() as i64)
     dumpio::put("]\n")
     let mut i_generics: i64 = 0
     while i_generics < v.generics.len() {
-        dump_GenericParam(v.generics.get(i_generics), ind + 4)
+        dump_GenericParam(v.generics.get(i_generics), ind + 6)
         i_generics = i_generics + 1
     }
     dumpio::ind(ind + 2)
     dumpio::put("Fields: [")
-    dumpio::num(v.fields.len() as i64)
+    dumpio::dnum(v.fields.len() as i64)
     dumpio::put("]\n")
     let mut i_fields: i64 = 0
     while i_fields < v.fields.len() {
-        dump_FieldDecl(v.fields.get(i_fields), ind + 4)
+        dump_FieldDecl(v.fields.get(i_fields), ind + 6)
         i_fields = i_fields + 1
     }
     dumpio::ind(ind + 2)
     dumpio::put("WhereClauses: [")
-    dumpio::num(v.where_clauses.len() as i64)
+    dumpio::dnum(v.where_clauses.len() as i64)
     dumpio::put("]\n")
     let mut i_where_clauses: i64 = 0
     while i_where_clauses < v.where_clauses.len() {
-        dump_WhereClause(v.where_clauses.get(i_where_clauses), ind + 4)
+        dump_WhereClause(v.where_clauses.get(i_where_clauses), ind + 6)
         i_where_clauses = i_where_clauses + 1
     }
 }
@@ -963,7 +966,7 @@ fn dump_FieldDecl(v: ast::FieldDecl, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Type(v.type_.get(0), ind + 4)
+        dump_Type(v.type_.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("Default:")
@@ -971,15 +974,15 @@ fn dump_FieldDecl(v: ast::FieldDecl, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.default.get(0), ind + 4)
+        dump_Expr(v.default.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("Attrs: [")
-    dumpio::num(v.attrs.len() as i64)
+    dumpio::dnum(v.attrs.len() as i64)
     dumpio::put("]\n")
     let mut i_attrs: i64 = 0
     while i_attrs < v.attrs.len() {
-        dump_Attribute(v.attrs.get(i_attrs), ind + 4)
+        dump_Attribute(v.attrs.get(i_attrs), ind + 6)
         i_attrs = i_attrs + 1
     }
     dumpio::ind(ind + 2)
@@ -993,18 +996,18 @@ fn dump_EnumDecl(v: ast::EnumDecl, ind: i64) {
     dumpio::put("EnumDecl\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Visibility: ") 
     dumpio::dnum(v.visibility)
     dumpio::put("\n")
     dumpio::ind(ind + 2)
     dumpio::put("Attrs: [")
-    dumpio::num(v.attrs.len() as i64)
+    dumpio::dnum(v.attrs.len() as i64)
     dumpio::put("]\n")
     let mut i_attrs: i64 = 0
     while i_attrs < v.attrs.len() {
-        dump_Attribute(v.attrs.get(i_attrs), ind + 4)
+        dump_Attribute(v.attrs.get(i_attrs), ind + 6)
         i_attrs = i_attrs + 1
     }
     dumpio::ind(ind + 2)
@@ -1013,29 +1016,29 @@ fn dump_EnumDecl(v: ast::EnumDecl, ind: i64) {
     dumpio::put("\n")
     dumpio::ind(ind + 2)
     dumpio::put("Generics: [")
-    dumpio::num(v.generics.len() as i64)
+    dumpio::dnum(v.generics.len() as i64)
     dumpio::put("]\n")
     let mut i_generics: i64 = 0
     while i_generics < v.generics.len() {
-        dump_GenericParam(v.generics.get(i_generics), ind + 4)
+        dump_GenericParam(v.generics.get(i_generics), ind + 6)
         i_generics = i_generics + 1
     }
     dumpio::ind(ind + 2)
     dumpio::put("Variants: [")
-    dumpio::num(v.variants.len() as i64)
+    dumpio::dnum(v.variants.len() as i64)
     dumpio::put("]\n")
     let mut i_variants: i64 = 0
     while i_variants < v.variants.len() {
-        dump_EnumVariant(v.variants.get(i_variants), ind + 4)
+        dump_EnumVariant(v.variants.get(i_variants), ind + 6)
         i_variants = i_variants + 1
     }
     dumpio::ind(ind + 2)
     dumpio::put("WhereClauses: [")
-    dumpio::num(v.where_clauses.len() as i64)
+    dumpio::dnum(v.where_clauses.len() as i64)
     dumpio::put("]\n")
     let mut i_where_clauses: i64 = 0
     while i_where_clauses < v.where_clauses.len() {
-        dump_WhereClause(v.where_clauses.get(i_where_clauses), ind + 4)
+        dump_WhereClause(v.where_clauses.get(i_where_clauses), ind + 6)
         i_where_clauses = i_where_clauses + 1
     }
 }
@@ -1053,11 +1056,11 @@ fn dump_EnumVariant(v: ast::EnumVariant, ind: i64) {
     dumpio::put("\n")
     dumpio::ind(ind + 2)
     dumpio::put("Fields: [")
-    dumpio::num(v.fields.len() as i64)
+    dumpio::dnum(v.fields.len() as i64)
     dumpio::put("]\n")
     let mut i_fields: i64 = 0
     while i_fields < v.fields.len() {
-        dump_FieldDecl(v.fields.get(i_fields), ind + 4)
+        dump_FieldDecl(v.fields.get(i_fields), ind + 6)
         i_fields = i_fields + 1
     }
     dumpio::ind(ind + 2)
@@ -1074,7 +1077,7 @@ fn dump_EnumVariant(v: ast::EnumVariant, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.discrim.get(0), ind + 4)
+        dump_Expr(v.discrim.get(0), ind + 6)
     }
 }
 
@@ -1083,18 +1086,18 @@ fn dump_TraitDecl(v: ast::TraitDecl, ind: i64) {
     dumpio::put("TraitDecl\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Visibility: ") 
     dumpio::dnum(v.visibility)
     dumpio::put("\n")
     dumpio::ind(ind + 2)
     dumpio::put("Attrs: [")
-    dumpio::num(v.attrs.len() as i64)
+    dumpio::dnum(v.attrs.len() as i64)
     dumpio::put("]\n")
     let mut i_attrs: i64 = 0
     while i_attrs < v.attrs.len() {
-        dump_Attribute(v.attrs.get(i_attrs), ind + 4)
+        dump_Attribute(v.attrs.get(i_attrs), ind + 6)
         i_attrs = i_attrs + 1
     }
     dumpio::ind(ind + 2)
@@ -1103,47 +1106,47 @@ fn dump_TraitDecl(v: ast::TraitDecl, ind: i64) {
     dumpio::put("\n")
     dumpio::ind(ind + 2)
     dumpio::put("Generics: [")
-    dumpio::num(v.generics.len() as i64)
+    dumpio::dnum(v.generics.len() as i64)
     dumpio::put("]\n")
     let mut i_generics: i64 = 0
     while i_generics < v.generics.len() {
-        dump_GenericParam(v.generics.get(i_generics), ind + 4)
+        dump_GenericParam(v.generics.get(i_generics), ind + 6)
         i_generics = i_generics + 1
     }
     dumpio::ind(ind + 2)
     dumpio::put("Supertraits: [")
-    dumpio::num(v.supertraits.len() as i64)
+    dumpio::dnum(v.supertraits.len() as i64)
     dumpio::put("]\n")
     let mut i_supertraits: i64 = 0
     while i_supertraits < v.supertraits.len() {
-        dump_Type(v.supertraits.get(i_supertraits), ind + 4)
+        dump_Type(v.supertraits.get(i_supertraits), ind + 6)
         i_supertraits = i_supertraits + 1
     }
     dumpio::ind(ind + 2)
     dumpio::put("Members: [")
-    dumpio::num(v.members.len() as i64)
+    dumpio::dnum(v.members.len() as i64)
     dumpio::put("]\n")
     let mut i_members: i64 = 0
     while i_members < v.members.len() {
-        dump_TraitMember(v.members.get(i_members), ind + 4)
+        dump_TraitMember(v.members.get(i_members), ind + 6)
         i_members = i_members + 1
     }
     dumpio::ind(ind + 2)
     dumpio::put("WhereClauses: [")
-    dumpio::num(v.where_clauses.len() as i64)
+    dumpio::dnum(v.where_clauses.len() as i64)
     dumpio::put("]\n")
     let mut i_where_clauses: i64 = 0
     while i_where_clauses < v.where_clauses.len() {
-        dump_WhereClause(v.where_clauses.get(i_where_clauses), ind + 4)
+        dump_WhereClause(v.where_clauses.get(i_where_clauses), ind + 6)
         i_where_clauses = i_where_clauses + 1
     }
     dumpio::ind(ind + 2)
     dumpio::put("AssocTypes: [")
-    dumpio::num(v.assoc_types.len() as i64)
+    dumpio::dnum(v.assoc_types.len() as i64)
     dumpio::put("]\n")
     let mut i_assoc_types: i64 = 0
     while i_assoc_types < v.assoc_types.len() {
-        dump_TypeAliasDecl(v.assoc_types.get(i_assoc_types), ind + 4)
+        dump_TypeAliasDecl(v.assoc_types.get(i_assoc_types), ind + 6)
         i_assoc_types = i_assoc_types + 1
     }
 }
@@ -1157,7 +1160,7 @@ fn dump_TraitMember(v: ast::TraitMember, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Node(v.node.get(0), ind + 4)
+        dump_Node(v.node.get(0), ind + 6)
     }
 }
 
@@ -1166,18 +1169,18 @@ fn dump_ImplDecl(v: ast::ImplDecl, ind: i64) {
     dumpio::put("ImplDecl\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Visibility: ") 
     dumpio::dnum(v.visibility)
     dumpio::put("\n")
     dumpio::ind(ind + 2)
     dumpio::put("Attrs: [")
-    dumpio::num(v.attrs.len() as i64)
+    dumpio::dnum(v.attrs.len() as i64)
     dumpio::put("]\n")
     let mut i_attrs: i64 = 0
     while i_attrs < v.attrs.len() {
-        dump_Attribute(v.attrs.get(i_attrs), ind + 4)
+        dump_Attribute(v.attrs.get(i_attrs), ind + 6)
         i_attrs = i_attrs + 1
     }
     dumpio::ind(ind + 2)
@@ -1186,7 +1189,7 @@ fn dump_ImplDecl(v: ast::ImplDecl, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Type(v.trait_.get(0), ind + 4)
+        dump_Type(v.trait_.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("Type:")
@@ -1194,42 +1197,42 @@ fn dump_ImplDecl(v: ast::ImplDecl, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Type(v.type_.get(0), ind + 4)
+        dump_Type(v.type_.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("Generics: [")
-    dumpio::num(v.generics.len() as i64)
+    dumpio::dnum(v.generics.len() as i64)
     dumpio::put("]\n")
     let mut i_generics: i64 = 0
     while i_generics < v.generics.len() {
-        dump_GenericParam(v.generics.get(i_generics), ind + 4)
+        dump_GenericParam(v.generics.get(i_generics), ind + 6)
         i_generics = i_generics + 1
     }
     dumpio::ind(ind + 2)
     dumpio::put("Methods: [")
-    dumpio::num(v.methods.len() as i64)
+    dumpio::dnum(v.methods.len() as i64)
     dumpio::put("]\n")
     let mut i_methods: i64 = 0
     while i_methods < v.methods.len() {
-        dump_FnDecl(v.methods.get(i_methods), ind + 4)
+        dump_FnDecl(v.methods.get(i_methods), ind + 6)
         i_methods = i_methods + 1
     }
     dumpio::ind(ind + 2)
     dumpio::put("WhereClauses: [")
-    dumpio::num(v.where_clauses.len() as i64)
+    dumpio::dnum(v.where_clauses.len() as i64)
     dumpio::put("]\n")
     let mut i_where_clauses: i64 = 0
     while i_where_clauses < v.where_clauses.len() {
-        dump_WhereClause(v.where_clauses.get(i_where_clauses), ind + 4)
+        dump_WhereClause(v.where_clauses.get(i_where_clauses), ind + 6)
         i_where_clauses = i_where_clauses + 1
     }
     dumpio::ind(ind + 2)
     dumpio::put("AssocTypes: [")
-    dumpio::num(v.assoc_types.len() as i64)
+    dumpio::dnum(v.assoc_types.len() as i64)
     dumpio::put("]\n")
     let mut i_assoc_types: i64 = 0
     while i_assoc_types < v.assoc_types.len() {
-        dump_TypeAliasDecl(v.assoc_types.get(i_assoc_types), ind + 4)
+        dump_TypeAliasDecl(v.assoc_types.get(i_assoc_types), ind + 6)
         i_assoc_types = i_assoc_types + 1
     }
 }
@@ -1239,18 +1242,18 @@ fn dump_ModDecl(v: ast::ModDecl, ind: i64) {
     dumpio::put("ModDecl\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Visibility: ") 
     dumpio::dnum(v.visibility)
     dumpio::put("\n")
     dumpio::ind(ind + 2)
     dumpio::put("Attrs: [")
-    dumpio::num(v.attrs.len() as i64)
+    dumpio::dnum(v.attrs.len() as i64)
     dumpio::put("]\n")
     let mut i_attrs: i64 = 0
     while i_attrs < v.attrs.len() {
-        dump_Attribute(v.attrs.get(i_attrs), ind + 4)
+        dump_Attribute(v.attrs.get(i_attrs), ind + 6)
         i_attrs = i_attrs + 1
     }
     dumpio::ind(ind + 2)
@@ -1263,11 +1266,11 @@ fn dump_ModDecl(v: ast::ModDecl, ind: i64) {
     dumpio::put("\n")
     dumpio::ind(ind + 2)
     dumpio::put("Items: [")
-    dumpio::num(v.items.len() as i64)
+    dumpio::dnum(v.items.len() as i64)
     dumpio::put("]\n")
     let mut i_items: i64 = 0
     while i_items < v.items.len() {
-        dump_Item(v.items.get(i_items), ind + 4)
+        dump_Item(v.items.get(i_items), ind + 6)
         i_items = i_items + 1
     }
 }
@@ -1277,27 +1280,27 @@ fn dump_UseDecl(v: ast::UseDecl, ind: i64) {
     dumpio::put("UseDecl\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Visibility: ") 
     dumpio::dnum(v.visibility)
     dumpio::put("\n")
     dumpio::ind(ind + 2)
     dumpio::put("Attrs: [")
-    dumpio::num(v.attrs.len() as i64)
+    dumpio::dnum(v.attrs.len() as i64)
     dumpio::put("]\n")
     let mut i_attrs: i64 = 0
     while i_attrs < v.attrs.len() {
-        dump_Attribute(v.attrs.get(i_attrs), ind + 4)
+        dump_Attribute(v.attrs.get(i_attrs), ind + 6)
         i_attrs = i_attrs + 1
     }
     dumpio::ind(ind + 2)
     dumpio::put("Paths: [")
-    dumpio::num(v.paths.len() as i64)
+    dumpio::dnum(v.paths.len() as i64)
     dumpio::put("]\n")
     let mut i_paths: i64 = 0
     while i_paths < v.paths.len() {
-        dump_UsePath(v.paths.get(i_paths), ind + 4)
+        dump_UsePath(v.paths.get(i_paths), ind + 6)
         i_paths = i_paths + 1
     }
 }
@@ -1311,11 +1314,11 @@ fn dump_UsePath(v: ast::UsePath, ind: i64) {
     dumpio::put("\n")
     dumpio::ind(ind + 2)
     dumpio::put("Parts: [")
-    dumpio::num(v.parts.len() as i64)
+    dumpio::dnum(v.parts.len() as i64)
     dumpio::put("]\n")
     let mut i_parts: i64 = 0
     while i_parts < v.parts.len() {
-        dumpio::ind(ind + 4)
+        dumpio::ind(ind + 6)
         dumpio::desc(v.parts.get(i_parts))
         dumpio::put("\n")
         i_parts = i_parts + 1
@@ -1330,11 +1333,11 @@ fn dump_UsePath(v: ast::UsePath, ind: i64) {
     dumpio::put("\n")
     dumpio::ind(ind + 2)
     dumpio::put("Group: [")
-    dumpio::num(v.group.len() as i64)
+    dumpio::dnum(v.group.len() as i64)
     dumpio::put("]\n")
     let mut i_group: i64 = 0
     while i_group < v.group.len() {
-        dump_UsePath(v.group.get(i_group), ind + 4)
+        dump_UsePath(v.group.get(i_group), ind + 6)
         i_group = i_group + 1
     }
 }
@@ -1344,7 +1347,7 @@ fn dump_ConstDecl(v: ast::ConstDecl, ind: i64) {
     dumpio::put("ConstDecl\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Visibility: ") 
     dumpio::dnum(v.visibility)
@@ -1355,11 +1358,11 @@ fn dump_ConstDecl(v: ast::ConstDecl, ind: i64) {
     dumpio::put("\n")
     dumpio::ind(ind + 2)
     dumpio::put("Attrs: [")
-    dumpio::num(v.attrs.len() as i64)
+    dumpio::dnum(v.attrs.len() as i64)
     dumpio::put("]\n")
     let mut i_attrs: i64 = 0
     while i_attrs < v.attrs.len() {
-        dump_Attribute(v.attrs.get(i_attrs), ind + 4)
+        dump_Attribute(v.attrs.get(i_attrs), ind + 6)
         i_attrs = i_attrs + 1
     }
     dumpio::ind(ind + 2)
@@ -1372,7 +1375,7 @@ fn dump_ConstDecl(v: ast::ConstDecl, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Type(v.type_.get(0), ind + 4)
+        dump_Type(v.type_.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("Value:")
@@ -1380,7 +1383,7 @@ fn dump_ConstDecl(v: ast::ConstDecl, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.value.get(0), ind + 4)
+        dump_Expr(v.value.get(0), ind + 6)
     }
 }
 
@@ -1389,7 +1392,7 @@ fn dump_StaticDecl(v: ast::StaticDecl, ind: i64) {
     dumpio::put("StaticDecl\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Visibility: ") 
     dumpio::dnum(v.visibility)
@@ -1400,11 +1403,11 @@ fn dump_StaticDecl(v: ast::StaticDecl, ind: i64) {
     dumpio::put("\n")
     dumpio::ind(ind + 2)
     dumpio::put("Attrs: [")
-    dumpio::num(v.attrs.len() as i64)
+    dumpio::dnum(v.attrs.len() as i64)
     dumpio::put("]\n")
     let mut i_attrs: i64 = 0
     while i_attrs < v.attrs.len() {
-        dump_Attribute(v.attrs.get(i_attrs), ind + 4)
+        dump_Attribute(v.attrs.get(i_attrs), ind + 6)
         i_attrs = i_attrs + 1
     }
     dumpio::ind(ind + 2)
@@ -1417,7 +1420,7 @@ fn dump_StaticDecl(v: ast::StaticDecl, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Type(v.type_.get(0), ind + 4)
+        dump_Type(v.type_.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("Value:")
@@ -1425,7 +1428,7 @@ fn dump_StaticDecl(v: ast::StaticDecl, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.value.get(0), ind + 4)
+        dump_Expr(v.value.get(0), ind + 6)
     }
 }
 
@@ -1434,18 +1437,18 @@ fn dump_TypeAliasDecl(v: ast::TypeAliasDecl, ind: i64) {
     dumpio::put("TypeAliasDecl\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Visibility: ") 
     dumpio::dnum(v.visibility)
     dumpio::put("\n")
     dumpio::ind(ind + 2)
     dumpio::put("Attrs: [")
-    dumpio::num(v.attrs.len() as i64)
+    dumpio::dnum(v.attrs.len() as i64)
     dumpio::put("]\n")
     let mut i_attrs: i64 = 0
     while i_attrs < v.attrs.len() {
-        dump_Attribute(v.attrs.get(i_attrs), ind + 4)
+        dump_Attribute(v.attrs.get(i_attrs), ind + 6)
         i_attrs = i_attrs + 1
     }
     dumpio::ind(ind + 2)
@@ -1454,11 +1457,11 @@ fn dump_TypeAliasDecl(v: ast::TypeAliasDecl, ind: i64) {
     dumpio::put("\n")
     dumpio::ind(ind + 2)
     dumpio::put("Generics: [")
-    dumpio::num(v.generics.len() as i64)
+    dumpio::dnum(v.generics.len() as i64)
     dumpio::put("]\n")
     let mut i_generics: i64 = 0
     while i_generics < v.generics.len() {
-        dump_GenericParam(v.generics.get(i_generics), ind + 4)
+        dump_GenericParam(v.generics.get(i_generics), ind + 6)
         i_generics = i_generics + 1
     }
     dumpio::ind(ind + 2)
@@ -1467,15 +1470,15 @@ fn dump_TypeAliasDecl(v: ast::TypeAliasDecl, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Type(v.type_.get(0), ind + 4)
+        dump_Type(v.type_.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("Bounds: [")
-    dumpio::num(v.bounds.len() as i64)
+    dumpio::dnum(v.bounds.len() as i64)
     dumpio::put("]\n")
     let mut i_bounds: i64 = 0
     while i_bounds < v.bounds.len() {
-        dump_Type(v.bounds.get(i_bounds), ind + 4)
+        dump_Type(v.bounds.get(i_bounds), ind + 6)
         i_bounds = i_bounds + 1
     }
 }
@@ -1485,25 +1488,25 @@ fn dump_NamedType(v: ast::NamedType, ind: i64) {
     dumpio::put("NamedType\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Path: [")
-    dumpio::num(v.path.len() as i64)
+    dumpio::dnum(v.path.len() as i64)
     dumpio::put("]\n")
     let mut i_path: i64 = 0
     while i_path < v.path.len() {
-        dumpio::ind(ind + 4)
+        dumpio::ind(ind + 6)
         dumpio::desc(v.path.get(i_path))
         dumpio::put("\n")
         i_path = i_path + 1
     }
     dumpio::ind(ind + 2)
     dumpio::put("Args: [")
-    dumpio::num(v.args.len() as i64)
+    dumpio::dnum(v.args.len() as i64)
     dumpio::put("]\n")
     let mut i_args: i64 = 0
     while i_args < v.args.len() {
-        dump_Type(v.args.get(i_args), ind + 4)
+        dump_Type(v.args.get(i_args), ind + 6)
         i_args = i_args + 1
     }
 }
@@ -1513,7 +1516,7 @@ fn dump_PrimitiveType(v: ast::PrimitiveType, ind: i64) {
     dumpio::put("PrimitiveType\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Name: ") 
     dumpio::desc(v.name)
@@ -1525,14 +1528,14 @@ fn dump_RefType(v: ast::RefType, ind: i64) {
     dumpio::put("RefType\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Inner:")
     if v.inner.len() == 0 {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Type(v.inner.get(0), ind + 4)
+        dump_Type(v.inner.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("IsMut: ") 
@@ -1549,14 +1552,14 @@ fn dump_PtrType(v: ast::PtrType, ind: i64) {
     dumpio::put("PtrType\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Inner:")
     if v.inner.len() == 0 {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Type(v.inner.get(0), ind + 4)
+        dump_Type(v.inner.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("IsMut: ") 
@@ -1569,14 +1572,14 @@ fn dump_ArrayType(v: ast::ArrayType, ind: i64) {
     dumpio::put("ArrayType\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Elem:")
     if v.elem.len() == 0 {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Type(v.elem.get(0), ind + 4)
+        dump_Type(v.elem.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("Len:")
@@ -1584,7 +1587,7 @@ fn dump_ArrayType(v: ast::ArrayType, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.len.get(0), ind + 4)
+        dump_Expr(v.len.get(0), ind + 6)
     }
 }
 
@@ -1593,14 +1596,14 @@ fn dump_SliceType(v: ast::SliceType, ind: i64) {
     dumpio::put("SliceType\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Elem:")
     if v.elem.len() == 0 {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Type(v.elem.get(0), ind + 4)
+        dump_Type(v.elem.get(0), ind + 6)
     }
 }
 
@@ -1609,14 +1612,14 @@ fn dump_TupleType(v: ast::TupleType, ind: i64) {
     dumpio::put("TupleType\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Members: [")
-    dumpio::num(v.members.len() as i64)
+    dumpio::dnum(v.members.len() as i64)
     dumpio::put("]\n")
     let mut i_members: i64 = 0
     while i_members < v.members.len() {
-        dump_Type(v.members.get(i_members), ind + 4)
+        dump_Type(v.members.get(i_members), ind + 6)
         i_members = i_members + 1
     }
 }
@@ -1626,14 +1629,14 @@ fn dump_FnType(v: ast::FnType, ind: i64) {
     dumpio::put("FnType\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Params: [")
-    dumpio::num(v.params.len() as i64)
+    dumpio::dnum(v.params.len() as i64)
     dumpio::put("]\n")
     let mut i_params: i64 = 0
     while i_params < v.params.len() {
-        dump_Type(v.params.get(i_params), ind + 4)
+        dump_Type(v.params.get(i_params), ind + 6)
         i_params = i_params + 1
     }
     dumpio::ind(ind + 2)
@@ -1642,7 +1645,7 @@ fn dump_FnType(v: ast::FnType, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Type(v.ret.get(0), ind + 4)
+        dump_Type(v.ret.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("IsAsync: ") 
@@ -1655,18 +1658,18 @@ fn dump_FnTraitType(v: ast::FnTraitType, ind: i64) {
     dumpio::put("FnTraitType\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Kind: ") 
     dumpio::desc(v.kind)
     dumpio::put("\n")
     dumpio::ind(ind + 2)
     dumpio::put("Params: [")
-    dumpio::num(v.params.len() as i64)
+    dumpio::dnum(v.params.len() as i64)
     dumpio::put("]\n")
     let mut i_params: i64 = 0
     while i_params < v.params.len() {
-        dump_Type(v.params.get(i_params), ind + 4)
+        dump_Type(v.params.get(i_params), ind + 6)
         i_params = i_params + 1
     }
     dumpio::ind(ind + 2)
@@ -1675,7 +1678,7 @@ fn dump_FnTraitType(v: ast::FnTraitType, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Type(v.ret.get(0), ind + 4)
+        dump_Type(v.ret.get(0), ind + 6)
     }
 }
 
@@ -1684,7 +1687,7 @@ fn dump_GenericTypeParam(v: ast::GenericTypeParam, ind: i64) {
     dumpio::put("GenericTypeParam\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Name: ") 
     dumpio::desc(v.name)
@@ -1696,7 +1699,7 @@ fn dump_SelfType(v: ast::SelfType, ind: i64) {
     dumpio::put("SelfType\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
 }
 
 fn dump_UnitType(v: ast::UnitType, ind: i64) {
@@ -1704,7 +1707,7 @@ fn dump_UnitType(v: ast::UnitType, ind: i64) {
     dumpio::put("UnitType\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
 }
 
 fn dump_ComptimeTypeArg(v: ast::ComptimeTypeArg, ind: i64) {
@@ -1712,14 +1715,14 @@ fn dump_ComptimeTypeArg(v: ast::ComptimeTypeArg, ind: i64) {
     dumpio::put("ComptimeTypeArg\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Expr:")
     if v.expr.len() == 0 {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.expr.get(0), ind + 4)
+        dump_Expr(v.expr.get(0), ind + 6)
     }
 }
 
@@ -1728,14 +1731,14 @@ fn dump_ProjectionType(v: ast::ProjectionType, ind: i64) {
     dumpio::put("ProjectionType\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Qualifier:")
     if v.qualifier.len() == 0 {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Type(v.qualifier.get(0), ind + 4)
+        dump_Type(v.qualifier.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("QualifierName: ") 
@@ -1756,14 +1759,14 @@ fn dump_Block(v: ast::Block, ind: i64) {
     dumpio::put("Block\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Stmts: [")
-    dumpio::num(v.stmts.len() as i64)
+    dumpio::dnum(v.stmts.len() as i64)
     dumpio::put("]\n")
     let mut i_stmts: i64 = 0
     while i_stmts < v.stmts.len() {
-        dump_Stmt(v.stmts.get(i_stmts), ind + 4)
+        dump_Stmt(v.stmts.get(i_stmts), ind + 6)
         i_stmts = i_stmts + 1
     }
 }
@@ -1773,7 +1776,7 @@ fn dump_LetStmt(v: ast::LetStmt, ind: i64) {
     dumpio::put("LetStmt\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("IsMut: ") 
     dumpio::dbool(v.is_mut)
@@ -1788,7 +1791,7 @@ fn dump_LetStmt(v: ast::LetStmt, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Pattern(v.pattern.get(0), ind + 4)
+        dump_Pattern(v.pattern.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("Type:")
@@ -1796,7 +1799,7 @@ fn dump_LetStmt(v: ast::LetStmt, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Type(v.type_.get(0), ind + 4)
+        dump_Type(v.type_.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("Init:")
@@ -1804,7 +1807,7 @@ fn dump_LetStmt(v: ast::LetStmt, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.init.get(0), ind + 4)
+        dump_Expr(v.init.get(0), ind + 6)
     }
 }
 
@@ -1813,14 +1816,14 @@ fn dump_ExprStmt(v: ast::ExprStmt, ind: i64) {
     dumpio::put("ExprStmt\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("X:")
     if v.x.len() == 0 {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.x.get(0), ind + 4)
+        dump_Expr(v.x.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("Semi: ") 
@@ -1833,14 +1836,14 @@ fn dump_ReturnStmt(v: ast::ReturnStmt, ind: i64) {
     dumpio::put("ReturnStmt\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Value:")
     if v.value.len() == 0 {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.value.get(0), ind + 4)
+        dump_Expr(v.value.get(0), ind + 6)
     }
 }
 
@@ -1849,14 +1852,14 @@ fn dump_BreakStmt(v: ast::BreakStmt, ind: i64) {
     dumpio::put("BreakStmt\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Value:")
     if v.value.len() == 0 {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.value.get(0), ind + 4)
+        dump_Expr(v.value.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("Label: ") 
@@ -1869,7 +1872,7 @@ fn dump_ContinueStmt(v: ast::ContinueStmt, ind: i64) {
     dumpio::put("ContinueStmt\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Label: ") 
     dumpio::desc(v.label)
@@ -1881,14 +1884,14 @@ fn dump_AssignStmt(v: ast::AssignStmt, ind: i64) {
     dumpio::put("AssignStmt\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Target:")
     if v.target.len() == 0 {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.target.get(0), ind + 4)
+        dump_Expr(v.target.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("Op: ") 
@@ -1900,7 +1903,7 @@ fn dump_AssignStmt(v: ast::AssignStmt, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.value.get(0), ind + 4)
+        dump_Expr(v.value.get(0), ind + 6)
     }
 }
 
@@ -1909,14 +1912,14 @@ fn dump_WhileStmt(v: ast::WhileStmt, ind: i64) {
     dumpio::put("WhileStmt\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Cond:")
     if v.cond.len() == 0 {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.cond.get(0), ind + 4)
+        dump_Expr(v.cond.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("Body:")
@@ -1924,7 +1927,7 @@ fn dump_WhileStmt(v: ast::WhileStmt, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Block(v.body.get(0), ind + 4)
+        dump_Block(v.body.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("Label: ") 
@@ -1937,14 +1940,14 @@ fn dump_LoopStmt(v: ast::LoopStmt, ind: i64) {
     dumpio::put("LoopStmt\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Body:")
     if v.body.len() == 0 {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Block(v.body.get(0), ind + 4)
+        dump_Block(v.body.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("Label: ") 
@@ -1957,14 +1960,14 @@ fn dump_ForStmt(v: ast::ForStmt, ind: i64) {
     dumpio::put("ForStmt\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Pattern:")
     if v.pattern.len() == 0 {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Pattern(v.pattern.get(0), ind + 4)
+        dump_Pattern(v.pattern.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("Iter:")
@@ -1972,7 +1975,7 @@ fn dump_ForStmt(v: ast::ForStmt, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.iter.get(0), ind + 4)
+        dump_Expr(v.iter.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("Body:")
@@ -1980,7 +1983,7 @@ fn dump_ForStmt(v: ast::ForStmt, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Block(v.body.get(0), ind + 4)
+        dump_Block(v.body.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("Label: ") 
@@ -1993,14 +1996,14 @@ fn dump_IfStmt(v: ast::IfStmt, ind: i64) {
     dumpio::put("IfStmt\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Cond:")
     if v.cond.len() == 0 {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.cond.get(0), ind + 4)
+        dump_Expr(v.cond.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("Then:")
@@ -2008,7 +2011,7 @@ fn dump_IfStmt(v: ast::IfStmt, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Block(v.then.get(0), ind + 4)
+        dump_Block(v.then.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("Else:")
@@ -2016,7 +2019,7 @@ fn dump_IfStmt(v: ast::IfStmt, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Stmt(v.else_.get(0), ind + 4)
+        dump_Stmt(v.else_.get(0), ind + 6)
     }
 }
 
@@ -2025,14 +2028,14 @@ fn dump_ComptimeIfStmt(v: ast::ComptimeIfStmt, ind: i64) {
     dumpio::put("ComptimeIfStmt\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Cond:")
     if v.cond.len() == 0 {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.cond.get(0), ind + 4)
+        dump_Expr(v.cond.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("Then:")
@@ -2040,7 +2043,7 @@ fn dump_ComptimeIfStmt(v: ast::ComptimeIfStmt, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Block(v.then.get(0), ind + 4)
+        dump_Block(v.then.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("Else:")
@@ -2048,7 +2051,7 @@ fn dump_ComptimeIfStmt(v: ast::ComptimeIfStmt, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Stmt(v.else_.get(0), ind + 4)
+        dump_Stmt(v.else_.get(0), ind + 6)
     }
 }
 
@@ -2057,7 +2060,7 @@ fn dump_ComptimeForStmt(v: ast::ComptimeForStmt, ind: i64) {
     dumpio::put("ComptimeForStmt\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("VarName: ") 
     dumpio::desc(v.var_name)
@@ -2068,7 +2071,7 @@ fn dump_ComptimeForStmt(v: ast::ComptimeForStmt, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.lo.get(0), ind + 4)
+        dump_Expr(v.lo.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("Hi:")
@@ -2076,7 +2079,7 @@ fn dump_ComptimeForStmt(v: ast::ComptimeForStmt, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.hi.get(0), ind + 4)
+        dump_Expr(v.hi.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("Step:")
@@ -2084,7 +2087,7 @@ fn dump_ComptimeForStmt(v: ast::ComptimeForStmt, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.step.get(0), ind + 4)
+        dump_Expr(v.step.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("Body:")
@@ -2092,7 +2095,7 @@ fn dump_ComptimeForStmt(v: ast::ComptimeForStmt, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Block(v.body.get(0), ind + 4)
+        dump_Block(v.body.get(0), ind + 6)
     }
 }
 
@@ -2101,22 +2104,22 @@ fn dump_MatchStmt(v: ast::MatchStmt, ind: i64) {
     dumpio::put("MatchStmt\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Scrutinee:")
     if v.scrutinee.len() == 0 {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.scrutinee.get(0), ind + 4)
+        dump_Expr(v.scrutinee.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("Arms: [")
-    dumpio::num(v.arms.len() as i64)
+    dumpio::dnum(v.arms.len() as i64)
     dumpio::put("]\n")
     let mut i_arms: i64 = 0
     while i_arms < v.arms.len() {
-        dump_MatchArm(v.arms.get(i_arms), ind + 4)
+        dump_MatchArm(v.arms.get(i_arms), ind + 6)
         i_arms = i_arms + 1
     }
 }
@@ -2134,7 +2137,7 @@ fn dump_MatchArm(v: ast::MatchArm, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Pattern(v.pattern.get(0), ind + 4)
+        dump_Pattern(v.pattern.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("Guard:")
@@ -2142,7 +2145,7 @@ fn dump_MatchArm(v: ast::MatchArm, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.guard.get(0), ind + 4)
+        dump_Expr(v.guard.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("Body:")
@@ -2150,7 +2153,7 @@ fn dump_MatchArm(v: ast::MatchArm, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Block(v.body.get(0), ind + 4)
+        dump_Block(v.body.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("Origin: ") 
@@ -2163,7 +2166,7 @@ fn dump_IdentPattern(v: ast::IdentPattern, ind: i64) {
     dumpio::put("IdentPattern\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Name: ") 
     dumpio::desc(v.name)
@@ -2187,14 +2190,14 @@ fn dump_LitPattern(v: ast::LitPattern, ind: i64) {
     dumpio::put("LitPattern\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Value:")
     if v.value.len() == 0 {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.value.get(0), ind + 4)
+        dump_Expr(v.value.get(0), ind + 6)
     }
 }
 
@@ -2203,14 +2206,14 @@ fn dump_TuplePattern(v: ast::TuplePattern, ind: i64) {
     dumpio::put("TuplePattern\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Subs: [")
-    dumpio::num(v.subs.len() as i64)
+    dumpio::dnum(v.subs.len() as i64)
     dumpio::put("]\n")
     let mut i_subs: i64 = 0
     while i_subs < v.subs.len() {
-        dump_Pattern(v.subs.get(i_subs), ind + 4)
+        dump_Pattern(v.subs.get(i_subs), ind + 6)
         i_subs = i_subs + 1
     }
     dumpio::ind(ind + 2)
@@ -2228,14 +2231,14 @@ fn dump_ArrayPattern(v: ast::ArrayPattern, ind: i64) {
     dumpio::put("ArrayPattern\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Subs: [")
-    dumpio::num(v.subs.len() as i64)
+    dumpio::dnum(v.subs.len() as i64)
     dumpio::put("]\n")
     let mut i_subs: i64 = 0
     while i_subs < v.subs.len() {
-        dump_Pattern(v.subs.get(i_subs), ind + 4)
+        dump_Pattern(v.subs.get(i_subs), ind + 6)
         i_subs = i_subs + 1
     }
     dumpio::ind(ind + 2)
@@ -2257,25 +2260,25 @@ fn dump_StructPattern(v: ast::StructPattern, ind: i64) {
     dumpio::put("StructPattern\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Path: [")
-    dumpio::num(v.path.len() as i64)
+    dumpio::dnum(v.path.len() as i64)
     dumpio::put("]\n")
     let mut i_path: i64 = 0
     while i_path < v.path.len() {
-        dumpio::ind(ind + 4)
+        dumpio::ind(ind + 6)
         dumpio::desc(v.path.get(i_path))
         dumpio::put("\n")
         i_path = i_path + 1
     }
     dumpio::ind(ind + 2)
     dumpio::put("Fields: [")
-    dumpio::num(v.fields.len() as i64)
+    dumpio::dnum(v.fields.len() as i64)
     dumpio::put("]\n")
     let mut i_fields: i64 = 0
     while i_fields < v.fields.len() {
-        dump_StructPatternField(v.fields.get(i_fields), ind + 4)
+        dump_StructPatternField(v.fields.get(i_fields), ind + 6)
         i_fields = i_fields + 1
     }
     dumpio::ind(ind + 2)
@@ -2301,7 +2304,7 @@ fn dump_StructPatternField(v: ast::StructPatternField, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Pattern(v.sub.get(0), ind + 4)
+        dump_Pattern(v.sub.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("IsShorthand: ") 
@@ -2314,25 +2317,25 @@ fn dump_EnumPattern(v: ast::EnumPattern, ind: i64) {
     dumpio::put("EnumPattern\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Path: [")
-    dumpio::num(v.path.len() as i64)
+    dumpio::dnum(v.path.len() as i64)
     dumpio::put("]\n")
     let mut i_path: i64 = 0
     while i_path < v.path.len() {
-        dumpio::ind(ind + 4)
+        dumpio::ind(ind + 6)
         dumpio::desc(v.path.get(i_path))
         dumpio::put("\n")
         i_path = i_path + 1
     }
     dumpio::ind(ind + 2)
     dumpio::put("Subs: [")
-    dumpio::num(v.subs.len() as i64)
+    dumpio::dnum(v.subs.len() as i64)
     dumpio::put("]\n")
     let mut i_subs: i64 = 0
     while i_subs < v.subs.len() {
-        dump_Pattern(v.subs.get(i_subs), ind + 4)
+        dump_Pattern(v.subs.get(i_subs), ind + 6)
         i_subs = i_subs + 1
     }
     dumpio::ind(ind + 2)
@@ -2345,20 +2348,20 @@ fn dump_EnumPattern(v: ast::EnumPattern, ind: i64) {
     dumpio::put("\n")
     dumpio::ind(ind + 2)
     dumpio::put("TurbofishTypeArgs: [")
-    dumpio::num(v.turbofish_type_args.len() as i64)
+    dumpio::dnum(v.turbofish_type_args.len() as i64)
     dumpio::put("]\n")
     let mut i_turbofish_type_args: i64 = 0
     while i_turbofish_type_args < v.turbofish_type_args.len() {
-        dump_Type(v.turbofish_type_args.get(i_turbofish_type_args), ind + 4)
+        dump_Type(v.turbofish_type_args.get(i_turbofish_type_args), ind + 6)
         i_turbofish_type_args = i_turbofish_type_args + 1
     }
     dumpio::ind(ind + 2)
     dumpio::put("TurbofishArgs: [")
-    dumpio::num(v.turbofish_args.len() as i64)
+    dumpio::dnum(v.turbofish_args.len() as i64)
     dumpio::put("]\n")
     let mut i_turbofish_args: i64 = 0
     while i_turbofish_args < v.turbofish_args.len() {
-        dump_TurbofishArg(v.turbofish_args.get(i_turbofish_args), ind + 4)
+        dump_TurbofishArg(v.turbofish_args.get(i_turbofish_args), ind + 6)
         i_turbofish_args = i_turbofish_args + 1
     }
     dumpio::ind(ind + 2)
@@ -2376,7 +2379,7 @@ fn dump_WildPattern(v: ast::WildPattern, ind: i64) {
     dumpio::put("WildPattern\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
 }
 
 fn dump_OrPattern(v: ast::OrPattern, ind: i64) {
@@ -2384,14 +2387,14 @@ fn dump_OrPattern(v: ast::OrPattern, ind: i64) {
     dumpio::put("OrPattern\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Alts: [")
-    dumpio::num(v.alts.len() as i64)
+    dumpio::dnum(v.alts.len() as i64)
     dumpio::put("]\n")
     let mut i_alts: i64 = 0
     while i_alts < v.alts.len() {
-        dump_Pattern(v.alts.get(i_alts), ind + 4)
+        dump_Pattern(v.alts.get(i_alts), ind + 6)
         i_alts = i_alts + 1
     }
 }
@@ -2401,14 +2404,14 @@ fn dump_RangePattern(v: ast::RangePattern, ind: i64) {
     dumpio::put("RangePattern\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Lo:")
     if v.lo.len() == 0 {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.lo.get(0), ind + 4)
+        dump_Expr(v.lo.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("Hi:")
@@ -2416,7 +2419,7 @@ fn dump_RangePattern(v: ast::RangePattern, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.hi.get(0), ind + 4)
+        dump_Expr(v.hi.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("Inclusive: ") 
@@ -2429,34 +2432,34 @@ fn dump_Ident(v: ast::Ident, ind: i64) {
     dumpio::put("Ident\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Path: [")
-    dumpio::num(v.path.len() as i64)
+    dumpio::dnum(v.path.len() as i64)
     dumpio::put("]\n")
     let mut i_path: i64 = 0
     while i_path < v.path.len() {
-        dumpio::ind(ind + 4)
+        dumpio::ind(ind + 6)
         dumpio::desc(v.path.get(i_path))
         dumpio::put("\n")
         i_path = i_path + 1
     }
     dumpio::ind(ind + 2)
     dumpio::put("TurbofishTypeArgs: [")
-    dumpio::num(v.turbofish_type_args.len() as i64)
+    dumpio::dnum(v.turbofish_type_args.len() as i64)
     dumpio::put("]\n")
     let mut i_turbofish_type_args: i64 = 0
     while i_turbofish_type_args < v.turbofish_type_args.len() {
-        dump_Type(v.turbofish_type_args.get(i_turbofish_type_args), ind + 4)
+        dump_Type(v.turbofish_type_args.get(i_turbofish_type_args), ind + 6)
         i_turbofish_type_args = i_turbofish_type_args + 1
     }
     dumpio::ind(ind + 2)
     dumpio::put("TurbofishArgs: [")
-    dumpio::num(v.turbofish_args.len() as i64)
+    dumpio::dnum(v.turbofish_args.len() as i64)
     dumpio::put("]\n")
     let mut i_turbofish_args: i64 = 0
     while i_turbofish_args < v.turbofish_args.len() {
-        dump_TurbofishArg(v.turbofish_args.get(i_turbofish_args), ind + 4)
+        dump_TurbofishArg(v.turbofish_args.get(i_turbofish_args), ind + 6)
         i_turbofish_args = i_turbofish_args + 1
     }
 }
@@ -2478,7 +2481,7 @@ fn dump_TurbofishArg(v: ast::TurbofishArg, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Type(v.type_.get(0), ind + 4)
+        dump_Type(v.type_.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("Expr:")
@@ -2486,7 +2489,7 @@ fn dump_TurbofishArg(v: ast::TurbofishArg, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.expr.get(0), ind + 4)
+        dump_Expr(v.expr.get(0), ind + 6)
     }
 }
 
@@ -2495,7 +2498,7 @@ fn dump_IntLit(v: ast::IntLit, ind: i64) {
     dumpio::put("IntLit\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Raw: ") 
     dumpio::desc(v.raw)
@@ -2519,7 +2522,7 @@ fn dump_FloatLit(v: ast::FloatLit, ind: i64) {
     dumpio::put("FloatLit\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Raw: ") 
     dumpio::desc(v.raw)
@@ -2535,7 +2538,7 @@ fn dump_StringLit(v: ast::StringLit, ind: i64) {
     dumpio::put("StringLit\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Value: ") 
     dumpio::desc(v.value)
@@ -2547,14 +2550,14 @@ fn dump_ByteStringLit(v: ast::ByteStringLit, ind: i64) {
     dumpio::put("ByteStringLit\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Bytes: [")
-    dumpio::num(v.bytes.len() as i64)
+    dumpio::dnum(v.bytes.len() as i64)
     dumpio::put("]\n")
     let mut i_bytes: i64 = 0
     while i_bytes < v.bytes.len() {
-        dumpio::ind(ind + 4)
+        dumpio::ind(ind + 6)
         dumpio::dnum(v.bytes.get(i_bytes))
         dumpio::put("\n")
         i_bytes = i_bytes + 1
@@ -2566,14 +2569,14 @@ fn dump_InterpString(v: ast::InterpString, ind: i64) {
     dumpio::put("InterpString\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Parts: [")
-    dumpio::num(v.parts.len() as i64)
+    dumpio::dnum(v.parts.len() as i64)
     dumpio::put("]\n")
     let mut i_parts: i64 = 0
     while i_parts < v.parts.len() {
-        dump_InterpPart(v.parts.get(i_parts), ind + 4)
+        dump_InterpPart(v.parts.get(i_parts), ind + 6)
         i_parts = i_parts + 1
     }
 }
@@ -2599,7 +2602,7 @@ fn dump_InterpPart(v: ast::InterpPart, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.expr.get(0), ind + 4)
+        dump_Expr(v.expr.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("Format: ") 
@@ -2616,7 +2619,7 @@ fn dump_BoolLit(v: ast::BoolLit, ind: i64) {
     dumpio::put("BoolLit\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Value: ") 
     dumpio::dbool(v.value)
@@ -2628,7 +2631,7 @@ fn dump_CharLit(v: ast::CharLit, ind: i64) {
     dumpio::put("CharLit\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Value: ") 
     dumpio::dnum(v.value)
@@ -2640,7 +2643,7 @@ fn dump_UnitLit(v: ast::UnitLit, ind: i64) {
     dumpio::put("UnitLit\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
 }
 
 fn dump_ArrayLit(v: ast::ArrayLit, ind: i64) {
@@ -2648,14 +2651,14 @@ fn dump_ArrayLit(v: ast::ArrayLit, ind: i64) {
     dumpio::put("ArrayLit\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Elems: [")
-    dumpio::num(v.elems.len() as i64)
+    dumpio::dnum(v.elems.len() as i64)
     dumpio::put("]\n")
     let mut i_elems: i64 = 0
     while i_elems < v.elems.len() {
-        dump_Expr(v.elems.get(i_elems), ind + 4)
+        dump_Expr(v.elems.get(i_elems), ind + 6)
         i_elems = i_elems + 1
     }
     dumpio::ind(ind + 2)
@@ -2664,7 +2667,7 @@ fn dump_ArrayLit(v: ast::ArrayLit, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.repeat_val.get(0), ind + 4)
+        dump_Expr(v.repeat_val.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("RepeatCnt:")
@@ -2672,7 +2675,7 @@ fn dump_ArrayLit(v: ast::ArrayLit, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.repeat_cnt.get(0), ind + 4)
+        dump_Expr(v.repeat_cnt.get(0), ind + 6)
     }
 }
 
@@ -2681,14 +2684,14 @@ fn dump_TupleLit(v: ast::TupleLit, ind: i64) {
     dumpio::put("TupleLit\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Elems: [")
-    dumpio::num(v.elems.len() as i64)
+    dumpio::dnum(v.elems.len() as i64)
     dumpio::put("]\n")
     let mut i_elems: i64 = 0
     while i_elems < v.elems.len() {
-        dump_Expr(v.elems.get(i_elems), ind + 4)
+        dump_Expr(v.elems.get(i_elems), ind + 6)
         i_elems = i_elems + 1
     }
 }
@@ -2698,7 +2701,7 @@ fn dump_BinaryExpr(v: ast::BinaryExpr, ind: i64) {
     dumpio::put("BinaryExpr\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Op: ") 
     dumpio::desc(v.op)
@@ -2709,7 +2712,7 @@ fn dump_BinaryExpr(v: ast::BinaryExpr, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.l.get(0), ind + 4)
+        dump_Expr(v.l.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("R:")
@@ -2717,7 +2720,7 @@ fn dump_BinaryExpr(v: ast::BinaryExpr, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.r.get(0), ind + 4)
+        dump_Expr(v.r.get(0), ind + 6)
     }
 }
 
@@ -2726,7 +2729,7 @@ fn dump_UnaryExpr(v: ast::UnaryExpr, ind: i64) {
     dumpio::put("UnaryExpr\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Op: ") 
     dumpio::desc(v.op)
@@ -2737,7 +2740,7 @@ fn dump_UnaryExpr(v: ast::UnaryExpr, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.x.get(0), ind + 4)
+        dump_Expr(v.x.get(0), ind + 6)
     }
 }
 
@@ -2746,14 +2749,14 @@ fn dump_RefExpr(v: ast::RefExpr, ind: i64) {
     dumpio::put("RefExpr\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Inner:")
     if v.inner.len() == 0 {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.inner.get(0), ind + 4)
+        dump_Expr(v.inner.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("IsMut: ") 
@@ -2766,14 +2769,14 @@ fn dump_DerefExpr(v: ast::DerefExpr, ind: i64) {
     dumpio::put("DerefExpr\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Inner:")
     if v.inner.len() == 0 {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.inner.get(0), ind + 4)
+        dump_Expr(v.inner.get(0), ind + 6)
     }
 }
 
@@ -2782,31 +2785,31 @@ fn dump_CallExpr(v: ast::CallExpr, ind: i64) {
     dumpio::put("CallExpr\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Callee:")
     if v.callee.len() == 0 {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.callee.get(0), ind + 4)
+        dump_Expr(v.callee.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("Args: [")
-    dumpio::num(v.args.len() as i64)
+    dumpio::dnum(v.args.len() as i64)
     dumpio::put("]\n")
     let mut i_args: i64 = 0
     while i_args < v.args.len() {
-        dump_Expr(v.args.get(i_args), ind + 4)
+        dump_Expr(v.args.get(i_args), ind + 6)
         i_args = i_args + 1
     }
     dumpio::ind(ind + 2)
     dumpio::put("RawArgs: [")
-    dumpio::num(v.raw_args.len() as i64)
+    dumpio::dnum(v.raw_args.len() as i64)
     dumpio::put("]\n")
     let mut i_raw_args: i64 = 0
     while i_raw_args < v.raw_args.len() {
-        dump_CallArg(v.raw_args.get(i_raw_args), ind + 4)
+        dump_CallArg(v.raw_args.get(i_raw_args), ind + 6)
         i_raw_args = i_raw_args + 1
     }
 }
@@ -2828,7 +2831,7 @@ fn dump_CallArg(v: ast::CallArg, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.expr.get(0), ind + 4)
+        dump_Expr(v.expr.get(0), ind + 6)
     }
 }
 
@@ -2837,14 +2840,14 @@ fn dump_MethodCallExpr(v: ast::MethodCallExpr, ind: i64) {
     dumpio::put("MethodCallExpr\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Recv:")
     if v.recv.len() == 0 {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.recv.get(0), ind + 4)
+        dump_Expr(v.recv.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("Method: ") 
@@ -2852,29 +2855,29 @@ fn dump_MethodCallExpr(v: ast::MethodCallExpr, ind: i64) {
     dumpio::put("\n")
     dumpio::ind(ind + 2)
     dumpio::put("Args: [")
-    dumpio::num(v.args.len() as i64)
+    dumpio::dnum(v.args.len() as i64)
     dumpio::put("]\n")
     let mut i_args: i64 = 0
     while i_args < v.args.len() {
-        dump_Expr(v.args.get(i_args), ind + 4)
+        dump_Expr(v.args.get(i_args), ind + 6)
         i_args = i_args + 1
     }
     dumpio::ind(ind + 2)
     dumpio::put("RawArgs: [")
-    dumpio::num(v.raw_args.len() as i64)
+    dumpio::dnum(v.raw_args.len() as i64)
     dumpio::put("]\n")
     let mut i_raw_args: i64 = 0
     while i_raw_args < v.raw_args.len() {
-        dump_CallArg(v.raw_args.get(i_raw_args), ind + 4)
+        dump_CallArg(v.raw_args.get(i_raw_args), ind + 6)
         i_raw_args = i_raw_args + 1
     }
     dumpio::ind(ind + 2)
     dumpio::put("GenericArgs: [")
-    dumpio::num(v.generic_args.len() as i64)
+    dumpio::dnum(v.generic_args.len() as i64)
     dumpio::put("]\n")
     let mut i_generic_args: i64 = 0
     while i_generic_args < v.generic_args.len() {
-        dump_Type(v.generic_args.get(i_generic_args), ind + 4)
+        dump_Type(v.generic_args.get(i_generic_args), ind + 6)
         i_generic_args = i_generic_args + 1
     }
 }
@@ -2884,14 +2887,14 @@ fn dump_FieldExpr(v: ast::FieldExpr, ind: i64) {
     dumpio::put("FieldExpr\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Recv:")
     if v.recv.len() == 0 {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.recv.get(0), ind + 4)
+        dump_Expr(v.recv.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("Field: ") 
@@ -2904,14 +2907,14 @@ fn dump_IndexExpr(v: ast::IndexExpr, ind: i64) {
     dumpio::put("IndexExpr\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Recv:")
     if v.recv.len() == 0 {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.recv.get(0), ind + 4)
+        dump_Expr(v.recv.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("Idx:")
@@ -2919,7 +2922,7 @@ fn dump_IndexExpr(v: ast::IndexExpr, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.idx.get(0), ind + 4)
+        dump_Expr(v.idx.get(0), ind + 6)
     }
 }
 
@@ -2928,14 +2931,14 @@ fn dump_SliceExpr(v: ast::SliceExpr, ind: i64) {
     dumpio::put("SliceExpr\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Recv:")
     if v.recv.len() == 0 {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.recv.get(0), ind + 4)
+        dump_Expr(v.recv.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("Lo:")
@@ -2943,7 +2946,7 @@ fn dump_SliceExpr(v: ast::SliceExpr, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.lo.get(0), ind + 4)
+        dump_Expr(v.lo.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("Hi:")
@@ -2951,7 +2954,7 @@ fn dump_SliceExpr(v: ast::SliceExpr, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.hi.get(0), ind + 4)
+        dump_Expr(v.hi.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("Inclusive: ") 
@@ -2963,7 +2966,7 @@ fn dump_SliceExpr(v: ast::SliceExpr, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.step.get(0), ind + 4)
+        dump_Expr(v.step.get(0), ind + 6)
     }
 }
 
@@ -2972,14 +2975,14 @@ fn dump_IfExpr(v: ast::IfExpr, ind: i64) {
     dumpio::put("IfExpr\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Cond:")
     if v.cond.len() == 0 {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.cond.get(0), ind + 4)
+        dump_Expr(v.cond.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("Then:")
@@ -2987,7 +2990,7 @@ fn dump_IfExpr(v: ast::IfExpr, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Block(v.then.get(0), ind + 4)
+        dump_Block(v.then.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("Else:")
@@ -2995,7 +2998,7 @@ fn dump_IfExpr(v: ast::IfExpr, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Block(v.else_.get(0), ind + 4)
+        dump_Block(v.else_.get(0), ind + 6)
     }
 }
 
@@ -3004,22 +3007,22 @@ fn dump_MatchExpr(v: ast::MatchExpr, ind: i64) {
     dumpio::put("MatchExpr\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Scrutinee:")
     if v.scrutinee.len() == 0 {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.scrutinee.get(0), ind + 4)
+        dump_Expr(v.scrutinee.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("Arms: [")
-    dumpio::num(v.arms.len() as i64)
+    dumpio::dnum(v.arms.len() as i64)
     dumpio::put("]\n")
     let mut i_arms: i64 = 0
     while i_arms < v.arms.len() {
-        dump_MatchArm(v.arms.get(i_arms), ind + 4)
+        dump_MatchArm(v.arms.get(i_arms), ind + 6)
         i_arms = i_arms + 1
     }
 }
@@ -3029,14 +3032,14 @@ fn dump_BlockExpr(v: ast::BlockExpr, ind: i64) {
     dumpio::put("BlockExpr\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Block:")
     if v.block.len() == 0 {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Block(v.block.get(0), ind + 4)
+        dump_Block(v.block.get(0), ind + 6)
     }
 }
 
@@ -3045,14 +3048,14 @@ fn dump_ForExpr(v: ast::ForExpr, ind: i64) {
     dumpio::put("ForExpr\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Pattern:")
     if v.pattern.len() == 0 {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Pattern(v.pattern.get(0), ind + 4)
+        dump_Pattern(v.pattern.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("Iter:")
@@ -3060,7 +3063,7 @@ fn dump_ForExpr(v: ast::ForExpr, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.iter.get(0), ind + 4)
+        dump_Expr(v.iter.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("Body:")
@@ -3068,7 +3071,7 @@ fn dump_ForExpr(v: ast::ForExpr, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Block(v.body.get(0), ind + 4)
+        dump_Block(v.body.get(0), ind + 6)
     }
 }
 
@@ -3077,14 +3080,14 @@ fn dump_ClosureExpr(v: ast::ClosureExpr, ind: i64) {
     dumpio::put("ClosureExpr\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Params: [")
-    dumpio::num(v.params.len() as i64)
+    dumpio::dnum(v.params.len() as i64)
     dumpio::put("]\n")
     let mut i_params: i64 = 0
     while i_params < v.params.len() {
-        dump_Param(v.params.get(i_params), ind + 4)
+        dump_Param(v.params.get(i_params), ind + 6)
         i_params = i_params + 1
     }
     dumpio::ind(ind + 2)
@@ -3093,7 +3096,7 @@ fn dump_ClosureExpr(v: ast::ClosureExpr, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Type(v.ret.get(0), ind + 4)
+        dump_Type(v.ret.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("Body:")
@@ -3101,7 +3104,7 @@ fn dump_ClosureExpr(v: ast::ClosureExpr, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.body.get(0), ind + 4)
+        dump_Expr(v.body.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("IsMove: ") 
@@ -3118,14 +3121,14 @@ fn dump_AwaitExpr(v: ast::AwaitExpr, ind: i64) {
     dumpio::put("AwaitExpr\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Inner:")
     if v.inner.len() == 0 {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.inner.get(0), ind + 4)
+        dump_Expr(v.inner.get(0), ind + 6)
     }
 }
 
@@ -3134,14 +3137,14 @@ fn dump_TryExpr(v: ast::TryExpr, ind: i64) {
     dumpio::put("TryExpr\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Inner:")
     if v.inner.len() == 0 {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.inner.get(0), ind + 4)
+        dump_Expr(v.inner.get(0), ind + 6)
     }
 }
 
@@ -3150,7 +3153,7 @@ fn dump_CatchClause(v: ast::CatchClause, ind: i64) {
     dumpio::put("CatchClause\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Binding: ") 
     dumpio::desc(v.binding)
@@ -3165,7 +3168,7 @@ fn dump_CatchClause(v: ast::CatchClause, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Type(v.err_type.get(0), ind + 4)
+        dump_Type(v.err_type.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("Body:")
@@ -3173,7 +3176,7 @@ fn dump_CatchClause(v: ast::CatchClause, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Block(v.body.get(0), ind + 4)
+        dump_Block(v.body.get(0), ind + 6)
     }
 }
 
@@ -3182,22 +3185,22 @@ fn dump_TryCatch(v: ast::TryCatch, ind: i64) {
     dumpio::put("TryCatch\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Body:")
     if v.body.len() == 0 {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Block(v.body.get(0), ind + 4)
+        dump_Block(v.body.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("Catches: [")
-    dumpio::num(v.catches.len() as i64)
+    dumpio::dnum(v.catches.len() as i64)
     dumpio::put("]\n")
     let mut i_catches: i64 = 0
     while i_catches < v.catches.len() {
-        dump_CatchClause(v.catches.get(i_catches), ind + 4)
+        dump_CatchClause(v.catches.get(i_catches), ind + 6)
         i_catches = i_catches + 1
     }
     dumpio::ind(ind + 2)
@@ -3206,7 +3209,7 @@ fn dump_TryCatch(v: ast::TryCatch, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Block(v.finally_.get(0), ind + 4)
+        dump_Block(v.finally_.get(0), ind + 6)
     }
 }
 
@@ -3215,7 +3218,7 @@ fn dump_WithBinding(v: ast::WithBinding, ind: i64) {
     dumpio::put("WithBinding\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Name: ") 
     dumpio::desc(v.name)
@@ -3230,7 +3233,7 @@ fn dump_WithBinding(v: ast::WithBinding, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.value.get(0), ind + 4)
+        dump_Expr(v.value.get(0), ind + 6)
     }
 }
 
@@ -3239,14 +3242,14 @@ fn dump_WithStmt(v: ast::WithStmt, ind: i64) {
     dumpio::put("WithStmt\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Bindings: [")
-    dumpio::num(v.bindings.len() as i64)
+    dumpio::dnum(v.bindings.len() as i64)
     dumpio::put("]\n")
     let mut i_bindings: i64 = 0
     while i_bindings < v.bindings.len() {
-        dump_WithBinding(v.bindings.get(i_bindings), ind + 4)
+        dump_WithBinding(v.bindings.get(i_bindings), ind + 6)
         i_bindings = i_bindings + 1
     }
     dumpio::ind(ind + 2)
@@ -3255,7 +3258,7 @@ fn dump_WithStmt(v: ast::WithStmt, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Block(v.body.get(0), ind + 4)
+        dump_Block(v.body.get(0), ind + 6)
     }
 }
 
@@ -3264,14 +3267,14 @@ fn dump_MoveExpr(v: ast::MoveExpr, ind: i64) {
     dumpio::put("MoveExpr\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Inner:")
     if v.inner.len() == 0 {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.inner.get(0), ind + 4)
+        dump_Expr(v.inner.get(0), ind + 6)
     }
 }
 
@@ -3280,14 +3283,14 @@ fn dump_CastExpr(v: ast::CastExpr, ind: i64) {
     dumpio::put("CastExpr\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("X:")
     if v.x.len() == 0 {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.x.get(0), ind + 4)
+        dump_Expr(v.x.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("Type:")
@@ -3295,7 +3298,7 @@ fn dump_CastExpr(v: ast::CastExpr, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Type(v.type_.get(0), ind + 4)
+        dump_Type(v.type_.get(0), ind + 6)
     }
 }
 
@@ -3304,14 +3307,14 @@ fn dump_AssignExpr(v: ast::AssignExpr, ind: i64) {
     dumpio::put("AssignExpr\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Target:")
     if v.target.len() == 0 {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.target.get(0), ind + 4)
+        dump_Expr(v.target.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("Op: ") 
@@ -3323,7 +3326,7 @@ fn dump_AssignExpr(v: ast::AssignExpr, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.value.get(0), ind + 4)
+        dump_Expr(v.value.get(0), ind + 6)
     }
 }
 
@@ -3332,14 +3335,14 @@ fn dump_RangeExpr(v: ast::RangeExpr, ind: i64) {
     dumpio::put("RangeExpr\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Lo:")
     if v.lo.len() == 0 {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.lo.get(0), ind + 4)
+        dump_Expr(v.lo.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("Hi:")
@@ -3347,7 +3350,7 @@ fn dump_RangeExpr(v: ast::RangeExpr, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.hi.get(0), ind + 4)
+        dump_Expr(v.hi.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("Inclusive: ") 
@@ -3359,7 +3362,7 @@ fn dump_RangeExpr(v: ast::RangeExpr, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.step.get(0), ind + 4)
+        dump_Expr(v.step.get(0), ind + 6)
     }
 }
 
@@ -3368,14 +3371,14 @@ fn dump_TupleFieldExpr(v: ast::TupleFieldExpr, ind: i64) {
     dumpio::put("TupleFieldExpr\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Recv:")
     if v.recv.len() == 0 {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.recv.get(0), ind + 4)
+        dump_Expr(v.recv.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("Idx: ") 
@@ -3388,43 +3391,43 @@ fn dump_StructLit(v: ast::StructLit, ind: i64) {
     dumpio::put("StructLit\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Path: [")
-    dumpio::num(v.path.len() as i64)
+    dumpio::dnum(v.path.len() as i64)
     dumpio::put("]\n")
     let mut i_path: i64 = 0
     while i_path < v.path.len() {
-        dumpio::ind(ind + 4)
+        dumpio::ind(ind + 6)
         dumpio::desc(v.path.get(i_path))
         dumpio::put("\n")
         i_path = i_path + 1
     }
     dumpio::ind(ind + 2)
     dumpio::put("Fields: [")
-    dumpio::num(v.fields.len() as i64)
+    dumpio::dnum(v.fields.len() as i64)
     dumpio::put("]\n")
     let mut i_fields: i64 = 0
     while i_fields < v.fields.len() {
-        dump_StructLitField(v.fields.get(i_fields), ind + 4)
+        dump_StructLitField(v.fields.get(i_fields), ind + 6)
         i_fields = i_fields + 1
     }
     dumpio::ind(ind + 2)
     dumpio::put("TurbofishTypeArgs: [")
-    dumpio::num(v.turbofish_type_args.len() as i64)
+    dumpio::dnum(v.turbofish_type_args.len() as i64)
     dumpio::put("]\n")
     let mut i_turbofish_type_args: i64 = 0
     while i_turbofish_type_args < v.turbofish_type_args.len() {
-        dump_Type(v.turbofish_type_args.get(i_turbofish_type_args), ind + 4)
+        dump_Type(v.turbofish_type_args.get(i_turbofish_type_args), ind + 6)
         i_turbofish_type_args = i_turbofish_type_args + 1
     }
     dumpio::ind(ind + 2)
     dumpio::put("TurbofishArgs: [")
-    dumpio::num(v.turbofish_args.len() as i64)
+    dumpio::dnum(v.turbofish_args.len() as i64)
     dumpio::put("]\n")
     let mut i_turbofish_args: i64 = 0
     while i_turbofish_args < v.turbofish_args.len() {
-        dump_TurbofishArg(v.turbofish_args.get(i_turbofish_args), ind + 4)
+        dump_TurbofishArg(v.turbofish_args.get(i_turbofish_args), ind + 6)
         i_turbofish_args = i_turbofish_args + 1
     }
 }
@@ -3446,7 +3449,7 @@ fn dump_StructLitField(v: ast::StructLitField, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.value.get(0), ind + 4)
+        dump_Expr(v.value.get(0), ind + 6)
     }
 }
 
@@ -3455,27 +3458,27 @@ fn dump_MacroDef(v: ast::MacroDef, ind: i64) {
     dumpio::put("MacroDef\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Name: ") 
     dumpio::desc(v.name)
     dumpio::put("\n")
     dumpio::ind(ind + 2)
     dumpio::put("Params: [")
-    dumpio::num(v.params.len() as i64)
+    dumpio::dnum(v.params.len() as i64)
     dumpio::put("]\n")
     let mut i_params: i64 = 0
     while i_params < v.params.len() {
-        dump_MacroParam(v.params.get(i_params), ind + 4)
+        dump_MacroParam(v.params.get(i_params), ind + 6)
         i_params = i_params + 1
     }
     dumpio::ind(ind + 2)
     dumpio::put("Body: [")
-    dumpio::num(v.body.len() as i64)
+    dumpio::dnum(v.body.len() as i64)
     dumpio::put("]\n")
     let mut i_body: i64 = 0
     while i_body < v.body.len() {
-        dump_Expr(v.body.get(i_body), ind + 4)
+        dump_Expr(v.body.get(i_body), ind + 6)
         i_body = i_body + 1
     }
 }
@@ -3510,18 +3513,18 @@ fn dump_MacroCallExpr(v: ast::MacroCallExpr, ind: i64) {
     dumpio::put("MacroCallExpr\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Name: ") 
     dumpio::desc(v.name)
     dumpio::put("\n")
     dumpio::ind(ind + 2)
     dumpio::put("Args: [")
-    dumpio::num(v.args.len() as i64)
+    dumpio::dnum(v.args.len() as i64)
     dumpio::put("]\n")
     let mut i_args: i64 = 0
     while i_args < v.args.len() {
-        dump_Expr(v.args.get(i_args), ind + 4)
+        dump_Expr(v.args.get(i_args), ind + 6)
         i_args = i_args + 1
     }
     dumpio::ind(ind + 2)
@@ -3535,7 +3538,7 @@ fn dump_MacroRepeatExpr(v: ast::MacroRepeatExpr, ind: i64) {
     dumpio::put("MacroRepeatExpr\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Var: ") 
     dumpio::desc(v.var)
@@ -3550,7 +3553,7 @@ fn dump_MacroRepeatExpr(v: ast::MacroRepeatExpr, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.body.get(0), ind + 4)
+        dump_Expr(v.body.get(0), ind + 6)
     }
 }
 
@@ -3559,14 +3562,14 @@ fn dump_PanicExpr(v: ast::PanicExpr, ind: i64) {
     dumpio::put("PanicExpr\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Msg:")
     if v.msg.len() == 0 {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.msg.get(0), ind + 4)
+        dump_Expr(v.msg.get(0), ind + 6)
     }
 }
 
@@ -3579,7 +3582,7 @@ fn dump_ComprehensionClause(v: ast::ComprehensionClause, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Pattern(v.pattern.get(0), ind + 4)
+        dump_Pattern(v.pattern.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("Iter:")
@@ -3587,15 +3590,15 @@ fn dump_ComprehensionClause(v: ast::ComprehensionClause, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.iter.get(0), ind + 4)
+        dump_Expr(v.iter.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("Filters: [")
-    dumpio::num(v.filters.len() as i64)
+    dumpio::dnum(v.filters.len() as i64)
     dumpio::put("]\n")
     let mut i_filters: i64 = 0
     while i_filters < v.filters.len() {
-        dump_Expr(v.filters.get(i_filters), ind + 4)
+        dump_Expr(v.filters.get(i_filters), ind + 6)
         i_filters = i_filters + 1
     }
 }
@@ -3605,7 +3608,7 @@ fn dump_ComprehensionExpr(v: ast::ComprehensionExpr, ind: i64) {
     dumpio::put("ComprehensionExpr\n")
     dumpio::ind(ind + 2)
     dumpio::put("Base:\n")
-    dump_Base(v.base, ind + 4)
+    dump_Base(v.base, ind + 6)
     dumpio::ind(ind + 2)
     dumpio::put("Kind: ") 
     dumpio::dnum(v.kind)
@@ -3616,7 +3619,7 @@ fn dump_ComprehensionExpr(v: ast::ComprehensionExpr, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.key.get(0), ind + 4)
+        dump_Expr(v.key.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("Expr:")
@@ -3624,15 +3627,15 @@ fn dump_ComprehensionExpr(v: ast::ComprehensionExpr, ind: i64) {
         dumpio::put(" nil\n")
     } else {
         dumpio::put("\n")
-        dump_Expr(v.expr.get(0), ind + 4)
+        dump_Expr(v.expr.get(0), ind + 6)
     }
     dumpio::ind(ind + 2)
     dumpio::put("Clauses: [")
-    dumpio::num(v.clauses.len() as i64)
+    dumpio::dnum(v.clauses.len() as i64)
     dumpio::put("]\n")
     let mut i_clauses: i64 = 0
     while i_clauses < v.clauses.len() {
-        dump_ComprehensionClause(v.clauses.get(i_clauses), ind + 4)
+        dump_ComprehensionClause(v.clauses.get(i_clauses), ind + 6)
         i_clauses = i_clauses + 1
     }
 }

@@ -1,22 +1,33 @@
 // main.kova - the Kova side of the front-end parity protocol (compiler/PARITY.md).
 //
-// Stage-1's driver. It reads the mode and the file list from stdin, lexes each
-// file with compiler/lexer.kova and writes one protocol block per file to
+// Stage-1's driver. It reads the mode and the file list from stdin, runs the
+// Kova front end over each file and writes one protocol block per file to
 // stdout, which is what makes parity against `./frontdump` a byte diff:
 //
-//	printf 'MODE tokens\nstd/runtime/io.kova\n' | ./kfront
+//	printf 'MODE both\nstd/runtime/io.kova\n' | ./kfront
 //
-// What is implemented today is the `tokens` mode, i.e. the lexer half of the
-// contract: every token's kind, span and value, byte for byte. The `ast` and
-// `both` modes belong to the parser (compiler/PARITY.md, "Reference
-// implementation"), and this driver says so loudly instead of printing a block
-// that would pass a diff by being empty.
+// The three modes are the protocol's:
 //
-// A file that cannot be read produces no block and a non-zero exit status, the
-// same shape as stage-0: a missing file is an environment error, not a token
-// difference, and the harness has to be able to tell them apart.
+//	tokens   compiler/lexer.kova's token lines, byte-identical to stage-0's
+//	ast      the structural dump of compiler/parser.kova's AST
+//	both     @TOKENS then @AST
+//
+// The AST is built by compiler/parser.kova from the token stream the lexer
+// records, and rendered by compiler/dump.kova (generated from pkg/ast) through
+// compiler/dumpio.kova. Both are printed only when the parse succeeded: a
+// construct the parser's first slice does not cover makes parser.kova call
+// exit(2) naming PARITY.md *before* anything is written, so a partial AST can
+// never be mistaken for agreement and a refused file prints no block at all.
+//
+// A file that cannot be read produces no block and exit status 1, the same shape
+// as stage-0: a missing file is an environment error, not a token difference,
+// and the harness has to be able to tell them apart.
 
 mod lexer;
+mod ast;
+mod dump;
+mod dumpio;
+mod parser;
 
 use std::io;
 use std::fs;
@@ -55,15 +66,8 @@ fn mode_of(line: &str) -> i64 {
     return 0
 }
 
-// emit_file lexes one path and writes its block. A read failure is reported on
-// stderr and turns into exit status 1, with no block emitted.
-fn emit_file(path: String) -> bool {
-    let res = fs::read_to_string(path)
-    if res.is_err() {
-        io::eprintln("kfront: cannot read " + path)
-        return false
-    }
-    let src = res.unwrap()
+// emit_tokens_only writes the tokens block: the lexer's own output, framed.
+fn emit_tokens_only(path: String, src: String) {
     lexer::reset()
     lexer::put("@@FILE ")
     lexer::put(path)
@@ -71,6 +75,57 @@ fn emit_file(path: String) -> bool {
     lexer::lex(src)
     lexer::put("@@END\n")
     lexer::flush()
+}
+
+// emit_parsed writes the ast/both block. The token lines go into the buffer
+// first, then the @AST header, then the parse runs: a parse that refuses exits
+// before the flush, so a refused file writes nothing at all.
+fn emit_parsed(mode: i64, path: String, src: String) {
+    lexer::reset()
+    if mode == mode_both {
+        lexer::put("@@FILE ")
+        lexer::put(path)
+        lexer::put("\n@TOKENS\n")
+        lexer::lex(src)
+    } else {
+        // The record is what the parser walks; the protocol text is not wanted
+        // in this mode, so it is dropped as soon as the token stream exists.
+        // The header has to be written *after* that reset, or the reset would
+        // be the block's only content: stage-0 opens every block with @@FILE,
+        // in ast mode too, and leaving it out made a successful parse differ on
+        // line one while MODE both still matched.
+        lexer::lex(src)
+        lexer::reset()
+        lexer::put("@@FILE ")
+        lexer::put(path)
+        lexer::put("\n")
+    }
+    parser::reset(src)
+    let f = parser::parse_file(path)
+    lexer::put("@AST\n")
+    lexer::flush()
+    dumpio::reset()
+    dump::dump_file(f)
+    dumpio::flush()
+    lexer::put("@DIAG\n")
+    lexer::put("@@END\n")
+    lexer::flush()
+}
+
+// emit_file reads one path and writes its block. A read failure is reported on
+// stderr and turns into exit status 1, with no block emitted.
+fn emit_file(mode: i64, path: String) -> bool {
+    let res = fs::read_to_string(path)
+    if res.is_err() {
+        io::eprintln("kfront: cannot read " + path)
+        return false
+    }
+    let src = res.unwrap()
+    if mode == mode_tokens {
+        emit_tokens_only(path, src)
+        return true
+    }
+    emit_parsed(mode, path, src)
     return true
 }
 
@@ -95,16 +150,8 @@ fn main() {
                     }
                 } else {
                     first = false
-                    if mode == mode_tokens {
-                        if !emit_file(line) {
-                            status = 1
-                        }
-                    } else {
-                        // The parser half of the contract is not here yet. An
-                        // empty block would diff clean against nothing and hide
-                        // that, so this refuses instead.
-                        io::eprintln("kfront: mode ast/both is not implemented yet; the lexer half speaks `MODE tokens` (compiler/PARITY.md)")
-                        exit(2)
+                    if !emit_file(mode, line) {
+                        status = 1
                     }
                 }
             }

@@ -1767,7 +1767,26 @@ func (c *checker) checkMethodCall(v *ast.MethodCallExpr) Expr {
 	if recv.Type() != nil && recv.Type().IsVec() {
 		switch v.Method {
 		case "push":
+			// Coerce the argument to the element type. The element slot is
+			// where the value is stored, so the conversion that turns a `&str`
+			// into the owned `String` the container holds has to happen here:
+			// without it `v.push("lit")` on a `Vec[String]` kept the two-word
+			// `&str` view, the emitter stored it into the three-word element,
+			// and llc rejected the module ("'%sval2.12' defined with type
+			// '{ ptr, i64 }' but expected '{ ptr, i64, i64 }'").
+			//
+			// Coerce only, do not compare. push stays lenient about the
+			// *declared* element type: tests/integration/
+			// test_rc_cycle_collected.kova builds a reference cycle with
+			// `let a = Vec::new[Vec[i32]](); a.push(b)` where `b` is itself a
+			// `Vec[Vec[i32]]` - an ill-typed pair whose two descriptors share
+			// the same 24-byte layout, which is what makes it useful to the
+			// collector and what an E-CALL-112 here would outlaw. So this adds
+			// the conversion, not a rejection.
 			args := c.checkArgs(v.Args, nil)
+			if len(args) == 1 {
+				args[0] = c.tryCoerce(args[0], recv.Type().Elem)
+			}
 			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: args, Ty: c.prog.Types.Unit, IsBuiltin: true, BuiltinName: "vec_push"}
 		case "pop":
 			args := c.checkArgs(v.Args, nil)

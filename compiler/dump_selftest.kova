@@ -1,0 +1,169 @@
+// Proves the generated dumper reproduces stage-0's AST dump.
+//
+// compiler/dump.kova is generated from pkg/ast, and pkg/frontdump is the
+// reference implementation of the format (compiler/PARITY.md). Neither can
+// check the other, so this program builds one small tree by hand and prints its
+// dump; pkg/harness/ast_dump_parity_test.go builds the same tree as a Go value
+// and compares `frontdump.DumpAST` of it with what this program printed. The
+// tree is deliberately awkward: a float (shortest-round-trip spelling, not the
+// runtime's six digits), a string with a tab in it (escaping), a nil interface
+// and a nil slice (both print `nil`/`[0]`), a slice of interface values and a
+// slice of structs, an enum payload at every level, and a span inside a struct
+// and inside a slice.
+//
+// Run: ./kova run compiler/dump_selftest.kova
+mod ast;
+mod dump;
+mod dumpio;
+
+fn pos(line: i64, column: i64, offset: i64) -> ast::Position {
+    return ast::Position { file: "dump_selftest.kova", line: line, column: column, offset: offset };
+}
+
+fn span(sl: i64, sc: i64, so: i64, el: i64, ec: i64, eo: i64) -> ast::Span {
+    return ast::Span { start: pos(sl, sc, so), end: pos(el, ec, eo) };
+}
+
+fn base(sl: i64, sc: i64, so: i64, el: i64, ec: i64, eo: i64) -> ast::Base {
+    return ast::Base { s: span(sl, sc, so, el, ec, eo) };
+}
+
+fn int_lit(raw: &str, v: i64) -> ast::Expr {
+    let n = ast::IntLit {
+        base: base(7, 13, 40, 7, 14, 41),
+        raw: raw,
+        value: v,
+        u_val: 0,
+        big: false,
+    };
+    return ast::Expr::IntLit(n);
+}
+
+fn float_lit(raw: &str, v: f64) -> ast::Expr {
+    let n = ast::FloatLit { base: base(8, 13, 50, 8, 24, 61), raw: raw, value: v };
+    return ast::Expr::FloatLit(n);
+}
+
+fn ident(name: &str) -> ast::Expr {
+    let mut path: Vec<String> = Vec::new[String]();
+    path.push(name);
+    let n = ast::Ident {
+        base: base(7, 17, 44, 7, 18, 45),
+        path: path,
+        turbofish_type_args: Vec::new[ast::Type](),
+        turbofish_args: Vec::new[ast::TurbofishArg](),
+    };
+    return ast::Expr::Ident(n);
+}
+
+fn main() {
+    let mut stmts: Vec<ast::Stmt> = Vec::new[ast::Stmt]();
+
+    // let y = 1.10
+    let mut pat: Vec<ast::Pattern> = Vec::new[ast::Pattern]();
+    let ip = ast::IdentPattern {
+        base: base(6, 9, 30, 6, 13, 34),
+        name: "y",
+        is_mut: false,
+        is_ref: false,
+        is_wild: false,
+    };
+    pat.push(ast::Pattern::IdentPattern(ip));
+    let mut init: Vec<ast::Expr> = Vec::new[ast::Expr]();
+    init.push(float_lit("1.10", 1.1));
+    let letst = ast::LetStmt {
+        base: base(6, 5, 26, 6, 20, 41),
+        is_mut: true,
+        is_comptime: false,
+        pattern: pat,
+        type_: Vec::new[ast::Type](),
+        init: init,
+    };
+    stmts.push(ast::Stmt::LetStmt(letst));
+
+    // 1 + y
+    let mut l: Vec<ast::Expr> = Vec::new[ast::Expr]();
+    l.push(int_lit("1", 1));
+    let mut r: Vec<ast::Expr> = Vec::new[ast::Expr]();
+    r.push(ident("y"));
+    let bin = ast::BinaryExpr { base: base(7, 5, 26, 7, 22, 49), op: "+", l: l, r: r };
+    let mut x: Vec<ast::Expr> = Vec::new[ast::Expr]();
+    x.push(ast::Expr::BinaryExpr(bin));
+    let ex = ast::ExprStmt { base: base(7, 5, 26, 7, 23, 50), x: x, semi: true };
+    stmts.push(ast::Stmt::ExprStmt(ex));
+
+    let blk = ast::Block { base: base(5, 22, 60, 9, 6, 110), stmts: stmts };
+    let mut body: Vec<ast::Block> = Vec::new[ast::Block]();
+    body.push(blk);
+
+    // fn main(x: i32) { .. }
+    let mut params: Vec<ast::Param> = Vec::new[ast::Param]();
+    let mut pty: Vec<ast::Type> = Vec::new[ast::Type]();
+    let prim = ast::PrimitiveType { base: base(4, 15, 14, 4, 18, 17), name: "i32" };
+    pty.push(ast::Type::PrimitiveType(prim));
+    let p = ast::Param {
+        span_: span(4, 12, 11, 4, 18, 17),
+        name: "x",
+        type_: pty,
+        default: Vec::new[ast::Expr](),
+        is_self: false,
+        is_ref_self: false,
+        is_mut_self: false,
+    };
+    params.push(p);
+
+    let fnv = ast::FnDecl {
+        base: base(4, 1, 0, 9, 2, 112),
+        visibility: 1,
+        is_async: false,
+        is_comptime: false,
+        is_extern: false,
+        attrs: Vec::new[ast::Attribute](),
+        name: "main",
+        generics: Vec::new[ast::GenericParam](),
+        params: params,
+        ret_type: Vec::new[ast::Type](),
+        body: body,
+        where_clauses: Vec::new[ast::WhereClause](),
+    };
+
+    // struct Point { x: f64 }
+    let mut fields: Vec<ast::FieldDecl> = Vec::new[ast::FieldDecl]();
+    let mut fty: Vec<ast::Type> = Vec::new[ast::Type]();
+    let fprim = ast::PrimitiveType { base: base(11, 21, 140, 11, 24, 143), name: "f64" };
+    fty.push(ast::Type::PrimitiveType(fprim));
+    let fd = ast::FieldDecl {
+        span_: span(11, 18, 137, 11, 24, 143),
+        name: "x",
+        type_: fty,
+        default: Vec::new[ast::Expr](),
+        attrs: Vec::new[ast::Attribute](),
+        is_pub: false,
+    };
+    fields.push(fd);
+    let sd = ast::StructDecl {
+        base: base(10, 1, 120, 12, 2, 150),
+        visibility: 0,
+        is_attribute: false,
+        attrs: Vec::new[ast::Attribute](),
+        name: "Point",
+        generics: Vec::new[ast::GenericParam](),
+        fields: fields,
+        where_clauses: Vec::new[ast::WhereClause](),
+    };
+
+    let mut items: Vec<ast::Item> = Vec::new[ast::Item]();
+    items.push(ast::Item::FnDecl(fnv));
+    items.push(ast::Item::StructDecl(sd));
+
+    let f = ast::File {
+        base: base(1, 1, 0, 12, 2, 152),
+        path: "dump\tselftest.kova",
+        items: items,
+        module_docs: "a\\b\"c\nd\re\tf é",
+    };
+
+    dumpio::reset();
+    dump::dump_file(f);
+    dumpio::flush();
+}

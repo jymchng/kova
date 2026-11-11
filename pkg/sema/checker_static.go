@@ -249,17 +249,35 @@ func staticRef(s *Static, span diagnostics.Span) Expr {
 	}
 }
 
-// lookupStatic finds a static by the written path: the unqualified name first,
-// then the qualified one, so a `static` of another module used as `mem::HEAD`
-// resolves as well as a local module's plain `HEAD`.
+// lookupStatic finds a static by the written path, relative to the module the
+// use is written in. A bare name is the current module's static first and the
+// bare-name table second (that table only holds pub items and the root
+// module's), so two modules that each declare `static f_ready` do not shadow
+// each other. A qualified path is tried as written and then relative to the
+// enclosing module, so a nested module's item (`mem::HEAD` inside `mem`) is
+// found before an outer module's same-named one.
 func (c *checker) lookupStatic(path []string) *Static {
 	if len(path) == 0 {
 		return nil
 	}
-	if s, ok := c.prog.Symbols.Statics[path[len(path)-1]]; ok {
-		return s
+	name := path[len(path)-1]
+	if len(path) > 1 {
+		joined := strings.Join(path, "::")
+		if s, ok := c.prog.Symbols.Statics[joined]; ok {
+			return s
+		}
+		if c.cur != nil {
+			if s, ok := c.prog.Symbols.Statics[mangleName(c.cur, joined)]; ok {
+				return s
+			}
+		}
 	}
-	if s, ok := c.prog.Symbols.Statics[strings.Join(path, "::")]; ok {
+	if c.cur != nil {
+		if s, ok := c.prog.Symbols.Statics[mangleName(c.cur, name)]; ok {
+			return s
+		}
+	}
+	if s, ok := c.prog.Symbols.Statics[name]; ok {
 		return s
 	}
 	return nil

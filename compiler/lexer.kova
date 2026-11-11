@@ -29,6 +29,8 @@
 // position. `pub fn reset()` clears the per-file parts, so one process can lex
 // the whole corpus.
 
+mod kinds;
+
 // ---- libc ----
 
 extern "C" fn __write(fd: i32, buf: *u8, n: i64) -> i64;
@@ -66,6 +68,145 @@ static lx_rcol: i64 = 1
 // bytes are not a valid sequence) and how many bytes it consumed.
 static lx_dec_code: i64 = 0
 static lx_dec_size: i64 = 1
+
+// ---- recorded token stream ----
+//
+// The parser cannot walk the printed token lines: they are text, and the lexer
+// streams them out of head() without keeping anything, so a production would
+// have to re-lex to look one token ahead. This records, for every emitted token,
+// its kind id and six span fields in a flat array of 7 i64 per token --
+// kind, sl, sc, so, el, ec, eo -- which is what compiler/parser.kova indexes.
+//
+// The record is filled inside head(), where resolve() has already computed both
+// positions, so all four value emitters get an entry and the printed bytes are
+// untouched: `MODE tokens` output is byte-identical with recording on or off,
+// which is what makes the record checkable against stage-0 rather than a second
+// source of truth. It is the same no-owned-handle-in-a-static rule the output
+// buffer follows: one malloc'd block, doubled on demand.
+static tk_b: *i64 = 0 as *i64
+static tk_n: i64 = 0
+static tk_cap: i64 = 0
+
+// tk_ensure makes room for `need` i64 slots, doubling so a file with tens of
+// thousands of tokens reallocates a handful of times.
+fn tk_ensure(need: i64) {
+    if need <= tk_cap {
+        return
+    }
+    let mut cap = tk_cap
+    if cap == 0 {
+        cap = 7 * 256
+    }
+    while cap < need {
+        cap = cap * 2
+    }
+    let fresh: *i64 = malloc((cap * 8) as usize) as *i64
+    let mut i: i64 = 0
+    while i < tk_n * 7 {
+        (*(fresh + i)) = *(tk_b + i)
+        i = i + 1
+    }
+    tk_b = fresh
+    tk_cap = cap
+}
+
+// tk_record appends one token's record. It is called at the end of head(), so
+// the entry and the printed line describe the same token by construction.
+fn tk_record(kind: &str, sl: i64, sc: i64, so: i64, el: i64, ec: i64, eo: i64) {
+    tk_ensure((tk_n + 1) * 7)
+    let base = tk_n * 7
+    (*(tk_b + base)) = kinds::id(kind)
+    (*(tk_b + base + 1)) = sl
+    (*(tk_b + base + 2)) = sc
+    (*(tk_b + base + 3)) = so
+    (*(tk_b + base + 4)) = el
+    (*(tk_b + base + 5)) = ec
+    (*(tk_b + base + 6)) = eo
+    tk_n = tk_n + 1
+}
+
+// ---- recorded stream accessors ----
+//
+// A token index is 0-based and always less than tk_count(); the span getters
+// still bounds-check, because a parser bug that reads past the end must not
+// hand it a stale line number that quietly changes a dump.
+
+pub fn tk_count() -> i64 {
+    return tk_n
+}
+
+fn tk_live(i: i64) -> bool {
+    return i >= 0 && i < tk_n
+}
+
+pub fn tk_kind_id(i: i64) -> i64 {
+    if !tk_live(i) {
+        return 0
+    }
+    return *(tk_b + i * 7)
+}
+
+pub fn tk_sl(i: i64) -> i64 {
+    if !tk_live(i) {
+        return 0
+    }
+    return *(tk_b + i * 7 + 1)
+}
+
+pub fn tk_sc(i: i64) -> i64 {
+    if !tk_live(i) {
+        return 0
+    }
+    return *(tk_b + i * 7 + 2)
+}
+
+pub fn tk_so(i: i64) -> i64 {
+    if !tk_live(i) {
+        return 0
+    }
+    return *(tk_b + i * 7 + 3)
+}
+
+pub fn tk_el(i: i64) -> i64 {
+    if !tk_live(i) {
+        return 0
+    }
+    return *(tk_b + i * 7 + 4)
+}
+
+pub fn tk_ec(i: i64) -> i64 {
+    if !tk_live(i) {
+        return 0
+    }
+    return *(tk_b + i * 7 + 5)
+}
+
+pub fn tk_eo(i: i64) -> i64 {
+    if !tk_live(i) {
+        return 0
+    }
+    return *(tk_b + i * 7 + 6)
+}
+
+// tk_kind_name is the kind spelling for token i, so a caller needs only
+// `mod lexer;` and not the kind table itself.
+pub fn tk_kind_name(i: i64) -> &str {
+    return kinds::name(tk_kind_id(i))
+}
+
+// kind_name is the same table by kind id rather than by token index: a parser
+// that has already read tk_kind_id() can name the kind without going back
+// through the token, and `kinds` stays a private module so there is one spelling
+// of the lookup for callers outside this file.
+pub fn kind_name(id: i64) -> &str {
+    return kinds::name(id)
+}
+
+// kind_id is the inverse: one chain of string comparisons (no allocation per
+// token) that assigns the ids tk_record stores.
+pub fn kind_id(kind: &str) -> i64 {
+    return kinds::id(kind)
+}
 
 // ---- buffers ----
 
@@ -255,17 +396,26 @@ fn resolve(s: &str, off0: i64) {
 // ---- token emission ----
 
 // head writes `t <sl>:<sc>-<el>:<ec>@<so>-<eo> <KIND> ` up to the value.
+//
+// It is also where the token record is filled: both positions are resolved here
+// and nowhere else, so recording after the second resolve() keeps the entry and
+// the printed line describing the same token. The resolved pair is captured into
+// locals first so the bytes written stay exactly what they were.
 fn head(s: &str, kind: &str, start: i64, end: i64) {
     ob_str("t ")
     resolve(s, start)
-    ob_num(lx_rline)
+    let sl = lx_rline
+    let sc = lx_rcol
+    ob_num(sl)
     ob_byte(58)
-    ob_num(lx_rcol)
+    ob_num(sc)
     ob_byte(45)
     resolve(s, end)
-    ob_num(lx_rline)
+    let el = lx_rline
+    let ec = lx_rcol
+    ob_num(el)
     ob_byte(58)
-    ob_num(lx_rcol)
+    ob_num(ec)
     ob_byte(64)
     ob_num(start)
     ob_byte(45)
@@ -273,6 +423,7 @@ fn head(s: &str, kind: &str, start: i64, end: i64) {
     ob_byte(32)
     ob_str(kind)
     ob_byte(32)
+    tk_record(kind, sl, sc, start, el, ec, end)
 }
 
 // esc_byte writes one byte of a value in the protocol's escaping: the four
@@ -701,6 +852,7 @@ pub fn lex(s: &str) {
     lx_line = 1
     lx_line_start = 0
     lx_seen = 0
+    tk_n = 0
     while lx_pos < lx_n {
         let c = byte_at(s, lx_pos) as i64
 

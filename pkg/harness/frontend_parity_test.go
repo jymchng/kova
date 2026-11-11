@@ -10,10 +10,11 @@
 //
 // Two staged facts are pinned rather than assumed:
 //
-//   - What is implemented today is the token half of the contract. The driver
-//     refuses `MODE ast` with a message naming PARITY.md instead of printing an
-//     empty block that would diff clean against nothing, and
-//     TestFrontendParityRefusesUnimplementedASTMode holds it to that.
+//   - What is implemented today is the token half of the contract over the whole
+//     corpus, plus the *first parser slice*'s grammar, held to byte-for-byte
+//     agreement on a curated fixture list in frontend_parity_ast_test.go. The
+//     driver refuses anything outside that slice with exit 2 naming PARITY.md
+//     instead of printing an empty block that would diff clean against nothing.
 //   - The reference side has to be able to render the corpus at all.
 //     TestFrontendParityReferenceCoversCorpus dumps every fixture through
 //     pkg/frontdump; before this goal it panicked on 33 of the 849 files
@@ -238,31 +239,6 @@ func TestFrontendParityReferenceCoversCorpus(t *testing.T) {
 			if !strings.HasPrefix(block, "@@FILE ") || !strings.HasSuffix(block, "@@END\n") {
 				t.Fatalf("mode %s: the block for %s is not framed by @@FILE/@@END", mode, rel)
 			}
-		}
-	}
-}
-
-// TestFrontendParityRefusesUnimplementedASTMode pins the staged state: the
-// parser half of the contract is not written yet, and the driver has to say so
-// (with a non-zero status) rather than emit an empty @AST section that a diff
-// would call agreement.
-func TestFrontendParityRefusesUnimplementedASTMode(t *testing.T) {
-	driver := frontendDriver(t)
-	for _, mode := range []string{"ast", "both"} {
-		cmd := exec.Command(driver)
-		cmd.Stdin = strings.NewReader("MODE " + mode + "\ncompiler/lexer.kova\n")
-		var stdout, stderr bytes.Buffer
-		cmd.Stdout = &stdout
-		cmd.Stderr = &stderr
-		err := cmd.Run()
-		if err == nil {
-			t.Fatalf("MODE %s: expected a refusal before the parser exists, got success\nstdout:\n%s", mode, stdout.String())
-		}
-		if !strings.Contains(stderr.String(), "PARITY.md") {
-			t.Fatalf("MODE %s: the refusal should point at compiler/PARITY.md, said:\n%s", mode, stderr.String())
-		}
-		if stdout.Len() != 0 {
-			t.Fatalf("MODE %s: a refused mode must print no block, printed:\n%s", mode, stdout.String())
 		}
 	}
 }

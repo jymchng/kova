@@ -568,7 +568,20 @@ func (r *resolver) resolveStatic(m *Module, sd *ast.StaticDecl) {
         s := &Static{Name: sd.Name, Path: path, IsMut: sd.IsMut, Span: sd.S, Decl: sd,
                 LLVMName: mangleLLVM(m, sd.Name)}
         m.Statics = append(m.Statics, s)
-        r.prog.Symbols.Statics[s.Name] = s
+        // Register a static the way a function and a constant are registered:
+        // by mangled path always, and by bare name only for a pub item (or any
+        // item of the root module). Keying by the bare name alone let two
+        // modules that each declare `static f_ready: bool` overwrite each
+        // other, so `f_ready` inside the first module resolved to the second
+        // module's *Static: its type was never filled in (void in the emitted
+        // IR) and its symbol was the wrong global, which llc rejected with
+        // "store void true, void* @kova_parser_f_ready".
+        if sd.Visibility == ast.VisPub || m.FullPath == "" {
+                if _, ok := r.prog.Symbols.Statics[sd.Name]; !ok {
+                        r.prog.Symbols.Statics[sd.Name] = s
+                }
+        }
+        r.prog.Symbols.Statics[path] = s
 }
 
 func (r *resolver) resolveTypeAlias(m *Module, td *ast.TypeAliasDecl) {
