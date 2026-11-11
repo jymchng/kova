@@ -1458,9 +1458,20 @@ func (c *checker) checkExpr(e ast.Expr) Expr {
 				// no diagnostic at all, and the suffix the reader wrote
 				// was quietly ignored. It is reported here, at the
 				// literal, which is the only place the reader can fix it.
+				//
+				// The remedy is spelled out only when the suffix names a
+				// float type that exists: `f16` does, so `1.5f16` has an
+				// exact rewrite, while `f128` resolves to `()` (the same
+				// section) and offering `1.5 as f128` would be advice that
+				// does not compile.
+				hint := ""
+				if t := c.resolvePrimitive(suf); t != nil && t.IsFloat() {
+					hint = fmt.Sprintf("; write %s as %s instead",
+						strings.TrimSuffix(v.Raw, suf), suf)
+				}
 				c.bag.Error(diagnostics.EType043, v.S,
-					"%q is not a float literal suffix in %s (only f32 and f64 are), so the literal has type f64",
-					suf, v.Raw)
+					"%q is not a float literal suffix in %s (only f32 and f64 are), so the literal has type f64%s",
+					suf, v.Raw, hint)
 				bad = true
 			}
 		}
