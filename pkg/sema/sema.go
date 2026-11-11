@@ -287,6 +287,16 @@ func AnalyzeModules(files []*ast.File, modulePaths []string, bag *diagnostics.Ba
 	// declares the constant.
 	c.checkModuleConsts()
 
+	// 2.95. Resolve every static's declared type before any function body. A
+	// static's type is part of its declaration: a body may read another
+	// module's static by qualified name (`a::x`) before that module is checked,
+	// and the read lowers to a load whose LLVM type comes from Static.Type. Left
+	// until checkStatic, the read had no type at all - `println(a::x)` printed an
+	// empty line because printArg drops a nil-typed argument, and a nil type in a
+	// branch condition reached codegen as `void`, which llc rejected. See
+	// checker.resolveStaticDeclaredType.
+	c.prepareStatics()
+
 	// 3. Lower each item into HIR with type checking.
 	for _, m := range prog.Modules {
 		c.checkModule(m)

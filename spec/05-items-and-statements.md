@@ -541,6 +541,19 @@ Reading a static loads its storage and writing one stores to it, so a write in
 one function is visible to every other. As with `let`, `mut` is not enforced by
 the reference implementation (chapter 11 records that deviation for locals too).
 
+A static belongs to the module that declares it, and its name is resolved in
+that module. Two modules may therefore each declare a static with the same
+unqualified name: `left::x` and `right::x` are two separate storages with their
+own initializers and their own declared types, and writing one leaves the other
+untouched. Inside a module a bare `x` names that module's static; from another
+module the qualified `left::x` names the one declared there. `pub` governs only
+whether another module may name it at all - it never merges two same-named
+statics, and it never decides which storage a bare name inside a module reaches.
+Because a static's type is part of its declaration, a read of another module's
+static carries that declared type even when the reading module is checked
+first - one test (`tests/integration/test_static_same_name_across_modules`)
+pins both halves.
+
 ## 9. Type aliases
 
 ```ebnf

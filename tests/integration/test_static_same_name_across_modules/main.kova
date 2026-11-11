@@ -1,0 +1,46 @@
+// test_static_same_name_across_modules - positive test.
+//
+// Two modules may each declare a static with the same unqualified name. Each
+// module has a writer and a reader, and this module reads both by qualified
+// name.
+//
+// The bug this pins: a static used to be registered by its bare name only, so
+// `x` in left.kova and `x` in right.kova were one entry and the second module
+// overwrote the first. A read then resolved to the other module's *Static,
+// whose declared type had not been resolved yet, so it lowered to a load of
+// `void`: llc rejected the module ("void type only allowed for function
+// results") or the value silently printed nothing. Resolving each static's
+// declared type, for every module, before any body is checked is what makes a
+// qualified read from a third module carry the real type (`bool`, `i32`).
+//
+// Every line is asserted, so a collision shows up as a wrong value rather than
+// as a compile error in one fixture and a silent empty line in another.
+
+mod left
+mod right
+
+fn main() {
+    // Both start at their own initializer.
+    println(left::get_x())
+    println(right::get_x())
+    println(left::get_n())
+    println(right::get_n())
+
+    // Writing one module's static must not touch the other's.
+    left::set_x(true)
+    println(left::get_x())
+    println(right::get_x())
+
+    // A qualified read from a third module sees the same storage the owning
+    // module's own reader sees, and it is typed (`bool`, not void).
+    println(left::x)
+    println(right::x)
+
+    right::set_x(true)
+    println(left::get_x())
+    println(right::get_x())
+
+    // The same-named statics of another type stay separate too.
+    println(left::n)
+    println(right::n)
+}

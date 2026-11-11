@@ -1,0 +1,24 @@
+// A module that declares `x` and `n`, the same unqualified names
+// right.kova declares.
+//
+// `x` is `pub`, so its bare name is also registered program-wide, which is
+// what made two modules with one name resolve to whichever *Static was
+// registered second. The name is registered by its mangled path as well, so
+// this module's own body reaches its own storage and another module can still
+// write `left::x`.
+
+pub static x: bool = false
+pub static n: i32 = 1
+
+pub fn set_x(v: bool) {
+    x = v
+}
+
+// Reads the static through the module's own symbol table, unqualified.
+pub fn get_x() -> bool {
+    return x
+}
+
+pub fn get_n() -> i32 {
+    return n
+}

@@ -1,0 +1,21 @@
+// The second module declaring the same static names as left.kova.
+//
+// Two modules are allowed to do this: a static's identity is its module plus
+// its name, not its name alone. The fixture proves the storage is separate -
+// writing one module's `x` leaves the other's `false` - and that `n` keeps its
+// own value and its own type in each module.
+
+pub static x: bool = false
+pub static n: i32 = 2
+
+pub fn set_x(v: bool) {
+    x = v
+}
+
+pub fn get_x() -> bool {
+    return x
+}
+
+pub fn get_n() -> i32 {
+    return n
+}

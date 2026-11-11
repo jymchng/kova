@@ -39,7 +39,7 @@ func (c *checker) checkStatic(s *Static) {
 	if s == nil || s.Decl == nil {
 		return
 	}
-	s.Type = c.resolveType(s.Decl.Type)
+	c.resolveStaticDeclaredType(s)
 	if s.Type == nil {
 		return
 	}
@@ -63,6 +63,51 @@ func (c *checker) checkStatic(s *Static) {
 			"a `static` initializer must be a constant expression (a literal, arithmetic, comparison or shift over literals, a cast or negation of one, or a struct, tuple or array literal whose every field is one): the storage exists before any code runs, so it cannot be computed")
 	}
 	s.Value = val
+}
+
+// prepareStatics resolves every static's declared type, in every module,
+// before any function body is checked.
+//
+// One pass over the whole program rather than per module, because the first
+// body to be checked may belong to the root module while the static it reads is
+// declared in a child module that is checked later.
+func (c *checker) prepareStatics() {
+	for _, m := range c.prog.Modules {
+		for _, s := range m.Statics {
+			c.resolveStaticDeclaredType(s)
+		}
+	}
+}
+
+// resolveStaticDeclaredType resolves a static's *declared* type once.
+//
+// The type of a static belongs to its declaration, not to the module whose
+// body happens to be checked first. A read of another module's static by
+// qualified name (`a::x`) lowers to a load whose LLVM type comes from
+// Static.Type, and a body in `main` can read `a::x` before module `a` has been
+// checked. Leaving Type unset until checkStatic ran therefore gave that read a
+// nil type: printArg drops a nil-typed argument without a word (`println(a::x)`
+// printed only the newline) and a nil type in a branch condition reached
+// codegen as `void`, which llc rejected with "void type only allowed for
+// function results". So every static's declared type is resolved up front, for
+// every module, before any body is checked - the same reason every function
+// signature is resolved and every `const` is lowered before the bodies.
+//
+// The resolution runs with c.cur set to the *declaring* module, so a type name
+// that is only visible inside that module (`static buf: Buf`) still resolves.
+// TypeDone makes the call idempotent, so an unresolvable type is reported once
+// by whichever call reaches it first and never a second time from checkStatic.
+func (c *checker) resolveStaticDeclaredType(s *Static) {
+	if s == nil || s.Decl == nil || s.TypeDone {
+		return
+	}
+	s.TypeDone = true
+	oldCur := c.cur
+	if s.Mod != nil {
+		c.cur = s.Mod
+	}
+	s.Type = c.resolveType(s.Decl.Type)
+	c.cur = oldCur
 }
 
 // staticTypeAllowed reports whether a `static` of type t is storable: no owned

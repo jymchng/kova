@@ -93,6 +93,16 @@ type Static struct {
         IsComptime bool
         Span     diagnostics.Span
         Decl     *ast.StaticDecl
+        // Mod is the module that declares the static. Its declared type is
+        // resolved in that module, so a type name that is only visible there
+        // (`static buf: Buf`) still resolves, and a read from another module
+        // finds the type already filled in (see checker.resolveStaticDeclaredType).
+        Mod *Module
+        // TypeDone records that Type has been resolved from Decl.Type, so the
+        // pre-pass that resolves every static's declared type before any body
+        // is checked and checkStatic's own resolution cannot report the same
+        // unresolvable type twice.
+        TypeDone bool
         // LLVMName is the symbol the storage is emitted as. It is fixed at
         // resolve time so a use lowered in another module still names the same
         // global.

@@ -566,7 +566,7 @@ func (r *resolver) resolveConst(m *Module, cd *ast.ConstDecl) {
 func (r *resolver) resolveStatic(m *Module, sd *ast.StaticDecl) {
         path := mangleName(m, sd.Name)
         s := &Static{Name: sd.Name, Path: path, IsMut: sd.IsMut, Span: sd.S, Decl: sd,
-                LLVMName: mangleLLVM(m, sd.Name)}
+                Mod: m, LLVMName: mangleLLVM(m, sd.Name)}
         m.Statics = append(m.Statics, s)
         // Register a static the way a function and a constant are registered:
         // by mangled path always, and by bare name only for a pub item (or any
