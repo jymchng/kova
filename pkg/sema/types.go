@@ -234,10 +234,24 @@ func (t *Type) String() string {
                 return "u64"
         case TypeUSize:
                 return "usize"
+        case TypeF16:
+                // `f16` is a type kind with a 2-byte representation, but no
+                // literal suffix (chapter 03 section 2.4): it is reachable
+                // through `as f16` and through an annotation. Without this case
+                // the type fell to the `<unknown>` fallback below, so
+                // `let b: f16 = 1.5f16` reported "cannot assign f64 to
+                // <unknown>" - naming no type at all in the message whose whole
+                // job was to name the type.
+                return "f16"
         case TypeF32:
                 return "f32"
         case TypeF64:
                 return "f64"
+        case TypeF128:
+                // `f128` is a recognized name that resolves to `()`
+                // (chapter 03 section 2.4), so a value of this kind should not
+                // exist; render it rather than print `<unknown>` if one does.
+                return "f128"
         case TypeChar:
                 return "char"
         case TypeStrRef:

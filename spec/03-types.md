@@ -677,7 +677,10 @@ is `E-TYPE-001`. The magnitude is used for the check, so `-128i8` is accepted
 and `128i8` is not.
 
 **Float literals.** An unsuffixed float literal has type `f64`. The suffixes
-`f32` and `f64` select the type. There is no `f16` or `f128` suffix.
+`f32` and `f64` select the type; any other suffix (notably `f16` and `f128`,
+which are type names rather than literal suffixes) is `E-TYPE-043` and the
+literal keeps type `f64`, so the annotation or operand it is written beside is
+not reported a second time.
 
 **Other literals.** A character literal has type `char`; `true` and `false`
 have type `bool`; a string literal has type `&str`; a byte string has type
@@ -813,6 +816,7 @@ registry and the rendering format.
 | `E-TYPE-034` | type parameter applied to type arguments |
 | `E-TYPE-035` | undefined name used as a type or value |
 | `E-TYPE-037` | unknown integer literal suffix |
+| `E-TYPE-043` | unknown float literal suffix |
 | `E-TYPE-039` | unknown type name |
 | `E-GENERIC-ARITY` | wrong number of explicit generic arguments |
 | `E-TRAIT-OBJECT` | trait is not object-safe |

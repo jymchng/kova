@@ -437,6 +437,15 @@ type FloatLit struct {
         SpanV diagnostics.Span
         Val   float64
         Ty    *Type
+        // BadSuffix marks a literal whose suffix is not a float literal suffix
+        // (`1.5f16`, `1.5f128`). E-TYPE-043 has already been reported at the
+        // literal, so the positions it is written in must not report the
+        // consequence too: the value keeps the f64 type every unsuffixed float
+        // literal has, and `let b: f16 = 1.5f16` would otherwise add
+        // "cannot assign f64 to f16" - a second message for the one mistake,
+        // blaming the destination the literal was written next to. The reader
+        // would then fix the annotation instead of the suffix.
+        BadSuffix bool
 }
 
 func (*FloatLit) exprNode() {}

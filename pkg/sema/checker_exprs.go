@@ -595,6 +595,31 @@ func isTextType(t *Type) bool {
 	return t.Kind == TypeStrRef || t.Kind == TypeString
 }
 
+// badFloatSuffixAdopts gives a float literal whose suffix was rejected the
+// float type it is written next to, so the rejected literal does not also
+// produce a type-mismatch diagnostic at the position it occupies.
+//
+// `1.5f16` is one mistake: `f16` is a type name without a literal suffix
+// (chapter 03 section 2.4), and E-TYPE-043 says so at the literal, which is the
+// only place the reader can fix it. The literal then keeps the f64 every
+// unsuffixed literal has, which made `let b: f16 = 1.5f16` report a second
+// error - "cannot assign f64 to f16" - that names the annotation as the problem
+// and sends the reader to change `f16` instead of the suffix. Adopting the
+// adjacent float type removes the consequence and leaves the cause: one
+// diagnostic, at the token that is wrong. The value's width follows the type it
+// ends up stored or compared in, so nothing is converted at the wrong width
+// either.
+//
+// Only a float target is adopted: `println(1.5f16)` has no adjacent type and
+// stays the f64 the message names.
+func (c *checker) badFloatSuffixAdopts(e Expr, target *Type) {
+	fl, ok := e.(*FloatLit)
+	if !ok || !fl.BadSuffix || target == nil || !target.IsFloat() {
+		return
+	}
+	fl.Ty = target
+}
+
 // byteStringAsText reports E-BYTES-TYPE when e is a byte string literal and
 // target is a text type, and returns true when it did.
 //
@@ -1076,6 +1101,7 @@ func (c *checker) tryCoerce(e Expr, target *Type) Expr {
 	// the one place where an integer literal can be checked against a fixed
 	// target type (see checkIntLitFits).
 	c.checkIntLitFits(e, target)
+	c.badFloatSuffixAdopts(e, target)
 	src := e.Type()
 	if src == nil {
 		return e
@@ -1420,15 +1446,25 @@ func (c *checker) checkExpr(e ast.Expr) Expr {
 		return &IntLit{SpanV: v.S, Val: v.Value, UVal: v.UVal, Big: v.Big, Ty: ty, Raw: v.Raw}
 	case *ast.FloatLit:
 		ty := c.prog.Types.F64
+		bad := false
 		if suf := floatSuffix(v.Raw); suf != "" {
-			// Unknown float suffixes keep the f64 default, as they always
-			// have: the reference of this goal is the integer literal, and
-			// `f16`/`f128` are type names without a literal suffix mapping.
 			if st := c.suffixType(suf, ty); st != nil {
 				ty = st
+			} else {
+				// An unknown suffix is a mistake in the literal, not a
+				// reason to keep the f64 default silently: `f16` and
+				// `f128` are type *names* with no literal suffix (chapter
+				// 03 section 2.4), so `1.5f16` used to be typed f64 with
+				// no diagnostic at all, and the suffix the reader wrote
+				// was quietly ignored. It is reported here, at the
+				// literal, which is the only place the reader can fix it.
+				c.bag.Error(diagnostics.EType043, v.S,
+					"%q is not a float literal suffix in %s (only f32 and f64 are), so the literal has type f64",
+					suf, v.Raw)
+				bad = true
 			}
 		}
-		return &FloatLit{SpanV: v.S, Val: v.Value, Ty: ty}
+		return &FloatLit{SpanV: v.S, Val: v.Value, Ty: ty, BadSuffix: bad}
 	case *ast.BoolLit:
 		return &BoolLit{SpanV: v.S, Val: v.Value, Ty: c.prog.Types.Bool}
 	case *ast.CharLit:
@@ -2337,6 +2373,16 @@ func (c *checker) checkBinary(v *ast.BinaryExpr, expected *Type) Expr {
 	}
 	lt := l.Type()
 	rt := r.Type()
+	// A rejected float suffix (`1.5f16`) leaves the literal typed f64, so
+	// comparing it with the f16 it was written beside would report
+	// "cannot compare f16 with f64" on top of E-TYPE-043 - the cause, one
+	// token to the left. Let the literal take its sibling's float type
+	// instead, so the comparison is checked (and emitted) in the type the
+	// reader meant. See badFloatSuffixAdopts.
+	c.badFloatSuffixAdopts(l, rt)
+	c.badFloatSuffixAdopts(r, l.Type())
+	lt = l.Type()
+	rt = r.Type()
 	// A string operand takes the string rules, never the numeric ones below.
 	if isStringType(lt) || isStringType(rt) {
 		return c.checkStringBinary(v, l, r, lt, rt)
