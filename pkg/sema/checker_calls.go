@@ -1798,11 +1798,22 @@ func (c *checker) checkMethodCall(v *ast.MethodCallExpr) Expr {
 		case "get":
 			args := c.checkArgs(v.Args, nil)
 			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: args, Ty: recv.Type().Elem, IsBuiltin: true, BuiltinName: "vec_get"}
-		case "contains":
+		case "contains", "index_of":
+			// The probe argument is compared against elements, so it is
+			// materialised in the element type exactly as `push` does: the
+			// lowering stores it into an alloca of that type, and an
+			// uncoerced `&str` view made `v.contains("x")` on a
+			// `Vec[String]` store a two-word value into a three-word slot
+			// (llc: "'%sval2' defined with type '{ ptr, i64 }' but expected
+			// '{ ptr, i64, i64 }'"). No rejection, for the same reason
+			// `push` adds none.
 			args := c.checkArgs(v.Args, nil)
-			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: args, Ty: c.prog.Types.Bool, IsBuiltin: true, BuiltinName: "vec_contains"}
-		case "index_of":
-			args := c.checkArgs(v.Args, nil)
+			if len(args) == 1 {
+				args[0] = c.tryCoerce(args[0], recv.Type().Elem)
+			}
+			if v.Method == "contains" {
+				return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: args, Ty: c.prog.Types.Bool, IsBuiltin: true, BuiltinName: "vec_contains"}
+			}
 			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: args, Ty: c.prog.Types.I64, IsBuiltin: true, BuiltinName: "vec_index_of"}
 		case "first":
 			return &MethodCallExpr{SpanV: v.S, Recv: recv, Method: nil, Args: nil, Ty: c.prog.Types.makeOption(recv.Type().Elem), IsBuiltin: true, BuiltinName: "vec_first"}

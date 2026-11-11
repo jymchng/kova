@@ -1,0 +1,35 @@
+// test_set_string_insert_param.kova - a `&str` argument to `Set[String].insert`
+// reaches the membership slot as the owned `String` the element type says.
+//
+// A Set[String] member is a three-word handle; a literal (and any `&str` value)
+// is a two-word view. The insert lowering writes the member into a slot of the
+// element type, so the argument has to be materialised there first, exactly as
+// `Vec[String].push` does, and membership has to be decided by the text the
+// handle points at rather than by the handle itself.
+fn add_all(s: &mut Set[String], a: &str, b: &str) {
+    // A literal, a `&str` parameter and an owned `String` local: three different
+    // provenances for the same kind of member.
+    s.insert("lit")
+    s.insert(a)
+    let owned: String = f"{b}-owned"
+    s.insert(owned)
+    s.insert(b)
+}
+
+fn main() {
+    let mut s: Set[String] = Set::new[String]()
+    add_all(&mut s, "param", "made")
+    println(f"len = {s.len()}")
+    println(f"contains(lit) = {s.contains("lit")}")
+    println(f"contains(param) = {s.contains("param")}")
+    println(f"contains(made) = {s.contains("made")}")
+    println(f"contains(made-owned) = {s.contains("made-owned")}")
+    println(f"contains(absent) = {s.contains("absent")}")
+    // A duplicate built from another buffer collapses into the same member.
+    s.insert(f"{("param")}")
+    println(f"len = {s.len()}")
+    // Removal is decided by text too.
+    println(f"remove(param) = {s.remove("param")}")
+    println(f"contains(param) = {s.contains("param")}")
+    println(f"len = {s.len()}")
+}

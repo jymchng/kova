@@ -1,0 +1,8 @@
+len = 2
+get(lit) = 1
+get(param) = 42
+contains(param) = true
+get(param) = 7
+remove(param) = true
+contains(param) = false
+len = 1

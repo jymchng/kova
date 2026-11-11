@@ -475,8 +475,8 @@ func (e *Emitter) lowerMethodCallInner(v *sema.MethodCallExpr) string {
                         elemCast := e.fresh("vc.ecast")
                         e.emitf("%s = bitcast %s* %s to i8*", elemCast, elemTy, elemSlot)
                         resultReg := e.fresh("vc.result")
-                        e.emitf("%s = call i32 @kova_vec_contains(i8* %s, i64 %s, i64 %d, i8* %s)",
-                                resultReg, dataReg, lenReg, elemSize, elemCast)
+                        e.emitf("%s = call i32 @%s(i8* %s, i64 %s, i64 %d, i8* %s)",
+                                resultReg, keyedSymbol("kova_vec_contains", vecTy.Elem), dataReg, lenReg, elemSize, elemCast)
                         breg := e.fresh("vc.bool")
                         e.emitf("%s = icmp ne i32 %s, 0", breg, resultReg)
                         return breg
@@ -499,8 +499,8 @@ func (e *Emitter) lowerMethodCallInner(v *sema.MethodCallExpr) string {
                         elemCast := e.fresh("vio.ecast")
                         e.emitf("%s = bitcast %s* %s to i8*", elemCast, elemTy, elemSlot)
                         resultReg := e.fresh("vio.result")
-                        e.emitf("%s = call i64 @kova_vec_index_of(i8* %s, i64 %s, i64 %d, i8* %s)",
-                                resultReg, dataReg, lenReg, elemSize, elemCast)
+                        e.emitf("%s = call i64 @%s(i8* %s, i64 %s, i64 %d, i8* %s)",
+                                resultReg, keyedSymbol("kova_vec_index_of", vecTy.Elem), dataReg, lenReg, elemSize, elemCast)
                         return resultReg
                 case "vec_first":
                         vecTy := v.Recv.Type()

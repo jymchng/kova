@@ -1,0 +1,30 @@
+// test_hashmap_string_insert_param.kova - a `&str` key or value handed to
+// `HashMap[String, i32].insert`/`get` is materialised in the declared key type,
+// so a literal, a `&str` parameter and an owned `String` local are one key when
+// they spell the same text.
+//
+// The key slot is three words wide (a String handle). Storing the two-word
+// `&str` view there was an llc error ("'%sval2' defined with type
+// '{ ptr, i64 }' but expected '{ ptr, i64, i64 }'"), which is why every
+// String-keyed map needed a `String` local first.
+fn add(m: &mut HashMap[String, i32], key: &str, val: i32) {
+    m.insert("lit", 1)
+    m.insert(key, val)
+    let owned: String = key
+    m.insert(owned, val * 2)
+}
+
+fn main() {
+    let mut m: HashMap[String, i32] = HashMap::new[String, i32]()
+    add(&mut m, "param", 21)
+    println(f"len = {m.len()}")
+    println(f"get(lit) = {m.get("lit")}")
+    println(f"get(param) = {m.get("param")}")
+    println(f"contains(param) = {m.contains("param")}")
+    // Overwrite through yet another buffer.
+    m.insert(f"{("param")}", 7)
+    println(f"get(param) = {m.get("param")}")
+    println(f"remove(param) = {m.remove("param")}")
+    println(f"contains(param) = {m.contains("param")}")
+    println(f"len = {m.len()}")
+}

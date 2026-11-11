@@ -1,0 +1,14 @@
+len = 6
+lit
+param
+owned
+n0
+n1
+n2
+get(0) = lit
+contains(param) = true
+contains(n1) = true
+contains(absent) = false
+index_of(owned) = 2
+index_of(n2) = 5
+index_of(absent) = -1

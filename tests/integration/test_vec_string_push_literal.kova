@@ -1,0 +1,46 @@
+// test_vec_string_push_literal.kova - a `&str` argument to `Vec[String].push`
+// is coerced to the owned `String` the element slot holds.
+//
+// The element of a `Vec[String]` is a three-word handle { ptr, len, cap }, while
+// a string literal (and any `&str` value) is a two-word view { ptr, len }. The
+// builtin `push` used to store the view straight into the element slot, so
+// `./kova check` accepted the program and llc rejected the module:
+//   '%sval2.12' defined with type '{ ptr, i64 }' but expected '{ ptr, i64, i64 }'
+// The coercion that let/return/parameter positions already applied was missing
+// here; this fixture pins it at every spelling that reaches the element slot.
+fn collect(name: &str) -> Vec[String] {
+    let mut v: Vec[String] = Vec::new[String]()
+    // A literal argument.
+    v.push("lit")
+    // A `&str` parameter: the same view, but no literal for sema to see through.
+    v.push(name)
+    // An `&str` view of a `String` local.
+    let owned: String = "owned"
+    v.push(owned)
+    // Text built at run time, which is already an owned String.
+    let mut i: i32 = 0
+    while i < 3 {
+        v.push(f"n{i}")
+        i = i + 1
+    }
+    v
+}
+
+fn main() {
+    let v = collect("param")
+    println(f"len = {v.len()}")
+    let mut i: i32 = 0
+    while i < v.len() {
+        println(v.get(i))
+        i = i + 1
+    }
+    println(f"get(0) = {v.get(0)}")
+    // `param` was copied into the vector from a `&str` view, so its buffer is
+    // not the literal's: the probe has to compare text, not the handle.
+    println(f"contains(param) = {v.contains("param")}")
+    println(f"contains(n1) = {v.contains("n1")}")
+    println(f"contains(absent) = {v.contains("absent")}")
+    println(f"index_of(owned) = {v.index_of("owned")}")
+    println(f"index_of(n2) = {v.index_of("n2")}")
+    println(f"index_of(absent) = {v.index_of("absent")}")
+}

@@ -471,3 +471,50 @@ pub extern "C" fn kova_vec_index_of(data: *u8, len: i64, elem_size: i64, elem: *
     }
     return 0 - 1
 }
+
+// ---- Vec search over text elements ----
+//
+// The blob compare above is right for an element whose representation *is* its
+// value, and wrong for a text element: a `{ ptr, len, cap }` String element
+// occupies 24 bytes of handle, so two elements that spell the same text differ
+// in the first word whenever they were built from different buffers. The
+// emitter selects `_str` (through keyedSymbol) for a text element, exactly as
+// it does for a String-keyed map or set, and these entry points compare the
+// bytes the handle points at. Both handles begin with the pointer and the
+// length, so one pair serves `String` and `&str` elements alike; `elem_size`
+// stays the stride the caller sized.
+
+// kova_vec_index_of_str returns the index of the first element whose text
+// equals `elem`'s text, or -1 when there is none.
+pub extern "C" fn kova_vec_index_of_str(data: *u8, len: i64, elem_size: i64, elem: *u8) -> i64 {
+    if (data as i64) == 0 || (elem as i64) == 0 || len <= 0 {
+        return 0 - 1
+    }
+    let eptr_cell: **u8 = elem as **u8
+    let eptr: *u8 = *(eptr_cell)
+    let elen_cell: *i64 = (elem + 8) as *i64
+    let elen: i64 = *(elen_cell)
+    let i: i64 = 0
+    while i < len {
+        let slot: *u8 = data + i * elem_size
+        let sptr_cell: **u8 = slot as **u8
+        let sptr: *u8 = *(sptr_cell)
+        let slen_cell: *i64 = (slot + 8) as *i64
+        let slen: i64 = *(slen_cell)
+        if slen == elen {
+            if kova_bytes_eq(sptr, slen, eptr, elen) == 1 {
+                return i
+            }
+        }
+        i = i + 1
+    }
+    return 0 - 1
+}
+
+// kova_vec_contains_str returns 1 when a text element equals `elem`'s text.
+pub extern "C" fn kova_vec_contains_str(data: *u8, len: i64, elem_size: i64, elem: *u8) -> i32 {
+    if kova_vec_index_of_str(data, len, elem_size, elem) >= 0 {
+        return 1
+    }
+    return 0
+}

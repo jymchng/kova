@@ -1,0 +1,10 @@
+len = 4
+contains(lit) = true
+contains(param) = true
+contains(made) = true
+contains(made-owned) = true
+contains(absent) = false
+len = 4
+remove(param) = true
+contains(param) = false
+len = 3
