@@ -2849,15 +2849,183 @@ fn parse_primary() -> ast::Expr {
     return ast::Expr::UnitLit(ast::UnitLit { base: base_from(start) })
 }
 
-// parse_path_expr reads a path expression: one or more segments joined by `::`.
-// A turbofish type-argument list or a struct-literal body after the path is
-// outside this slice.
+// ---- turbofish ----
+//
+// An explicit type-argument list is spelled two ways and both build the same
+// pair of AST fields: `Ident.TurbofishTypeArgs` (the type half, which sema
+// uses) and `Ident.TurbofishArgs` (every argument in source order, types and
+// comptime values alike, which is what the dump prints). A list therefore
+// carries both halves out of the parse, so no later walk reconstructs one from
+// the other.
+struct TfList {
+    raw: Vec<ast::TurbofishArg>,
+    types: Vec<ast::Type>,
+}
+
+fn empty_tf() -> TfList {
+    return TfList { raw: new_turbofish(), types: new_types() }
+}
+
+// tok_starts_type is canStartType for a token index: the kinds parse_type
+// dispatches on.
+fn tok_starts_type(i: i64) -> bool {
+    let k = kd(i)
+    return ttext(k, "<") || ttext(k, "dyn") || ttext(k, "&") || ttext(k, "*") ||
+        ttext(k, "[") || ttext(k, "(") || ttext(k, "fn") || ttext(k, "Self") ||
+        ttext(k, "IDENT") || ttext(k, "nova")
+}
+
+// tok_is_value_arg is the set of tokens that begin a comptime *value* argument
+// (an integer, bool or string literal, or a negated one) rather than a type.
+fn tok_is_value_arg(i: i64) -> bool {
+    let k = kd(i)
+    return ttext(k, "INT") || ttext(k, "true") || ttext(k, "false") ||
+        ttext(k, "STRING") || ttext(k, "-")
+}
+
+// starts_upper is startsUpperIdent: the constructor-shape test that commits
+// `None[i32]` and `Box[i32] { .. }` as turbofish while leaving `a[i]` an index
+// expression.
+fn starts_upper(s: &str) -> bool {
+    if byte_len(s) == 0 {
+        return false
+    }
+    let c = byte_at(s, 0)
+    return c >= 65 as u8 && c <= 90 as u8
+}
+
+// parse_tf_list reads a type-argument list after its opening bracket, through
+// and including the terminator: `]` for `Name[T, 1]`, `>` for `Name::<T, 1>`.
+fn parse_tf_list(close: &str) -> TfList {
+    let mut out = empty_tf()
+    while !at(close) && !at("EOF") {
+        let arg_i = ps_pos
+        if tok_is_value_arg(arg_i) {
+            let e = parse_expr()
+            out.raw.push(ast::TurbofishArg {
+                span_: tok_span(arg_i),
+                is_type: false,
+                type_: new_types(),
+                expr: one_expr(e),
+            })
+        } else if tok_starts_type(arg_i) {
+            let ty = parse_type()
+            out.raw.push(ast::TurbofishArg {
+                span_: tok_span(arg_i),
+                is_type: true,
+                type_: one_type(ty),
+                expr: new_exprs(),
+            })
+            out.types.push(ty)
+        } else {
+            refuse("this form of type argument")
+        }
+        if !at(",") {
+            break
+        }
+        bump()
+    }
+    expect(close)
+    return out
+}
+
+// looks_like_struct_lit is looksLikeStructLit: `{ }` or `{ name :`. It is what
+// keeps `if flag { do_it() }` a condition followed by a block instead of a
+// struct literal, and it is the only lookahead the reference parser's primary
+// expression makes too.
+fn looks_like_struct_lit() -> bool {
+    if !at("{") {
+        return false
+    }
+    if ttext(kd(ps_pos + 1), "}") {
+        return true
+    }
+    return ttext(kd(ps_pos + 1), "IDENT") && ttext(kd(ps_pos + 2), ":")
+}
+
+// parse_turbofish_maybe is parseTurbofishMaybe: the bracketed list is committed
+// only when what follows proves it is one - a call `(`, or a
+// constructor-shaped path in front of a struct literal, a further `::segment`,
+// or nothing that could continue an index expression. Otherwise the cursor
+// rewinds and the bracket is left to apply_postfix as an index.
+fn parse_turbofish_maybe(last_upper: bool) -> TfList {
+    if !at("[") {
+        return empty_tf()
+    }
+    if !(tok_starts_type(ps_pos + 1) || tok_is_value_arg(ps_pos + 1)) {
+        return empty_tf()
+    }
+    let save = ps_pos
+    bump()
+    let tf = parse_tf_list("]")
+    if ((tf.raw.len()) as i64) > 0 {
+        if at("(") {
+            return tf
+        }
+        if last_upper && at("{") && looks_like_struct_lit() {
+            return tf
+        }
+        if last_upper && !at("{") && !at(".") && (!at("::") || k_is(ps_pos + 1, "IDENT")) {
+            return tf
+        }
+    }
+    ps_pos = save
+    return empty_tf()
+}
+
+// parse_struct_lit_body is parseStructLitBody: the `{ field: value, .. }` part
+// of a literal, after looks_like_struct_lit has confirmed the brace really
+// opens one. A field is `name: value`, or `name := value` in the archetype
+// spelling; the lexer has no `:=`, so an `=` directly adjacent to the colon is
+// taken as part of the separator.
+fn parse_struct_lit_body(start: i64, path: Vec<String>, tf: TfList) -> ast::Expr {
+    bump()
+    let mut fields: Vec<ast::StructLitField> = new_struct_lit_fields()
+    while !at("}") && !at("EOF") {
+        let name_i = expect_ident()
+        let colon_i = ps_pos
+        expect(":")
+        if at("=") && lexer::tk_eo(colon_i) == lexer::tk_so(ps_pos) {
+            bump()
+        }
+        let val = parse_expr()
+        fields.push(ast::StructLitField {
+            span_: tok_span(name_i),
+            name: text_of(name_i),
+            value: one_expr(val),
+        })
+        if !at(",") {
+            break
+        }
+        bump()
+    }
+    expect("}")
+    return mk(ast::Expr::StructLit(ast::StructLit {
+        base: ast::Base { s: span_from(start) },
+        path: path,
+        fields: fields,
+        turbofish_type_args: tf.types,
+        turbofish_args: tf.raw,
+    }), start)
+}
+
+// parse_path_expr reads a path expression: one or more segments joined by `::`,
+// an explicit type-argument list in either spelling, and - when the brace opens
+// one - a struct-literal body. The order is pkg/parser's: segments, then the
+// bracketed list (which may itself be followed by more segments, as in
+// `Enum[i32]::Variant`), then the literal.
 fn parse_path_expr() -> ast::Expr {
     let start = ps_pos
     let mut parts: Vec<String> = new_strings()
     parts.push(text_of(ps_pos))
     bump()
+    let mut tf = empty_tf()
     while at("::") {
+        if k_is(ps_pos + 1, "<") {
+            bump()
+            tf = parse_tf_list(">")
+            continue
+        }
         bump()
         if at("IDENT") || at("self") || at("Self") || at("nova") || at("super") {
             parts.push(text_of(ps_pos))
@@ -2867,16 +3035,23 @@ fn parse_path_expr() -> ast::Expr {
         refuse("this path segment")
     }
     if at("[") {
-        refuse("a turbofish type-argument list")
+        let cand = parse_turbofish_maybe(starts_upper(parts.get(parts.len() - 1)))
+        if ((cand.raw.len()) as i64) > 0 {
+            tf = cand
+            while at("::") {
+                bump()
+                parts.push(text_of(expect_ident()))
+            }
+        }
     }
-    if at("{") {
-        refuse("a struct literal")
+    if at("{") && looks_like_struct_lit() {
+        return parse_struct_lit_body(start, parts, tf)
     }
     return mk(ast::Expr::Ident(ast::Ident {
         base: ast::Base { s: span_from(start) },
         path: parts,
-        turbofish_type_args: new_types(),
-        turbofish_args: new_turbofish(),
+        turbofish_type_args: tf.types,
+        turbofish_args: tf.raw,
     }), start)
 }
 
