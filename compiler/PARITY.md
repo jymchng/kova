@@ -186,15 +186,25 @@ which one it speaks:
   `frontend_parity_comprehensions_test.go`, and the refusal is pinned in the
   first.
   Known residue on the way
-  to the full grammar, measured with `scripts/parity-corpus.py` against a
-  `frontdump` and a `kfront` both freshly built from this tree after the
-  expression-position control-flow, NamedType-span, call-argument-widening,
-  comprehension, unit-variant-`RestIndex`, `UVal`-width, bracketed-list and
-  `if let`/`while let` landings on top of `de22229`: of the 849 corpus files 485 are
-  byte-identical, 84 are accepted but dump differently (the parser accepts a
-  construct it does not yet mirror), 280 are refused with exit 2 and none
-  crashes.
+  to the full grammar, measured against a `frontdump` and a `kfront` both built
+  from this tree (not with `scripts/parity-corpus.py`, whose defaults still point
+  at a frozen snapshot — see the caveat below): of the 854 corpus files 503 are
+  byte-identical, 67 are accepted but dump differently (the parser accepts a
+  construct it does not yet mirror), 284 are refused with exit 2 and none
+  crashes. The numbers this chapter carried before the expression-position
+  control-flow, `if let`/`while let`, bracketed-list, comprehension and
+  binary-span landings (485/84/280 at `de22229` and the intermediate counts in
+  the paragraphs below) belong to those commits, not to this tree.
   The divergences are the next parser goals; none of them is agreement.
+  The residue is one class plus two stragglers: of the differing span lines, 99
+  keep the same *start* and differ in the *end*, because stage-0 evaluates
+  `spanFrom` earlier than this parser does — a trait member
+  `fn next(&mut self) -> Option[Self::Item];` is `6:5-6:12` there (the span stops
+  at the `(`) and `6:5-7:1` here (it runs to the end of the line). Two
+  `MatchArm.Span`s are off by one at the end, and
+  `tests/acceptance/ergonomics_slicing/main.kova` desynchronises the whole dump,
+  which is a parse difference in the slice-tail (slice-index) family rather than
+  a span one.
 
   The `if let`/`while let` landing closed eight refusals and no divergence (485
   from 477 byte-identical, 280 refusals from 288): every such fixture now dumps
@@ -231,6 +241,34 @@ which one it speaks:
   `Vec::new[Vec[i32]]()` keeps its list; without that the two
   `test_rc_cycle_*.kova` fixtures regressed from byte-identical to an
   `IndexExpr` around the callee.
+
+  The binary-span landing changed no byte and removed the last *start*-position
+  rule the chapter had to explain. `mk_bin` no longer takes a start from its
+  caller — each ladder level used to capture `lstart()`, the position of the
+  token the parser had recorded last, and hand it down — it reads the left
+  operand's own base start through `expr_start(left)` = `span_of_expr(left).start`,
+  the accessor the mirror's `Span()` walk already provides, and the same accessor
+  now anchors a range's low bound. stage-0 builds every binary node with
+  `spanFromExpr(left)`, so `fc() + 1` starts at its `(`, `p.n + 1` at its `.` and
+  `a[0] + 2` at its `[`, not at the first letter of the left operand's text; the
+  class the first slice reported (`same=171 diverge=17`: a binary base starting
+  at that first letter when the left operand was a call or a field access) had in
+  fact already been closed by the `mk`/`mkp` rewrite, and what this landing adds
+  is that the start now comes from the *node* instead of from ambient state.
+  That distinction is not academic: a production that builds a node without
+  `mk`/`mkp` — `match`, `for`, `if`, `try`/`catch` and a bare block all use a
+  plain `base_from(start)` after their body is parsed — leaves the ambient
+  position pointing *inside* the body, so a binary expression over one would
+  start there. Measured with `frontdump` and `kfront` both built from this tree,
+  the change is byte-neutral: `same=503 diverge=67 refused=284 crash=0` both
+  before and after, and all 855 fixtures (the corpus plus the new span program)
+  produce identical output under both builds. The property itself is pinned by
+  `pkg/harness/frontend_parity_binary_spans_test.go`, which parses a program
+  spelling a call, a field access, an index, a plain identifier and a chain on
+  the left of `+`, diffs it against stage-0 in `MODE both` and `MODE ast`, and
+  then reads each `BinaryExpr`'s base offset out of the dump and requires it to
+  be the left operand's — and requires it *not* to be the left operand's first
+  letter.
 
   A caveat that matters for any harness built on this corpus: the driver's dump
   is not yet deterministic for some fixtures. Running `kfront` on

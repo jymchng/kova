@@ -3143,15 +3143,34 @@ fn parse_ident_pattern(start: i64) -> ast::Pattern {
 // chain; a conditionally reassigned `let mut` local used to be miscompiled here;
 // the accumulator is the argument of the recursive call instead.
 
-// lstart is the start position of the expression just built. Every construction
-// below funnels through mk/mkp, so this is the node's own start.
-fn lstart() -> ast::Position {
-    return pos_make(ps_e_sl, ps_e_sc, ps_e_so)
+// expr_start is Expr.Span().Start: where an already-built expression begins, read
+// from the node itself rather than from the position of the token the parser
+// recorded last.
+//
+// The two are not the same thing. Every postfix node's base starts at its
+// operator token (a CallExpr at its `(`, a FieldExpr at its `.`), which mk records
+// when the node is built, so ps_e_* agrees with the node for those. But a node
+// built as `ast::Expr::MatchExpr { base: base_from(start), .. }` after its body
+// has been parsed never passes through mk, so ps_e_* is still the start of the
+// last sub-expression *inside* the body. stage-0 reads left.Span().Start whenever
+// it builds a node around an already-parsed expression (spanFromExpr), so an
+// accessor over the mirror is what reproduces it.
+fn expr_start(e: ast::Expr) -> ast::Position {
+    return span_of_expr(e).start
 }
 
 // mk_bin builds a BinaryExpr whose base is spanFromExpr(left): it starts where
 // the left operand starts and ends where the next unconsumed token starts.
-fn mk_bin(left: ast::Expr, lp: ast::Position, op: &str, right: ast::Expr) -> ast::Expr {
+//
+// The start comes from the left *node* (expr_start), not from the position of the
+// token the parser last recorded. Those agree for every node the grammar builds
+// through mk/mkp, but not for the productions that build a node with a plain
+// `base_from(start)` after parsing a body -- a `match`, `for`, `if`,
+// `try`/`catch` or block expression leaves ps_e_* pointing at a node *inside* the
+// body, so a binary expression over one would otherwise start there instead of at
+// the `match`/`{`. stage-0 reads left.Span().Start, so this reads it too.
+fn mk_bin(left: ast::Expr, op: &str, right: ast::Expr) -> ast::Expr {
+    let lp = expr_start(left)
     return mkp(ast::Expr::BinaryExpr(ast::BinaryExpr {
         base: ast::Base { s: ast::Span { start: lp, end: cur_start() } },
         op: op,
@@ -3178,7 +3197,7 @@ fn parse_expr() -> ast::Expr {
 // `..=` spelling of it, because a step is a distance, not a bound).
 fn parse_range_tail(left: ast::Expr) -> ast::Expr {
     let inc = at("..=")
-    let lp = lstart()
+    let lp = expr_start(left)
     bump()
     // One branch per shape, so every field of the node is assigned exactly
     // once. A conditionally reassigned `let mut Vec` accumulator was miscompiled
@@ -3219,19 +3238,17 @@ fn parse_range_tail(left: ast::Expr) -> ast::Expr {
 fn parse_or() -> ast::Expr {
     let left = parse_and()
     if at("||") {
-        let lp = lstart()
         bump()
-        return parse_or_tail(left, lp, parse_and())
+        return parse_or_tail(left, parse_and())
     }
     return left
 }
 
-fn parse_or_tail(left: ast::Expr, lp: ast::Position, right: ast::Expr) -> ast::Expr {
-    let node = mk_bin(left, lp, "||", right)
+fn parse_or_tail(left: ast::Expr, right: ast::Expr) -> ast::Expr {
+    let node = mk_bin(left, "||", right)
     if at("||") {
-        let np = lstart()
         bump()
-        return parse_or_tail(node, np, parse_and())
+        return parse_or_tail(node, parse_and())
     }
     return node
 }
@@ -3239,19 +3256,17 @@ fn parse_or_tail(left: ast::Expr, lp: ast::Position, right: ast::Expr) -> ast::E
 fn parse_and() -> ast::Expr {
     let left = parse_equality()
     if at("&&") {
-        let lp = lstart()
         bump()
-        return parse_and_tail(left, lp, parse_equality())
+        return parse_and_tail(left, parse_equality())
     }
     return left
 }
 
-fn parse_and_tail(left: ast::Expr, lp: ast::Position, right: ast::Expr) -> ast::Expr {
-    let node = mk_bin(left, lp, "&&", right)
+fn parse_and_tail(left: ast::Expr, right: ast::Expr) -> ast::Expr {
+    let node = mk_bin(left, "&&", right)
     if at("&&") {
-        let np = lstart()
         bump()
-        return parse_and_tail(node, np, parse_equality())
+        return parse_and_tail(node, parse_equality())
     }
     return node
 }
@@ -3263,23 +3278,21 @@ fn parse_equality() -> ast::Expr {
         if at("!=") {
             op = "!="
         }
-        let lp = lstart()
         bump()
-        return parse_equality_tail(left, lp, op, parse_comparison())
+        return parse_equality_tail(left, op, parse_comparison())
     }
     return left
 }
 
-fn parse_equality_tail(left: ast::Expr, lp: ast::Position, op: String, right: ast::Expr) -> ast::Expr {
-    let node = mk_bin(left, lp, op, right)
+fn parse_equality_tail(left: ast::Expr, op: String, right: ast::Expr) -> ast::Expr {
+    let node = mk_bin(left, op, right)
     if at("==") || at("!=") {
         let mut nop: String = "=="
         if at("!=") {
             nop = "!="
         }
-        let np = lstart()
         bump()
-        return parse_equality_tail(node, np, nop, parse_comparison())
+        return parse_equality_tail(node, nop, parse_comparison())
     }
     return node
 }
@@ -3304,20 +3317,18 @@ fn parse_comparison() -> ast::Expr {
     let left = parse_bit_or()
     let op = comparison_op()
     if byte_len(op) > 0 {
-        let lp = lstart()
         bump()
-        return parse_comparison_tail(left, lp, op, parse_bit_or())
+        return parse_comparison_tail(left, op, parse_bit_or())
     }
     return left
 }
 
-fn parse_comparison_tail(left: ast::Expr, lp: ast::Position, op: String, right: ast::Expr) -> ast::Expr {
-    let node = mk_bin(left, lp, op, right)
+fn parse_comparison_tail(left: ast::Expr, op: String, right: ast::Expr) -> ast::Expr {
+    let node = mk_bin(left, op, right)
     let nop = comparison_op()
     if byte_len(nop) > 0 {
-        let np = lstart()
         bump()
-        return parse_comparison_tail(node, np, nop, parse_bit_or())
+        return parse_comparison_tail(node, nop, parse_bit_or())
     }
     return node
 }
@@ -3325,19 +3336,17 @@ fn parse_comparison_tail(left: ast::Expr, lp: ast::Position, op: String, right: 
 fn parse_bit_or() -> ast::Expr {
     let left = parse_bit_xor()
     if at("|") {
-        let lp = lstart()
         bump()
-        return parse_bit_or_tail(left, lp, parse_bit_xor())
+        return parse_bit_or_tail(left, parse_bit_xor())
     }
     return left
 }
 
-fn parse_bit_or_tail(left: ast::Expr, lp: ast::Position, right: ast::Expr) -> ast::Expr {
-    let node = mk_bin(left, lp, "|", right)
+fn parse_bit_or_tail(left: ast::Expr, right: ast::Expr) -> ast::Expr {
+    let node = mk_bin(left, "|", right)
     if at("|") {
-        let np = lstart()
         bump()
-        return parse_bit_or_tail(node, np, parse_bit_xor())
+        return parse_bit_or_tail(node, parse_bit_xor())
     }
     return node
 }
@@ -3345,19 +3354,17 @@ fn parse_bit_or_tail(left: ast::Expr, lp: ast::Position, right: ast::Expr) -> as
 fn parse_bit_xor() -> ast::Expr {
     let left = parse_bit_and()
     if at("^") {
-        let lp = lstart()
         bump()
-        return parse_bit_xor_tail(left, lp, parse_bit_and())
+        return parse_bit_xor_tail(left, parse_bit_and())
     }
     return left
 }
 
-fn parse_bit_xor_tail(left: ast::Expr, lp: ast::Position, right: ast::Expr) -> ast::Expr {
-    let node = mk_bin(left, lp, "^", right)
+fn parse_bit_xor_tail(left: ast::Expr, right: ast::Expr) -> ast::Expr {
+    let node = mk_bin(left, "^", right)
     if at("^") {
-        let np = lstart()
         bump()
-        return parse_bit_xor_tail(node, np, parse_bit_and())
+        return parse_bit_xor_tail(node, parse_bit_and())
     }
     return node
 }
@@ -3365,19 +3372,17 @@ fn parse_bit_xor_tail(left: ast::Expr, lp: ast::Position, right: ast::Expr) -> a
 fn parse_bit_and() -> ast::Expr {
     let left = parse_shift()
     if at("&") {
-        let lp = lstart()
         bump()
-        return parse_bit_and_tail(left, lp, parse_shift())
+        return parse_bit_and_tail(left, parse_shift())
     }
     return left
 }
 
-fn parse_bit_and_tail(left: ast::Expr, lp: ast::Position, right: ast::Expr) -> ast::Expr {
-    let node = mk_bin(left, lp, "&", right)
+fn parse_bit_and_tail(left: ast::Expr, right: ast::Expr) -> ast::Expr {
+    let node = mk_bin(left, "&", right)
     if at("&") {
-        let np = lstart()
         bump()
-        return parse_bit_and_tail(node, np, parse_shift())
+        return parse_bit_and_tail(node, parse_shift())
     }
     return node
 }
@@ -3389,23 +3394,21 @@ fn parse_shift() -> ast::Expr {
         if at(">>") {
             op = ">>"
         }
-        let lp = lstart()
         bump()
-        return parse_shift_tail(left, lp, op, parse_add())
+        return parse_shift_tail(left, op, parse_add())
     }
     return left
 }
 
-fn parse_shift_tail(left: ast::Expr, lp: ast::Position, op: String, right: ast::Expr) -> ast::Expr {
-    let node = mk_bin(left, lp, op, right)
+fn parse_shift_tail(left: ast::Expr, op: String, right: ast::Expr) -> ast::Expr {
+    let node = mk_bin(left, op, right)
     if at("<<") || at(">>") {
         let mut nop: String = "<<"
         if at(">>") {
             nop = ">>"
         }
-        let np = lstart()
         bump()
-        return parse_shift_tail(node, np, nop, parse_add())
+        return parse_shift_tail(node, nop, parse_add())
     }
     return node
 }
@@ -3417,23 +3420,21 @@ fn parse_add() -> ast::Expr {
         if at("-") {
             op = "-"
         }
-        let lp = lstart()
         bump()
-        return parse_add_tail(left, lp, op, parse_mul())
+        return parse_add_tail(left, op, parse_mul())
     }
     return left
 }
 
-fn parse_add_tail(left: ast::Expr, lp: ast::Position, op: String, right: ast::Expr) -> ast::Expr {
-    let node = mk_bin(left, lp, op, right)
+fn parse_add_tail(left: ast::Expr, op: String, right: ast::Expr) -> ast::Expr {
+    let node = mk_bin(left, op, right)
     if at("+") || at("-") {
         let mut nop: String = "+"
         if at("-") {
             nop = "-"
         }
-        let np = lstart()
         bump()
-        return parse_add_tail(node, np, nop, parse_mul())
+        return parse_add_tail(node, nop, parse_mul())
     }
     return node
 }
@@ -3455,20 +3456,18 @@ fn parse_mul() -> ast::Expr {
     let left = parse_unary()
     let op = mul_op()
     if byte_len(op) > 0 {
-        let lp = lstart()
         bump()
-        return parse_mul_tail(left, lp, op, parse_unary())
+        return parse_mul_tail(left, op, parse_unary())
     }
     return left
 }
 
-fn parse_mul_tail(left: ast::Expr, lp: ast::Position, op: String, right: ast::Expr) -> ast::Expr {
-    let node = mk_bin(left, lp, op, right)
+fn parse_mul_tail(left: ast::Expr, op: String, right: ast::Expr) -> ast::Expr {
+    let node = mk_bin(left, op, right)
     let nop = mul_op()
     if byte_len(nop) > 0 {
-        let np = lstart()
         bump()
-        return parse_mul_tail(node, np, nop, parse_unary())
+        return parse_mul_tail(node, nop, parse_unary())
     }
     return node
 }
