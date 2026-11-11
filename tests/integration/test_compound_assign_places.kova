@@ -1,0 +1,67 @@
+// test_compound_assign_places.kova - all ten operators on a struct field and
+// through a pointer.
+//
+// compound_assign_ops.kova applies every operator to a local and one or two to
+// the other place kinds. The lowering computes a place's address with
+// lowerAddr and then reads, applies and stores through that one address, so the
+// place kind decides the address and nothing else - but "nothing else" is the
+// claim under test, not a given: a struct field is an address into a struct, a
+// dereference is an address the program supplies, and an operator that worked
+// on a slot could still have been wired to it by name.
+//
+// Both columns therefore run the same ten statements over the same starting
+// value, one through `h.n` and one through `*p`, so a difference between them
+// is a difference in the place lowering rather than in the arithmetic.
+
+struct Holder {
+    n: i64
+}
+
+fn main() {
+    // Through a struct field.
+    let mut h = Holder { n: 100 }
+    h.n += 5
+    println(h.n)        // 105
+    h.n -= 15
+    println(h.n)        // 90
+    h.n *= 2
+    println(h.n)        // 180
+    h.n /= 4
+    println(h.n)        // 45
+    h.n %= 7
+    println(h.n)        // 3
+    h.n <<= 4
+    println(h.n)        // 48
+    h.n >>= 2
+    println(h.n)        // 12
+    h.n &= 10
+    println(h.n)        // 8
+    h.n |= 5
+    println(h.n)        // 13
+    h.n ^= 6
+    println(h.n)        // 11
+
+    // Through a dereference: the same ten statements, the same arithmetic.
+    let p: *i64 = malloc(16) as *i64
+    *p = 100
+    *p += 5
+    println(*p)         // 105
+    *p -= 15
+    println(*p)         // 90
+    *p *= 2
+    println(*p)         // 180
+    *p /= 4
+    println(*p)         // 45
+    *p %= 7
+    println(*p)         // 3
+    *p <<= 4
+    println(*p)         // 48
+    *p >>= 2
+    println(*p)         // 12
+    *p &= 10
+    println(*p)         // 8
+    *p |= 5
+    println(*p)         // 13
+    *p ^= 6
+    println(*p)         // 11
+}
