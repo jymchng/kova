@@ -156,7 +156,17 @@ which one it speaks:
   before its primary dispatcher, and `async |..|` / `async { .. }`), and the
   expression ladder through literals, paths, parens,
   calls, field access, indexing, casts, ranges, slices, the `try` operator and
-  the unary operators. Grammar outside that slice makes the driver
+  the unary operators, and the control-flow forms *where a value is expected*:
+  `if`/`else` (an `else if` chain folded into the else block's trailing
+  expression, exactly as stage-0's `ifExprFromStmt` does), `match`, `for` (the
+  collecting `ForExpr`), `try`, a bare `{ .. }` block as a `BlockExpr` whose base
+  is the block's own span, and a `while`/`loop` in value position wrapped in a
+  `BlockExpr` over the loop. Each of those reuses the corresponding *statement*
+  production and converts the node, because stage-0's grammar is the statement's
+  - so the two spellings cannot drift apart - and the brace is classified by
+  stage-0's bounded token scan before a token is consumed, so a set/map
+  comprehension is still recognised as one rather than parsed as a block. Grammar
+  outside that slice makes the driver
   exit 2 with a message naming this file rather than emitting a partial `@AST`
   section, because a partial section could diff clean against stage-0's full one
   and report agreement that does not exist. The slice is held to byte parity on
@@ -166,13 +176,25 @@ which one it speaks:
   `frontend_parity_closures_test.go`, and the refusal is pinned in the first.
   Known residue on the way
   to the full grammar, measured with `scripts/parity-corpus.py` against a
-  `frontdump` and a `kfront` both freshly built from this tree at commit 3e600cc
-  plus the pattern, closure and function-type landings: of the 848 corpus files
-  349 are byte-identical, 133 are accepted but dump differently (the parser
-  accepts a construct it does not yet mirror), 365 are refused with exit 2 and 1
+  `frontdump` and a `kfront` both freshly built from this tree after the
+  expression-position control-flow landing on top of `de22229`: of the 848 corpus
+  files 357 are byte-identical, 183 are accepted but dump differently (the parser
+  accepts a construct it does not yet mirror), 307 are refused with exit 2 and 1
   crashes instead of refusing. The
   divergences and the last crash are the next parser goals; none of them is
   agreement.
+
+  The control-flow landing is what moved 66 files out of the refusal column:
+  before it, `if`, `match`, `for`, `try`, `{` and `while`/`loop` in expression
+  position all stopped at "does not cover this keyword in expression position".
+  Eight of those files are now byte-identical and 50 became divergences, and the
+  divergence is one known language defect rather than a parsing gap:
+  `tests/acceptance/ergonomics_expression_control_flow/main.kova` now differs
+  from stage-0 on nothing but the `MatchArm.Origin` line, which this compiler
+  widens to 20224 where the field holds 0 (the narrow-field widening goal). A
+  `while`/`loop` in value position is the one case that is *shaped* right and
+  still not equal: stage-0 also reports E-EXPR-EMPTY there, and this front end
+  emits no `@DIAG` section yet, so the file differs on the diagnostic half.
 
   The function-type production also carried the language defect the generics
   goal tracks: `let mut ret: Vec<ast::Type> = one_type(unit_type())` followed by

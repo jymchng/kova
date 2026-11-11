@@ -3703,6 +3703,237 @@ fn apply_postfix(x: ast::Expr) -> ast::Expr {
     return x
 }
 
+// ---- control flow where a value is expected ----
+//
+// pkg/parser's expression dispatcher parses `if`, `match`, `for`, `try`, a bare
+// block and a `while`/`loop` where a *value* is expected, and yields the value
+// node rather than the statement in a block: `let x: i32 = if c { 1 } else { 2 }`
+// gives the checker an IfExpr, without which the binding would be typed `()` and
+// report `cannot assign () to i32`. The grammar of each is the statement's, so
+// every production here reuses the statement parser and converts the node it
+// returns, which is what stops the two spellings from drifting apart - the same
+// argument pkg/parser's parseForExpr gives for reusing parseFor.
+
+// if_expr_from_stmt is pkg/parser's ifExprFromStmt. An `else if` chain is folded
+// into the else block's trailing expression, because that is already how the
+// checker represents a block whose value is an if, so the chain keeps producing
+// a single value; `else if let` is a match statement, and a trailing match
+// statement already delivers its block's value.
+fn if_expr_from_stmt(is: ast::IfStmt) -> ast::IfExpr {
+    if is.else_.len() == 0 {
+        return ast::IfExpr {
+            base: is.base,
+            cond: is.cond,
+            then: is.then,
+            else_: new_blocks(),
+        }
+    }
+    let els: ast::Stmt = is.else_.get(0)
+    match els {
+        ast::Stmt::Block(b) => {
+            return ast::IfExpr {
+                base: is.base,
+                cond: is.cond,
+                then: is.then,
+                else_: one_block(b),
+            }
+        }
+        ast::Stmt::IfStmt(e) => {
+            let eb = e.base
+            return ast::IfExpr {
+                base: is.base,
+                cond: is.cond,
+                then: is.then,
+                else_: one_block(ast::Block {
+                    base: eb,
+                    stmts: one_stmt(ast::Stmt::ExprStmt(ast::ExprStmt {
+                        base: eb,
+                        x: one_expr(ast::Expr::IfExpr(if_expr_from_stmt(e))),
+                        semi: false,
+                    })),
+                }),
+            }
+        }
+        ast::Stmt::MatchStmt(m) => {
+            let mb = m.base
+            return ast::IfExpr {
+                base: is.base,
+                cond: is.cond,
+                then: is.then,
+                else_: one_block(ast::Block { base: mb, stmts: one_stmt(ast::Stmt::MatchStmt(m)) }),
+            }
+        }
+        _ => {
+            refuse("an `else` that is neither a block, an `if` nor an `if let`")
+        }
+    }
+    return ast::IfExpr {
+        base: is.base,
+        cond: is.cond,
+        then: is.then,
+        else_: new_blocks(),
+    }
+}
+
+fn if_expr() -> ast::Expr {
+    let start = ps_pos
+    let s = parse_if_stmt()
+    match s {
+        ast::Stmt::IfStmt(is) => {
+            return ast::Expr::IfExpr(if_expr_from_stmt(is))
+        }
+        _ => {
+            refuse("this `if` in expression position")
+        }
+    }
+    return ast::Expr::UnitLit(ast::UnitLit { base: base_from(start) })
+}
+
+// A match expression and a match statement are the same node in pkg/ast's shape -
+// base, scrutinee, arms - so the statement parser's arms are the expression's
+// arms and the conversion cannot change a span.
+fn match_expr() -> ast::Expr {
+    let start = ps_pos
+    let s = parse_match_stmt()
+    match s {
+        ast::Stmt::MatchStmt(m) => {
+            return ast::Expr::MatchExpr(ast::MatchExpr {
+                base: m.base,
+                scrutinee: m.scrutinee,
+                arms: m.arms,
+            })
+        }
+        _ => {
+            refuse("this `match` in expression position")
+        }
+    }
+    return ast::Expr::UnitLit(ast::UnitLit { base: base_from(start) })
+}
+
+// A `for` expression collects one element per iteration. The grammar is the
+// statement's; only the node differs, and that is what tells the checker the body
+// values are consumed rather than discarded. ForExpr carries no label - stage-0's
+// parseForExpr drops the label the statement form keeps - so the conversion
+// carries base, pattern, iterator and body only.
+fn for_expr() -> ast::Expr {
+    let start = ps_pos
+    let s = parse_for_stmt()
+    match s {
+        ast::Stmt::ForStmt(f) => {
+            return ast::Expr::ForExpr(ast::ForExpr {
+                base: f.base,
+                pattern: f.pattern,
+                iter: f.iter,
+                body: f.body,
+            })
+        }
+        _ => {
+            refuse("this `for` in expression position")
+        }
+    }
+    return ast::Expr::UnitLit(ast::UnitLit { base: base_from(start) })
+}
+
+// `try` in expression position: one node, ast.TryCatch, serves both positions
+// (stage-0's parseTryCatch is called from the statement parser and from the
+// expression dispatcher), so the value expression is the statement's node.
+fn try_expr() -> ast::Expr {
+    let start = ps_pos
+    let s = parse_try_stmt()
+    match s {
+        ast::Stmt::TryCatch(tc) => {
+            return ast::Expr::TryCatch(tc)
+        }
+        _ => {
+            refuse("this `try` in expression position")
+        }
+    }
+    return ast::Expr::UnitLit(ast::UnitLit { base: base_from(start) })
+}
+
+fn loop_stmt_base(s: ast::Stmt) -> ast::Base {
+    match s {
+        ast::Stmt::WhileStmt(w) => {
+            return w.base
+        }
+        ast::Stmt::LoopStmt(l) => {
+            return l.base
+        }
+        _ => {
+            return zero_base()
+        }
+    }
+}
+
+// A `while` or a `loop` may run zero times, so it has no value to deliver here.
+// stage-0 parses the loop anyway - its body is still parsed, so a syntax error
+// inside it is still reported - and wraps it in a block expression whose base is
+// the loop's own span, reporting E-EXPR-EMPTY at the loop instead of leaving the
+// reader with "expected expression". Only the shape is reproduced below: the
+// diagnostic belongs to the @DIAG half of the protocol, which this front end does
+// not emit yet, so a file whose only problem is this one diverges on @DIAG rather
+// than on the AST.
+fn loop_expr() -> ast::Expr {
+    let s = parse_stmt()
+    let lb = loop_stmt_base(s)
+    return ast::Expr::BlockExpr(ast::BlockExpr {
+        base: lb,
+        block: one_block(ast::Block { base: lb, stmts: one_stmt(s) }),
+    })
+}
+
+// looks_like_brace_comprehension is stage-0's bounded token scan that decides
+// whether a `{` opens a set/map comprehension or a block: a `for` at depth 1 that
+// is not the token right after `{`, with no `;` at depth 1 before it. A brace
+// opens a block far more often than a comprehension, so the shape is decided
+// before a single token is consumed.
+fn looks_like_brace_comprehension() -> bool {
+    if !at("{") {
+        return false
+    }
+    let mut depth: i64 = 0
+    let mut i: i64 = 0
+    let mut prev_open: bool = false
+    while true {
+        let nm = kd(ps_pos + i)
+        if ttext(nm, "") || ttext(nm, "EOF") {
+            return false
+        }
+        if ttext(nm, "{") || ttext(nm, "(") || ttext(nm, "[") {
+            depth = depth + 1
+            prev_open = true
+        } else {
+            if ttext(nm, "}") || ttext(nm, ")") || ttext(nm, "]") {
+                depth = depth - 1
+                if depth == 0 {
+                    return false
+                }
+            }
+            if ttext(nm, "for") && depth == 1 && !prev_open {
+                return true
+            }
+            if ttext(nm, ";") && depth == 1 {
+                return false
+            }
+            prev_open = false
+        }
+        i = i + 1
+    }
+    return false
+}
+
+// A bare block where a value is expected: stage-0 builds BlockExpr with the
+// *block's* own span as its base, so the value node and the block it holds cover
+// the same bytes.
+fn block_expr() -> ast::Expr {
+    let blk = parse_block()
+    let bb = blk.base
+    return ast::Expr::BlockExpr(ast::BlockExpr {
+        base: bb,
+        block: one_block(blk),
+    })
+}
+
 // ---- primary expressions ----
 
 fn parse_primary() -> ast::Expr {
@@ -3775,10 +4006,25 @@ fn parse_primary() -> ast::Expr {
         }), start)
     }
     if at("{") {
-        refuse("a block, set or map comprehension in expression position")
+        if looks_like_brace_comprehension() {
+            refuse("a block, set or map comprehension in expression position")
+        }
+        return block_expr()
     }
-    if at("if") || at("for") || at("match") || at("while") || at("loop") || at("try") {
-        refuse("this keyword in expression position")
+    if at("if") {
+        return if_expr()
+    }
+    if at("match") {
+        return match_expr()
+    }
+    if at("for") {
+        return for_expr()
+    }
+    if at("try") {
+        return try_expr()
+    }
+    if at("while") || at("loop") {
+        return loop_expr()
     }
     if at("||") {
         return parse_closure(false, false)
