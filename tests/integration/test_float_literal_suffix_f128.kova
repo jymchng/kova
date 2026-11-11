@@ -1,0 +1,9 @@
+// The other spelling from spec/03 section 2.4: `f128` is a recognized type
+// name (it resolves to `()`) and, like `f16`, is not a float literal suffix.
+// An unsuffixed literal stays f64, so the diagnostic has to name the suffix
+// rather than let the value silently become an unsuffixed f64.
+
+fn main() {
+    let x = 1.5f128
+    println(x)
+}

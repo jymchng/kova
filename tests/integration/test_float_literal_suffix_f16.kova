@@ -1,0 +1,14 @@
+// `f16` is a type name, not a float literal suffix (spec/03 section 2.4).
+//
+// The checker used to read the suffix, find no type for it, and keep the f64
+// default *silently*, so this program's only diagnostic was about the
+// annotation - and it printed that annotation as `<unknown>`:
+//   error[E-TYPE-014]: cannot assign f64 to <unknown>
+// The mistake is the suffix, so the diagnostic names it and the accepted set,
+// and the f16 the literal sits beside takes it instead of adding a second
+// complaint about the annotation.
+
+fn main() {
+    let b: f16 = 1.5f16
+    println(b == 1.5f16)
+}
