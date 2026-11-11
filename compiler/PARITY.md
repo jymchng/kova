@@ -146,22 +146,34 @@ which one it speaks:
   primitive, named, reference, pointer, array and tuple types, the `let`,
   expression, `return`, `if`, `while`, `break`, `continue`, `loop`, `for`,
   `match`, `try`/`catch`/`finally`, `with`, `comptime if`, `comptime for`,
-  assignment and block statements, and the expression ladder through literals,
-  paths, parens, calls, field access, indexing, casts, ranges, slices, the `try`
-  operator and the unary operators. Grammar outside that slice makes the driver
+  assignment and block statements, the whole pattern grammar (ident, wild,
+  literal, `mut`, or, `&`, tuple with `..`, array with `..name`, tuple-variant
+  enum patterns with `..`, struct patterns with shorthand fields and `..`, and
+  unit enum paths), and the expression ladder through literals, paths, parens,
+  calls, field access, indexing, casts, ranges, slices, the `try` operator and
+  the unary operators. Grammar outside that slice makes the driver
   exit 2 with a message naming this file rather than emitting a partial `@AST`
   section, because a partial section could diff clean against stage-0's full one
   and report agreement that does not exist. The slice is held to byte parity on
   a curated fixture list in `pkg/harness/frontend_parity_ast_test.go` (both
   emitting modes) and the refusal is pinned there too. Known residue on the way
   to the full grammar, measured with `scripts/parity-corpus.py` against a
-  `frontdump` and a `kfront` both freshly built from this tree: of the 848 corpus
-  files 281 are byte-identical, 127 are accepted but dump differently (the parser
-  accepts a construct it does not yet mirror), 436 are refused with exit 2 and 4
-  crash instead of refusing. The divergences and the crashes are the next parser
-  goals; none of them is agreement.
+  `frontdump` and a `kfront` both freshly built from this tree at commit 3e600cc
+  plus the pattern landing: of the 848 corpus files 327 are byte-identical, 127
+  are accepted but dump differently (the parser accepts a construct it does not
+  yet mirror), 390 are refused with exit 2 and 4 crash instead of refusing. The
+  divergences and the crashes are the next parser goals; none of them is
+  agreement.
 
-  Two span rules were wrong and are now the ones stage-0 uses. A literal
+  Three span rules were wrong and are now the ones stage-0 uses. A node that
+  stage-0 constructs through its opening delimiter -- a tuple, array, enum or
+  struct *pattern*, and a struct *literal* -- is built with `spanFrom(startTok)`
+  at that point, before its elements are parsed, so the base covers only the
+  opener: `let (a, b) = pair` dumps a `TuplePattern` whose span is the `(` alone,
+  and `Point { x: 3 }` dumps a `StructLit` base that ends where the first field
+  name begins. Computing those bases after the elements (as this parser did)
+  makes every one of them run to the closing delimiter, which is why 46 corpus
+  files moved from a divergence to a byte-identical dump when it was fixed. A literal
   pattern's base is the literal token's own span, not `spanFrom`, so
   `let 1 = x` stops at the token's end. And a block or statement wrapped around
   an arm's single expression inherits that expression's *own* base
@@ -169,11 +181,13 @@ which one it speaks:
   `CallExpr` at its `(`, not at the callee.
 
   The largest refusal groups name the grammar still missing, in the order the
-  script prints them: f-string interpolation (159 files, which needs the
+  script prints them: f-string interpolation (184 files, which needs the
   per-token body offsets the recorded token stream does not carry yet), a
-  keyword in expression position (71, mostly `match`/`if`/`for` as values), a
-  path/struct/enum pattern (69), closures (42), the array repeat form (10) and
-  `if let` (7).
+  keyword in expression position (76, mostly `match`/`if`/`for` as values),
+  closures (42), the array repeat form (10), an escape sequence (9), the set,
+  map, tuple and array comprehensions (24 together) and `if let` (7). The
+  pattern group is gone: patterns now parse, and what is left in this class is a
+  type-argument list inside a pattern, which is still refused.
 
   The remaining crashes are all SIGSEGV. One crash class is fixed rather than
   diagnosed: a float literal used to abort the driver inside glibc `strtod`

@@ -13,9 +13,9 @@
 // named, reference, pointer, array and tuple types, the `let`/expression/
 // `return`/`if`/`while`/assignment/block statements and the expression ladder
 // through calls, field access, indexing and the unary operators; everything
-// else (enums, traits, impls, match, for, closures, f-strings, comprehensions,
-// generics with bounds, attributes, recovery diagnostics) is still refused with
-// exit 2 naming PARITY.md. Running the whole corpus here would therefore be a
+// else (closures, f-string interpolation, comprehensions, `if let`, the array
+// repeat form, byte strings, turbofish lists inside a pattern, and recovery
+// diagnostics) is still refused with exit 2 naming PARITY.md. Running the whole corpus here would therefore be a
 // test of the parser's unimplemented half; extending it to every fixture is the
 // next parser goal, and this list is what has to keep passing meanwhile, so a
 // regression in the slice fails one focused test instead of being lost in a
@@ -130,13 +130,17 @@ func testASTFirstSliceInMode(t *testing.T, mode string) {
 // naming compiler/PARITY.md and *no* block on stdout, so a partial AST can
 // never diff clean against stage-0's full one.
 //
-// The fixture is one stage-0 parses happily (an `enum` with tuple variants is
-// outside the slice), which is what makes the refusal meaningful: the driver is
-// declining a file it could otherwise have printed half of.
+// The fixture is one stage-0 parses happily (a closure is still outside the
+// slice), which is what makes the refusal meaningful: the driver is declining a
+// file it could otherwise have printed half of. The guard has to name a
+// construct the slice really does not cover, so it moves whenever a production
+// lands: it named an enum with tuple-variant patterns until patterns were
+// carried, at which point the driver started parsing that file and the test
+// said so.
 func TestFrontendParityRefusesOutsideSlice(t *testing.T) {
 	root := repoRoot(t)
 	driver := frontendDriver(t)
-	target := filepath.Join(root, "tests/integration/test_enum_payload_xmod/shape.kova")
+	target := filepath.Join(root, "tests/integration/test_closure_basic.kova")
 	if _, err := os.Stat(target); err != nil {
 		t.Fatalf("the refusal fixture is missing: %v", err)
 	}

@@ -2700,20 +2700,7 @@ fn parse_pattern_atom() -> ast::Pattern {
         })
     }
     if at("IDENT") {
-        let name_i = ps_pos
-        bump()
-        // A path after a name (`Shape::Circle(..)`) is an enum pattern, and a
-        // `{` after it is a struct pattern; both are outside this slice.
-        if at("::") || at("{") || at("(") || at("[") {
-            refuse("a path, struct or enum pattern")
-        }
-        return ast::Pattern::IdentPattern(ast::IdentPattern {
-            base: base_from(start),
-            name: text_of(name_i),
-            is_mut: false,
-            is_ref: false,
-            is_wild: false,
-        })
+        return parse_ident_pattern(start)
     }
     if is_lit_token() {
         let lit = parse_lit()
@@ -2724,11 +2711,39 @@ fn parse_pattern_atom() -> ast::Pattern {
             value: one_expr(lit),
         })
     }
+    if at("&") {
+        // A reference pattern: pkg/parser's OpAnd arm consumes the `&` and
+        // returns the inner pattern unchanged, so the `&` leaves no node of its
+        // own in the dump.
+        bump()
+        return parse_pattern_atom()
+    }
     if at("(") {
         bump()
+        // stage-0 builds the node's Base with spanFrom(startTok) *here*, right
+        // after the `(` is consumed, so the span ends where the first inner
+        // pattern begins rather than at the closing `)`.
+        let open_base = base_from(start)
         let mut subs: Vec<ast::Pattern> = new_patterns()
+        let mut has_rest = false
+        let mut rest_index: i64 = -1
         while !at(")") && !at("EOF") {
-            subs.push(parse_pattern())
+            if at("..") {
+                bump()
+                if has_rest {
+                    refuse("a second `..` rest element in a tuple pattern")
+                }
+                has_rest = true
+                rest_index = (subs.len()) as i64
+                // A tuple's `..` stands for fields the pattern does not name and
+                // those may have different types, so stage-0 rejects a binding
+                // here with E-UNPACK-REST; the pattern is still a rest.
+                if at("IDENT") {
+                    refuse("a name bound by a tuple pattern's `..`")
+                }
+            } else {
+                subs.push(parse_pattern())
+            }
             if !at(",") {
                 break
             }
@@ -2736,14 +2751,191 @@ fn parse_pattern_atom() -> ast::Pattern {
         }
         expect(")")
         return ast::Pattern::TuplePattern(ast::TuplePattern {
-            base: base_from(start),
+            base: open_base,
             subs: subs,
-            has_rest: false,
-            rest_index: -1,
+            has_rest: has_rest,
+            rest_index: rest_index,
+        })
+    }
+    if at("[") {
+        // Array pattern: `[a, b]`, `[head, ..tail]`, `[..]`. It is the sequence
+        // spelling of a tuple pattern and records the rest position the same
+        // way, plus the optional name `[head, ..tail]` binds the tail to.
+        bump()
+        // Same construction point as the tuple pattern: the base is built right
+        // after the `[`, so it ends at the first element.
+        let open_base = base_from(start)
+        let mut subs: Vec<ast::Pattern> = new_patterns()
+        let mut has_rest = false
+        let mut rest_index: i64 = -1
+        let mut rest_name_i: i64 = -1
+        while !at("]") && !at("EOF") {
+            if at("..") {
+                bump()
+                if has_rest {
+                    refuse("a second `..` rest element in an array pattern")
+                }
+                has_rest = true
+                rest_index = (subs.len()) as i64
+                if at("IDENT") {
+                    rest_name_i = ps_pos
+                    bump()
+                }
+            } else {
+                subs.push(parse_pattern())
+            }
+            if !at(",") {
+                break
+            }
+            bump()
+        }
+        expect("]")
+        return ast::Pattern::ArrayPattern(ast::ArrayPattern {
+            base: open_base,
+            subs: subs,
+            has_rest: has_rest,
+            rest_index: rest_index,
+            rest_name: text_of(rest_name_i),
         })
     }
     refuse("this pattern")
     return ast::Pattern::WildPattern(ast::WildPattern { base: base_from(start) })
+}
+
+// parse_ident_pattern is the OpIdent/KwNova arm of pkg/parser's
+// parsePatternAtom, for a name that starts a pattern: a plain binding, a path
+// to an enum variant, a tuple-variant pattern `Shape::Circle(r, ..)` or a struct
+// pattern `Shape::Point { x, y, .. }`.
+//
+// A pattern contains no indexing, so stage-0 reads a `[` after a path segment as
+// a type-argument list (parsePatternTypeArgs). That list is the one piece of the
+// arm not carried here: it needs the same type-argument reader a turbofish uses
+// and the mirror feeds it back into the node, so a pattern that writes one is
+// still refused rather than silently dropping its arguments.
+fn parse_ident_pattern(start: i64) -> ast::Pattern {
+    let mut path: Vec<String> = new_strings()
+    path.push(text_of(ps_pos))
+    bump()
+    let mut segs: i64 = 1
+    while at("::") {
+        bump()
+        let seg_i = expect_ident()
+        path.push(text_of(seg_i))
+        segs = segs + 1
+    }
+    if at("[") {
+        refuse("a type-argument list in a pattern")
+    }
+    if at("(") {
+        // Tuple-variant pattern, with an optional `..` rest element.
+        bump()
+        // The base is built after the `(` is consumed, as stage-0 does.
+        let open_base = base_from(start)
+        let mut subs: Vec<ast::Pattern> = new_patterns()
+        let mut has_rest = false
+        let mut rest_index: i64 = -1
+        while !at(")") && !at("EOF") {
+            if at("..") {
+                bump()
+                if has_rest {
+                    refuse("a second `..` rest element in an enum pattern")
+                }
+                has_rest = true
+                rest_index = (subs.len()) as i64
+            } else {
+                subs.push(parse_pattern())
+            }
+            if !at(",") {
+                break
+            }
+            bump()
+        }
+        expect(")")
+        return ast::Pattern::EnumPattern(ast::EnumPattern {
+            base: open_base,
+            path: path,
+            subs: subs,
+            has_paren: true,
+            is_unit: false,
+            turbofish_type_args: new_types(),
+            turbofish_args: new_turbofish(),
+            has_rest: has_rest,
+            rest_index: rest_index,
+        })
+    }
+    if at("{") {
+        // Struct pattern: `Path { x: pat, y, .. }`. A field without `:` is
+        // shorthand, and binds the same name it writes.
+        bump()
+        // The base is built after the `{` is consumed, as stage-0 does.
+        let open_base = base_from(start)
+        let mut fields: Vec<ast::StructPatternField> = new_struct_pat_fields()
+        let mut has_rest = false
+        while !at("}") && !at("EOF") {
+            if at("..") {
+                bump()
+                has_rest = true
+                break
+            }
+            let f_i = ps_pos
+            let name_i = expect_ident()
+            if at(":") {
+                bump()
+                let sub = parse_pattern()
+                fields.push(ast::StructPatternField {
+                    span_: tok_span(f_i),
+                    name: text_of(name_i),
+                    sub: one_pattern(sub),
+                    is_shorthand: false,
+                })
+            } else {
+                fields.push(ast::StructPatternField {
+                    span_: tok_span(f_i),
+                    name: text_of(name_i),
+                    sub: new_patterns(),
+                    is_shorthand: true,
+                })
+            }
+            if !at(",") {
+                break
+            }
+            bump()
+        }
+        expect("}")
+        return ast::Pattern::StructPattern(ast::StructPattern {
+            base: open_base,
+            path: path,
+            fields: fields,
+            has_rest: has_rest,
+        })
+    }
+    if segs == 1 {
+        // One bare name binds a new local. `_` reaches here as an identifier
+        // (the lexer folds it into the identifier token), but it is the
+        // wildcard, not a variable whose name happens to be an underscore, so
+        // the node records it as wild exactly as stage-0 does.
+        let name = text_of(start)
+        return ast::Pattern::IdentPattern(ast::IdentPattern {
+            base: base_from(start),
+            name: name,
+            is_mut: false,
+            is_ref: false,
+            is_wild: ttext(name, "_"),
+        })
+    }
+    // A path with no payload and no fields: `Shape::Point` matched as a unit
+    // variant.
+    return ast::Pattern::EnumPattern(ast::EnumPattern {
+        base: base_from(start),
+        path: path,
+        subs: new_patterns(),
+        has_paren: false,
+        is_unit: true,
+        turbofish_type_args: new_types(),
+        turbofish_args: new_turbofish(),
+        has_rest: false,
+        rest_index: -1,
+    })
 }
 
 // ---- expressions ----
@@ -3614,6 +3806,10 @@ fn parse_turbofish_maybe(last_upper: bool) -> TfList {
 // taken as part of the separator.
 fn parse_struct_lit_body(start: i64, path: Vec<String>, tf: TfList) -> ast::Expr {
     bump()
+    // stage-0 builds the StructLit node with spanFrom(startTok) right after the
+    // `{` is consumed, so its base ends where the first field name begins rather
+    // than at the closing `}`.
+    let open_span = span_from(start)
     let mut fields: Vec<ast::StructLitField> = new_struct_lit_fields()
     while !at("}") && !at("EOF") {
         let name_i = expect_ident()
@@ -3635,7 +3831,7 @@ fn parse_struct_lit_body(start: i64, path: Vec<String>, tf: TfList) -> ast::Expr
     }
     expect("}")
     return mk(ast::Expr::StructLit(ast::StructLit {
-        base: ast::Base { s: span_from(start) },
+        base: ast::Base { s: open_span },
         path: path,
         fields: fields,
         turbofish_type_args: tf.types,
