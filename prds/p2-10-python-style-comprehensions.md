@@ -17,12 +17,23 @@ Add concise list, map, and set comprehensions with filters and nested iteration,
 ## 2. Status and Relationship to Existing Kova
 
 **Status: implemented** (`feat(p2-10)`), with the deviations recorded in
-[section 21]. The eager *list* form - `[expr for x in iter]`, its filtered form
-`[expr for x in iter if cond]`, nested clauses (`[.. for x in xs for y in ys]`) and
-several filters per clause - is in the language and covered end to end. The map and
-set forms and the lazy generator form of section 7 are **not** implemented; they are
-still parse errors (see section 21), and a *range* is not yet accepted as a
-comprehension source.
+[section 21]. All four *eager* forms are in the language and covered end to end,
+and the bracket is what decides which collection is built:
+
+- `[expr for x in iter]` collects a `Vec<T>` (the form this PRD started as);
+- `{expr for x in iter}` collects a `Set<T>`, one slot per distinct element;
+- `{key: value for x in iter}` collects a `HashMap<K, V>`, a repeated key keeping
+  the last value written;
+- `(expr for x in anArray)` collects a fixed-length tuple whose arity is the
+  source's static length. Because the arity is part of the tuple's type, that
+  form takes exactly one `for` clause, no filter, and a source whose length the
+  compiler can read (an array); `E-CALL-079` says which of those it is and names
+  the list form to write instead.
+
+Every form takes nested clauses and several filters per clause (the tuple excepted,
+for the reason above), and every form is lowered as the `for` loop it describes.
+Two gaps remain, both in section 21: the lazy generator form of section 7 belongs
+to P3-11, and a *range* is still not accepted as a comprehension source.
 
 This is primarily parser/sema/codegen sugar over existing collection and iterator
 APIs; no runtime ABI change is required for the eager forms.
@@ -166,17 +177,39 @@ Section 13's acceptance criteria, each checked against the compiler:
 | The element variable is scoped to the comprehension, per clause | `pkg/sema/checker_comprehension_scope_test.go` |
 | A non-iterable source is rejected | `E-CALL-079` from `pkg/sema/checker_calls.go` (`checkComprehension`), `tests/integration/test_comprehension_not_iterable.kova` |
 | An invalid filter produces a diagnostic | `E-TYPE-021` ("comprehension filter must be bool"), `tests/integration/test_comprehension_filter_not_bool.kova`, `pkg/sema/checker_comprehension_scope_test.go` |
-| A map comprehension infers key and value types | **not implemented** (see deviation 1) |
-| A generator expression yields values lazily | **not implemented** (see deviation 1) |
+| A set comprehension collects a `Set<T>`, one slot per distinct element | `tests/integration/test_comprehension_set.kova` (`{x % 2 for x in xs}` over six values has two elements, and `contains` answers for the set), `test_comprehension_nested_filtered.kova` (a cross clause and a `&str` source), `pkg/sema/checker_comprehension_kinds_test.go` (`TestComprehensionKindDecidesTheResultType`), `pkg/e2e/e2e_comprehension_kinds_test.go` (`TestSetComprehensionInsertsTheElementInsideTheLoop`) |
+| A map comprehension infers key and value types | `tests/integration/test_comprehension_map.kova` (`{x: x * x for x in xs}` is a `HashMap<i32, i32>`; a repeated key keeps the last value written), `test_comprehension_nested_filtered.kova` (a key and a value expression with a filter), `pkg/sema/checker_comprehension_kinds_test.go` (`TestComprehensionKindDecidesTheResultType`, `TestComprehensionMapCarriesBothExpressions`), `pkg/e2e/e2e_comprehension_kinds_test.go` (`TestMapComprehensionInsertsKeyThenValue`) |
+| A tuple comprehension's arity is its source's static length, in source order | `tests/integration/test_comprehension_tuple.kova` (every field printed), `pkg/sema/checker_comprehension_kinds_test.go` (`TestTupleComprehensionArityComesFromItsSource`), `pkg/e2e/e2e_comprehension_kinds_test.go` (`TestTupleComprehensionWritesOneFieldPerElement`); the three sources it cannot take are pinned by `test_comprehension_tuple_not_fixed.kova` (a `Vec`), `test_comprehension_tuple_filtered.kova` (a filter) and `test_comprehension_tuple_multi_clause.kova` (two clauses), plus `TestComprehensionRejections` |
+| The bracket decides the collection, and the declared type must agree with it | `pkg/parser/parser_comprehension_kind_test.go` (`TestComprehensionBracketDecidesTheKind`), `tests/integration/test_comprehension_set_wrong_dest.kova` (`let v: Vec[i32] = {x for x in xs}` is `E-TYPE-014`: `Set<i32>` is not a `Vec<i32>`), `pkg/sema/checker_comprehension_kinds_test.go` (`TestComprehensionRejections`) |
+| A generator expression yields values lazily | **not implemented** - the one remaining gap, delivered by P3-11 as a `yield`-based generator function rather than a bracket form (see deviation 1) |
+
+The executable half of all four forms is `tests/acceptance/ergonomics_comprehensions.kova`,
+which prints every number a wrong implementation would change: a map that pushes
+once per element instead of once per pair, a filter applied to the wrong clause, an
+accumulator that survives from one comprehension to the next, and the brace and
+paren forms collecting into the collection their bracket names.
 
 The deviations:
 
-1. **Only the list form is implemented.** `{k: v for ...}` and the lazy
-   `(expr for ...)` are parse errors (`E-PARSE-016` / `E-PARSE-006`). A set
-   comprehension has nowhere to go until `Set<T>` is a first-class target of the
-   desugaring; the stdlib type exists, the syntax does not. Nested `for` clauses
-   and multiple filters per clause *are* implemented (they were the one eager
-   criterion section 13 listed and section 4 asked for).
+1. **The lazy generator form is the one remaining gap; the set, map and tuple
+   forms are implemented.** When this PRD landed only the list form existed:
+   `{k: v for ...}` and `(expr for ...)` were parse errors, and a set
+   comprehension had nowhere to go. The bracket now decides the collection, so
+   `{expr for ...}` is a `Set<T>`, `{k: v for ...}` is a `HashMap<K, V>` and
+   `(expr for ...)` is a fixed-length tuple. That last form is why the lazy
+   spelling has to move: section 7 proposed `(x * 2 for x in xs if x > 0)` for
+   the lazy generator, and the parenthesis is now the *eager* tuple form. A tuple's
+   arity is part of its type, so `(.. for ..)` takes exactly one `for` clause, no
+   filter, and a source whose length the compiler can read - an array. Anything
+   else is `E-CALL-079` with the offending part named ("cannot filter", "takes one
+   `for` clause", "needs a fixed-length source ...") and the list form to write
+   instead. The lazy form is therefore P3-11's `yield`-based generator function and
+   the iterator protocol that PRD defines, not a bracket form of this PRD; for the
+   same reason section 9's separate `GeneratorExpr` node was not added, and one
+   `ComprehensionExpr` carries a `Kind` (`CompList`, `CompSet`, `CompMap`,
+   `CompTuple`) that the parser fixes from the bracket and the checker switches on
+   in exactly one place. Nested `for` clauses and multiple filters per clause *are*
+   implemented, for the list, set and map forms.
 
 2. **A range is not yet a comprehension source.** `[x * x for x in 0..10]` -
    section 7's own first example - is rejected, twice: by the range expression's
@@ -195,7 +228,12 @@ The deviations:
    and `E-COMP-LAZY` were not added: a non-iterable source reports `E-CALL-079`,
    the code the `for` expression already used for the same rule; an unparsable form
    reports the parser's own codes; a non-bool filter reports `E-TYPE-021`, the code
-   an `if` condition uses, with a comprehension-specific message.
+   an `if` condition uses, with a comprehension-specific message. The set, map and
+   tuple forms added none either: a comprehension assigned to the wrong collection
+   is `E-TYPE-014` (the assignment rule, `Set<i32>` to `Vec<i32>`), and a tuple
+   comprehension that cannot have a fixed arity is `E-CALL-079` with a
+   form-specific message ("cannot filter", "takes one `for` clause", "needs a
+   fixed-length source"), the same code the non-iterable source already used.
 
 4. **`break`, `continue` and `return` are not rejected inside a comprehension**
    (section 8 asks for `E-COMP-CONTROL`). They are currently lowered as they are in
