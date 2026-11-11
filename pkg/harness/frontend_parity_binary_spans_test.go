@@ -35,8 +35,12 @@ import (
 )
 
 // binarySpanProgram spells each shape whose base start the rule decides: a call,
-// a field access, an indexing, a plain identifier and a chain, each on the left
-// of a binary operator.
+// a field access, an indexing, a plain identifier and a chain on the left of a
+// binary operator -- plus the two shapes that decide whether the start comes from
+// the left *node* rather than from the position of the last token the parser
+// consumed: a `match` and an `if` on the left. Those two build their node with a
+// plain `base_from(start)` after the body has been parsed, so an ambient-position
+// rule lands *inside* the body while a node-reading rule lands on the keyword.
 const binarySpanProgram = `fn fc() -> i32 { return 1 }
 
 struct P { n: i32 }
@@ -51,10 +55,19 @@ fn over_ident(a: i32) -> i32 { return a + 3 }
 
 fn chained(a: i32, b: i32) -> i32 { return a + b + 4 }
 
+fn over_match(a: i32) -> i32 {
+    return match a {
+        1 => 2,
+        _ => 3,
+    } + 10
+}
+
+fn over_if(a: i32) -> i32 { return if a > 0 { 1 } else { 2 } + 20 }
+
 fn main() -> i32 {
     let xs: [i32; 2] = [5, 6]
     let p = P { n: 7 }
-    return over_call() + over_field(p) + over_index(xs) + over_ident(1) + chained(2, 3)
+    return over_call() + over_field(p) + over_index(xs) + over_ident(1) + chained(2, 3) + over_match(1) + over_if(2)
 }
 `
 
@@ -148,6 +161,13 @@ func TestFrontendParityBinarySpans(t *testing.T) {
 		{"a field access: `p.n + 1` starts at its `.`", offsetOf("p.n + 1") + 1, offsetOf("p.n + 1")},
 		{"an index: `a[0] + 2` starts at its `[`", offsetOf("a[0] + 2") + 1, offsetOf("a[0] + 2")},
 		{"a plain identifier: `a + 3` starts at the identifier", offsetOf("a + 3"), -1},
+		// These two are the shapes that tell the two rules apart. `match` and `if`
+		// build their node after parsing the body, so a rule that reads the last
+		// consumed token's position anchors the binary expression *inside* the body
+		// (`1 => 2`'s `1`, the then-block's `1`) while stage-0 anchors it on the
+		// keyword -- which is what the left node's own span start is.
+		{"a match: `match a { .. } + 10` starts at `match`", offsetOf("match a {"), offsetOf("1 => 2")},
+		{"an if: `if a > 0 { 1 } else { 2 } + 20` starts at `if`", offsetOf("if a > 0"), offsetOf("{ 1 } else") + 2},
 	}
 
 	starts := binaryBaseStarts(t, both)

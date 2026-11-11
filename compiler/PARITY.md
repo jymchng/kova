@@ -268,7 +268,15 @@ which one it speaks:
   the left of `+`, diffs it against stage-0 in `MODE both` and `MODE ast`, and
   then reads each `BinaryExpr`'s base offset out of the dump and requires it to
   be the left operand's — and requires it *not* to be the left operand's first
-  letter.
+  letter. The call, field and index shapes are satisfied by the old ambient rule
+  too (every postfix node's base starts at its operator token), so the fixture
+  also spells the two shapes that separate the rules: a `match` and an `if` on
+  the left of `+`. Those build their node with a plain `base_from(start)` after
+  the body is parsed, so the ambient rule anchors the binary expression *inside*
+  the body while stage-0 anchors it on the keyword. Measured: with the
+  pre-change parser this test fails on the `match` case with stage-0
+  `S: 16:12-20:1@340-393` (the `match`) against the driver's
+  `S: 18:14-20:1@379-393` (the `1` of the first arm); with the change it passes.
 
   A caveat that matters for any harness built on this corpus: the driver's dump
   is not yet deterministic for some fixtures. Running `kfront` on
