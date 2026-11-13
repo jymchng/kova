@@ -91,6 +91,10 @@ var parityASTFixtures = []parityASTFixture{
 		"the same arm shape with no value in the block's tail, so the arm span is the block's and the statement's separately"},
 	{"tests/integration/test_io_eof_nested_match.kova",
 		"an arm whose body *is* a `match`, which stage-0 synthesises a one-expression block around: the arm ends at the inner match's own end, not past its closing `}`"},
+	{"tests/integration/test_byte_string_arg_as_str.kova",
+		"a byte-string literal as a call argument -- `shout(b\"GET\")` -- which the slice refused until the ByteStringLit production landed, so the node kind, its three bytes and its span are held here now"},
+	{"tests/integration/test_raw_and_byte_strings.kova",
+		"every byte-string spelling the corpus writes in one file: `b\"GET / HTTP/1.1\\r\\n\"` with its escapes resolved, `b\"\\xFF\\x00\\x7F\"` keeping bytes no String can hold, and `br#\"\\x00\"#` resolving nothing at all"},
 }
 
 // TestFrontendParityASTFirstSlice compares the Kova parser's `MODE both` and
@@ -157,10 +161,15 @@ func testASTFirstSliceInMode(t *testing.T, mode string) {
 // half of. The guard has to name a construct the slice really does not cover, so
 // it moves whenever a production lands: it named an enum with tuple-variant
 // patterns until patterns were carried, then a closure, then the angle-bracket
-// generic-argument spelling that `test_generic_ctor_angle_style` writes, and now
-// a **byte-string literal** -- `println(shout(b"GET"))` in
-// `tests/integration/test_byte_string_arg_as_str.kova`, whose byte string is the
-// first construct in the file the slice does not read.
+// generic-argument spelling that `test_generic_ctor_angle_style` writes, then a
+// **byte-string literal** -- `println(shout(b"GET"))` in
+// `tests/integration/test_byte_string_arg_as_str.kova`, and now a
+// **type-argument list in a pattern**: `Maybe::Just[i32](x)` in
+// `tests/integration/test_turbofish_pattern.kova`. That last move is the rule
+// working as intended: the byte-string production landed (goals #55 and #78),
+// the file it named became one of the curated fixtures above, and this test
+// failed on the *success* branch with a full dump on stdout rather than passing
+// quietly.
 //
 // The closure fixture it named until the f-string landing was refused for the
 // wrong reason, and this is the lesson worth keeping: `test_closure_basic.kova`
@@ -170,15 +179,11 @@ func testASTFirstSliceInMode(t *testing.T, mode string) {
 // is a refusal; it only failed when the f-string production landed and the file
 // started parsing. A guard for "the slice does not cover X" therefore has to
 // name a fixture whose *first* unparseable construct is X, which is a property
-// of the fixture, not of the message. The angle-bracket fixture this guard named
-// until the angle-list landing was such a case from the other side: once the
-// spelling parsed, the file it named became one of the curated fixtures above,
-// and this test failed on the *success* branch with a full dump on stdout rather
-// than passing quietly -- which is how the guard is supposed to fail.
+// of the fixture, not of the message.
 func TestFrontendParityRefusesOutsideSlice(t *testing.T) {
 	root := repoRoot(t)
 	driver := frontendDriver(t)
-	target := filepath.Join(root, "tests/integration/test_byte_string_arg_as_str.kova")
+	target := filepath.Join(root, "tests/integration/test_turbofish_pattern.kova")
 	if _, err := os.Stat(target); err != nil {
 		t.Fatalf("the refusal fixture is missing: %v", err)
 	}

@@ -90,6 +90,29 @@ pub fn at(i: i64) -> i64 {
     return (*(ld_b + i)) as i64
 }
 
+// verbatim reports whether the decoded buffer is exactly raw[from..to), i.e.
+// whether no escape changed a byte of the literal.
+//
+// The caller uses it to skip `to_string` for the common case - a plain
+// `"hello"`, and any `r"..."` - and hand back the source slice itself. That is a
+// value-preserving shortcut, not an optimisation for its own sake: rebuilding the
+// text code point by code point allocates a String per character, and the cost of
+// walking that path for every literal in the corpus is real (see to_string's note
+// on why the concatenation spelling is the safe one).
+pub fn verbatim(raw: &str, from: i64, to: i64) -> bool {
+    if to - from != ld_n {
+        return false
+    }
+    let mut i: i64 = 0
+    while i < ld_n {
+        if (*(ld_b + i)) as i64 != byte_at(raw, from + i) as i64 {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
 // ---- helpers ----
 
 fn hex_val(c: i64) -> i64 {
@@ -303,9 +326,9 @@ pub fn rune_code(raw: &str, from: i64, to: i64) -> i64 {
 
 // is_ascii reports whether every decoded byte is ASCII, i.e. whether the value
 // is inside the part of the language the AST mirror can hold: the mirror's
-// StringLit.value is a String and the parser can only build one from source
-// text, so a literal whose escapes decode to non-ASCII bytes is refused rather
-// than silently replaced (see parser.kova's decode_string).
+// StringLit.value is a String and a String in this language is UTF-8, so this
+// is the cheap half of the question the parser asks before it builds one; the
+// whole answer is utf8_ok below, which asks about validity rather than width.
 pub fn is_ascii() -> bool {
     let mut i: i64 = 0
     while i < ld_n {
@@ -315,6 +338,135 @@ pub fn is_ascii() -> bool {
         i = i + 1
     }
     return true
+}
+
+// utf8_ok reports whether the decoded bytes are valid UTF-8 (RFC 3629), which is
+// the question the parser has to answer before it can put them in a StringLit:
+// the mirror's field is a String and a String in this language is UTF-8, so a
+// value like "\xff", a lone continuation byte or a surrogate spelled
+// "\u{d800}" has no StringLit it could become. The rule is byte for byte
+// std/string.kova's is_valid_utf8, read over the decoded buffer instead of a
+// &str because the buffer is what was decoded.
+pub fn utf8_ok() -> bool {
+    let n = ld_n
+    let mut i: i64 = 0
+    while i < n {
+        let b0 = (*(ld_b + i)) as i64
+        // 0x00..0x7F is one byte and is always fine.
+        if b0 < 128 {
+            i = i + 1
+            continue
+        }
+        // A continuation byte where a lead belongs, an overlong 0xC0/0xC1, or a
+        // lead above 0xF4 (past U+10FFFF) is not a sequence this language spells.
+        if b0 < 194 || b0 > 244 {
+            return false
+        }
+        if i + 1 >= n {
+            return false
+        }
+        let b1 = (*(ld_b + i + 1)) as i64
+        if b1 < 128 || b1 > 191 {
+            return false
+        }
+        if b0 <= 223 {
+            i = i + 2
+            continue
+        }
+        if i + 2 >= n {
+            return false
+        }
+        let b2 = (*(ld_b + i + 2)) as i64
+        if b2 < 128 || b2 > 191 {
+            return false
+        }
+        if b0 <= 239 {
+            let cp = ((b0 & 15) * 4096) + ((b1 & 63) * 64) + (b2 & 63)
+            // Overlong (below U+0800) and the surrogate block both round-trip
+            // through a byte string but are not text.
+            if cp < 2048 {
+                return false
+            }
+            if cp >= 55296 && cp <= 57343 {
+                return false
+            }
+            i = i + 3
+            continue
+        }
+        if i + 3 >= n {
+            return false
+        }
+        let b3 = (*(ld_b + i + 3)) as i64
+        if b3 < 128 || b3 > 191 {
+            return false
+        }
+        let cp4 = ((b0 & 7) * 262144) + ((b1 & 63) * 4096) + ((b2 & 63) * 64) + (b3 & 63)
+        if cp4 < 65536 {
+            return false
+        }
+        if cp4 > 1114111 {
+            return false
+        }
+        i = i + 4
+    }
+    return true
+}
+
+// ---- the decoded bytes as a String ----
+
+// to_string is the decoded buffer as the owned String a literal's value is.
+//
+// The buffer holds bytes, and the two obvious ways to turn bytes into a String do
+// not work here: slicing a table of byte values is a *character* boundary error
+// the moment the value is not ASCII (measured: slicing one byte out of a
+// `"\x00...\xff"` table panics with "string slice cuts through a UTF-8 code
+// point"), and `char.to_string()` is not the identity either (measured:
+// `(65 as char).to_string()` prints `8`, and `(128512 as char).to_string()` three
+// replacement characters). What does work is interpolating the code point:
+// `f"{c}"` for `c: char` writes exactly that character's UTF-8 bytes, verified
+// equal to the source spelling for U+0000, U+007F, U+0080, U+00E9, U+07FF,
+// U+0800, U+FFFF, U+1F600 and U+10FFFF, embedded NUL included.
+//
+// So the buffer is walked as code points - utf8_ok has already proved it is valid
+// UTF-8, so the lead byte gives the width - and each one is appended through that
+// interpolation. Appending per code point rather than per byte is what keeps the
+// multi-byte sequences whole.
+//
+// The interpolation is *concatenated* and not handed to `push_str`. `out.push_str(f"{ch}")`
+// is measurably unsafe in this compiler: the temporary `String` the f-string
+// builds is already gone when push_str copies from it, so the copy reads whatever
+// the allocator put in that block next. It is not a guess - over the 26 fixtures
+// of pkg/harness's parity slice in one `MODE both` run, the push_str spelling
+// produced 21/30 runs whose output differed from the reference (garbage bytes
+// inside *other* files' already-printed blocks: `Name: "v"` became `Name: "S"`,
+// `Raw: "11"` became `Raw: "la"`) plus 4/30 runs that died on SIGSEGV, while
+// `out = out + f"{ch}"` produced 0/20 mismatches and 0/20 crashes on the same
+// input. The same trap is worth a separate goal of its own (it is a codegen bug,
+// not a decoding one), and this spelling avoids it without changing the value.
+pub fn to_string() -> String {
+    let mut out: String = String::new()
+    let mut i: i64 = 0
+    while i < ld_n {
+        let b0 = (*(ld_b + i)) as i64
+        let mut cp: i64 = b0
+        let mut width: i64 = 1
+        if b0 >= 128 {
+            if b0 <= 223 {
+                width = 2
+                cp = (b0 & 31) * 64 + (((*(ld_b + i + 1)) as i64) & 63)
+            } else if b0 <= 239 {
+                width = 3
+                cp = (b0 & 15) * 4096 + (((*(ld_b + i + 1)) as i64) & 63) * 64 + (((*(ld_b + i + 2)) as i64) & 63)
+            } else {
+                width = 4
+                cp = (b0 & 7) * 262144 + (((*(ld_b + i + 1)) as i64) & 63) * 4096 + (((*(ld_b + i + 2)) as i64) & 63) * 64 + (((*(ld_b + i + 3)) as i64) & 63)
+            }
+        }
+        let ch: char = cp as char
+        out = out + f"{ch}"
+        i = i + width
+    }
+    return out
 }
 
 // ---- numeric literals ----

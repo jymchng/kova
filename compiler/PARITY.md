@@ -198,19 +198,78 @@ which one it speaks:
   measuring: `go build ./cmd/frontdump` and `./kova build compiler/main.kova`
   into a scratch directory outside the repository, refusing to run against a
   binary older than the sources it must reflect, and printing the commit and
-  both build times before the counts. At this commit, one `--rebuild` run over
-  the 857 corpus files reports `same=729 diverge=80 refused=48 crash=0`, and the
+  both build times before the counts. At the literal-decoding commit (2f12a51
+  with that work in the tree), one `--rebuild --json` run over the 865 corpus
+  files reports `same=747 diverge=81 refused=37 crash=0`, and the
   only fixture that still moves between runs is
   `tests/integration/test_vec_algorithms.kova` — measured this turn, eight
   consecutive runs of the driver on that one file produced six different dumps,
   which is the known nondeterminism the caveat below tracks — so no count here
-  should be read as more exact than +/- one fixture. The 48 refusals are the
-  unwritten grammar: 16 expression-position forms, 12 escape sequences, 4
-  byte-string literals, the 4 backslashes and 1 lone brace the f-string guards
-  refuse, 3 type-argument lists in a pattern, 2 field accesses, 2 patterns, and
-  one each of a `const` statement in statement position, an empty angle-bracket
-  list, a bare `{` and an `async` statement — and none of
-  the 857 crashes. The `same=171 diverge=17` this chapter once reported for the
+  should be read as more exact than +/- one fixture. The 37 refusals are the
+  unwritten grammar: 16 expression-position forms, 6 literals whose decoded
+  value is not valid UTF-8, the 4 backslashes and 1 lone brace the f-string
+  guards refuse, 3 type-argument lists in a pattern, 2 patterns, 1 field
+  access, and one each of a `const` statement in statement position, an empty
+  angle-bracket list, a bare `{` and an `async` statement — and none of
+  the 865 crashes. Two entries of that list are gone rather than smaller: the
+  12 "escape sequences" and the 4 "byte-string literals" this paragraph used to
+  carry were the parser's private decoder refusing `\xNN`, `\u{...}` and `\0`
+  and its `refuse("a byte-string literal")` arm, both of which the
+  literal-decoding landing (see below) removed — 6 of those files moved to
+  `same`, 6 turned into the UTF-8 refusals listed above because their literals
+  really do hold bytes no `String` can, and the corpus itself has grown from
+  857 to 865 files since, so the difference between the two triples is not all
+  movement.
+  The literal-decoding landing behind those numbers is worth its own paragraph,
+  because it deleted two things a reader of this contract had been told to
+  expect. `compiler/parser.kova` used to keep a second decoder beside
+  `compiler/lexer.kova`'s (`int_magnitude`, `float_value`, `decode_string`,
+  `rune_value`), resolving the four named escapes and refusing `\xNN`,
+  `\u{...}` and `\0` with "this escape sequence in a string literal", and it
+  refused every `b"..."`/`br"..."` with "a byte-string literal". Both are gone:
+  the four helpers are deleted, `parse_lit` builds `IntLit`/`FloatLit`/
+  `StringLit`/`CharLit`/`ByteStringLit` from `compiler/litdec.kova`'s buffer,
+  and the only question left is the one the AST mirror forces —
+  `StringLit.value` is a `String` and a `String` in this language is UTF-8, so a
+  literal whose decoded bytes are not valid UTF-8 has no value to agree on.
+  That case is refused by name rather than replaced with U+FFFD or truncated:
+  the driver says `the string literal "\xc3", whose decoded value is not valid
+  UTF-8`, so a file with two such literals names the one it stopped at. Six
+  corpus fixtures land there (the UTF-8 validation programs, which exist to hold
+  exactly those bytes); stage-0 accepts them because a Go string is a byte
+  string, so this is a mirror limitation recorded as a refusal, not a decode
+  difference. The decoding itself is held to stage-0 twice over: byte for byte
+  per literal token by `pkg/harness/litdec_test.go` through
+  `compiler/litmap.kova`, and node for node — including `ByteStringLit`'s bytes
+  and the escapes' decoded values — by `pkg/harness/frontend_parity_literals_test.go`,
+  whose `MODE both` fixture writes `\x41`, `\u{1F600}`, `\0`, `r"\x41"`,
+  `b"\xFF\x00A"`, `br"\xFFA"`, `0x1f` and `1.5f32`. A rune escape is
+  deliberately absent from that fixture: the lexer ends `'\x41'` at the
+  backslash with E-LEX-010, so those files belong to the diagnostics half of the
+  contract, not to this one.
+  Landing that decoder moved one fixture from the refusal column into the
+  comparison and it does **not** agree:
+  `tests/integration/test_primitives_roundtrip.kova` was refused for its
+  `"h\u{e9}llo"`, and now that `\u{...}` decodes it parses — and its dump differs
+  from stage-0 on every run, at the `check(Primitive::I8((-7) as i8));` statement
+  of `main`. Stage-1 prints an `IntLit` there whose own span is
+  `91:26-91:36@4507-4517`, the `4000000000` of the `U32` line seven statements
+  later, instead of the `CallExpr` stage-0 has: one AST node of the file is
+  overwritten by a later one, and the subtree hanging off it goes with it (1748
+  differing lines, stage-1 151 lines shorter). It is not this decoder's bug and
+  it is not new: the same dump on a copy of the fixture with `\u{e9}` spelled `e`
+  — which the pre-decoder parser accepts — diverges identically, three runs out
+  of three, so the parser has been able to produce this dump since before the
+  decode landing; that fixture simply never got as far as being compared. Five
+  smaller cut-downs of the file (its own `check`, `main` grown one statement at
+  a time) all agree, so the trigger needs the whole file, which is why the
+  node-overwrite is filed as its own goal rather than guessed at here. Until it
+  is fixed `TestFrontendParityWholeCorpus` fails on this one fixture and the
+  permit-list rule ("the list may only shrink") keeps it out of
+  `testdata/parity_corpus_divergences.txt`: a name there would claim the residue
+  is measured and understood, and this one is understood only well enough to
+  locate it.
+  The `same=171 diverge=17` this chapter once reported for the
   first slice came from a driver frozen in `/root/gotmp`, not from the commit
   under discussion, and is superseded by the numbers above. The divergences are
   the next parser goals; none of them is agreement, and a count quoted without

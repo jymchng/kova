@@ -44,12 +44,11 @@
 
 mod lexer;
 mod ast;
+mod litdec;
 
 use std::io;
 
 extern "C" fn exit(code: i32);
-extern "C" fn malloc(n: usize) -> *u8;
-extern "C" fn strtod(s: *u8, end: *u8) -> f64;
 
 // ---- parser state ----
 //
@@ -2992,6 +2991,12 @@ fn is_lit_token() -> bool {
     if at("STRING") || at("RAWSTRING") || at("RUNE") {
         return true
     }
+    // A byte string is a literal with a value (ast::ByteStringLit.bytes), not a
+    // shape this parser refuses: it used to be refused here, which is why a file
+    // holding `b"GET \r\n"` produced no block at all.
+    if at("BYTESTRING") || at("RAWBYTESTRING") {
+        return true
+    }
     return false
 }
 
@@ -4612,16 +4617,16 @@ fn span_at(off: i64, n: i64) -> ast::Span {
 }
 
 // interp_text appends the decoded text of the source range [from,to) to `acc`.
-// A run between bodies holds no brace of its own, and decode_string is the one
-// decoder in this file, so the bytes of a literal run mean here exactly what
-// they mean in a plain string literal. That decoder also refuses every escape
-// the mirror cannot spell (`\xNN`, `\u{...}`), which is what stops a
-// brace-spelling escape reaching the text unseen.
+// A run between bodies holds no brace of its own, and decode_text is the one
+// decoder in this file, so the bytes of a literal run mean here exactly what they
+// mean in a plain string literal: the caller has already refused a `\{`/`\}` run
+// and the escape decoder is litdec's, which resolves `\xNN` and `\u{...}` rather
+// than refusing them.
 fn interp_text(acc: String, from: i64, to: i64) -> String {
     if from >= to {
         return acc
     }
-    return acc + decode_string(ps_src, from, to)
+    return acc + decode_text(ps_src, from, to)
 }
 
 // interp_text_part is the literal half of an f-string.
@@ -4801,9 +4806,6 @@ fn parse_primary() -> ast::Expr {
         let fi = ps_pos
         bump()
         return parse_interp_string(fi)
-    }
-    if at("BYTESTRING") || at("RAWBYTESTRING") {
-        refuse("a byte-string literal")
     }
     // `name!(...)` is a macro invocation, and stage-0 tests for it *before* it
     // consumes the identifier as a path head (pkg/parser's parsePrimary checks
@@ -5375,209 +5377,134 @@ fn parse_path_expr() -> ast::Expr {
 }
 
 // ---- literals ----
-
-// digit_val is one digit's value in any base up to 16, or -1 when c is not a
-// digit (the start of a type suffix, or the end of the magnitude).
-fn digit_val(c: i64) -> i64 {
-    if c >= 48 && c <= 57 {
-        return c - 48
-    }
-    if c >= 97 && c <= 102 {
-        return c - 87
-    }
-    if c >= 65 && c <= 70 {
-        return c - 55
-    }
-    return -1
-}
-
-// int_magnitude is pkg/lexer's integer value: the digits of the literal in its
-// own base (0x/0o/0b prefixes, `_` separators skipped), stopping at the type
-// suffix. It is unsigned because u64 is wider than i64 (parseIntRaw).
-fn int_magnitude(raw: &str) -> u64 {
-    let n = byte_len(raw)
-    let mut i: i64 = 0
-    let mut base: u64 = 10
-    if n >= 2 && byte_at(raw, 0) as i64 == 48 {
-        let c1 = byte_at(raw, 1) as i64
-        if c1 == 120 {
-            base = 16
-            i = 2
-        } else if c1 == 111 {
-            base = 8
-            i = 2
-        } else if c1 == 98 {
-            base = 2
-            i = 2
-        }
-    }
-    let mut acc: u64 = 0
-    while i < n {
-        let c = byte_at(raw, i) as i64
-        if c == 95 {
-            i = i + 1
-            continue
-        }
-        let d = digit_val(c)
-        if d < 0 {
-            break
-        }
-        if d as u64 >= base {
-            break
-        }
-        acc = acc * base + d as u64
-        i = i + 1
-    }
-    return acc
-}
-
-// float_prefix_len is how much of a float literal is its number: everything up to
-// the `f32`/`f64` suffix, which strtod would not accept.
-fn float_prefix_len(raw: &str) -> i64 {
-    let n = byte_len(raw)
-    if n >= 3 {
-        let a = byte_at(raw, n - 3) as i64
-        let b = byte_at(raw, n - 2) as i64
-        let c = byte_at(raw, n - 1) as i64
-        if a == 102 && (b == 51 || b == 54) && c == 50 {
-            return n - 3
-        }
-    }
-    return n
-}
-
-// float_value is the literal's f64 value, read by strtod over a NUL-terminated
-// copy of the number, which is exactly what strconv.ParseFloat does for the
-// spellings the lexer accepts.
 //
-// The second `strtod` argument is the `char **endptr` out-parameter, not a
-// second input: glibc writes the address of the first unparsed character
-// through it. Passing the string itself here made glibc overwrite the bytes it
-// was still reading, which aborted the whole driver inside
-// `____strtod_l_internal` ("assertion failed: numsize == 1 && n < d") on every
-// file that holds a float literal. The out-parameter is genuinely unused, so it
-// is null. (Measured: `strtod(s, s)` aborts where `strtod(s, 0)` returns 0.5
-// for the same buffer.)
+// The decoding itself is compiler/litdec.kova's, not this file's. `int_magnitude`
+// (with `Big` when the magnitude does not fit an i64), `float_value` and the escape
+// decoder behind `text`/`raw_text`/`rune_code` are pkg/lexer's rules written once
+// and held to stage-0 byte for byte by pkg/harness/litdec_test.go. This file used
+// to carry a second copy that resolved only the named escapes and refused `\xNN`,
+// `\u{...}` and `\0`, so a literal the reference decoded fine made the driver
+// refuse the whole file; that copy is gone. What is left here is the question the
+// AST mirror forces: a StringLit's value is a String, and a String in this language
+// is UTF-8.
+
+// refuse_not_utf8 is the one refusal this file still owes the mirror. raw is the
+// token's own source text, so the message names the literal the reader wrote -
+// its spelling, cut to one short line - instead of only the class of problem: a
+// file holding two such literals has two different answers to give, and stage-0's
+// diagnostics name the position of the literal, not of the file.
 //
-// The copy lives in a reused module static rather than in a fresh `malloc` per
-// literal, so parsing a file full of floats does not leak one buffer per token.
-static pf_buf: *u8 = 0 as *u8
-static pf_cap: i64 = 0
-
-fn pf_ensure(n: i64) {
-    if pf_cap >= n {
-        return
+// The clip is 40 bytes and stops at a tab, CR or LF, because a raw string may
+// span lines and a refusal is one line of stderr. `"\xff"`, `"\x80"` and a lone
+// continuation byte are the shapes that land here; a replacement character or a
+// silent truncation would be a value stage-0 never wrote (a Go string is a byte
+// string, so stage-0's StringLit can hold those bytes and this mirror's cannot).
+fn refuse_not_utf8(raw: &str) {
+    let mut stop = byte_len(raw)
+    if stop > 40 {
+        stop = 40
     }
-    let mut cap: i64 = 256
-    while cap < n {
-        cap = cap * 2
-    }
-    pf_buf = malloc(cap as usize)
-    pf_cap = cap
-}
-
-fn float_value(raw: &str) -> f64 {
-    let n = float_prefix_len(raw)
-    pf_ensure(n + 1)
-    let buf = pf_buf
     let mut i: i64 = 0
-    while i < n {
-        *(buf + i) = byte_at(raw, i)
-        i = i + 1
-    }
-    *(buf + n) = 0u8
-    return strtod(buf, 0 as *u8)
-}
-
-// decode_string is the decoded value of a string literal: the text between the
-// quotes with the escapes pkg/lexer resolves. `\x`/`\u{}` escapes are refused
-// rather than guessed at, because the dump prints the decoded bytes.
-fn decode_string(raw: &str, from: i64, to: i64) -> String {
-    let mut out: String = String::new()
-    let mut i: i64 = from
-    let mut run: i64 = from
-    while i < to {
-        if byte_at(raw, i) as i64 == 92 {
-            if run < i {
-                out.push_str(raw[run..i])
-            }
-            if i + 1 >= to {
-                refuse("a trailing backslash in a string literal")
-            }
-            let e = byte_at(raw, i + 1) as i64
-            if e == 110 {
-                out.push_str("\n")
-            } else if e == 116 {
-                out.push_str("\t")
-            } else if e == 114 {
-                out.push_str("\r")
-            } else if e == 92 {
-                out.push_str("\\")
-            } else if e == 34 {
-                out.push_str("\"")
-            } else if e == 39 {
-                out.push_str("'")
-            } else {
-                refuse("this escape sequence in a string literal")
-            }
-            i = i + 2
-            run = i
-            continue
+    while i < stop {
+        let b = byte_at(raw, i) as i64
+        if b == 9 || b == 10 || b == 13 {
+            stop = i
         }
         i = i + 1
     }
-    if run < to {
-        out.push_str(raw[run..to])
+    let mut m: String = "the string literal "
+    m = m + raw[0..stop]
+    m = m + ", whose decoded value is not valid UTF-8"
+    refuse(m[0..byte_len(m)])
+}
+
+// decode_text is the value of raw[from..to) as a String.
+//
+// litdec resolves the escapes; if the decoded bytes are not valid UTF-8 the
+// literal is refused by name, because there is no StringLit shape for it - a
+// replacement character or a silent truncation would be a value stage-0 never
+// wrote. `"\xff"` and a lone continuation byte are the shapes that land here.
+//
+// A literal whose escapes changed nothing - every plain `"hello"`, and any
+// `r"..."` - has its value already: the source slice. litdec::verbatim says so,
+// and that slice is copied instead of the decoded buffer being rebuilt code
+// point by code point.
+fn decode_text(raw: &str, from: i64, to: i64) -> String {
+    litdec::reset()
+    litdec::text(raw, from, to)
+    if !litdec::utf8_ok() {
+        refuse_not_utf8(raw)
+    }
+    if litdec::verbatim(raw, from, to) {
+        return raw[from..to]
+    }
+    return litdec::to_string()
+}
+
+// decode_raw_text is decode_text for `r"..."`, which resolves no escapes at all,
+// so its decoded bytes are always the source slice and the rebuild never runs.
+fn decode_raw_text(raw: &str, from: i64, to: i64) -> String {
+    litdec::reset()
+    litdec::raw_text(raw, from, to)
+    if !litdec::utf8_ok() {
+        refuse_not_utf8(raw)
+    }
+    if litdec::verbatim(raw, from, to) {
+        return raw[from..to]
+    }
+    return litdec::to_string()
+}
+
+// decode_bytes is the decoded value of a byte string. `b"..."` is a byte sequence
+// and not text (PRD p3-06 section 16), so every byte survives - including the ones
+// no String can hold - and ast::ByteStringLit.bytes is the Vec<u8> that holds them.
+fn decode_bytes(raw: &str, from: i64, to: i64) -> Vec<u8> {
+    litdec::reset()
+    litdec::text(raw, from, to)
+    return decoded_vec()
+}
+
+// decode_raw_bytes is decode_bytes for `br"..."`, which resolves no escapes.
+fn decode_raw_bytes(raw: &str, from: i64, to: i64) -> Vec<u8> {
+    litdec::reset()
+    litdec::raw_text(raw, from, to)
+    return decoded_vec()
+}
+
+// decoded_vec copies the decoded buffer out as the bytes of a ByteStringLit.
+fn decoded_vec() -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new[u8]()
+    let mut i: i64 = 0
+    while i < litdec::len() {
+        out.push(litdec::at(i) as u8)
+        i = i + 1
     }
     return out
 }
 
-// rune_value decodes the single character between a rune literal's quotes into
-// its scalar value. The escapes pkg/lexer resolves are the same set the string
-// decoder handles.
-fn rune_value(raw: &str, from: i64, to: i64) -> i64 {
-    if from >= to {
-        return 0
+// raw_body_start is where a raw literal's content begins: past the prefix (one
+// byte of `r`, or two of `br`), past any `#`s, and past the opening quote.
+fn raw_body_start(raw: &str, prefix: i64) -> i64 {
+    let n = byte_len(raw)
+    let mut i = prefix
+    while i < n && byte_at(raw, i) as i64 == 35 {
+        i = i + 1
     }
-    if byte_at(raw, from) as i64 == 92 {
-        let e = byte_at(raw, from + 1) as i64
-        if e == 110 {
-            return 10
-        }
-        if e == 116 {
-            return 9
-        }
-        if e == 114 {
-            return 13
-        }
-        if e == 92 {
-            return 92
-        }
-        if e == 34 {
-            return 34
-        }
-        if e == 39 {
-            return 39
-        }
-        if e == 48 {
-            return 0
-        }
-        refuse("this escape sequence in a character literal")
+    if i < n && byte_at(raw, i) as i64 == 34 {
+        i = i + 1
     }
-    let b0 = byte_at(raw, from) as i64
-    if b0 < 128 {
-        return b0
+    return i
+}
+
+// raw_body_end is where a raw literal's content ends: before the closing quote and
+// the `#`s that pair with the opening ones.
+fn raw_body_end(raw: &str, start: i64) -> i64 {
+    let n = byte_len(raw)
+    let mut to = n - 1
+    while to > start && byte_at(raw, to) as i64 == 35 {
+        to = to - 1
     }
-    if b0 >= 194 && b0 <= 223 && from + 1 < to {
-        return (b0 - 192) * 64 + ((byte_at(raw, from + 1) as i64) - 128)
-    }
-    if b0 >= 224 && b0 <= 239 && from + 2 < to {
-        return (b0 - 224) * 4096 + ((byte_at(raw, from + 1) as i64) - 128) * 64 + ((byte_at(raw, from + 2) as i64) - 128)
-    }
-    if b0 >= 240 && from + 3 < to {
-        return (b0 - 240) * 262144 + ((byte_at(raw, from + 1) as i64) - 128) * 4096 + ((byte_at(raw, from + 2) as i64) - 128) * 64 + ((byte_at(raw, from + 3) as i64) - 128)
-    }
-    return 65533
+    return to
 }
 
 // parse_lit is parseLit: one literal token to its node. The base is the token's
@@ -5590,7 +5517,9 @@ fn parse_lit() -> ast::Expr {
     let b = ast::Base { s: tok_span(i) }
     if at("INT") {
         bump()
-        let v = int_magnitude(raw)
+        // pkg/lexer keeps the magnitude unsigned, so a literal above i64::MAX is
+        // `Big` and carries it in UVal instead of wrapping into a negative value.
+        let v = litdec::int_magnitude(raw)
         let mut value: i64 = 0
         let mut big: bool = false
         if v <= 9223372036854775807 {
@@ -5602,37 +5531,43 @@ fn parse_lit() -> ast::Expr {
     }
     if at("FLOAT") {
         bump()
-        return ast::Expr::FloatLit(ast::FloatLit { base: b, raw: raw, value: float_value(raw) })
+        return ast::Expr::FloatLit(ast::FloatLit { base: b, raw: raw, value: litdec::float_value(raw) })
     }
     if at("STRING") {
         bump()
-        return ast::Expr::StringLit(ast::StringLit {
-            base: b,
-            value: decode_string(raw, 1, n - 1),
-        })
+        return ast::Expr::StringLit(ast::StringLit { base: b, value: decode_text(raw, 1, n - 1) })
     }
     if at("RAWSTRING") {
         bump()
-        // An `r"..."` / `r#"..."#` has no escapes: its value is the raw text
-        // between the quotes, with the `r` and any `#` delimiters removed.
-        let mut from: i64 = 1
-        while from < n && byte_at(raw, from) as i64 == 35 {
-            from = from + 1
-        }
-        let mut to: i64 = n - 1
-        while to > from && byte_at(raw, to) as i64 == 35 {
-            to = to - 1
-        }
-        if from < n && byte_at(raw, from) as i64 == 34 {
-            from = from + 1
-        }
-        return ast::Expr::StringLit(ast::StringLit { base: b, value: decode_string(raw, from, to) })
+        let from = raw_body_start(raw, 1)
+        return ast::Expr::StringLit(ast::StringLit {
+            base: b,
+            value: decode_raw_text(raw, from, raw_body_end(raw, from)),
+        })
+    }
+    if at("BYTESTRING") {
+        bump()
+        // `b"..."`: two bytes of prefix and one closing quote.
+        return ast::Expr::ByteStringLit(ast::ByteStringLit {
+            base: b,
+            bytes: decode_bytes(raw, 2, n - 1),
+        })
+    }
+    if at("RAWBYTESTRING") {
+        bump()
+        // `br"..."` / `br#"..."#`: the two-byte `br` prefix, then the raw-text
+        // delimiters, as in an `r#"..."#` string.
+        let from = raw_body_start(raw, 2)
+        return ast::Expr::ByteStringLit(ast::ByteStringLit {
+            base: b,
+            bytes: decode_raw_bytes(raw, from, raw_body_end(raw, from)),
+        })
     }
     if at("RUNE") {
         bump()
         return ast::Expr::CharLit(ast::CharLit {
             base: b,
-            value: rune_value(raw, 1, n - 1) as i32,
+            value: litdec::rune_code(raw, 1, n - 1) as i32,
         })
     }
     if at("BOOL") {
