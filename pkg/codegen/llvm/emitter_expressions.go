@@ -142,10 +142,18 @@ func (e *Emitter) lowerExpr(ex sema.Expr) string {
 	// Every expression reaches the backend through here, so this is where an
 	// unresolved type is caught: a nil type means the checker left something
 	// undecided, and emitting nothing for it would drop a value the source
-	// wrote (see emitter_failures.go). Naming the node and the position makes
-	// the compiler bug findable; `Err` turns it into E-CG-001.
-	if ex != nil && ex.Type() == nil {
+	// wrote (see emitter_failures.go). Unit is the one node whose nil type is
+	// the HIR's spelling of "no value" rather than a gap, so it is exempt:
+	// `println(())` prints nothing because that is what unit means.
+	// Naming the node and the position makes the compiler bug findable; `Err`
+	// turns it into E-CG-001.
+	if ex != nil && ex.Type() == nil && !intentionallyUntyped(ex) {
 		e.failUntyped(ex, "an expression")
+	}
+	// An injected failure (tests only) reports through the same record, so the
+	// driver's E-CG-001 path is exercised without waiting for a real sema gap.
+	if takeLoweringFault() {
+		e.failLowering("an expression", exprNodeName(ex), exprSpan(ex), reasonUntyped)
 	}
 	val := e.lowerExprInner(ex)
 	if val == "" && ex != nil && e.llvmType(ex.Type()) == "{}" {

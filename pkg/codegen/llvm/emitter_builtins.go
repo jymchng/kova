@@ -146,7 +146,11 @@ func (e *Emitter) lowerBuiltinInner(v *sema.BuiltinExpr) string {
                                 // whose type was unresolved measured as empty.
                                 // Record the failure and keep the placeholder so
                                 // lowering can continue (emitter_failures.go).
-                                e.failUntyped(arg, "the argument of `len`")
+                                // A unit argument is exempt: it has no length,
+                                // and 0 is the only answer it could have.
+                                if !intentionallyUntyped(arg) {
+                                        e.failUntyped(arg, "the argument of `len`")
+                                }
                                 return "0"
                         }
                         val := e.lowerExpr(arg)
@@ -1093,8 +1097,12 @@ func (e *Emitter) printArg(arg sema.Expr, stream, call string, index int) {
                 // newline, so the program ran and printed nothing for this one,
                 // with no diagnostic and exit status 0. Recorded instead, so the
                 // CLI reports E-CG-001 and never builds the module (see
-                // emitter_failures.go).
-                e.failUntyped(arg, fmt.Sprintf("argument %d of `%s`", index+1, call))
+                // emitter_failures.go). Unit is the exception, and it is the same
+                // `return`: a value with no value prints nothing, which is what
+                // `println(())` has always done and still does.
+                if !intentionallyUntyped(arg) {
+                        e.failUntyped(arg, fmt.Sprintf("argument %d of `%s`", index+1, call))
+                }
                 return
         }
         // The helper family for this stream: `kova_print_*` writes fd 1,
@@ -1189,8 +1197,10 @@ func (e *Emitter) lowerInterp(v *sema.InterpExpr) string {
                         val := e.lowerExpr(p.Expr)
                         ty := p.Expr.Type()
                         if ty == nil {
-                                // lowerExpr recorded the failure (E-CG-001);
-                                // a part with no type contributes no text.
+                                // Either lowerExpr recorded the failure
+                                // (E-CG-001) or the part is a unit, which has no
+                                // text to contribute. A part with no type
+                                // contributes no text either way.
                                 continue
                         }
                         // A reference is displayed through its pointee, so

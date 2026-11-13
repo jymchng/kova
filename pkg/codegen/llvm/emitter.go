@@ -54,7 +54,7 @@ type Emitter struct {
 	// with no type records the failure here instead of returning silently;
 	// Err turns it into E-CG-001, which stops the build before llc. See
 	// emitter_failures.go.
-	failures   []loweringFailure
+	failures   []Failure
 	failedOnce map[string]bool
 }
 

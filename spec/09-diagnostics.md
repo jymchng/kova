@@ -732,7 +732,19 @@ drop such a value instead: `println(a::x)`, where a cross-module static's
 declared type had not been resolved, emitted no instruction for the argument and
 printed a bare newline, with no diagnostic and exit status 0. Reporting is the
 contract: a module that silently lost a value MUST NOT reach `llc`, so the
-diagnostic is emitted before the IR leaves the compiler.
+diagnostic is emitted before the IR leaves the compiler. Each refused expression
+produces its own diagnostic at its own span, so the report points at the
+construct rather than listing positions in a sentence.
+
+An expression that has no value is not a failure to lower it. A unit expression
+carries no type because it carries no value, so `()` - and the programs built
+from it, such as `println(())` and `let x: () = ();` - is exempt and keeps its
+meaning: printing a unit prints nothing. The exemption is by node kind, and the
+backend checks the list against `pkg/sema/hir.go`: only a node whose `Type`
+method returns a literal nil qualifies, while a type the checker has not resolved
+yet returns a nil *field* and MUST still be reported. That is the boundary
+between "this expression has no value" and "the checker never settled this
+expression".
 
 ### A.8 CLI — Command-line driver
 

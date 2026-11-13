@@ -41,17 +41,17 @@ func TestNoSilentDropOfAnUntypedExpression(t *testing.T) {
 	// the value is genuinely absent rather than untyped - an untyped value must
 	// always be reported.
 	allowSafe := map[string]string{
-		"emitter_expressions.go:lowerExprInner: ex == nil": "the expression itself is absent (an omitted operand or an empty body), not an expression with a missing type; nothing was written in the source, so there is no value to lose",
+		"emitter_expressions.go:lowerExprInner: ex == nil":    "the expression itself is absent (an omitted operand or an empty body), not an expression with a missing type; nothing was written in the source, so there is no value to lose",
 		"emitter_statics.go:staticInit: v == nil || t == nil": "a static initializer is folded to a compile-time constant before codegen, and sema rejects every form it cannot fold, so the zero initializer only serves an already-reported program",
-		"emitter_rc.go:noteArgTemp: a == nil": "reference-counting bookkeeping: an absent argument owns no handle, so there is nothing to forget",
-		"emitter_rc.go:noteCallTemp: a == nil": "reference-counting bookkeeping: an absent argument owns no handle, so there is nothing to forget",
-		"emitter_rc.go:rememberHandleVal: ex == nil": "reference-counting bookkeeping: an absent expression produced no value, so there is no handle to remember",
-		"emitter_rc.go:isFreshHandleRef: ex == nil": "reference-counting bookkeeping: an absent expression owns no handle, so it is not a fresh one",
-		"emitter_async.go:countAwaitsExpr: ex == nil": "an analysis pass that counts `await` nodes before lowering; an absent expression contains none, and no instruction is being dropped",
-		"emitter_async.go:countAwaitsExpr: v.Loop == nil": "an analysis pass that counts `await` inside a `for` body; `Loop` is nil for the forms with no loop head, and no instruction is being dropped",
-		"emitter_failures.go:exprNodeName: ex == nil": "helper of the report itself: it names a node it has already been told exists, and the caller records the failure either way",
-		"emitter_failures.go:exprSpan: ex == nil": "helper of the report itself: it reads the position of the node whose failure is being recorded, and an absent one simply has no position",
-		"emitter_statements.go:lowerAddr: ex == nil": "the caller passed no expression at all (an absent target), which is an omitted operand rather than an untyped value; the address path is also entered only from statements the checker accepted",
+		"emitter_rc.go:noteArgTemp: a == nil":                 "reference-counting bookkeeping: an absent argument owns no handle, so there is nothing to forget",
+		"emitter_rc.go:noteCallTemp: a == nil":                "reference-counting bookkeeping: an absent argument owns no handle, so there is nothing to forget",
+		"emitter_rc.go:rememberHandleVal: ex == nil":          "reference-counting bookkeeping: an absent expression produced no value, so there is no handle to remember",
+		"emitter_rc.go:isFreshHandleRef: ex == nil":           "reference-counting bookkeeping: an absent expression owns no handle, so it is not a fresh one",
+		"emitter_async.go:countAwaitsExpr: ex == nil":         "an analysis pass that counts `await` nodes before lowering; an absent expression contains none, and no instruction is being dropped",
+		"emitter_async.go:countAwaitsExpr: v.Loop == nil":     "an analysis pass that counts `await` inside a `for` body; `Loop` is nil for the forms with no loop head, and no instruction is being dropped",
+		"emitter_failures.go:exprNodeName: ex == nil":         "helper of the report itself: it names a node it has already been told exists, and the caller records the failure either way",
+		"emitter_failures.go:exprSpan: ex == nil":             "helper of the report itself: it reads the position of the node whose failure is being recorded, and an absent one simply has no position",
+		"emitter_statements.go:lowerAddr: ex == nil":          "the caller passed no expression at all (an absent target), which is an omitted operand rather than an untyped value; the address path is also entered only from statements the checker accepted",
 	}
 
 	entries, err := os.ReadDir(".")
@@ -213,4 +213,95 @@ func printNode(n ast.Node) string {
 		return fmt.Sprintf("%T", n)
 	}
 	return b.String()
+}
+
+// The unit exemption must be exactly as wide as the HIR says it is.
+//
+// intentionallyUntyped (emitter_failures.go) exempts a node kind from the
+// E-CG-001 report, and the reason it is allowed to is narrow: pkg/sema/hir.go's
+// UnitLit.Type returns a literal nil, because a unit expression has no value and
+// therefore no type. Every other node returns a *field*, and that field being nil
+// means the checker never settled the type - the bug the report exists to catch.
+// The two look identical from the emitter's side (`ex.Type() == nil`), which is
+// how the first version of this check turned seven legal unit programs into
+// compiler-bug errors.
+//
+// So the exemption list is checked against its source of truth instead of
+// against a comment: this test reads pkg/sema/hir.go, collects every expression
+// type whose `Type` method is literally `return nil`, and requires that set to
+// equal untypedByDesign. A new no-value node downstream must then be declared
+// here (or be reported as a compiler bug everywhere it appears), and a node
+// whose Type starts returning a field - the shape of a real gap - stops being
+// exempt without anyone having to remember.
+func TestNilTypedExpressionsAreDeclared(t *testing.T) {
+	const hirPath = "../../sema/hir.go"
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, hirPath, nil, parser.ParseComments)
+	if err != nil {
+		t.Fatalf("parse %s: %v", hirPath, err)
+	}
+
+	// literalNilTypes are the receiver type names whose Type method can only
+	// ever answer nil, whatever the checker did.
+	literalNilTypes := map[string]bool{}
+	scanned := 0
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Name.Name != "Type" || fn.Recv == nil || len(fn.Recv.List) == 0 {
+			continue
+		}
+		if fn.Type.Params != nil && len(fn.Type.Params.List) > 0 {
+			continue // Type methods take no arguments; this is something else
+		}
+		scanned++
+		recv, ok := fn.Recv.List[0].Type.(*ast.StarExpr)
+		if !ok {
+			continue
+		}
+		name, ok := recv.X.(*ast.Ident)
+		if !ok {
+			continue
+		}
+		if bodyIsLiteralNil(fn.Body) {
+			literalNilTypes[name.Name] = true
+		}
+	}
+	// If the scan silently stops finding Type methods, this test would pass by
+	// comparing two empty sets and prove nothing.
+	if scanned < 25 {
+		t.Fatalf("only %d `Type` methods found in %s: the scan is broken, so this test proves nothing", scanned, hirPath)
+	}
+	if !literalNilTypes["UnitLit"] {
+		t.Fatalf("UnitLit.Type no longer looks like `return nil` in %s: either the emitter's exemption is stale "+
+			"or this scan no longer recognises the form it is looking for", hirPath)
+	}
+
+	for name := range literalNilTypes {
+		if !untypedByDesign[name] {
+			t.Errorf("%s.Type always returns nil in %s, but the type is not named in untypedByDesign (emitter_failures.go): "+
+				"either it has no value on purpose, in which case exempt it with the reason, or its nil is an unresolved "+
+				"type and every appearance must be reported as E-CG-001", name, hirPath)
+		}
+	}
+	for name := range untypedByDesign {
+		if !literalNilTypes[name] {
+			t.Errorf("%s is exempt from the E-CG-001 report in untypedByDesign, but %s does not give its Type method a "+
+				"literal nil - so the exemption is either unnecessary or describes a node that no longer exists. "+
+				"A type whose Type returns a field must never be exempt: that nil is the unresolved type the report catches",
+				name, hirPath)
+		}
+	}
+}
+
+// bodyIsLiteralNil reports whether a method body is nothing but `return nil`.
+func bodyIsLiteralNil(body *ast.BlockStmt) bool {
+	if body == nil || len(body.List) != 1 {
+		return false
+	}
+	ret, ok := body.List[0].(*ast.ReturnStmt)
+	if !ok || len(ret.Results) != 1 {
+		return false
+	}
+	id, ok := ret.Results[0].(*ast.Ident)
+	return ok && id.Name == "nil"
 }

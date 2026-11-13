@@ -138,3 +138,48 @@ func TestCleanProgramsHaveNoLoweringFailures(t *testing.T) {
 		}
 	}
 }
+
+// TestUnitExpressionsAreNotLoweringFailures pins the boundary the E-CG-001 check
+// had to draw, and the seven programs that draw it.
+//
+// A unit expression carries no type in the HIR - pkg/sema/hir.go's
+// UnitLit.Type returns nil - and nil is also exactly how a type the checker
+// never settled looks. The first version of this check read every nil as a gap,
+// so `println(())` became "this is a compiler bug, not a program error". All
+// seven of these programs build at 93a9677, and none of them loses a value:
+// printing a unit prints nothing, which is what unit means.
+//
+// The distinction is by node kind (emitter_failures.go's intentionallyUntyped),
+// so an unresolved type on any other node still fails. This test is the half
+// that must never regress; TestUntypedPrintArgFailsTheBuild above is the other.
+func TestUnitExpressionsAreNotLoweringFailures(t *testing.T) {
+	programs := []string{
+		`fn main() { println(()) }`,
+		`fn main() { let x: () = (); println(x) }`,
+		`fn main() { let x: () = (); }`,
+		`fn main() { let x: () = (); let y: () = x; }`,
+		`fn main() { let u: () = if true { () } else { () }; }`,
+		`fn main() { match 1 { 1 => (), _ => () } }`,
+		`fn f() -> () { () }
+		 fn main() { f(); }`,
+	}
+	for _, src := range programs {
+		r := CompileOK(t, src, true)
+		if r.EmitErr != nil {
+			// The message matters: it claimed "the checker accepted the program
+			// but left a type unresolved", which was not true of a unit.
+			t.Errorf("%s: a unit expression is not a lowering failure: %v", firstLine(src), r.EmitErr)
+		}
+		if !r.HasIR {
+			t.Errorf("%s: no IR emitted", firstLine(src))
+		}
+	}
+}
+
+// firstLine names a one-program fixture in a failure message.
+func firstLine(src string) string {
+	if i := strings.IndexByte(src, '\n'); i >= 0 {
+		return strings.TrimSpace(src[:i])
+	}
+	return strings.TrimSpace(src)
+}

@@ -256,10 +256,21 @@ func compileToIR(files []string, o *opts) (string, *diagnostics.Bag) {
 	// An expression the checker left untyped reaches codegen with no width or
 	// layout, so the emitter can only drop it - and a dropped value is a
 	// program that runs and prints nothing (see llvm.emitter_failures.go).
-	// Report the construct and stop here, before llc, so a sema gap can never
-	// again be mistaken for a working build.
+	// Reported into the bag and returned as "" exactly as a checker error is,
+	// so nothing downstream can build the module: every command already stops
+	// on bag.HasErrors(), and `ir` never reaches llc or the linker. Reporting
+	// through the bag rather than calling fail() here is also what makes the
+	// path testable in process (cmd/kova/main_test.go), instead of a guard only
+	// os.Exit could exercise.
 	if err := emitter.Err(); err != nil {
-		fail(diagnostics.ECodegenUnresolved, "%v", err)
+		// One diagnostic per refused expression, at the expression's own span:
+		// the reader gets a source snippet and a construct, not a sentence
+		// listing twelve positions in a row.
+		for _, f := range emitter.Failures() {
+			bag.Error(diagnostics.ECodegenUnresolved, f.Span, "%s", f.Message())
+		}
+		bag.Render(os.Stderr, fetchSource)
+		return "", bag
 	}
 	tmp, err := ioutil.TempFile("", "kova-*.ll")
 	if err != nil {
