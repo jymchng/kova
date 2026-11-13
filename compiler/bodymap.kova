@@ -1,0 +1,216 @@
+// bodymap.kova - print the interpolation bodies compiler/lexer.kova records,
+// and re-lex each one in place.
+//
+// An f-string token is opaque: its text is escape-processed and its bodies are
+// ranges of the *file*, not of the token. pkg/parser therefore re-lexes each
+// body from the file at the offset pkg/lexer recorded in `Token.BodyOffsets`,
+// and the whole dump of an `InterpString` depends on that offset being right -
+// a body re-read one byte off still parses, and every span inside it silently
+// moves.
+//
+// So this program is the check for the offset table (tk_body_count/tk_body_off):
+// it lexes each path from stdin, prints the recorded bodies of every f-string
+// token, and then re-lexes each body with lexer::lex_range() - printing the
+// tokens of the body exactly as `MODE tokens` prints a file's. Two independent
+// reference computations answer it in pkg/harness/interp_body_test.go: pkg/lexer
+// for the offsets (`BodyOffsets`) and pkg/lexer over a sub-source for the body's
+// tokens. The program is deliberately dumb: it walks the source, not the
+// decoded text, so it cannot share a bug with the parser it is checking.
+//
+// Wire format, one block per path, no blank lines:
+//
+//	@@FILE <path>
+//	B <token> <count>            one line per f-string token that has bodies
+//	O <token> <k> <offset>       the file offset of body k's opening '{'
+//	R <token> <k> <count>        the body's token count, then that many lines
+//	t <span> <KIND>              the body's tokens, as `MODE tokens` prints them
+
+mod lexer;
+
+use std::io;
+use std::fs;
+
+extern "C" fn exit(code: i32);
+
+fn next_line() -> Option<String> {
+    let r = io::read_line_result()
+    if r.is_err() {
+        return None[String]()
+    }
+    return r.unwrap()
+}
+
+// body_end returns the offset of the `}` that closes the body whose text starts
+// at `from`, or -1 when the body is unterminated.
+//
+// The scan runs over the *source*, which is safe because a body is copied
+// verbatim by the lexer - escapes inside it belong to literals nested in the
+// body, so they are still there in the file. A quoted region is skipped as a
+// unit (a `}` inside `f"{is_colon('}')}"` does not close the body), and an
+// escaped byte inside that quoted region does not end it.
+fn body_end(s: &str, from: i64, n: i64) -> i64 {
+    let mut i = from
+    let mut depth: i64 = 1
+    while i < n {
+        let c = byte_at(s, i) as i64
+        if c == 92 {
+            // An escape outside a literal: the escaped byte cannot open a
+            // quoted region. `f"esc={f(\"a:b\")}"` writes the nested quotes
+            // escaped, so without this the `\"` read as a literal that swallowed
+            // the closing brace and the body ran on into the next statement.
+            i = i + 2
+            continue
+        }
+        if c == 34 || c == 39 {
+            let quote = c
+            i = i + 1
+            while i < n {
+                let d = byte_at(s, i) as i64
+                if d == 92 {
+                    i = i + 2
+                    continue
+                }
+                i = i + 1
+                if d == quote {
+                    break
+                }
+            }
+            continue
+        }
+        if c == 123 {
+            depth = depth + 1
+        } else if c == 125 {
+            depth = depth - 1
+            if depth == 0 {
+                return i
+            }
+        }
+        i = i + 1
+    }
+    return -1
+}
+
+fn put_span_text(i: i64) {
+    lexer::put_num(lexer::tk_sl(i))
+    lexer::put(":")
+    lexer::put_num(lexer::tk_sc(i))
+    lexer::put("-")
+    lexer::put_num(lexer::tk_el(i))
+    lexer::put(":")
+    lexer::put_num(lexer::tk_ec(i))
+    lexer::put("@")
+    lexer::put_num(lexer::tk_so(i))
+    lexer::put("-")
+    lexer::put_num(lexer::tk_eo(i))
+}
+
+fn dump_file(path: String) -> bool {
+    let res = fs::read_to_string(path)
+    if res.is_err() {
+        io::eprintln("bodymap: cannot read " + path)
+        return false
+    }
+    let src = res.unwrap()
+    let n = byte_len(src)
+    lexer::reset()
+    lexer::lex(src)
+    lexer::reset()
+    lexer::put("@@FILE ")
+    lexer::put(path)
+    lexer::put("\n")
+    let count = lexer::tk_count()
+    let mut i: i64 = 0
+    while i < count {
+        let bodies = lexer::tk_body_count(i)
+        if bodies > 0 {
+            lexer::put("B ")
+            lexer::put_num(i)
+            lexer::put(" ")
+            lexer::put_num(bodies)
+            lexer::put("\n")
+            let mut k: i64 = 0
+            while k < bodies {
+                lexer::put("O ")
+                lexer::put_num(i)
+                lexer::put(" ")
+                lexer::put_num(k)
+                lexer::put(" ")
+                lexer::put_num(lexer::tk_body_off(i, k))
+                lexer::put("\n")
+                k = k + 1
+            }
+        }
+        i = i + 1
+    }
+    // Second pass: re-lex each body. The offsets are already printed, so a body
+    // that cannot be bounded shows up as a token count of 0 rather than
+    // stopping the report.
+    i = 0
+    while i < count {
+        let bodies = lexer::tk_body_count(i)
+        let mut k: i64 = 0
+        while k < bodies {
+            let off = lexer::tk_body_off(i, k)
+            let from = off + 1
+            let to = body_end(src, from, n)
+            if to > from {
+                // The re-lex writes the body's protocol lines into the same
+                // buffer this program is filling, so mark and rewind rather
+                // than flushing: the block already written has to survive.
+                let mark = lexer::ob_mark()
+                lexer::tk_push()
+                lexer::lex_range(src, from, to)
+                let bn = lexer::tk_count()
+                lexer::ob_rewind(mark)
+                lexer::put("R ")
+                lexer::put_num(i)
+                lexer::put(" ")
+                lexer::put_num(k)
+                lexer::put(" ")
+                lexer::put_num(bn)
+                lexer::put("\n")
+                let mut j: i64 = 0
+                while j < bn {
+                    lexer::put("t ")
+                    put_span_text(j)
+                    lexer::put(" ")
+                    lexer::put(lexer::tk_kind_name(j))
+                    lexer::put("\n")
+                    j = j + 1
+                }
+                lexer::tk_pop()
+            } else {
+                lexer::put("R ")
+                lexer::put_num(i)
+                lexer::put(" ")
+                lexer::put_num(k)
+                lexer::put(" 0\n")
+            }
+            k = k + 1
+        }
+        i = i + 1
+    }
+    lexer::flush()
+    return true
+}
+
+fn main() {
+    let mut status: i64 = 0
+    let mut go: bool = true
+    while go {
+        let cur = next_line()
+        if cur.is_none() {
+            go = false
+        } else {
+            let line = cur.unwrap()
+            if byte_len(line) > 0 {
+                if !dump_file(line) {
+                    status = 1
+                }
+            }
+        }
+    }
+    if status != 0 {
+        exit(status as i32)
+    }
+}

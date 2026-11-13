@@ -1,0 +1,405 @@
+// litdec.kova - the decoded value of a literal, from its source text.
+//
+// compiler/lexer.kova's token record keeps a token's kind and span but not its
+// *value*: the decoded bytes go into a scratch buffer, are escaped into the
+// protocol line and are overwritten by the next literal (see emit_val). The
+// parser therefore has to decode the literal itself from the source slice at a
+// token's offsets, and pkg/ast wants exactly what pkg/lexer computed -
+// `StringLit.Value`, `CharLit.Value`, `IntLit.Value`/`Big` and `FloatLit.Value`.
+//
+// Doing that twice is how the two halves drift, so the decoding lives here, once,
+// and compiler/parser.kova calls it. The rules are pkg/lexer's, function for
+// function:
+//
+//   - the named escapes `\n \r \t \\ \" \' \0`, then `\xNN` (two hex digits, both
+//     required - a bad one leaves the escape unconsumed, as the reference does),
+//     then `\u{...}` (1 to 8 hex digits between braces, written as UTF-8 with
+//     U+FFFD substituted for a surrogate or anything above U+10FFFF, which is
+//     what Go's string(rune) does), and otherwise the escaped byte itself;
+//   - a raw string has no escapes at all, so its value is the text verbatim;
+//   - a byte string decodes its escapes but is otherwise opaque bytes, which is
+//     why every value here is produced in a *byte* buffer and not in a String: a
+//     literal like "\x80" or "\xed\xa0\x80" is real in the corpus and is not
+//     valid UTF-8, so a String could not hold it;
+//   - an integer's magnitude is unsigned (`u64`, not i64: half of u64's domain is
+//     above i64::MAX) with `_` separators and the 0x/0o/0b prefixes, and stops at
+//     the type suffix; `Big` is set when the magnitude does not fit in an i64;
+//   - a float's value is its number text with the `f32`/`f64` suffix removed,
+//     read by strtod, which is what strconv.ParseFloat does for the spellings the
+//     lexer accepts.
+//
+// pkg/harness/litdec_test.go holds this file to stage-0: it runs
+// compiler/litmap.kova (which decodes every literal token of a fixture through
+// these functions and prints the bytes) and compares the output against the
+// values pkg/lexer put in the same tokens, byte for byte.
+
+// ---- decoded-value buffer ----
+//
+// One growable block, doubled on demand, the same no-owned-handle-in-a-static
+// shape compiler/lexer.kova's output buffer uses.
+static ld_b: *u8 = 0 as *u8
+static ld_n: i64 = 0
+static ld_cap: i64 = 0
+
+extern "C" fn malloc(n: usize) -> *u8;
+extern "C" fn strtod(s: *u8, end: *u8) -> f64;
+
+fn ensure(need: i64) {
+    if need <= ld_cap {
+        return
+    }
+    let mut cap = ld_cap * 2
+    if cap < 1024 {
+        cap = 1024
+    }
+    while cap < need {
+        cap = cap * 2
+    }
+    let fresh: *u8 = malloc(cap as usize)
+    let mut i: i64 = 0
+    while i < ld_n {
+        (*(fresh + i)) = *(ld_b + i)
+        i = i + 1
+    }
+    ld_b = fresh
+    ld_cap = cap
+}
+
+// reset empties the buffer. Every decoder below starts here, so a caller reads
+// only the value it just asked for.
+pub fn reset() {
+    ld_n = 0
+}
+
+fn put(b: i64) {
+    ensure(ld_n + 1)
+    (*(ld_b + ld_n)) = b as u8
+    ld_n = ld_n + 1
+}
+
+// len and at are the buffer's read side: a value is a byte range, because a
+// decoded literal is not necessarily text.
+pub fn len() -> i64 {
+    return ld_n
+}
+
+pub fn at(i: i64) -> i64 {
+    if i < 0 || i >= ld_n {
+        return 0
+    }
+    return (*(ld_b + i)) as i64
+}
+
+// ---- helpers ----
+
+fn hex_val(c: i64) -> i64 {
+    if c >= 48 && c <= 57 {
+        return c - 48
+    }
+    if c >= 97 && c <= 102 {
+        return c - 97 + 10
+    }
+    if c >= 65 && c <= 70 {
+        return c - 65 + 10
+    }
+    return -1
+}
+
+fn digit_val(c: i64) -> i64 {
+    if c >= 48 && c <= 57 {
+        return c - 48
+    }
+    if c >= 97 && c <= 102 {
+        return c - 87
+    }
+    if c >= 65 && c <= 70 {
+        return c - 55
+    }
+    return -1
+}
+
+// put_rune appends the UTF-8 encoding of `code`. Go's `string(rune(v))` - which
+// is what stage-0's strings.Builder.WriteRune and string(r) do - substitutes
+// U+FFFD for a surrogate or for anything above U+10FFFF, so this does too
+// instead of emitting a sequence the language has no spelling for.
+fn put_rune(code: i64) {
+    let mut c = code
+    if c < 0 {
+        c = 65533
+    }
+    if c >= 55296 && c <= 57343 {
+        c = 65533
+    }
+    if c > 1114111 {
+        c = 65533
+    }
+    if c < 128 {
+        put(c)
+        return
+    }
+    if c < 2048 {
+        put(192 + (c / 64))
+        put(128 + (c % 64))
+        return
+    }
+    if c < 65536 {
+        put(224 + (c / 4096))
+        put(128 + ((c / 64) % 64))
+        put(128 + (c % 64))
+        return
+    }
+    put(240 + (c / 262144))
+    put(128 + ((c / 4096) % 64))
+    put(128 + ((c / 64) % 64))
+    put(128 + (c % 64))
+}
+
+// ---- string literals ----
+
+// text decodes raw[from..to] with the escapes pkg/lexer resolves, which is the
+// value of a "..." literal and of an f"..." literal (whose `{{`/`}}` are not
+// escapes at all: they are two ordinary bytes to this function, and the parser
+// turns them into one brace).
+pub fn text(raw: &str, from: i64, to: i64) {
+    let mut i = from
+    while i < to {
+        let c = byte_at(raw, i) as i64
+        if c != 92 {
+            put(c)
+            i = i + 1
+            continue
+        }
+        // A backslash. A trailing one ends the text: the reference reports an
+        // unterminated escape and keeps what it has.
+        if i + 1 >= to {
+            return
+        }
+        let e = byte_at(raw, i + 1) as i64
+        if e == 110 {
+            put(10)
+            i = i + 2
+            continue
+        }
+        if e == 116 {
+            put(9)
+            i = i + 2
+            continue
+        }
+        if e == 114 {
+            put(13)
+            i = i + 2
+            continue
+        }
+        if e == 92 {
+            put(92)
+            i = i + 2
+            continue
+        }
+        if e == 34 {
+            put(34)
+            i = i + 2
+            continue
+        }
+        if e == 39 {
+            put(39)
+            i = i + 2
+            continue
+        }
+        if e == 48 {
+            put(0)
+            i = i + 2
+            continue
+        }
+        if e == 120 {
+            // \xNN: two hex digits, both required. A bad one leaves the escape
+            // unconsumed, which is what stage-0 does too.
+            if i + 3 < to {
+                let hi = hex_val(byte_at(raw, i + 2) as i64)
+                let lo = hex_val(byte_at(raw, i + 3) as i64)
+                if hi >= 0 && lo >= 0 {
+                    put(hi * 16 + lo)
+                    i = i + 4
+                    continue
+                }
+            }
+            put(92)
+            put(120)
+            i = i + 2
+            continue
+        }
+        if e == 117 {
+            // \u{...}: 1 to 8 hex digits between braces.
+            if i + 2 < to && (byte_at(raw, i + 2) as i64) == 123 {
+                let mut end = i + 3
+                while end < to && (byte_at(raw, end) as i64) != 125 {
+                    end = end + 1
+                }
+                if end < to {
+                    let hexlen = end - (i + 3)
+                    let mut ok = hexlen > 0 && hexlen <= 8
+                    let mut v: i64 = 0
+                    let mut k = i + 3
+                    while k < end {
+                        let d = hex_val(byte_at(raw, k) as i64)
+                        if d < 0 {
+                            ok = false
+                        } else {
+                            v = v * 16 + d
+                        }
+                        k = k + 1
+                    }
+                    if ok {
+                        put_rune(v)
+                    }
+                    i = end + 1
+                    continue
+                }
+            }
+            put(92)
+            put(117)
+            i = i + 2
+            continue
+        }
+        // An unknown escape keeps the byte it names, as the reference does.
+        put(e)
+        i = i + 2
+    }
+}
+
+// raw_text is the value of an r"..." literal: no escapes, so the text between
+// the quotes is copied verbatim.
+pub fn raw_text(raw: &str, from: i64, to: i64) {
+    let mut i = from
+    while i < to {
+        put(byte_at(raw, i) as i64)
+        i = i + 1
+    }
+}
+
+// rune_code is the scalar value of a '...' literal's single character, decoded
+// through the same escapes (a rune literal is one character, so `text` and a
+// UTF-8 decode would agree - but the value is what the AST stores).
+pub fn rune_code(raw: &str, from: i64, to: i64) -> i64 {
+    reset()
+    text(raw, from, to)
+    if ld_n == 0 {
+        return 0
+    }
+    let b0 = (*(ld_b)) as i64
+    if b0 < 128 {
+        return b0
+    }
+    if b0 >= 194 && b0 <= 223 && ld_n >= 2 {
+        return (b0 - 192) * 64 + (((*(ld_b + 1)) as i64) - 128)
+    }
+    if b0 >= 224 && b0 <= 239 && ld_n >= 3 {
+        return (b0 - 224) * 4096 + (((*(ld_b + 1)) as i64) - 128) * 64 + (((*(ld_b + 2)) as i64) - 128)
+    }
+    if b0 >= 240 && ld_n >= 4 {
+        return (b0 - 240) * 262144 + (((*(ld_b + 1)) as i64) - 128) * 4096 + (((*(ld_b + 2)) as i64) - 128) * 64 + (((*(ld_b + 3)) as i64) - 128)
+    }
+    return 65533
+}
+
+// is_ascii reports whether every decoded byte is ASCII, i.e. whether the value
+// is inside the part of the language the AST mirror can hold: the mirror's
+// StringLit.value is a String and the parser can only build one from source
+// text, so a literal whose escapes decode to non-ASCII bytes is refused rather
+// than silently replaced (see parser.kova's decode_string).
+pub fn is_ascii() -> bool {
+    let mut i: i64 = 0
+    while i < ld_n {
+        if ((*(ld_b + i)) as i64) > 127 {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+// ---- numeric literals ----
+
+// int_magnitude is pkg/lexer's integer value: the digits of the literal in its
+// own base (0x/0o/0b prefixes, `_` separators skipped), stopping at the type
+// suffix. It is unsigned because u64 is wider than i64 (parseIntRaw).
+pub fn int_magnitude(raw: &str) -> u64 {
+    let n = byte_len(raw)
+    let mut i: i64 = 0
+    let mut base: u64 = 10
+    if n >= 2 && byte_at(raw, 0) as i64 == 48 {
+        let c1 = byte_at(raw, 1) as i64
+        if c1 == 120 {
+            base = 16
+            i = 2
+        } else if c1 == 111 {
+            base = 8
+            i = 2
+        } else if c1 == 98 {
+            base = 2
+            i = 2
+        }
+    }
+    let mut acc: u64 = 0
+    while i < n {
+        let c = byte_at(raw, i) as i64
+        if c == 95 {
+            i = i + 1
+            continue
+        }
+        let d = digit_val(c)
+        if d < 0 {
+            break
+        }
+        if d as u64 >= base {
+            break
+        }
+        acc = acc * base + d as u64
+        i = i + 1
+    }
+    return acc
+}
+
+// int_big is ast.IntLit.Big: the magnitude does not fit in an i64, so the value
+// field holds 0 and the unsigned field carries it.
+pub fn int_big(raw: &str) -> bool {
+    return int_magnitude(raw) > 9223372036854775807
+}
+
+// float_prefix_len is how much of a float literal is its number: everything up to
+// the `f32`/`f64` suffix, which strtod would not accept.
+pub fn float_prefix_len(raw: &str) -> i64 {
+    let n = byte_len(raw)
+    if n >= 3 {
+        let a = byte_at(raw, n - 3) as i64
+        let b = byte_at(raw, n - 2) as i64
+        let c = byte_at(raw, n - 1) as i64
+        if a == 102 && (b == 51 || b == 54) && c == 50 {
+            return n - 3
+        }
+    }
+    return n
+}
+
+// float_text copies the number part of a float literal into the scratch buffer
+// NUL-terminated, ready for strtod. It is the raw text the AST keeps in
+// FloatLit.raw minus the suffix.
+pub fn float_text(raw: &str) {
+    reset()
+    let n = float_prefix_len(raw)
+    let mut i: i64 = 0
+    while i < n {
+        put(byte_at(raw, i) as i64)
+        i = i + 1
+    }
+    put(0)
+}
+
+// float_value is the literal's f64 value. The second strtod argument is the
+// `char **endptr` out-parameter and not a second input: passing the buffer as
+// both made glibc overwrite the bytes it was reading and abort the whole driver
+// ("assertion failed: numsize == 1 && n < d") on any file with a float literal,
+// so it is null here.
+pub fn float_value(raw: &str) -> f64 {
+    float_text(raw)
+    return strtod(ld_b, 0 as *u8)
+}

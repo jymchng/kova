@@ -1,0 +1,278 @@
+// litmap.kova - decode every literal token of a fixture and print the value.
+//
+// compiler/litdec.kova is the Kova side of pkg/lexer's literal decoding. A
+// decoder is exactly the kind of code that is "obviously right" and one byte
+// off, so this program exists to be compared against stage-0: it lexes each path
+// from stdin, decodes every literal token's source text through litdec, and
+// prints the result. pkg/harness/litdec_test.go holds it to the values stage-0
+// puts in the same literals (`frontdump`'s structural dump), byte for byte.
+//
+// Only the token kinds that become a *literal value* in the AST are decoded:
+// INT (`IntLit.value`/`u_val`/`big`), FLOAT (`FloatLit.raw` and value), STRING
+// and RAWSTRING (`StringLit.value`, the decoded bytes), RUNE (`CharLit.value`,
+// the scalar), and BYTESTRING/RAWBYTESTRING (`ByteStringLit.bytes`). An
+// f-string becomes an InterpString rather than a literal, so it is somebody
+// else's value.
+//
+// Wire format, one block per path:
+//
+//	@@FILE <path>
+//	N <token> <magnitude> <big> <value>     an integer literal
+//	F <token> <len> "<number text>"         a float literal's number, suffix cut
+//	S <token> <len> "<decoded bytes>"       a string or raw string literal
+//	B <token> <len> "<decoded bytes>"       a byte or raw byte string literal
+//	C <token> <code>                        a rune literal's scalar value
+//
+// `<len>` is the byte count of the quoted text and the text is escaped the way
+// the token protocol escapes a value, so a byte that is not printable is still
+// visible in a diff.
+
+mod lexer;
+mod litdec;
+
+use std::io;
+use std::fs;
+
+extern "C" fn exit(code: i32);
+extern "C" fn malloc(n: usize) -> *u8;
+
+fn next_line() -> Option<String> {
+    let r = io::read_line_result()
+    if r.is_err() {
+        return None[String]()
+    }
+    return r.unwrap()
+}
+
+fn hex_digit(d: i64) {
+    if d < 10 {
+        lexer::put_ch(48 + d)
+        return
+    }
+    lexer::put_ch(97 + d - 10)
+}
+
+// esc is the protocol's value escaping: the four named escapes, printable ASCII
+// as itself, `\xNN` for everything else. It matches compiler/lexer.kova's
+// esc_byte, because the comparison is against stage-0's token values.
+fn esc(b: i64) {
+    if b == 92 {
+        lexer::put("\\\\")
+        return
+    }
+    if b == 34 {
+        lexer::put("\\\"")
+        return
+    }
+    if b == 10 {
+        lexer::put("\\n")
+        return
+    }
+    if b == 13 {
+        lexer::put("\\r")
+        return
+    }
+    if b == 9 {
+        lexer::put("\\t")
+        return
+    }
+    if b >= 32 && b <= 126 {
+        lexer::put_ch(b)
+        return
+    }
+    lexer::put("\\x")
+    hex_digit((b / 16) % 16)
+    hex_digit(b % 16)
+}
+
+fn put_value() {
+    let n = litdec::len()
+    lexer::put_num(n)
+    lexer::put(" \"")
+    let mut i: i64 = 0
+    while i < n {
+        esc(litdec::at(i))
+        i = i + 1
+    }
+    lexer::put("\"")
+}
+
+// put_u64 writes an unsigned 64-bit decimal, because an integer literal's
+// magnitude is not bounded by i64 (that is what the big flag is for).
+//
+// Each character is written with put_ch: put_num would take the digit *byte*
+// and print its decimal spelling, which is how `15` first came out as `4953`
+// ('1' is 49 and '5' is 53). Keeping the value in a counter instead of
+// formatting twice means a u64 magnitude above i64::MAX still prints exactly.
+fn put_u64(v: u64) {
+    if v == 0 {
+        lexer::put_ch(48)
+        return
+    }
+    let tmp: *u8 = malloc(24) as *u8
+    let mut m = v
+    let mut k: i64 = 0
+    while m > 0 {
+        (*(tmp + k)) = (48 + (m % 10)) as u8
+        m = m / 10
+        k = k + 1
+    }
+    let mut i: i64 = 0
+    while i < k {
+        lexer::put_ch((*(tmp + (k - 1 - i))) as i64)
+        i = i + 1
+    }
+}
+
+fn dump_file(path: String) -> bool {
+    let res = fs::read_to_string(path)
+    if res.is_err() {
+        io::eprintln("litmap: cannot read " + path)
+        return false
+    }
+    let src = res.unwrap()
+    lexer::reset()
+    lexer::lex(src)
+    lexer::reset()
+    lexer::put("@@FILE ")
+    lexer::put(path)
+    lexer::put("\n")
+    let n = lexer::tk_count()
+    let mut i: i64 = 0
+    while i < n {
+        let kind = lexer::tk_kind_name(i)
+        let raw = src[lexer::tk_so(i)..lexer::tk_eo(i)]
+        if lexer::span_eq_text(kind, 0, byte_len(kind), "INT") {
+            let v = litdec::int_magnitude(raw)
+            lexer::put("N ")
+            lexer::put_num(i)
+            lexer::put(" ")
+            put_u64(v)
+            lexer::put(" ")
+            if litdec::int_big(raw) {
+                lexer::put("1 ")
+            } else {
+                lexer::put("0 ")
+            }
+            // The AST's signed field: the magnitude when it fits, 0 otherwise.
+            if litdec::int_big(raw) {
+                lexer::put_num(0)
+            } else {
+                put_u64(v)
+            }
+            lexer::put("\n")
+        } else if lexer::span_eq_text(kind, 0, byte_len(kind), "FLOAT") {
+            litdec::float_text(raw)
+            lexer::put("F ")
+            lexer::put_num(i)
+            lexer::put(" ")
+            // Drop the NUL the float buffer ends with before printing it.
+            let keep = litdec::len() - 1
+            lexer::put_num(keep)
+            lexer::put(" \"")
+            let mut k: i64 = 0
+            while k < keep {
+                esc(litdec::at(k))
+                k = k + 1
+            }
+            lexer::put("\"\n")
+        } else if lexer::span_eq_text(kind, 0, byte_len(kind), "STRING") {
+            let rn = byte_len(raw)
+            litdec::reset()
+            litdec::text(raw, 1, rn - 1)
+            lexer::put("S ")
+            lexer::put_num(i)
+            lexer::put(" ")
+            put_value()
+            lexer::put("\n")
+        } else if lexer::span_eq_text(kind, 0, byte_len(kind), "RAWSTRING") {
+            // `r"..."` and `r#"..."#`: the `r` and any `#` delimiters are not
+            // part of the value.
+            let rn = byte_len(raw)
+            let mut from: i64 = 1
+            while from < rn && (byte_at(raw, from) as i64) == 35 {
+                from = from + 1
+            }
+            let mut to: i64 = rn - 1
+            while to > from && (byte_at(raw, to) as i64) == 35 {
+                to = to - 1
+            }
+            if from < rn && (byte_at(raw, from) as i64) == 34 {
+                from = from + 1
+            }
+            litdec::reset()
+            litdec::raw_text(raw, from, to)
+            lexer::put("S ")
+            lexer::put_num(i)
+            lexer::put(" ")
+            put_value()
+            lexer::put("\n")
+        } else if lexer::span_eq_text(kind, 0, byte_len(kind), "RUNE") {
+            let rn = byte_len(raw)
+            let code = litdec::rune_code(raw, 1, rn - 1)
+            lexer::put("C ")
+            lexer::put_num(i)
+            lexer::put(" ")
+            lexer::put_num(code)
+            lexer::put("\n")
+        } else if lexer::span_eq_text(kind, 0, byte_len(kind), "BYTESTRING") {
+            // b"...": the escapes are decoded exactly as a string's, but the
+            // bytes are not required to be UTF-8, so they go into the byte
+            // buffer and come back out one by one.
+            let rn = byte_len(raw)
+            litdec::reset()
+            litdec::text(raw, 2, rn - 1)
+            lexer::put("B ")
+            lexer::put_num(i)
+            lexer::put(" ")
+            put_value()
+            lexer::put("\n")
+        } else if lexer::span_eq_text(kind, 0, byte_len(kind), "RAWBYTESTRING") {
+            // br"..."/br#"..."#: `b`, `r`, any `#` delimiters and the quotes
+            // are not part of the value, and nothing inside is an escape.
+            let rn = byte_len(raw)
+            let mut from: i64 = 2
+            while from < rn && (byte_at(raw, from) as i64) == 35 {
+                from = from + 1
+            }
+            let mut to: i64 = rn - 1
+            while to > from && (byte_at(raw, to) as i64) == 35 {
+                to = to - 1
+            }
+            if from < rn && (byte_at(raw, from) as i64) == 34 {
+                from = from + 1
+            }
+            litdec::reset()
+            litdec::raw_text(raw, from, to)
+            lexer::put("B ")
+            lexer::put_num(i)
+            lexer::put(" ")
+            put_value()
+            lexer::put("\n")
+        }
+        i = i + 1
+    }
+    lexer::flush()
+    return true
+}
+
+fn main() {
+    let mut status: i64 = 0
+    let mut go: bool = true
+    while go {
+        let cur = next_line()
+        if cur.is_none() {
+            go = false
+        } else {
+            let line = cur.unwrap()
+            if byte_len(line) > 0 {
+                if !dump_file(line) {
+                    status = 1
+                }
+            }
+        }
+    }
+    if status != 0 {
+        exit(status as i32)
+    }
+}
