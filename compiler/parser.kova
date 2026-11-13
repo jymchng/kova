@@ -3914,6 +3914,103 @@ fn split_tuple_fields(x: ast::Expr, i: i64, d: i64) -> ast::Expr {
     }), right_start)
 }
 
+// kw_usable_as_field is pkg/parser's isKeywordUsableAsField: the keywords that
+// may name a field or a method after a `.` -- `input.fields[0].type`, `x.fn()`,
+// `m.match`. A reserved word here is unambiguous because the preceding dot forces
+// field context, which is exactly what a derive macro needs to read a field's
+// declared type instead of the awkward `.ty` spelling. stage-0 carries the same
+// list in pkg/parser/parser_types.go.
+//
+// `await` is on the list and is also the async postfix, so apply_postfix takes
+// `.await` as an AwaitExpr before it asks this question; `as` is on the list too
+// and is answered here, because the cast arm only sees an `as` that follows a
+// complete expression and never one that follows a dot.
+fn kw_usable_as_field(s: &str) -> bool {
+    if ttext(s, "type") || ttext(s, "fn") || ttext(s, "struct") || ttext(s, "enum") {
+        return true
+    }
+    if ttext(s, "trait") || ttext(s, "impl") || ttext(s, "mod") || ttext(s, "use") {
+        return true
+    }
+    if ttext(s, "pub") || ttext(s, "const") || ttext(s, "static") || ttext(s, "let") {
+        return true
+    }
+    if ttext(s, "if") || ttext(s, "else") || ttext(s, "for") || ttext(s, "while") {
+        return true
+    }
+    if ttext(s, "in") || ttext(s, "return") || ttext(s, "break") || ttext(s, "continue") {
+        return true
+    }
+    if ttext(s, "match") || ttext(s, "async") || ttext(s, "await") || ttext(s, "self") {
+        return true
+    }
+    if ttext(s, "Self") || ttext(s, "mut") || ttext(s, "as") || ttext(s, "where") {
+        return true
+    }
+    if ttext(s, "macro") || ttext(s, "comptime") || ttext(s, "extern") {
+        return true
+    }
+    return false
+}
+
+// kw_field_here asks that question of the cursor. A leftover synthetic `>` from
+// a split `>>` is not one of these names, so it answers no rather than being
+// looked up in the table.
+fn kw_field_here() -> bool {
+    if ps_vgt > 0 {
+        return false
+    }
+    return kw_usable_as_field(kd(ps_pos))
+}
+
+// dot_member builds what a `.` introduces: a field access, or a method call when
+// an argument list follows (with its own optional turbofish, `x.f::<T>(a)`,
+// whose types land in MethodCallExpr.GenericArgs). pt is the `.` token, which is
+// where stage-0 starts the node's base.
+//
+// The identifier arm and the keyword arm both build their node here. stage-0
+// repeats the same twenty lines for `expect(TokenIdent)` and for the keyword
+// branch, and two copies of a span rule and a turbofish rule are two chances to
+// drift; a keyword usable as a field name *is* a field name, so it gets the same
+// construction.
+fn dot_member(x: ast::Expr, pt: i64, name_i: i64) -> ast::Expr {
+    let name = text_of(name_i)
+    if !at("(") {
+        return mk(ast::Expr::FieldExpr(ast::FieldExpr {
+            base: ast::Base { s: span_from(pt) },
+            recv: one_expr(x),
+            field: name,
+        }), pt)
+    }
+    bump()
+    let raw = parse_call_args()
+    let ordered = arg_exprs(raw)
+    // The two shapes are built in their own branch rather than through a
+    // conditionally reassigned `let mut Vec` local, which this compiler
+    // miscompiled until goal #52.
+    if at("::") {
+        bump()
+        expect("[")
+        let tf = parse_tf_list("]")
+        return mk(ast::Expr::MethodCallExpr(ast::MethodCallExpr {
+            base: ast::Base { s: span_from(pt) },
+            recv: one_expr(x),
+            method: name,
+            args: ordered,
+            raw_args: raw,
+            generic_args: tf.types,
+        }), pt)
+    }
+    return mk(ast::Expr::MethodCallExpr(ast::MethodCallExpr {
+        base: ast::Base { s: span_from(pt) },
+        recv: one_expr(x),
+        method: name,
+        args: ordered,
+        raw_args: raw,
+        generic_args: new_types(),
+    }), pt)
+}
+
 // apply_postfix is applyPostfix: calls, field and tuple-field access, method calls
 // and indexing, each node's base starting at its operator token. The loop is
 // recursion over the expression built so far.
@@ -4065,46 +4162,20 @@ fn apply_postfix(x: ast::Expr) -> ast::Expr {
                 inner: one_expr(x),
             }), aw))
         }
+        // A keyword from pkg/parser's isKeywordUsableAsField names a field or a
+        // method here, because the preceding `.` forces field context:
+        // `input.fields[0].type` is a field called `type` and `x.fn()` a method
+        // called `fn`. Without this arm a derive macro that reads a field's
+        // declared type (`body.push_type(first.type)`) was refused outright.
+        if kw_field_here() {
+            let name_i = ps_pos
+            bump()
+            return apply_postfix(dot_member(x, pt, name_i))
+        }
         if at("IDENT") {
             let name_i = ps_pos
             bump()
-            let name = text_of(name_i)
-            if at("(") {
-                bump()
-                let raw = parse_call_args()
-                let ordered = arg_exprs(raw)
-                // Optional turbofish after the argument list: `x.f[T](a)` is
-                // spelled `x.f::<T>(a)` here, and the types land in
-                // MethodCallExpr.GenericArgs. The two shapes are built in their
-                // own branch rather than through a conditionally reassigned
-                // `let mut Vec` local, which this compiler miscompiled until goal #52.
-                if at("::") {
-                    bump()
-                    expect("[")
-                    let tf = parse_tf_list("]")
-                    return apply_postfix(mk(ast::Expr::MethodCallExpr(ast::MethodCallExpr {
-                        base: ast::Base { s: span_from(pt) },
-                        recv: one_expr(x),
-                        method: name,
-                        args: ordered,
-                        raw_args: raw,
-                        generic_args: tf.types,
-                    }), pt))
-                }
-                return apply_postfix(mk(ast::Expr::MethodCallExpr(ast::MethodCallExpr {
-                    base: ast::Base { s: span_from(pt) },
-                    recv: one_expr(x),
-                    method: name,
-                    args: ordered,
-                    raw_args: raw,
-                    generic_args: new_types(),
-                }), pt))
-            }
-            return apply_postfix(mk(ast::Expr::FieldExpr(ast::FieldExpr {
-                base: ast::Base { s: span_from(pt) },
-                recv: one_expr(x),
-                field: name,
-            }), pt))
+            return apply_postfix(dot_member(x, pt, name_i))
         }
         refuse("this field access")
     }

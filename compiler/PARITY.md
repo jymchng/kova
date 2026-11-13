@@ -436,6 +436,41 @@ which one it speaks:
   (was 8) now all parse — and the pattern group is down to the type-argument list
   inside a pattern that is still refused.
 
+  The keyword-as-member landing closed the last field-access refusal but one, and
+  the largest single file in the corpus. A `.` settles what follows it: nothing
+  but a member name can, so stage-0 keeps a list of keywords that may name a
+  field or a method (`isKeywordUsableAsField`, thirty-one spellings from `type`
+  to `extern`) and builds the same `FieldExpr` — or `MethodCallExpr` with its own
+  optional turbofish — that an identifier would build. This driver demanded
+  `IDENT` and refused the rest, which is why `test_derive_push_type.kova`, a
+  derive macro reading `first.type` through `push_type`, could not be parsed at
+  all. Measured with both sides rebuilt from this tree by
+  `scripts/parity-corpus.py --rebuild` (857 files): `same=730 diverge=80
+  refused=47 crash=0`, against the `same=729 diverge=80 refused=48` quoted above,
+  so the only file that moved is the derive fixture, from refused to
+  byte-identical. `refused` falls 48 -> 47 and the field-access group 2 -> 1; the
+  remaining refusal is `test_tuple_nested_field_float.kova`, whose `x.0.5f32` is
+  a *float* in field position and is supposed to stay refused (stage-0 reports
+  E-PARSE-006 for it, and the split-float rule that reads `c.0.0` declines a
+  suffixed text for exactly that reason).
+
+  The order of the postfix arms is the part that is easy to get wrong, so it is
+  worth stating: tuple index (`INT`), then the split float of `t.0.0`, then
+  `.await` as an `AwaitExpr` — `await` is on the usable list *and* is the async
+  postfix, so asking the keyword question first would turn `f().await.type` into
+  a field named `await` — then the keyword-as-field arm, then `IDENT`, and only
+  then the refusal. The identifier and keyword arms now share one construction
+  (`dot_member`), because two copies of a span rule and of the
+  argument-list/turbofish rule are two chances to drift. `pkg/harness/
+  frontend_parity_keyword_fields_test.go` pins each of those orders in `MODE
+  both` against stage-0 — the whole list one field access per keyword, the
+  derive shape, chained keyword members, a keyword method call, a keyword method
+  call with a turbofish, `await` before a keyword, the three identifier shapes
+  that were lifted into the shared construction, and the three keywords that are
+  deliberately *not* usable as members (`loop`, `try`, `dyn`), which stay
+  E-PARSE-006 on the reference side and refusals here — plus the derive fixture
+  itself byte for byte, so the file the goal names cannot regress.
+
   The angle-list landing closed the last `>`-in-a-type-list refusal, and the
   match-arm span rule closed with it. Measured with one baseline driver built
   from `d6366de` in a `git worktree` and one from this tree, over the same 857
