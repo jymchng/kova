@@ -446,9 +446,20 @@ which one it speaks:
   derive macro reading `first.type` through `push_type`, could not be parsed at
   all. Measured with both sides rebuilt from this tree by
   `scripts/parity-corpus.py --rebuild` (857 files): `same=730 diverge=80
-  refused=47 crash=0`, against the `same=729 diverge=80 refused=48` quoted above,
-  so the only file that moved is the derive fixture, from refused to
-  byte-identical. `refused` falls 48 -> 47 and the field-access group 2 -> 1; the
+  refused=47 crash=0`. The same command over a `git worktree` pinned at the
+  parent commit `e213117` reports `same=728 diverge=81 refused=48 crash=0`, and
+  comparing the two `--json` row sets per file names exactly two files whose
+  classification moved: `test_derive_push_type.kova` (refused -> same), which is
+  this change, and `tests/integration/test_vec_algorithms.kova` (diverge ->
+  same), which is the flapping fixture of the determinism goals and not a result
+  of this change — six runs of this driver on it gave six hashes
+  (968adeeb/c5f59bfe/a3951e62/7657bed9/c1e0a19b/a3ddb52b) and four runs of the
+  `e213117` driver gave three (968adeeb/7c1525c6/e0fb616f/968adeeb) against a
+  reference hash of 968adeeb, so it agrees with stage-0 whenever the parse happens
+  to be warm. Excluding that one, the delta is exactly the derive fixture, which
+  is why the `same` column reads 730 here and 729 in a run that caught the flap in
+  its `diverge` column. `refused` falls 48 -> 47 and the field-access group
+  2 -> 1 in the two histograms; the
   remaining refusal is `test_tuple_nested_field_float.kova`, whose `x.0.5f32` is
   a *float* in field position and is supposed to stay refused (stage-0 reports
   E-PARSE-006 for it, and the split-float rule that reads `c.0.0` declines a
