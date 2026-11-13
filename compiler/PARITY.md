@@ -199,17 +199,17 @@ which one it speaks:
   into a scratch directory outside the repository, refusing to run against a
   binary older than the sources it must reflect, and printing the commit and
   both build times before the counts. At this commit, one `--rebuild` run over
-  the 857 corpus files reports `same=723 diverge=81 refused=53 crash=0`, and the
+  the 857 corpus files reports `same=729 diverge=80 refused=48 crash=0`, and the
   only fixture that still moves between runs is
   `tests/integration/test_vec_algorithms.kova` — measured this turn, eight
   consecutive runs of the driver on that one file produced six different dumps,
   which is the known nondeterminism the caveat below tracks — so no count here
-  should be read as more exact than +/- one fixture. The 53 refusals are the
-  unwritten grammar: 16 expression-position forms, 12 escape sequences, 7 field
-  accesses, 4 byte-string literals, the 4 backslashes and 1 lone brace the
-  f-string guards refuse, 3 type-argument lists in a pattern, 2 patterns, and one
-  each of a `const` statement in statement position, an empty angle-bracket list,
-  a bare `{` and an `async` statement — and none of
+  should be read as more exact than +/- one fixture. The 48 refusals are the
+  unwritten grammar: 16 expression-position forms, 12 escape sequences, 4
+  byte-string literals, the 4 backslashes and 1 lone brace the f-string guards
+  refuse, 3 type-argument lists in a pattern, 2 field accesses, 2 patterns, and
+  one each of a `const` statement in statement position, an empty angle-bracket
+  list, a bare `{` and an `async` statement — and none of
   the 857 crashes. The `same=171 diverge=17` this chapter once reported for the
   first slice came from a driver frozen in `/root/gotmp`, not from the commit
   under discussion, and is superseded by the numbers above. The divergences are
@@ -227,8 +227,10 @@ which one it speaks:
   description belongs to that measurement, not to `ccad0f3`: which class each of
   the current divergences falls into is what the goals that close them have to
   re-measure. `tests/acceptance/ergonomics_slicing/main.kova` still
-  desynchronises the whole dump at `ccad0f3`, which remains a parse difference
-  in the slice-tail (slice-index) family rather than a span one.
+  desynchronises the whole dump at `ccad0f3`. That sentence used to call the
+  cause a parse difference in the slice-tail family; measured at `bf5a54f` it is
+  not (every slice tail in the file parses), and the postfix-tail paragraph below
+  records what the first differing node actually is.
 
   The `if let`/`while let` landing closed eight refusals and no divergence (485
   from 477 byte-identical, 280 refusals from 288): every such fixture now dumps
@@ -418,15 +420,16 @@ which one it speaks:
 
   The largest refusal groups name the grammar still missing, in the order the
   script prints them, measured over the 857 corpus files with both sides rebuilt
-  from this tree by `scripts/parity-corpus.py --rebuild` (`same=723 diverge=81
-  refused=53 crash=0`; the report header names `d6366de (dirty)` because the
+  from this tree by `scripts/parity-corpus.py --rebuild` (`same=729 diverge=80
+  refused=48 crash=0`; the report header names `bf5a54f (dirty)` because the
   measurement is of the working tree that is this commit): “this expression”
-  (16), an escape sequence in a string literal (12), a field access (7), a
-  backslash in an interpolation body (4, the f-string guard below), a byte-string
-  literal (4), a type-argument list in a pattern (3), a pattern (2), and one each
-  for a `const` declaration in statement position, an empty angle-bracket
+  (16), an escape sequence in a string literal (12), a backslash in an
+  interpolation body (4, the f-string guard below), a byte-string literal (4), a
+  type-argument list in a pattern (3), a field access (2), a pattern (2), and one
+  each for a `const` declaration in statement position, an empty angle-bracket
   type-argument list, a `}` that closes no interpolation, the token `{`, and an
-  `async` statement. Seven groups this paragraph used to list are gone outright —
+  `async` statement. One group is down by five of its seven files, the field
+  access, and seven earlier groups are gone outright —
   a keyword in expression position (was 76), f-string interpolation (was 231),
   closures (was 42), the array repeat form (was 10), the four comprehension forms
   (24 together), `if let` (7) and the token `>` in an angle-bracket type list
@@ -492,6 +495,52 @@ which one it speaks:
   `TestFrontendParityRefusesOutsideSlice` moved off the angle fixture, which is
   now one of the eleven curated fixtures this landing added to
   `frontend_parity_ast_test.go`, and names a byte-string literal instead.
+
+  The postfix-tail landing closed the rest of the field-access group and, with
+  it, the last postfix refusals: `c.0.0` and `expr.await`. Both are cases where
+  what follows the `.` is a token the lexer could not classify as a name.
+  `c.0.0` arrives as `c` `.` FLOAT("0.0") because the number rule cannot know
+  that the digits after the second dot continue a tuple-index chain rather than
+  form a fraction; the parser splits such a token into two `TupleFieldExpr`s
+  when both sides of its dot are plain decimal digit runs, giving each index a
+  span over its own digits (`span_between`, the one place a node's two ends both
+  fall inside one token), and leaves a genuine float to the field-access refusal
+  - `x.0.5f32` and `x.0e3` are still refused, because stage-0 answers them with
+  E-PARSE-006 and this parser has no diagnostic sink. `expr.await` is the
+  postfix spelling the async PRD writes: `await` is a keyword *and* a usable
+  field name, so the arm has to sit before the field arm, the node's base is the
+  `await` token's own span, and the postfix loop continues, which is why
+  `f().await.value` and `f().await.next()` parse.
+
+  Measured over the same 857 paths with both sides rebuilt from this tree:
+  `same=729 diverge=80 refused=48 crash=0`, against `same=723 diverge=81
+  refused=53` at `bf5a54f`. Five files moved from refused to byte-identical -
+  `test_tuple_nested_field`, `test_tuple_nested_field_range`,
+  `test_tuple_ref_field`, `test_async_await_spellings` and the acceptance program
+  `p4_01_async_await` - and one moved between `diverge` and `same`,
+  `tests/integration/test_vec_algorithms.kova`, which is the flapping fixture the
+  caveat above tracks and not a result of this change. `test_tuple_nested_field_float`
+  is still refused, correctly: stage-0 reports E-PARSE-006 for `x.0.5f32`, so a
+  node built here could not diff clean.
+
+  The goal that prompted this landing named two groups, and one of them was
+  already closed before the landing: it reported "the token `]` here" on seven
+  fixtures, but at `bf5a54f` six of those seven (`test_array_index_i32`,
+  `test_string_index`, `test_index_ref`, `test_compound_assign_single_eval`,
+  `test_while_let`, `ergonomics_match_guards`) were already byte-identical and
+  the seventh, `tests/acceptance/ergonomics_slicing/main.kova`, was a divergence
+  and not a refusal. Every slice tail those files use - `v[..]`, `v[..1]`,
+  `v[1..]`, `v[0..=1]`, `v[..=1]`, `v[1..3..2]`, `s[..0]` and a plain `v[i]` -
+  parses, so that half needed a pin rather than a production:
+  `pkg/harness/frontend_parity_postfix_test.go` now holds each shape, counting
+  the nodes because a byte diff alone cannot say which tail was read. The
+  divergence in `ergonomics_slicing/main.kova` is *not* a slice-tail parse
+  difference, contrary to the sentence this chapter used to carry: its first
+  differing node is the `X` of an `ExprStmt` for `println(head)`, which this
+  driver dumps as the `Ident` for a `Vec::new[i32]` written thirty lines later -
+  a node built once and read back as another, the same family as the
+  conditionally reassigned `let mut Vec` miscompile and the flapping fixture, and
+  it is measured per file by the corpus sweep rather than explained here.
 
   The f-string landing is the largest single step this corpus has taken, so it
   is worth recording what happened to the 231 files rather than only the total.

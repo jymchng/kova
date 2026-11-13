@@ -266,6 +266,24 @@ fn span_from_pos(p: ast::Position) -> ast::Span {
     return ast::Span { start: p, end: cur_start() }
 }
 
+// span_between is a span whose ends both sit inside a single token. A split
+// float carries two tuple indexes and each one's span is a slice of that token,
+// so neither end can come from spanFrom (which ends at the next token).
+fn span_between(a: ast::Position, b: ast::Position) -> ast::Span {
+    return ast::Span { start: a, end: b }
+}
+
+// pos_adv moves a position n bytes/columns to the right. Only called for a
+// position inside one token, so the line never changes.
+fn pos_adv(p: ast::Position, n: i64) -> ast::Position {
+    return ast::Position {
+        file: p.file,
+        line: p.line,
+        column: p.column + n,
+        offset: p.offset + n,
+    }
+}
+
 // span_from_base is spanFromExpr: a span starting where an already-built
 // expression starts.
 fn span_from_base(b: ast::Base) -> ast::Span {
@@ -3843,6 +3861,59 @@ fn int_of_digits(s: &str) -> i64 {
     return acc
 }
 
+// split_dot is the index of the dot in a FLOAT token whose text is exactly
+// `<digits>.<digits>`, or -1 for any other token.
+//
+// `t.0.0` reaches the parser as `t` `.` FLOAT("0.0"): the number rule cannot
+// know that the digits after the second dot continue a tuple-index chain rather
+// than form a fraction, so the parser reinterprets the token as two indexes.
+// Only a text of the shape `<digits>.<digits>` qualifies - a genuine float
+// carries a fractional, exponent or suffix part (`0.5f32`, `0.0e3`) and is left
+// to the ordinary field-access refusal - which is exactly the test
+// pkg/parser's splitTupleIndexFloat makes.
+fn split_dot(s: &str) -> i64 {
+    let n = byte_len(s)
+    let mut d: i64 = -1
+    let mut i: i64 = 0
+    while i < n {
+        let c = byte_at(s, i) as i64
+        if c == 46 {
+            if d >= 0 {
+                return 0 - 1
+            }
+            d = i
+        } else if c < 48 || c > 57 {
+            return 0 - 1
+        }
+        i = i + 1
+    }
+    if d <= 0 || d >= n - 1 {
+        return 0 - 1
+    }
+    return d
+}
+
+// split_tuple_fields turns the `0.0` of `t.0.0` into `(t.0).0`, in source
+// order. Each index carries its own span inside the token - the digits on its
+// side of the dot - so a "tuple index out of range" diagnostic underlines the
+// offending index rather than the whole `0.0`.
+fn split_tuple_fields(x: ast::Expr, i: i64, d: i64) -> ast::Expr {
+    let s = text_of(i)
+    let s0 = pos_start(i)
+    let dotp = pos_adv(s0, d)
+    let outer = mkp(ast::Expr::TupleFieldExpr(ast::TupleFieldExpr {
+        base: ast::Base { s: span_between(s0, dotp) },
+        recv: one_expr(x),
+        idx: int_of_digits(s[0..d]),
+    }), s0)
+    let right_start = pos_adv(dotp, 1)
+    return mkp(ast::Expr::TupleFieldExpr(ast::TupleFieldExpr {
+        base: ast::Base { s: span_between(right_start, pos_end(i)) },
+        recv: one_expr(outer),
+        idx: int_of_digits(s[d + 1..byte_len(s)]),
+    }), right_start)
+}
+
 // apply_postfix is applyPostfix: calls, field and tuple-field access, method calls
 // and indexing, each node's base starting at its operator token. The loop is
 // recursion over the expression built so far.
@@ -3972,6 +4043,27 @@ fn apply_postfix(x: ast::Expr) -> ast::Expr {
                 recv: one_expr(x),
                 idx: int_of_digits(text_of(t_i)),
             }), pt))
+        }
+        // `t.0.0` arrived as FLOAT("0.0"); split it into two tuple indexes.
+        if at("FLOAT") {
+            let ft = ps_pos
+            let d = split_dot(text_of(ft))
+            if d > 0 {
+                bump()
+                return apply_postfix(split_tuple_fields(x, ft, d))
+            }
+            refuse("this field access")
+        }
+        // `expr.await`: the postfix spelling from the async PRD. `await` is a
+        // keyword, so it has to be recognised before the field arm; the loop
+        // keeps going, so `f().await.value` still parses.
+        if at("await") {
+            let aw = ps_pos
+            bump()
+            return apply_postfix(mk(ast::Expr::AwaitExpr(ast::AwaitExpr {
+                base: ast::Base { s: tok_span(aw) },
+                inner: one_expr(x),
+            }), aw))
         }
         if at("IDENT") {
             let name_i = ps_pos
