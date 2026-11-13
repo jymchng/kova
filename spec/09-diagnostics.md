@@ -270,7 +270,7 @@ knows to look at a call's argument list. The areas and their scopes are:
 | `STR` | raw and byte string literals | 2 |
 | `TRAIT` | trait contracts and object safety | 4 |
 | `TRY` | `try`/`catch`/`finally` | 4 |
-| `TYPE` | types and type checking | 43 |
+| `TYPE` | types and type checking | 44 |
 | `UNPACK` | destructuring | 4 |
 | `USE` | imports, re-exports, visibility | 6 |
 | `WHERE` | `where` clauses | 4 |
@@ -520,12 +520,12 @@ condition, not the exact rendered message, which may be reworded.
 | STR — String literals | 2 | 2 | 0 |
 | TRAIT — Traits and dynamic dispatch | 4 | 4 | 0 |
 | TRY — `try`/`catch`/`finally` | 4 | 3 | 1 |
-| TYPE — Types | 43 | 43 | 0 |
+| TYPE — Types | 44 | 44 | 0 |
 | UNPACK — Destructuring | 4 | 4 | 0 |
 | USE — Imports and visibility | 6 | 6 | 0 |
 | WHERE — `where` clauses | 4 | 4 | 0 |
 | WITH — `with` statements | 5 | 4 | 1 |
-| **Total** | **346** | **339** | **7** |
+| **Total** | **347** | **340** | **7** |
 
 The totals are the codes the registry declares, counted from
 `pkg/diagnostics/codes.go`. A retired area is not counted: the seven
@@ -1023,6 +1023,7 @@ correct.
 | `E-TYPE-042` | error | where predicate in <text> evaluated to false |
 | `E-TYPE-043` | error | the suffix <text> is not a float literal suffix (only f32 and f64 are accepted), so <text> has type f64 |
 | `E-TYPE-044` | error | the operator of a compound assignment <text> has no meaning for the type of its target, <text>, which has no arithmetic for it |
+| `E-TYPE-045` | error | cannot cast <text> to <text>: `as` converts numbers (every integer width, `char`, f16/f32/f64) and addresses (`&T`/`*T`) only, and the operand or the target is neither |
 
 ### A.30 UNPACK — Destructuring
 

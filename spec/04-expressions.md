@@ -174,10 +174,13 @@ computed one).
 
 ### 4.7 Casts
 
-`e as T` is an explicit conversion. The result has type `T`. Numeric casts
-follow the matrix in chapter 03 §8.5. The checker does not validate non-numeric
-casts; a conforming program MUST use `as` only for numeric conversions and for
-reference-to-pointer conversion.
+`e as T` is an explicit conversion. The result has type `T`. A cast is valid
+exactly when the implementation has a conversion for the pair: a number to a
+number (every integer width, `char` and `f16`/`f32`/`f64`), an address (`&T`,
+`*T`) to an address, or an address to and from an integer. Everything else —
+`"x" as char`, `true as char`, `1 as String`, `() as u8` — is `E-TYPE-045`,
+reported once at the cast; chapter 03 §8.5 has the full matrix and the
+float-truncation rule.
 
 ## 5. Calls
 
@@ -756,7 +759,9 @@ The principal expression diagnostics are:
     them.
 12. **Integer overflow and division by zero are not trapped**; division by zero
     is undefined behavior at the LLVM level.
-13. **`as` is unchecked for non-numeric conversions.**
+13. **`as` rejects a pair with no conversion** (`E-TYPE-045`); a cast between
+    two identical aggregates is rejected along with the rest, because aggregate
+    identity is not proved.
 
 ## 14. Implementation evidence
 

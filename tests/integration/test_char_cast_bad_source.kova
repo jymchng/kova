@@ -1,0 +1,22 @@
+// A cast to `char` whose source has no conversion is rejected at check time.
+//
+// Both of these used to pass `./kova check` and then die in llc, because the
+// checker resolved the target type of an `as` and validated nothing about the
+// pair: the string literal emitted a two-word `{ ptr, i64 }` into the i32 slot
+// of the char, and `true` emitted `store i32 true` ("constant expression type
+// mismatch: got type 'i1' but expected 'i32'"). The rule is now stated once
+// (E-TYPE-045): a cast to `char` takes an integer of any width, a `char` or a
+// float, and names the source type when the source is something else.
+
+fn from_a_string() -> char {
+    return "x" as char
+}
+
+fn from_a_bool() -> char {
+    return true as char
+}
+
+fn main() {
+    println(from_a_string())
+    println(from_a_bool())
+}

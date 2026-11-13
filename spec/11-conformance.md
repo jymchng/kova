@@ -341,7 +341,11 @@ fix a deviation only by updating the affected chapter and this list.
 4. Function-pointer assignability is not structural in `let`/assignment; any
    `fn` type is assignable to any other. Closure-to-`fn` coercions do check the
    signature.
-5. `as` is unchecked for non-numeric conversions.
+5. `as` was unchecked for non-numeric conversions; it is now validated, so a
+   cast pair the backend has no conversion for is `E-TYPE-045` instead of a
+   module llc rejects (`"x" as char`, `true as char`) or a value read from an
+   uninitialised slot (`() as char`). A cast to an aggregate is rejected rather
+   than emitted as a pass-through, even when the two aggregates are identical.
 6. `null` parses but is unresolved; there is no null value.
 7. Pointers cannot be dereferenced; `*T` is an opaque address type.
 8. Struct and enum bounds are not enforced at instantiation; function and

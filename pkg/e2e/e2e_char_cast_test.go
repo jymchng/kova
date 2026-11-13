@@ -3,6 +3,8 @@ package e2e
 import (
 	"strings"
 	"testing"
+
+	"github.com/kova/kova-compiler/pkg/diagnostics"
 )
 
 // `as char`, at the IR level.
@@ -129,5 +131,119 @@ fn main() {
 	}
 	if !strings.Contains(body, "uitofp i32") || !strings.Contains(body, "to double") {
 		t.Errorf("expected a char converted to f64 through uitofp:\n%s", body)
+	}
+}
+
+// `as char` at check time, not only at emission.
+//
+// The tests above read the IR, which means they can only fail for a program the
+// checker accepted. Two sources it accepted had no conversion at all, so they
+// never reached a correct module: `let c: char = "x" as char` emitted a
+// two-word `{ ptr, i64 }` into the i32 slot of the char and llc rejected the
+// store, and `true as char` emitted `store i32 true` ("constant expression type
+// mismatch: got type 'i1' but expected 'i32'"). Casts of both were diagnosed
+// in sema as E-TYPE-045 instead: a cast to `char` takes an integer of any
+// width, a `char` or a float, and nothing else.
+
+// charCastProgram wraps a cast statement in a program that declares one value
+// of every type a cast used to accept silently.
+func charCastProgram(stmt string) string {
+	return `
+extern "C" fn malloc(n: usize) -> *u8;
+struct S { n: i32 }
+fn mk() -> String { let s: String = "x"; return s }
+fn main() {
+    let p: *u8 = malloc(1)
+    let mut v: Vec[i32] = Vec::new[i32]()
+    v.push(1)
+    let s: String = mk()
+    let t: (i32, i32) = (1, 2)
+    ` + stmt + `
+}
+`
+}
+
+// TestCharCastRejectsSourcesWithNoConversion pins the check-time half: the
+// program is rejected before codegen, with one rule-naming diagnostic that
+// names the source type and the accepted set.
+func TestCharCastRejectsSourcesWithNoConversion(t *testing.T) {
+	cases := []struct {
+		name string
+		stmt string
+		src  string
+	}{
+		{"string literal", `let c: char = "x" as char; println(c)`, "&str"},
+		{"owned String", `let c: char = s as char; println(c)`, "String"},
+		{"bool", `let c: char = true as char; println(c)`, "bool"},
+		{"unit", `let c: char = () as char; println(c)`, "()"},
+		{"pointer", `let c: char = p as char; println(c)`, "*u8"},
+		{"struct", `let c: char = S { n: 1 } as char; println(c)`, "S"},
+		{"vec", `let c: char = v as char; println(c)`, "Vec<i32>"},
+		{"tuple", `let c: char = t as char; println(c)`, "(i32, i32)"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := CompileFail(t, charCastProgram(tc.stmt))
+			if !HasErrorContaining(r.Bag, "cannot cast "+tc.src+" to char") {
+				t.Fatalf("expected a diagnostic naming the source type %s, got: %v", tc.src, r.Bag.All())
+			}
+			if !HasErrorContaining(r.Bag, "takes an integer of any width, a `char` or a float (f16, f32 or f64)") {
+				t.Errorf("the diagnostic must name the accepted set, got: %v", r.Bag.All())
+			}
+			// One diagnostic, at the cast: the annotation it is written in must
+			// not report the consequence a second time.
+			if n := len(r.Bag.Errors()); n != 1 {
+				t.Errorf("expected exactly 1 error, got %d: %v", n, r.Bag.Errors())
+			}
+			for _, d := range r.Bag.All() {
+				if d.Code != diagnostics.EType045 {
+					t.Errorf("unexpected diagnostic %s: %s", d.Code, d.Message)
+				}
+			}
+			if r.HasIR || r.LLVMIR != "" {
+				t.Error("a rejected cast still reached codegen")
+			}
+		})
+	}
+}
+
+// TestCharCastAcceptedSourcesEmitConsistentStores is the other direction of
+// "nothing that passes check can fail in llc": every source a char cast does
+// accept is compiled, and the module is put through the store-type resolver
+// (the rule llc's verifier applies) so a value of one width can never be stored
+// into a slot of another without the test saying so.
+func TestCharCastAcceptedSourcesEmitConsistentStores(t *testing.T) {
+	r := CompileOK(t, charCastProgram(`
+    let c1: char = 65 as char
+    let c2: char = 65u8 as char
+    let c3: char = 65i8 as char
+    let c4: char = 65u16 as char
+    let c5: char = 65i16 as char
+    let c6: char = 65u32 as char
+    let c7: char = 65i32 as char
+    let c8: char = 65u64 as char
+    let c9: char = 65i64 as char
+    let c10: char = 65usize as char
+    let c11: char = 65isize as char
+    let c12: char = 'A' as char
+    let f16v: f16 = 65.0 as f16
+    let c13: char = f16v as char
+    let f32v: f32 = 65.5 as f32
+    let c14: char = f32v as char
+    let f64v: f64 = 65.5 as f64
+    let c15: char = f64v as char
+    println(c1); println(c2); println(c3); println(c4); println(c5)
+    println(c6); println(c7); println(c8); println(c9); println(c10)
+    println(c11); println(c12); println(c13); println(c14); println(c15)
+`), true)
+	if r.LLVMIR == "" {
+		t.Fatal("no IR was emitted for a program whose casts are all valid")
+	}
+	mismatches, unknown := irStoreTypeReport(r.LLVMIR)
+	for _, m := range mismatches {
+		t.Errorf("store type mismatch: %s", m)
+	}
+	if len(unknown) > 0 {
+		t.Logf("%d store value(s) came from an opcode the resolver does not model: %v", len(unknown), unknown)
 	}
 }

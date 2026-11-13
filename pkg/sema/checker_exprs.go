@@ -1679,6 +1679,23 @@ func (c *checker) checkExpr(e ast.Expr) Expr {
 	case *ast.CastExpr:
 		x := c.checkExpr(v.X)
 		ty := c.resolveType(v.Type)
+		// Resolving the target is not enough: the backend has conversions only
+		// for the numeric pairs and the address pairs, and passes everything
+		// else through unchanged, so `"x" as char` and `true as char` used to
+		// type-check and then fail in llc. The rule lives in one place
+		// (checker_cast.go) so sema and the emitter's matrix cannot drift.
+		srcTy := x.Type()
+		if srcTy == nil {
+			// A unit expression carries no type of its own (UnitLit.Type is
+			// nil: unit is "no value"), which is also how an already-reported
+			// expression looks. Naming unit here is what makes `() as char`
+			// a diagnosed cast instead of one the backend compiles into a
+			// read of whatever the slot held.
+			if _, isUnit := x.(*UnitLit); isUnit {
+				srcTy = c.prog.Types.Unit
+			}
+		}
+		c.checkCast(v.S, srcTy, ty)
 		return &CastExpr{SpanV: v.S, X: x, Ty: ty}
 	case *ast.TupleFieldExpr:
 		recv := c.checkExpr(v.Recv)

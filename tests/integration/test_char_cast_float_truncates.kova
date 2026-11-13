@@ -1,0 +1,32 @@
+// A float source cast to a char truncates toward zero (spec/03 section 8.5).
+//
+// `char` takes part in the numeric conversion matrix as the 32-bit code point,
+// so a float-to-char cast is `fptoui double ... to i32` (char is unsigned at
+// that width). `fptoui` rounds toward zero, so 1.5 becomes U+0001 and 65.9
+// becomes 'A' - it does not round to the nearest code point. This fixture pins
+// that answer: the cast used to be unreachable (only integer sources were
+// tested) and is now checked like every other numeric pair, so the truncation
+// is part of the language rather than an accident of the lowering.
+
+fn main() {
+    // U+0001, printed as its code point: a control character in a .expected
+    // file would be unreadable.
+    let control: char = 1.5 as char
+    println(control as i32)
+
+    // 65.9 truncates to 65, 'A'.
+    let letter: char = 65.9 as char
+    println(letter)
+
+    // An exact float value is unchanged.
+    let exact: char = 66.0 as f64 as char
+    println(exact)
+
+    // A float32 source goes through the same conversion.
+    let narrow: f32 = 67.75 as f32
+    println(narrow as char)
+
+    // And the round trip back to an integer keeps the truncated value.
+    let back: i32 = (68.99 as f64) as char as i32
+    println(back)
+}

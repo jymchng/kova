@@ -665,9 +665,32 @@ everywhere; a program that wants a specific width SHOULD write an explicit
 
 ### 8.5 Explicit conversions with `as`
 
-`expr as T` is an explicit conversion. The checker resolves `T` and gives the
-expression type `T`; it does not validate that the conversion is meaningful.
-The backend implements numeric conversions:
+`expr as T` is an explicit conversion. The checker resolves `T`, gives the
+expression type `T`, and validates the pair: a cast is accepted exactly when the
+implementation converts it, and anything else is `E-TYPE-045`, reported once at
+the cast, naming the source type, the target type and the set a cast accepts.
+
+The accepted pairs are:
+
+- number to number: every integer width, `char` and the floats `f16`, `f32`,
+  `f64`, in any combination;
+- address to address: `&T` to `*U`, `*T` to `&U`, `*T` to `*U` (a bitcast, or no
+  instruction when the pointee types already agree);
+- address to integer and integer to address (`ptrtoint` / `inttoptr`).
+
+A `char` is a number for these purposes, not an address: `p as char` and
+`c as *u8` are `E-TYPE-045` even though `p as i32` is accepted. A boolean, a
+string (`&str`, `String`, a slice), the unit value, a function value, a closure,
+a trait object, a future and any aggregate (`[T; N]`, `Vec<T>`, `Set<T>`,
+`HashMap<K, V>`, a tuple, a struct, an enum, `Option<T>`, `Result<T, E>`) are
+neither numbers nor addresses, so a cast from or to one of them is `E-TYPE-045`:
+there is no run-time representation to convert, and passing the value through
+unchanged is what made `"x" as char` and `() as char` compile into a store of
+the wrong width or a read of an uninitialised slot. A cast whose operand or
+target is a type parameter (or an unreduced associated type) is accepted, because
+what it stands for is only known when the item is instantiated.
+
+The backend implements these conversions as:
 
 - integer to integer: `trunc` when narrowing, `sext`/`zext` when widening, and
   no instruction when the widths match (a same-width signedness change);
@@ -675,7 +698,8 @@ The backend implements numeric conversions:
 - float to integer: `fptosi` for a signed target, `fptoui` for an unsigned
   target;
 - float to float: `fpext` when widening, `fptrunc` when narrowing;
-- any other pair: the value is passed through unchanged.
+- any other pair: no conversion exists, so the cast is rejected at check time
+  (`E-TYPE-045`) and never reaches the backend.
 
 `char` takes part in this matrix as the 32-bit integer that holds its code point,
 in both directions: `65u8 as char`, `67i64 as char` and `(69.0 as f64) as char`
@@ -684,10 +708,15 @@ emit the same extension, truncation or float conversion an `i32` target would
 `c as i64`, `c as u8` and `c as f64` convert away from that width. A cast to
 `char` therefore always ends in a 32-bit value, whatever width its operand had.
 
-The last case means that a non-numeric `as` (for example `1 as String`) is
-accepted by the checker but has no defined semantics. Conforming programs MUST
-use `as` only for numeric conversions and for the reference-to-pointer
-conversion that produces a `*T`. Chapter 11 records this gap.
+A float source is truncated toward zero, because that is what the conversion
+instruction (`fptoui`, as `char` is unsigned at that width) does: `1.5 as char`
+is U+0001 and `65.9 as char` is U+0041 (`'A'`), not the nearest code point.
+There is no rounding and no range check. A negative or out-of-range float has no
+defined result (`fptoui` outside its range is poison in LLVM), so a conforming
+program MUST NOT cast a float outside `0 ..= 0x10FFFF` to `char`.
+
+Because the checker validates the pair, a non-numeric `as` such as `1 as String`
+is rejected (`E-TYPE-045`) rather than accepted with no defined semantics.
 
 ### 8.6 Literal typing
 
@@ -877,8 +906,11 @@ implementation status.
 4. **Function-pointer assignability is not structural.** Any `fn` type is
    assignable to any other `fn` type in a `let` or assignment. Closure-to-`fn`
    coercions do check the signature. Programs SHOULD write the exact `fn` type.
-5. **`as` is unchecked.** A non-numeric cast is accepted and has no defined
-   semantics; use it only for numeric conversions and reference-to-pointer.
+5. **`as` is validated, not coerced.** A pair the backend has no conversion for
+   is `E-TYPE-045` (§8.5), so a cast never reaches the backend unchanged.
+   A cast between two identical aggregates is rejected too: the checker does not
+   prove aggregate identity, so `s as S` is an error even though the value needs
+   no conversion.
 6. **`null` is parsed but unresolved.** There is no null value.
 7. **Pointer dereference is checked loosely.** `*p` reads and `*p = v` stores at
    any depth (chapter 03 §4.5), but the checker does not prove that the address

@@ -1,0 +1,1 @@
+error[E-TYPE-045]: cannot cast &str to char: `as` to char takes an integer of any width, a `char` or a float (f16, f32 or f64), but &str is a string
