@@ -2007,7 +2007,20 @@ fn parse_type_body() -> ast::Type {
                 bump()
             }
             if angle {
-                expect(">")
+                // A nested list's closing `>` and this list's are one `>>` token
+                // to the lexer. stage-0 consumes that token as this list's close
+                // and pushes a synthetic `>` back for the list that encloses it,
+                // which is how `Pair<Vec<i32>>` closes both: ps_vgt carries the
+                // synthetic token and at()/bump()/cur_start() already honour it,
+                // so the enclosing list sees its `>` at the `>>` token's own
+                // start position, exactly as stage-0's pushBack'd token does.
+                if at(">>") {
+                    ps_vgt_i = ps_pos
+                    bump()
+                    ps_vgt = ps_vgt + 1
+                } else {
+                    expect(">")
+                }
             } else {
                 expect("]")
             }
@@ -2513,8 +2526,16 @@ fn parse_match_arm() -> ast::MatchArm {
     let guard: Vec<ast::Expr> = arm_guard()
     expect("=>")
     let body = parse_arm_body()
+    // stage-0 ends the arm span at `body.S.End` - the body *block's* own end -
+    // not at the token the cursor happens to sit on. The two differ whenever the
+    // block was synthesised around a single expression whose span stops before
+    // the cursor: `Ok(o) => match o { .. }` builds the MatchExpr's base right
+    // after its `{` (stage-0's parsePrimary match arm does the same), so the body
+    // end is the first arm's start while the cursor is past the closing `}`. A
+    // block-bodied arm is unaffected, because there the block's end is exactly
+    // the token after `}`.
     return ast::MatchArm {
-        span_: ast::Span { start: pos_start(start), end: cur_start() },
+        span_: ast::Span { start: pos_start(start), end: body.base.s.end },
         pattern: one_pattern(pat),
         guard: guard,
         body: one_block(body),
@@ -4790,11 +4811,20 @@ fn starts_upper(s: &str) -> bool {
     return c >= 65 as u8 && c <= 90 as u8
 }
 
-// parse_tf_list reads a type-argument list after its opening bracket, through
-// and including the terminator: `]` for `Name[T, 1]`, `>` for `Name::<T, 1>`.
-fn parse_tf_list(close: &str) -> TfList {
+// parse_tf_args reads the items of a type-argument list and stops in front of
+// its terminator: `]` for `Name[T, 1]`, `>` for `Name::<T, 1>`. An integer,
+// bool or string literal (or a negated one) is a comptime *value* argument and
+// fills TurbofishArgs only; everything else has to be a type and fills both
+// lists, which is what pkg/parser does in parseTurbofishMaybe and again in
+// parseAngleTypeArgs.
+//
+// A nested list's closing `>` and this list's arrive as one `>>` token, so a
+// list that closes on `>` also has to stop in front of `>>`; the close path
+// splits the token (see the NamedType golden-argument close and
+// parse_angle_tf_list).
+fn parse_tf_args(close: &str) -> TfList {
     let mut out = empty_tf()
-    while !at(close) && !at("EOF") {
+    while !at(close) && !at("EOF") && !(ttext(close, ">") && at(">>")) {
         let arg_i = ps_pos
         if tok_is_value_arg(arg_i) {
             let e = parse_expr()
@@ -4821,7 +4851,42 @@ fn parse_tf_list(close: &str) -> TfList {
         }
         bump()
     }
+    return out
+}
+
+// parse_tf_list reads a bracketed type-argument list after its opening `[`,
+// through and including the `]`.
+fn parse_tf_list(close: &str) -> TfList {
+    let out = parse_tf_args(close)
     expect(close)
+    return out
+}
+
+// parse_angle_tf_list is parseAngleTypeArgs: the `::<T, ..>` spelling of the
+// same list, with its `<` still unconsumed. Two differences from the bracketed
+// form are stage-0's own:
+//
+//   - a `>>` closes this list too (`if !closed && p.check(OpShr) { p.advance() }`),
+//     without a synthetic `>` left behind. That is the one place stage-0
+//     swallows a merged close instead of splitting it, so an enclosing list then
+//     finds no `>` and the file is refused on both sides; mirroring it keeps the
+//     port from accepting a shape stage-0 rejects.
+//   - an empty list (`Ok::<>(1)`) is inside the grammar but is reported as
+//     E-PARSE-021 ("an explicit type-argument list cannot be empty ...") and the
+//     list is left empty. This parser has no diagnostic sink (see PARITY.md), so
+//     it cannot reproduce that block: refuse rather than dump an `Ident` that
+//     stage-0 would have flagged.
+fn parse_angle_tf_list() -> TfList {
+    expect("<")
+    let out = parse_tf_args(">")
+    if at(">>") {
+        bump()
+    } else {
+        expect(">")
+    }
+    if ((out.raw.len()) as i64) == 0 {
+        refuse("an empty angle-bracket type-argument list")
+    }
     return out
 }
 
@@ -5044,15 +5109,42 @@ fn parse_macro_call() -> ast::Expr {
 // `Enum[i32]::Variant`), then the literal.
 fn parse_path_expr() -> ast::Expr {
     let start = ps_pos
+    let self_head = at("self") || at("Self")
     let mut parts: Vec<String> = new_strings()
     parts.push(text_of(ps_pos))
     bump()
     let mut tf = empty_tf()
+    let mut have_angle = false
     while at("::") {
         if k_is(ps_pos + 1, "<") {
+            // `Name::<T, ..>` - the angle spelling of the type-argument list,
+            // which stage-0 reads inside its path loop because the list stands
+            // exactly where a path segment would: `Ok::<i32, String>(42)` is the
+            // path `Ok`, then `::`, then the list, then the call. A `::`
+            // followed by `<` cannot be anything else, so no lookahead is
+            // needed and `a < b` is untouched.
+            //
+            // stage-0's own KwSelf/KwSelfType branch has no angle arm (it
+            // expects a path segment after every `::`), so `Self::<T>` is
+            // outside the grammar on both sides; refuse rather than accept a
+            // shape stage-0 reports and the port cannot reproduce.
+            if self_head {
+                refuse("an angle-bracket type-argument list after `self`/`Self`")
+            }
+            if have_angle {
+                refuse("a second angle-bracket type-argument list on one path")
+            }
             bump()
-            tf = parse_tf_list(">")
-            continue
+            tf = parse_angle_tf_list()
+            have_angle = true
+            // `Enum::<T>::Variant` keeps consuming the segments that follow the
+            // list, and then the path loop ends - stage-0 breaks out of its own
+            // loop here rather than re-testing for another `::<`.
+            while at("::") {
+                bump()
+                parts.push(text_of(expect_ident()))
+            }
+            break
         }
         bump()
         if at("IDENT") || at("self") || at("Self") || at("nova") || at("super") {
@@ -5063,6 +5155,13 @@ fn parse_path_expr() -> ast::Expr {
         refuse("this path segment")
     }
     if at("[") {
+        if have_angle {
+            // `Foo::<i32>[i32]` - two explicit lists for one constructor.
+            // stage-0 reports E-PARSE-021 ("has two explicit type-argument
+            // lists") and keeps the first, which this parser cannot reproduce
+            // without a diagnostic sink: refuse rather than silently prefer one.
+            refuse("two explicit type-argument lists on one path")
+        }
         let cand = parse_turbofish_maybe(starts_upper(parts.get(parts.len() - 1)))
         if ((cand.raw.len()) as i64) > 0 {
             tf = cand

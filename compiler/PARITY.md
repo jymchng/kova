@@ -199,17 +199,17 @@ which one it speaks:
   into a scratch directory outside the repository, refusing to run against a
   binary older than the sources it must reflect, and printing the commit and
   both build times before the counts. At this commit, one `--rebuild` run over
-  the 857 corpus files reports `same=706 diverge=88 refused=63 crash=0`, and the
+  the 857 corpus files reports `same=723 diverge=81 refused=53 crash=0`, and the
   only fixture that still moves between runs is
   `tests/integration/test_vec_algorithms.kova` — measured this turn, eight
   consecutive runs of the driver on that one file produced six different dumps,
   which is the known nondeterminism the caveat below tracks — so no count here
-  should be read as more exact than +/- one fixture. The 63 refusals are the
-  unwritten grammar: 16 expression-position forms, 12 escape sequences, 8
-  angle-bracket `>` lists, 7 field accesses, 4 byte-string literals, the 4
-  backslashes and 1 lone brace the new f-string guards refuse, 3 type-argument
-  lists in a pattern, 2 `::`, 2 patterns, and one each of a `const` statement, a
-  type, a bare `{` and an `async` statement — and none of
+  should be read as more exact than +/- one fixture. The 53 refusals are the
+  unwritten grammar: 16 expression-position forms, 12 escape sequences, 7 field
+  accesses, 4 byte-string literals, the 4 backslashes and 1 lone brace the
+  f-string guards refuse, 3 type-argument lists in a pattern, 2 patterns, and one
+  each of a `const` statement in statement position, an empty angle-bracket list,
+  a bare `{` and an `async` statement — and none of
   the 857 crashes. The `same=171 diverge=17` this chapter once reported for the
   first slice came from a driver frozen in `/root/gotmp`, not from the commit
   under discussion, and is superseded by the numbers above. The divergences are
@@ -418,20 +418,74 @@ which one it speaks:
 
   The largest refusal groups name the grammar still missing, in the order the
   script prints them, measured over the 857 corpus files with both sides rebuilt
-  from this tree by `scripts/parity-corpus.py --rebuild` (`same=706 diverge=88
-  refused=63 crash=0`; the report header names `f1fdd70 (dirty)` because the
+  from this tree by `scripts/parity-corpus.py --rebuild` (`same=723 diverge=81
+  refused=53 crash=0`; the report header names `d6366de (dirty)` because the
   measurement is of the working tree that is this commit): “this expression”
-  (16), an escape sequence in a string literal (12), the token `>` in an
-  angle-bracket type list (8), a field access (7), a backslash in an
-  interpolation body (4, the f-string guard below), a byte-string literal (4), a
-  type-argument list in a pattern (3), the token `::` (2), a pattern (2), and
-  one each for a `const` declaration in statement position, a type, a `}` that
-  closes no interpolation, the token `{`, and an `async` statement. Six groups
-  this paragraph used to list are gone outright — a keyword in expression
-  position (was 76), f-string interpolation (was 231), closures (was 42), the
-  array repeat form (was 10), the four comprehension forms (24 together) and
-  `if let` (7) now all parse — and the pattern group is down to the
-  type-argument list inside a pattern that is still refused.
+  (16), an escape sequence in a string literal (12), a field access (7), a
+  backslash in an interpolation body (4, the f-string guard below), a byte-string
+  literal (4), a type-argument list in a pattern (3), a pattern (2), and one each
+  for a `const` declaration in statement position, an empty angle-bracket
+  type-argument list, a `}` that closes no interpolation, the token `{`, and an
+  `async` statement. Seven groups this paragraph used to list are gone outright —
+  a keyword in expression position (was 76), f-string interpolation (was 231),
+  closures (was 42), the array repeat form (was 10), the four comprehension forms
+  (24 together), `if let` (7) and the token `>` in an angle-bracket type list
+  (was 8) now all parse — and the pattern group is down to the type-argument list
+  inside a pattern that is still refused.
+
+  The angle-list landing closed the last `>`-in-a-type-list refusal, and the
+  match-arm span rule closed with it. Measured with one baseline driver built
+  from `d6366de` in a `git worktree` and one from this tree, over the same 857
+  paths, with `--json` from both and the two row sets compared per file: ten
+  files moved from refused to byte-identical and seven from diverge to
+  byte-identical, so `refused` fell 63 -> 53, `diverge` 88 -> 81 and `same` 706
+  -> 723; the single same -> diverge row is
+  `tests/integration/test_vec_algorithms.kova`, the flapping fixture the caveat
+  above tracks, so the honest count is `same=722-723`. The ten are the eight
+  fixtures that spell `::<..>` — the three integration constructors with their
+  arity, nested, generic-function and cross-module variants, plus the two
+  acceptance programs — and `test_match_guards.kova` and
+  `test_match_semantics.kova`, which had been stopping on the same `>` token
+  inside a *type* written in the arm they end. The seven are the arm-span rule:
+  stage-0 ends a `MatchArm` at `body.S.End`, the body block's own end, not at
+  the token the cursor happens to sit on, and the two differ whenever the block
+  was synthesised around a single expression whose span stops before the cursor
+  (`Ok(o) => match o { .. }` builds the match's base right after its `{`), so
+  `program1_generic_constructors`, `program6_stdin_eof_loop`,
+  `test_generic_ctor_explicit`, `test_io_eof_nested_match`,
+  `test_match_arm_block_if`, `test_match_arm_block_if_no_value` and
+  `test_zero_sized_return` now dump byte-identically.
+
+  Two shapes drive the production itself, and both are places where a plausible
+  reading differs from stage-0's. `Enum::<T>::Variant` keeps consuming the path
+  segments that follow the list and then stops — stage-0 breaks out of its path
+  loop there rather than re-testing for another `::<` — so the list hangs off a
+  path that continues past it. And a nested list's `>` and the enclosing list's
+  arrive as one `>>` token, which is split in *type* position by
+  `parse_type_body` (it consumes the `>>` as this list's close and pushes a
+  synthetic `>` back for the enclosing list, carried in `ps_vgt` and honoured by
+  `at()`/`bump()`/`cur_start()`) but *swallowed* at an angle list's own
+  terminator, mirroring stage-0's `if !closed && p.check(OpShr) { p.advance() }`.
+  `Ok::<Vec<i32>>(1)` closes on the split and `Ok::<Vec[i32]>>(1)` on the
+  swallow; both are byte-identical, and both are pinned.
+
+  Three shapes are refused rather than ported, because stage-0 accepts the file
+  and reports a diagnostic this parser has no sink for: an empty list
+  (`Ok::<>(1)`, E-PARSE-021), two lists on one path (`Ok::<i32>[i32](1)`,
+  E-PARSE-021) and a list after `self`/`Self` (`Self::<i32>(1)`, E-PARSE-006 —
+  stage-0's `self` branch expects a path segment after every `::`, so the shape
+  is outside the grammar on both sides). `A::<7>(1)` needs no guard: stage-0's
+  own value-argument arm calls `parseExpr`, which reads `7 > (1)` as a
+  comparison and then wants a `>` that is not there (E-PARSE-006), and the port
+  stops on the same token. The refusal half is therefore recorded where the
+  divergence is: `pkg/harness/frontend_parity_angle_lists_test.go` compares six
+  programs byte for byte (including the two `>>` shapes and the untouched
+  `a < b`), asserts the argument *counts* a dump-only diff could not isolate
+  (`TurbofishTypeArgs: [2]`, `TurbofishArgs: [2]`), and holds each of the three
+  refusals to its exit code, its message and stage-0's diagnostic code.
+  `TestFrontendParityRefusesOutsideSlice` moved off the angle fixture, which is
+  now one of the eleven curated fixtures this landing added to
+  `frontend_parity_ast_test.go`, and names a byte-string literal instead.
 
   The f-string landing is the largest single step this corpus has taken, so it
   is worth recording what happened to the 231 files rather than only the total.

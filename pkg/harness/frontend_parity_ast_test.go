@@ -69,6 +69,28 @@ var parityASTFixtures = []parityASTFixture{
 		"calls with named arguments (`describe(2, port: 443)`), which the call production has to accept as written"},
 	{"tests/integration/test_trailing_return_string.kova",
 		"a function whose declared return type is `String` and whose body's trailing expression is a string literal -- the block's trailing-expression position"},
+	{"tests/integration/test_generic_ctor_angle_style.kova",
+		"the `::<..>` spelling of explicit type arguments on a variant constructor: `Ok::<i32, String>(42)`, `Some::<i32>(7)` and the call-less unit constructor `None::<i32>` -- the list sits where a path segment would, so the path loop has to read it there"},
+	{"tests/integration/test_generic_ctor_angle_style_nested.kova",
+		"an angle list whose argument is itself generic (`Ok::<Option<i32>, String>(Some::<i32>(5))`): the inner `>` must close the inner list and leave the outer one open, and the arm it sits in has a `match` as its body"},
+	{"tests/integration/test_generic_ctor_angle_style_arity.kova",
+		"an angle list whose argument count is wrong: the front end still fills the same two AST fields, so the arity verdict is sema's and not the parser's"},
+	{"tests/integration/test_generic_ctor_generic_fn.kova",
+		"an angle list in non-`let` positions: as an argument to a generic function (`describe(Ok::<i32, String>(5))`), inside a nested call (`id(Err::<i32, String>(\"nope\"))`) and in an arm body"},
+	{"tests/integration/test_generic_ctor_xmod/main.kova",
+		"an angle list built in the importing module (`Ok::<i32, String>(7)`) alongside values built by the other module's own angle list"},
+	{"tests/integration/test_generic_ctor_xmod/pair.kova",
+		"the module side of the pair above -- a declaration file with no entry point, dumped on its own"},
+	{"tests/acceptance/program1_generic_constructors_angle/main.kova",
+		"the whole generic-constructor program written the angle way, end to end"},
+	{"tests/acceptance/program1_generic_constructors_angle_arity.kova",
+		"the angle spelling with a deliberately wrong argument count"},
+	{"tests/integration/test_match_arm_block_if.kova",
+		"a match arm whose body is a block finishing with an `if`: the arm's span ends at the *block's* end, not at the token the cursor sits on"},
+	{"tests/integration/test_match_arm_block_if_no_value.kova",
+		"the same arm shape with no value in the block's tail, so the arm span is the block's and the statement's separately"},
+	{"tests/integration/test_io_eof_nested_match.kova",
+		"an arm whose body *is* a `match`, which stage-0 synthesises a one-expression block around: the arm ends at the inner match's own end, not past its closing `}`"},
 }
 
 // TestFrontendParityASTFirstSlice compares the Kova parser's `MODE both` and
@@ -134,9 +156,11 @@ func testASTFirstSliceInMode(t *testing.T, mode string) {
 // meaningful: the driver is declining a file it could otherwise have printed
 // half of. The guard has to name a construct the slice really does not cover, so
 // it moves whenever a production lands: it named an enum with tuple-variant
-// patterns until patterns were carried, then a closure, and now the
-// angle-bracket generic-argument spelling that `test_generic_ctor_angle_style`
-// writes.
+// patterns until patterns were carried, then a closure, then the angle-bracket
+// generic-argument spelling that `test_generic_ctor_angle_style` writes, and now
+// a **byte-string literal** -- `println(shout(b"GET"))` in
+// `tests/integration/test_byte_string_arg_as_str.kova`, whose byte string is the
+// first construct in the file the slice does not read.
 //
 // The closure fixture it named until the f-string landing was refused for the
 // wrong reason, and this is the lesson worth keeping: `test_closure_basic.kova`
@@ -146,11 +170,15 @@ func testASTFirstSliceInMode(t *testing.T, mode string) {
 // is a refusal; it only failed when the f-string production landed and the file
 // started parsing. A guard for "the slice does not cover X" therefore has to
 // name a fixture whose *first* unparseable construct is X, which is a property
-// of the fixture, not of the message.
+// of the fixture, not of the message. The angle-bracket fixture this guard named
+// until the angle-list landing was such a case from the other side: once the
+// spelling parsed, the file it named became one of the curated fixtures above,
+// and this test failed on the *success* branch with a full dump on stdout rather
+// than passing quietly -- which is how the guard is supposed to fail.
 func TestFrontendParityRefusesOutsideSlice(t *testing.T) {
 	root := repoRoot(t)
 	driver := frontendDriver(t)
-	target := filepath.Join(root, "tests/integration/test_generic_ctor_angle_style.kova")
+	target := filepath.Join(root, "tests/integration/test_byte_string_arg_as_str.kova")
 	if _, err := os.Stat(target); err != nil {
 		t.Fatalf("the refusal fixture is missing: %v", err)
 	}
