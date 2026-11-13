@@ -139,6 +139,14 @@ func (e *Emitter) emitArrayRepeatFill(arrPtr, arrLL, elemLL, val string, n int) 
 // because there is no value at all and its enclosing block is terminated; the
 // callers that need to know about divergence keep checking for "".
 func (e *Emitter) lowerExpr(ex sema.Expr) string {
+	// Every expression reaches the backend through here, so this is where an
+	// unresolved type is caught: a nil type means the checker left something
+	// undecided, and emitting nothing for it would drop a value the source
+	// wrote (see emitter_failures.go). Naming the node and the position makes
+	// the compiler bug findable; `Err` turns it into E-CG-001.
+	if ex != nil && ex.Type() == nil {
+		e.failUntyped(ex, "an expression")
+	}
 	val := e.lowerExprInner(ex)
 	if val == "" && ex != nil && e.llvmType(ex.Type()) == "{}" {
 		return "undef"
@@ -532,6 +540,14 @@ func (e *Emitter) lowerExprInner(ex sema.Expr) string {
 				}
 				f := variant.Fields[i]
 				if f.Type == nil {
+					// The payload slot has no type, so the argument has no
+					// width or layout to be stored at and used to be skipped
+					// here: the enum value was built with a field the source
+					// wrote still undefined. Recorded, so the CLI reports
+					// E-CG-001 (emitter_failures.go).
+					e.failLowering(fmt.Sprintf("payload field %d of variant `%s`", i, variant.Name),
+						exprNodeName(a), exprSpan(a),
+						"the variant's field has no resolved type, so the argument has nowhere to be stored")
 					continue
 				}
 				val := e.lowerExpr(a)

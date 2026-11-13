@@ -248,6 +248,7 @@ knows to look at a call's argument list. The areas and their scopes are:
 | `BORROW` | moves, borrows, initialization, closure escape — retired: the numbers stay reserved and no code is emitted (A.4) | 0 |
 | `BYTES` | byte strings used as text | 1 |
 | `CALL` | calls, methods, builtins, patterns, field access, unknown names | 121 |
+| `CG` | codegen lowering: a construct the backend cannot lower | 1 |
 | `CLI` | command-line driver and external tools | 6 |
 | `CONST` | constants and const generics | 11 |
 | `CONV` | `?` error conversion and `From` impls | 13 |
@@ -498,6 +499,7 @@ condition, not the exact rendered message, which may be reworded.
 | ASYNC — Async/await | 2 | 2 | 0 |
 | BYTES — Byte strings | 1 | 1 | 0 |
 | CALL — Calls, methods, patterns, and builtins | 121 | 120 | 1 |
+| CG — Codegen lowering | 1 | 1 | 0 |
 | CLI — Command-line driver | 6 | 6 | 0 |
 | CONST — Constants and const generics | 11 | 11 | 0 |
 | CONV — Error conversion (`?` and `From`) | 13 | 13 | 0 |
@@ -525,7 +527,7 @@ condition, not the exact rendered message, which may be reworded.
 | USE — Imports and visibility | 6 | 6 | 0 |
 | WHERE — `where` clauses | 4 | 4 | 0 |
 | WITH — `with` statements | 5 | 4 | 1 |
-| **Total** | **347** | **340** | **7** |
+| **Total** | **348** | **341** | **7** |
 
 The totals are the codes the registry declares, counted from
 `pkg/diagnostics/codes.go`. A retired area is not counted: the seven
@@ -715,7 +717,24 @@ correct.
 | `E-CALL-121` | error | an array literal's elements must all have the same type and, for a nested array, the same length: element <number> has type <text>, but element <number> has type <text> |
 | `W-CALL-001` | warning | spawn expects a Future<T>, got <text> (will still run) |
 
-### A.7 CLI — Command-line driver
+### A.7 CG — Codegen lowering
+
+| Code | Severity | Condition |
+| --- | --- | --- |
+| `E-CG-001` | error | codegen could not lower <text>: <text> |
+
+This area reports a compiler bug rather than a mistake in the program, which is
+why it is separate from the checker's areas: the checker accepted the program,
+so the source is not at fault and there is no edit the reader can make. The
+condition is a value the backend had no instruction for — today, an expression
+whose type the checker left unresolved. The reference implementation used to
+drop such a value instead: `println(a::x)`, where a cross-module static's
+declared type had not been resolved, emitted no instruction for the argument and
+printed a bare newline, with no diagnostic and exit status 0. Reporting is the
+contract: a module that silently lost a value MUST NOT reach `llc`, so the
+diagnostic is emitted before the IR leaves the compiler.
+
+### A.8 CLI — Command-line driver
 
 | Code | Severity | Condition |
 | --- | --- | --- |
@@ -726,7 +745,7 @@ correct.
 | `E-CLI-005` | error | the compiled program could not be executed |
 | `E-CLI-006` | error | an output or scratch file could not be created or written |
 
-### A.8 CONST — Constants and const generics
+### A.9 CONST — Constants and const generics
 
 | Code | Severity | Condition |
 | --- | --- | --- |
@@ -742,7 +761,7 @@ correct.
 | `E-CONST-TYPE` | error | const generic parameter <text> must have an integer type, not <text> |
 | `E-CONST-UNSUPPORTED` | error | unsupported const expression in an array length: <text> |
 
-### A.9 CONV — Error conversion (`?` and `From`)
+### A.10 CONV — Error conversion (`?` and `From`)
 
 | Code | Severity | Condition |
 | --- | --- | --- |
@@ -760,7 +779,7 @@ correct.
 | `E-CONV-012` | error | `from` must return the implementing type <text>, but it returns <text> |
 | `E-CONV-013` | error | the generic conversion `impl <text>` could not be given a callable symbol |
 
-### A.10 CTOR — Enum and variant construction
+### A.11 CTOR — Enum and variant construction
 
 | Code | Severity | Condition |
 | --- | --- | --- |
@@ -770,7 +789,7 @@ correct.
 | `E-CTOR-004` | error | generic constructor `None` expects <number> type argument, got <number> |
 | `E-CTOR-005` | error | type argument mismatch in `<text>`: the constructor was given the type <text> for its payload, but the payload expression has type <text> |
 
-### A.11 DEC — Decorators
+### A.12 DEC — Decorators
 
 | Code | Severity | Condition |
 | --- | --- | --- |
@@ -779,7 +798,7 @@ correct.
 | `E-DEC-SIG` | error | `<text>` cannot be used as a decorator here: <text> |
 | `E-DEC-UNKNOWN` | error | unknown decorator `<text>`: no function of that name is declared, and it is not a builtin attribute, an `@annotation` type or a macro |
 
-### A.12 DIAG — Diagnostic registry integrity
+### A.13 DIAG — Diagnostic registry integrity
 
 | Code | Severity | Condition |
 | --- | --- | --- |
@@ -788,7 +807,7 @@ correct.
 | `E-DIAG-UNREG` | error | a diagnostic was constructed with a code that is not in the registry |
 | `W-DIAG-UNUSED` | warning | a registered code is never emitted by any call site |
 
-### A.13 ENUM — Enums
+### A.14 ENUM — Enums
 
 | Code | Severity | Condition |
 | --- | --- | --- |
@@ -809,14 +828,14 @@ correct.
 | `E-ENUM-015` | error | field `<text>` is given more than once in `<text>` |
 | `E-ENUM-016` | error | missing field `<text>` in `<text>` |
 
-### A.14 EXPR — Expression-position control flow
+### A.15 EXPR — Expression-position control flow
 
 | Code | Severity | Condition |
 | --- | --- | --- |
 | `E-EXPR-BREAK` | error | `break` carries no value, so <text> would be discarded |
 | `E-EXPR-EMPTY` | error | this construct is used where a value is consumed, but it produces none: <text> |
 
-### A.15 FMT — F-string formatting
+### A.16 FMT — F-string formatting
 
 | Code | Severity | Condition |
 | --- | --- | --- |
@@ -824,19 +843,19 @@ correct.
 | `E-FMT-DISPLAY` | error | `<text>` has no text form, so it cannot be interpolated in an f-string |
 | `E-FMT-SPEC` | error | unsupported format spec in an f-string: <text> |
 
-### A.16 GENERIC — Generic arity
+### A.17 GENERIC — Generic arity
 
 | Code | Severity | Condition |
 | --- | --- | --- |
 | `E-GENERIC-ARITY` | error | generic function `<text>` expects <number> explicit argument(s), got <number> |
 
-### A.17 LET — `if let`
+### A.18 LET — `if let`
 
 | Code | Severity | Condition |
 | --- | --- | --- |
 | `W-LET-EXHAUST` | warning | the `else` branch of this `if let` can never run: the pattern always matches |
 
-### A.18 LEX — Lexing
+### A.19 LEX — Lexing
 
 | Code | Severity | Condition |
 | --- | --- | --- |
@@ -852,7 +871,7 @@ correct.
 | `E-LEX-010` | error | unterminated rune literal |
 | `E-LEX-011` | error | unterminated string literal |
 
-### A.19 MATCH — Pattern matching
+### A.20 MATCH — Pattern matching
 
 | Code | Severity | Condition |
 | --- | --- | --- |
@@ -863,7 +882,7 @@ correct.
 | `W-MATCH-001` | warning | unreachable match arm: an earlier arm already matches every value |
 | `W-MATCH-002` | warning | unreachable match arm: variant `<text>` is already matched by an earlier arm |
 
-### A.20 META — Macros and metaprogramming
+### A.21 META — Macros and metaprogramming
 
 | Code | Severity | Condition |
 | --- | --- | --- |
@@ -881,7 +900,7 @@ correct.
 | `E-META-012` | error | unknown derive target (expected an identifier) |
 | `E-META-013` | error | unknown derive target (no user-defined or built-in derive matches) |
 
-### A.21 MOD — Modules
+### A.22 MOD — Modules
 
 | Code | Severity | Condition |
 | --- | --- | --- |
@@ -891,7 +910,7 @@ correct.
 | `E-MOD-DUP` | error | duplicate module <quoted>: a module of that name is already declared |
 | `E-MOD-NOTFOUND` | error | module <text> not found: <value> |
 
-### A.22 NAME — Names, traits, and impls
+### A.23 NAME — Names, traits, and impls
 
 | Code | Severity | Condition |
 | --- | --- | --- |
@@ -904,7 +923,7 @@ correct.
 | `E-NAME-007` | error | unresolved module path: <text> |
 | `E-NAME-008` | error | `crate::` is not a Kova path prefix; write `nova::` for the nova root |
 
-### A.23 PARSE — Parsing
+### A.24 PARSE — Parsing
 
 | Code | Severity | Condition |
 | --- | --- | --- |
@@ -936,13 +955,13 @@ correct.
 | `E-PARSE-027` | error | unexpected token <text> at top level |
 | `E-PARSE-028` | error | unterminated interpolation in f-string |
 
-### A.24 PAT — Or-patterns
+### A.25 PAT — Or-patterns
 
 | Code | Severity | Condition |
 | --- | --- | --- |
 | `E-PAT-OR` | error | or-pattern alternatives bind different names or types: <text> |
 
-### A.25 SLICE — Slicing
+### A.26 SLICE — Slicing
 
 | Code | Severity | Condition |
 | --- | --- | --- |
@@ -951,14 +970,14 @@ correct.
 | `E-SLICE-STEP` | error | invalid slice or for loop step <text>: a slice is contiguous, so its step must be 1, and a range's step must be positive |
 | `E-SLICE-UTF8` | error | string slice cuts through a UTF-8 code point: byte <number> is a continuation byte |
 
-### A.26 STR — String literals
+### A.27 STR — String literals
 
 | Code | Severity | Condition |
 | --- | --- | --- |
 | `E-STR-DELIM` | error | mismatched raw string delimiter: opened with <number> '#' and closed with <number> |
 | `E-STR-RAWTERM` | error | unterminated raw string: the opening delimiter has no closing one |
 
-### A.27 TRAIT — Traits and dynamic dispatch
+### A.28 TRAIT — Traits and dynamic dispatch
 
 | Code | Severity | Condition |
 | --- | --- | --- |
@@ -967,7 +986,7 @@ correct.
 | `E-TRAIT-METHOD` | error | `impl <text>` does not implement `<text>`: the trait declares `fn <text>` and every method a trait declares needs an implementation |
 | `E-TRAIT-OBJECT` | error | trait `<text>` is not object-safe: `<text>`: a `dyn <text>` trait object cannot be built from it |
 
-### A.28 TRY — `try`/`catch`/`finally`
+### A.29 TRY — `try`/`catch`/`finally`
 
 | Code | Severity | Condition |
 | --- | --- | --- |
@@ -976,7 +995,7 @@ correct.
 | `E-TRY-UNREACH` | error | unreachable `catch` clause: an earlier clause already catches <text> |
 | `W-TRY-NOERR` | warning | the `try` block cannot fail: it contains no operation that reports an error, so no `catch` clause can ever run |
 
-### A.29 TYPE — Types
+### A.30 TYPE — Types
 
 | Code | Severity | Condition |
 | --- | --- | --- |
@@ -1025,7 +1044,7 @@ correct.
 | `E-TYPE-044` | error | the operator of a compound assignment <text> has no meaning for the type of its target, <text>, which has no arithmetic for it |
 | `E-TYPE-045` | error | cannot cast <text> to <text>: `as` converts numbers (every integer width, `char`, f16/f32/f64) and addresses (`&T`/`*T`) only, and the operand or the target is neither |
 
-### A.30 UNPACK — Destructuring
+### A.31 UNPACK — Destructuring
 
 | Code | Severity | Condition |
 | --- | --- | --- |
@@ -1034,7 +1053,7 @@ correct.
 | `E-UNPACK-FIELD` | error | struct pattern names an unknown field `<text>`, or omits fields without `..` |
 | `E-UNPACK-REST` | error | `..` rest element in an unsupported position |
 
-### A.31 USE — Imports and visibility
+### A.32 USE — Imports and visibility
 
 | Code | Severity | Condition |
 | --- | --- | --- |
@@ -1045,7 +1064,7 @@ correct.
 | `E-USE-UNRESOLVED` | error | use path `<text>` does not resolve: `<text>` |
 | `E-USE-VIS` | error | `<text>` is private, so importing it into module `<text>` is not allowed |
 
-### A.32 WHERE — `where` clauses
+### A.33 WHERE — `where` clauses
 
 | Code | Severity | Condition |
 | --- | --- | --- |
@@ -1054,7 +1073,7 @@ correct.
 | `E-WHERE-PARSE` | error | a `where` clause needs a bound (`T: Trait`) or a compile-time predicate (`N > 0`) |
 | `E-WHERE-UNKNOWN` | error | `where` names a type parameter or trait the declaration does not have: <text> |
 
-### A.33 WITH — `with` statements
+### A.34 WITH — `with` statements
 
 | Code | Severity | Condition |
 | --- | --- | --- |

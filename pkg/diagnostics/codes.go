@@ -225,6 +225,14 @@ const (
 	ECliOutput     Code = "E-CLI-006"
 	ECliRun        Code = "E-CLI-005"
 	ECliToolchain  Code = "E-CLI-004"
+	// ECodegenUnresolved: the checker accepted an expression but left its type
+	// unresolved, so the backend has no width, layout or instruction for it.
+	// Emitting nothing was how `println(a::x)` - a cross-module static whose
+	// declared type had not been resolved - came to print just a newline with
+	// no diagnostic and exit status 0. A value the source wrote can never be
+	// dropped silently, so codegen records the construct and the CLI reports
+	// this code instead of handing the module to llc.
+	ECodegenUnresolved Code = "E-CG-001"
 	EConst001      Code = "E-CONST-001"
 	EConst002      Code = "E-CONST-002"
 	EConst004      Code = "E-CONST-004"
@@ -709,6 +717,7 @@ var registryEntries = []Entry{
 	{Code: ECliInputRead, Severity: SeverityError, Summary: "the input file or directory could not be read"},
 	{Code: ECliModuleLoad, Severity: SeverityError, Summary: "the module graph could not be loaded"},
 	{Code: ECliToolchain, Severity: SeverityError, Summary: "an external build tool (llc, gcc, ar) failed"},
+	{Code: ECodegenUnresolved, Severity: SeverityError, Summary: "codegen could not lower <text>: <text>"},
 	{Code: ECliOutput, Severity: SeverityError, Summary: "an output or scratch file could not be created or written"},
 	{Code: ECliRun, Severity: SeverityError, Summary: "the compiled program could not be executed"},
 	{Code: EConst001, Severity: SeverityError, Summary: "constant <text> has no initializer"},

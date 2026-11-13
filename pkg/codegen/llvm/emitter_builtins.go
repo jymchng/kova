@@ -59,8 +59,8 @@ func (e *Emitter) lowerBuiltinInner(v *sema.BuiltinExpr) string {
                 if v.Name == "eprint" {
                         stream = "stderr"
                 }
-                for _, a := range v.Args {
-                        e.printArg(a, stream)
+                for i, a := range v.Args {
+                        e.printArg(a, stream, v.Name, i)
                 }
                 return ""
         case "println", "eprintln":
@@ -68,8 +68,8 @@ func (e *Emitter) lowerBuiltinInner(v *sema.BuiltinExpr) string {
                 if v.Name == "eprintln" {
                         stream = "stderr"
                 }
-                for _, a := range v.Args {
-                        e.printArg(a, stream)
+                for i, a := range v.Args {
+                        e.printArg(a, stream, v.Name, i)
                 }
                 // Newline
                 if stream == "stdout" {
@@ -140,6 +140,13 @@ func (e *Emitter) lowerBuiltinInner(v *sema.BuiltinExpr) string {
                         arg := v.Args[0]
                         ty := arg.Type()
                         if ty == nil {
+                                // The length of an untyped value used to be
+                                // reported as a literal 0, which is a *wrong
+                                // value* rather than a missing one: a `Vec`
+                                // whose type was unresolved measured as empty.
+                                // Record the failure and keep the placeholder so
+                                // lowering can continue (emitter_failures.go).
+                                e.failUntyped(arg, "the argument of `len`")
                                 return "0"
                         }
                         val := e.lowerExpr(arg)
@@ -1078,9 +1085,16 @@ func (e *Emitter) buildString(ptr, length string) string {
 // diagnostics from its data for any type but text. The runtime keeps one
 // formatter per type and one binding per descriptor (std/runtime/format.kova),
 // so `print` and `eprint` can now differ only in where the bytes go.
-func (e *Emitter) printArg(arg sema.Expr, stream string) {
+func (e *Emitter) printArg(arg sema.Expr, stream, call string, index int) {
         ty := arg.Type()
         if ty == nil {
+                // A print argument with no type used to be dropped here with a
+                // bare `return`: the call emitted its other arguments and the
+                // newline, so the program ran and printed nothing for this one,
+                // with no diagnostic and exit status 0. Recorded instead, so the
+                // CLI reports E-CG-001 and never builds the module (see
+                // emitter_failures.go).
+                e.failUntyped(arg, fmt.Sprintf("argument %d of `%s`", index+1, call))
                 return
         }
         // The helper family for this stream: `kova_print_*` writes fd 1,
@@ -1175,6 +1189,8 @@ func (e *Emitter) lowerInterp(v *sema.InterpExpr) string {
                         val := e.lowerExpr(p.Expr)
                         ty := p.Expr.Type()
                         if ty == nil {
+                                // lowerExpr recorded the failure (E-CG-001);
+                                // a part with no type contributes no text.
                                 continue
                         }
                         // A reference is displayed through its pointee, so

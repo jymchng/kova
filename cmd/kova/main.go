@@ -253,6 +253,14 @@ func compileToIR(files []string, o *opts) (string, *diagnostics.Bag) {
 	// Emit LLVM IR
 	emitter := llvm.New(prog)
 	ir := emitter.Emit()
+	// An expression the checker left untyped reaches codegen with no width or
+	// layout, so the emitter can only drop it - and a dropped value is a
+	// program that runs and prints nothing (see llvm.emitter_failures.go).
+	// Report the construct and stop here, before llc, so a sema gap can never
+	// again be mistaken for a working build.
+	if err := emitter.Err(); err != nil {
+		fail(diagnostics.ECodegenUnresolved, "%v", err)
+	}
 	tmp, err := ioutil.TempFile("", "kova-*.ll")
 	if err != nil {
 		fail(diagnostics.ECliOutput, "%v", err)

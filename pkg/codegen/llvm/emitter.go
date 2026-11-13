@@ -49,6 +49,13 @@ type Emitter struct {
 	// and `continue` use it to run the `finally` blocks of the regions they
 	// leave. See emitter_try_catch.go.
 	tryStack []*tryFrame
+	// failures holds the expressions this module refused to lower, and
+	// failedOnce deduplicates them. A lowering path that meets an expression
+	// with no type records the failure here instead of returning silently;
+	// Err turns it into E-CG-001, which stops the build before llc. See
+	// emitter_failures.go.
+	failures   []loweringFailure
+	failedOnce map[string]bool
 }
 
 type stringConst struct {

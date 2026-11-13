@@ -1065,6 +1065,11 @@ func (e *Emitter) lowerAddr(ex sema.Expr) string {
         case *sema.IndexExpr:
                 ty := v.Recv.Type()
                 if ty == nil {
+                        // An indexed target whose receiver has no type used to
+                        // become `store i32 42, i32* undef`: the write went
+                        // nowhere, with no diagnostic. Recorded so the CLI
+                        // reports E-CG-001 (emitter_failures.go).
+                        e.failUntyped(v.Recv, "the receiver of an indexed assignment target")
                         return "undef"
                 }
                 // A slice (and the two string layouts) is a {ptr, len} *value*,

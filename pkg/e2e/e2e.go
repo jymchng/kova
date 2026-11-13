@@ -23,6 +23,11 @@ type Result struct {
 	Program *sema.Program
 	LLVMIR  string
 	HasIR   bool // true if LLVM IR was successfully emitted
+	// EmitErr reports an expression the backend refused to lower (a nil type
+	// that reached codegen). It is set even though Emit still returns the
+	// partial module, so a test cannot mistake "IR non-empty" for "this
+	// program compiles": the CLI reports E-CG-001 and stops before llc.
+	EmitErr error
 }
 
 // Compile runs lex -> parse -> sema -> (optional) codegen on the supplied
@@ -51,7 +56,8 @@ func Compile(src string, emitIR bool) Result {
 	if emitIR && !bag.HasErrors() {
 		emitter := llvm.New(prog)
 		r.LLVMIR = emitter.Emit()
-		r.HasIR = r.LLVMIR != ""
+		r.EmitErr = emitter.Err()
+		r.HasIR = r.LLVMIR != "" && r.EmitErr == nil
 	}
 	return r
 }
