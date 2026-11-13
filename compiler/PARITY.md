@@ -438,10 +438,16 @@ which one it speaks:
   from `d6366de` in a `git worktree` and one from this tree, over the same 857
   paths, with `--json` from both and the two row sets compared per file: ten
   files moved from refused to byte-identical and seven from diverge to
-  byte-identical, so `refused` fell 63 -> 53, `diverge` 88 -> 81 and `same` 706
-  -> 723; the single same -> diverge row is
-  `tests/integration/test_vec_algorithms.kova`, the flapping fixture the caveat
-  above tracks, so the honest count is `same=722-723`. The ten are the eight
+  byte-identical, so `refused` fell 63 -> 53, `diverge` 87 -> 80 and `same` 707
+  -> 724. The baseline in that comparison is `same=707 diverge=87 refused=63`,
+  not the `706/88/63` the paragraph above records, and the difference is the
+  one flapping row: `tests/integration/test_vec_algorithms.kova`, the fixture the
+  caveat above tracks, sat in `same` for the baseline and in `diverge` for the
+  first run over this tree. Two consecutive `--rebuild` runs over the landed
+  tree therefore report `same=723 diverge=81` and `same=724 diverge=80` with
+  `refused=53` and the same flapping fixture as the only difference, which is why
+  the count is quoted here as `same=723-724 diverge=80-81 refused=53`. The ten
+  are the eight
   fixtures that spell `::<..>` — the three integration constructors with their
   arity, nested, generic-function and cross-module variants, plus the two
   acceptance programs — and `test_match_guards.kova` and
