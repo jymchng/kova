@@ -91,6 +91,46 @@ fn refuse(what: &str) {
     exit(2)
 }
 
+// ---- nesting depth ----
+//
+// This parser is recursive descent and the driver runs on the machine stack, so
+// a pathologically nested file - a few hundred nested parentheses, a
+// twenty-thousand-link field-access chain - exhausts that stack and the process
+// dies with SIGSEGV before it prints or refuses anything. Measured at this
+// commit, the deepest nesting each shape survives is: 156 parenthesised
+// expressions, 309 nested `!`, 361 nested `Vec[..]`, 597 nested `match`, 627
+// nested `if` and 669 nested blocks. stage-0 is a Go program with a growable
+// stack and renders all of them, so this is a limitation of the port rather
+// than of the grammar, and the honest answer for a file this parser cannot
+// finish is a refusal, not a signal.
+//
+// ps_depth counts the node wrappers on the current path: one per recursive
+// descent into an expression, type, statement, block or pattern, one per link
+// in a binary or postfix chain. Past ps_max_depth the parser refuses, so the
+// file still gets a verdict. The wrappers save and restore the count, so
+// sibling statements and elements do not accumulate; the chain tails leave it
+// risen on purpose, because each link is one level deeper in the tree than the
+// last.
+static ps_depth: i64 = 0
+
+// ps_max_depth is far under the shallowest measured failure (157 nested
+// parentheses, which this counter charges two levels for) and far over anything
+// the corpus needs: all 857 fixtures still parse or refuse exactly as they did
+// before the guard, which pkg/harness's refusal sweep re-checks on every run.
+fn ps_max_depth() -> i64 {
+    return 100
+}
+
+// deepen charges one level and refuses past the limit. It is called at the top
+// of every production that can recurse; `refuse` exits, so there is no unwinding
+// to do on the refusing path.
+fn deepen() {
+    ps_depth = ps_depth + 1
+    if ps_depth > ps_max_depth() {
+        refuse("nesting deeper than 100 levels")
+    }
+}
+
 // ---- tokens ----
 
 // kd is token i's kind spelling (stage-0's own), or "" past the end.
@@ -1734,7 +1774,18 @@ fn unit_type() -> ast::Type {
     return ast::Type::UnitType(ast::UnitType { base: zero_base() })
 }
 
+// parse_type is the guarded entry: deepen() charges one level for this
+// construct and the count is restored on the way out, so sibling
+// constructs start from the same depth. See ps_depth above.
 fn parse_type() -> ast::Type {
+    let save = ps_depth
+    deepen()
+    let v = parse_type_body()
+    ps_depth = save
+    return v
+}
+
+fn parse_type_body() -> ast::Type {
     let start = ps_pos
     // `<T as Trait>::Item` - the explicit associated-type projection. The `<`
     // cannot begin any other type in this position, so the form is unambiguous.
@@ -1976,7 +2027,18 @@ fn parse_type() -> ast::Type {
 // parse_stmt is pkg/parser's parseStmt: the keyword dispatch runs before any
 // expression is parsed, so a bare `if`, `for` or `{` is a statement and not the
 // value form of the same keyword.
+// parse_stmt is the guarded entry: deepen() charges one level for this
+// construct and the count is restored on the way out, so sibling
+// constructs start from the same depth. See ps_depth above.
 fn parse_stmt() -> ast::Stmt {
+    let save = ps_depth
+    deepen()
+    let v = parse_stmt_body()
+    ps_depth = save
+    return v
+}
+
+fn parse_stmt_body() -> ast::Stmt {
     if at("let") {
         return parse_let()
     }
@@ -2040,7 +2102,18 @@ fn parse_stmt() -> ast::Stmt {
 
 // parse_block is parseBlock: the base span is recomputed after the `}` is
 // consumed, so it covers the closing brace.
+// parse_block is the guarded entry: deepen() charges one level for this
+// construct and the count is restored on the way out, so sibling
+// constructs start from the same depth. See ps_depth above.
 fn parse_block() -> ast::Block {
+    let save = ps_depth
+    deepen()
+    let v = parse_block_body()
+    ps_depth = save
+    return v
+}
+
+fn parse_block_body() -> ast::Block {
     let start = ps_pos
     expect("{")
     let mut stmts: Vec<ast::Stmt> = new_stmts()
@@ -2844,7 +2917,18 @@ fn parse_expr_stmt() -> ast::Stmt {
 // a literal, and a tuple. Everything else in pkg/parser's pattern grammar
 // (struct, enum, array, range, `@` bindings, `..` rest) is refused.
 
+// parse_pattern is the guarded entry: deepen() charges one level for this
+// construct and the count is restored on the way out, so sibling
+// constructs start from the same depth. See ps_depth above.
 fn parse_pattern() -> ast::Pattern {
+    let save = ps_depth
+    deepen()
+    let v = parse_pattern_body()
+    ps_depth = save
+    return v
+}
+
+fn parse_pattern_body() -> ast::Pattern {
     let start = ps_pos
     let pat = parse_pattern_atom()
     if at("|") {
@@ -3179,7 +3263,18 @@ fn mk_bin(left: ast::Expr, op: &str, right: ast::Expr) -> ast::Expr {
     }), lp)
 }
 
+// parse_expr is the guarded entry: deepen() charges one level for this
+// construct and the count is restored on the way out, so sibling
+// constructs start from the same depth. See ps_depth above.
 fn parse_expr() -> ast::Expr {
+    let save = ps_depth
+    deepen()
+    let v = parse_expr_body()
+    ps_depth = save
+    return v
+}
+
+fn parse_expr_body() -> ast::Expr {
     let left = parse_or()
     if at("..") || at("..=") {
         return parse_range_tail(left)
@@ -3245,6 +3340,7 @@ fn parse_or() -> ast::Expr {
 }
 
 fn parse_or_tail(left: ast::Expr, right: ast::Expr) -> ast::Expr {
+    deepen()
     let node = mk_bin(left, "||", right)
     if at("||") {
         bump()
@@ -3263,6 +3359,7 @@ fn parse_and() -> ast::Expr {
 }
 
 fn parse_and_tail(left: ast::Expr, right: ast::Expr) -> ast::Expr {
+    deepen()
     let node = mk_bin(left, "&&", right)
     if at("&&") {
         bump()
@@ -3285,6 +3382,7 @@ fn parse_equality() -> ast::Expr {
 }
 
 fn parse_equality_tail(left: ast::Expr, op: String, right: ast::Expr) -> ast::Expr {
+    deepen()
     let node = mk_bin(left, op, right)
     if at("==") || at("!=") {
         let mut nop: String = "=="
@@ -3324,6 +3422,7 @@ fn parse_comparison() -> ast::Expr {
 }
 
 fn parse_comparison_tail(left: ast::Expr, op: String, right: ast::Expr) -> ast::Expr {
+    deepen()
     let node = mk_bin(left, op, right)
     let nop = comparison_op()
     if byte_len(nop) > 0 {
@@ -3343,6 +3442,7 @@ fn parse_bit_or() -> ast::Expr {
 }
 
 fn parse_bit_or_tail(left: ast::Expr, right: ast::Expr) -> ast::Expr {
+    deepen()
     let node = mk_bin(left, "|", right)
     if at("|") {
         bump()
@@ -3361,6 +3461,7 @@ fn parse_bit_xor() -> ast::Expr {
 }
 
 fn parse_bit_xor_tail(left: ast::Expr, right: ast::Expr) -> ast::Expr {
+    deepen()
     let node = mk_bin(left, "^", right)
     if at("^") {
         bump()
@@ -3379,6 +3480,7 @@ fn parse_bit_and() -> ast::Expr {
 }
 
 fn parse_bit_and_tail(left: ast::Expr, right: ast::Expr) -> ast::Expr {
+    deepen()
     let node = mk_bin(left, "&", right)
     if at("&") {
         bump()
@@ -3401,6 +3503,7 @@ fn parse_shift() -> ast::Expr {
 }
 
 fn parse_shift_tail(left: ast::Expr, op: String, right: ast::Expr) -> ast::Expr {
+    deepen()
     let node = mk_bin(left, op, right)
     if at("<<") || at(">>") {
         let mut nop: String = "<<"
@@ -3427,6 +3530,7 @@ fn parse_add() -> ast::Expr {
 }
 
 fn parse_add_tail(left: ast::Expr, op: String, right: ast::Expr) -> ast::Expr {
+    deepen()
     let node = mk_bin(left, op, right)
     if at("+") || at("-") {
         let mut nop: String = "+"
@@ -3463,6 +3567,7 @@ fn parse_mul() -> ast::Expr {
 }
 
 fn parse_mul_tail(left: ast::Expr, op: String, right: ast::Expr) -> ast::Expr {
+    deepen()
     let node = mk_bin(left, op, right)
     let nop = mul_op()
     if byte_len(nop) > 0 {
@@ -3577,7 +3682,18 @@ fn closure_body() -> ast::Expr {
 
 // parse_unary is parseUnary: the operators that bind tighter than a binary one.
 // Each node's base is spanFrom(startTok), taken after the operand is parsed.
+// parse_unary is the guarded entry: deepen() charges one level for this
+// construct and the count is restored on the way out, so sibling
+// constructs start from the same depth. See ps_depth above.
 fn parse_unary() -> ast::Expr {
+    let save = ps_depth
+    deepen()
+    let v = parse_unary_body()
+    ps_depth = save
+    return v
+}
+
+fn parse_unary_body() -> ast::Expr {
     let start = ps_pos
     if at("-") || at("!") {
         let mut op: String = "-"
@@ -3710,6 +3826,7 @@ fn int_of_digits(s: &str) -> i64 {
 // and indexing, each node's base starting at its operator token. The loop is
 // recursion over the expression built so far.
 fn apply_postfix(x: ast::Expr) -> ast::Expr {
+    deepen()
     if at("(") || at("[") {
         if bracket_on_new_line() {
             return x

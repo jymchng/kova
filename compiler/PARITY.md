@@ -422,14 +422,48 @@ which one it speaks:
   pattern group is gone: patterns now parse, and what is left in this class is a
   type-argument list inside a pattern, which is still refused.
 
-  The remaining crashes are all SIGSEGV, and at commit `a2bfdff` the corpus
-  measures `crash=0` (`same=506 diverge=67 refused=284 crash=0` over the 857
-  files, the same +/- one fixture the residue line above records). One crash class
-  is fixed rather than diagnosed: a float literal used to abort the driver inside
-  glibc `strtod`, because `float_value` passed its own source buffer as the
-  `char **endptr` out-parameter, which glibc writes through - the failure was
-  `Fatal glibc error: strtod_l.c:1499 (____strtod_l_internal): assertion failed:
-  numsize == 1 && n < d`, before a byte of the block was printed, on every file
+  No corpus file dies on a signal at commit `feb128a`: the script measures
+  `same=507 diverge=66 refused=284 crash=0` over the 857 files (the +/- one
+  fixture the residue line above records is the driver nondeterminism that
+  caveat tracks), and the per-file refusal sweep - one driver process per
+  fixture, so every parse is a cold one - reports 573 parsed, 284 refused
+  cleanly and 0 crashed. The SIGSEGV class this chapter used to track is closed,
+  and the fixtures it named are the evidence: `test_decorator_arg.kova`,
+  `test_decorator_cycle.kova`, `test_decorator_type.kova` and
+  `test_int_lit_u64_into_i64.kova` each print a full block today, ten runs apiece
+  with no signal, because the parser learned the grammar they use rather than
+  dying on it.
+  What could still kill the driver was *nesting depth*. It runs on the machine
+  stack, so 157 nested parenthesised expressions, 310 nested `!`, 362 nested
+  `Vec[..]`, 598 nested `match` and 670 nested blocks exhausted that stack and
+  the process died with SIGSEGV - empty stdout, empty stderr - which is why such
+  a file could only ever appear as an unclassified `crash` count rather than as a
+  refusal. The same is true in kind, not degree, for the iteratively built
+  chains: `a.b.b...` and `1+1+...` recurse once per link, so a single expression
+  with twenty thousand of them died too. stage-0 is a Go program with a growable
+  stack and renders all of these, so this is a limitation of the port and not of
+  the grammar; the honest answer for a file this parser cannot finish is a
+  verdict. `deepen()` in compiler/parser.kova charges one level per recursive
+  descent into an expression, type, statement, block or pattern and one per
+  binary or postfix chain link, and refuses past 100 - exit 2 naming this
+  chapter, with no block on stdout - so the file can be classified. It refuses
+  nothing the corpus contains: the counts above are unchanged by it.
+  `pkg/harness/frontend_parity_depth_test.go` pins both halves, because either
+  one alone can be satisfied dishonestly: six deep shapes (parens, unary,
+  blocks, `Vec[..]`, field chain, binary chain) must refuse with the depth
+  message rather than die (against the unguarded driver they fail with
+  `died on segmentation fault`), and 20 000 sibling statements, 4 000 sibling
+  array elements and 40-deep nesting must still parse byte-identically to
+  stage-0 - a counter that accumulated across siblings instead of along the path
+  would refuse those, and a limit set high enough to accept the deep shapes
+  would not protect the stack.
+
+  One crash class is fixed rather than diagnosed: a float literal used to abort
+  the driver inside glibc `strtod`, because `float_value` passed its own source
+  buffer as the `char **endptr` out-parameter, which glibc writes through. The
+  failure was `Fatal glibc error: strtod_l.c:1499 (____strtod_l_internal):
+  assertion failed: numsize == 1 && n < d`, before a byte of the block was
+  printed, on every file
   holding a float literal. The copy now lives in a reused module static and the
   out-parameter is null.
   Two tests hold that argument in place, because nothing else in the suite would
