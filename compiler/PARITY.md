@@ -626,6 +626,24 @@ which one it speaks:
   halves of a part, both spec spellings, the collapsed `{{n}}` run and the zero
   format span.
 
+  Where a body starts is not this walk's private business. `compiler/lexer.kova`
+  recorded every body's opening offset while it scanned the token itself
+  (`bg_pend`/`bg_commit`, read through `tk_body_count`/`tk_body_off`), and
+  `parse_interp_string` now checks the walk against that table: a body the lexer
+  did not record, a body at an offset it did not record, or a body it recorded
+  that the walk never reached refuses the file instead of dumping a node built
+  from a different body. Before that check the table was written but unread by
+  the front end - each side was self-consistent, so the two could disagree
+  silently with only the *dump* differing. `pkg/harness/interp_body_test.go` is
+  the other half: it runs `compiler/bodymap.kova` over three fixtures (a `:spec`,
+  a nested struct literal inside a body, and an escaped `{{`), compares every
+  `B`/`O` line with stage-0's `Token.BodyOffsets`, and compares every re-lexed
+  body's `t` lines with pkg/lexer over a sub-source - kind and all six span
+  fields. Measured load-bearing both ways: recording `bg_pend(lx_pos + 1)` fails
+  it on `test_interp_format_spec.kova` (`O 43 0 1530` against `O 43 0 1531`),
+  and moving bodymap's re-lex one byte in fails it on the same file's
+  `R 43 0 2` against `R 43 0 0`.
+
   Two cases are refused rather than ported, because stage-0 walks the token's
   *decoded* value while this walks the file's bytes, and in exactly these two
   the body it would re-lex is not the body stage-0 re-lexed: a literal run whose

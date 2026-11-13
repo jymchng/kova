@@ -4488,6 +4488,16 @@ fn parse_comprehension_clauses(close: &str) -> Vec<ast::ComprehensionClause> {
 //
 // Every part carries the *whole* token's span and an absent format spec carries
 // the zero span; both are stage-0's, and both are printed by the dump.
+//
+// The walk below is not the only record of where the bodies are: compiler/
+// lexer.kova already recorded each one's opening offset while it scanned the
+// token (`bg_pend`/`bg_commit`, read through `tk_body_count`/`tk_body_off`), and
+// that is the table pkg/harness/interp_body_test.go compares against stage-0's
+// `Token.BodyOffsets`. So the parse does not ignore it: every body this walk
+// finds must be the body the lexer recorded at that offset, and the counts must
+// agree, or the file is refused. Without the check a disagreement between the
+// lexer's scan and this one would be invisible - each side is self-consistent,
+// and only the *dump* would differ.
 
 // interp_skip_quoted returns the offset just past the string or char literal
 // that starts at `i`, or `to` when it is never closed. An escaped character is
@@ -4694,6 +4704,8 @@ fn parse_interp_string(i: i64) -> ast::Expr {
     let whole: ast::Span = tok_span(i)
     let from: i64 = lexer::tk_so(i) + 2
     let to: i64 = lexer::tk_eo(i) - 1
+    let bodies: i64 = lexer::tk_body_count(i)
+    let mut bidx: i64 = 0
     let mut parts: Vec<ast::InterpPart> = Vec::new[ast::InterpPart]()
     let mut lit: String = String::new()
     let mut run: i64 = from
@@ -4722,6 +4734,17 @@ fn parse_interp_string(i: i64) -> ast::Expr {
             refuse("a `}` outside an interpolation in an f-string")
         }
         if c == 123 {
+            // The lexer's own scan recorded this body's opening `{`. If the two
+            // walks disagree about where a body starts, one of them is reading a
+            // different file than the reader wrote, and the node built from it
+            // would carry a body that is not the one on the page.
+            if bidx >= bodies {
+                refuse("an interpolation body the lexer did not record")
+            }
+            if lexer::tk_body_off(i, bidx) != k {
+                refuse("an interpolation body at an offset the lexer did not record")
+            }
+            bidx = bidx + 1
             lit = interp_text(lit, run, k)
             if (lit.len() as i64) > 0 {
                 parts.push(interp_text_part(whole, lit))
@@ -4747,6 +4770,12 @@ fn parse_interp_string(i: i64) -> ast::Expr {
             continue
         }
         k = k + 1
+    }
+    if bidx != bodies {
+        // The lexer recorded a body this walk never reached: the token holds a
+        // `{` the scan above stepped over (inside a nested quoted literal, say)
+        // that the lexer counted as an interpolation.
+        refuse("an interpolation body the parser did not reach")
     }
     lit = interp_text(lit, run, to)
     if (lit.len() as i64) > 0 {
