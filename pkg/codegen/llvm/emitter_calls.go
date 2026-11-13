@@ -366,6 +366,15 @@ func (e *Emitter) lowerMethodCallInner(v *sema.MethodCallExpr) string {
                                 return "undef"
                         }
                         elemVal := e.lowerExpr(v.Args[0])
+                        // Store the element exactly as the argument was lowered. This path does
+                        // no destination-aware conversion of its own: the element slot is the
+                        // element type, so a `&str` argument that has to become an owned `String`
+                        // must arrive here as a sema.CoerceExpr (checker_calls.go, `case "push"`),
+                        // which lowerCoerceExpr materialises. Storing a value whose type does not
+                        // match the slot is invalid IR that llc rejects by name, and the store
+                        // instruction below prints the destination type either way - so the type
+                        // the value itself was defined with is the only evidence (pkg/e2e/
+                        // ir_store_types.go checks it).
                         // The buffer becomes an owner of the element
                         // (emitter_rc.go rule 3): the element's reference is
                         // released when the buffer dies, not when the source

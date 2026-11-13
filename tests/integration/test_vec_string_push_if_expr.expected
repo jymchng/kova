@@ -1,0 +1,9 @@
+len = 4
+0: big
+1: owned
+2: plain
+3: literal-arm
+contains(big) = true
+contains(owned) = true
+contains(literal-arm) = true
+index_of(owned) = 1

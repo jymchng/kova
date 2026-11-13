@@ -1783,6 +1783,14 @@ func (c *checker) checkMethodCall(v *ast.MethodCallExpr) Expr {
 			// the same 24-byte layout, which is what makes it useful to the
 			// collector and what an E-CALL-112 here would outlaw. So this adds
 			// the conversion, not a rejection.
+			//
+			// This call is load-bearing, measured rather than inferred:
+			// deleting it leaves `./kova ir` emitting the *same* store
+			// instruction text - the emitter prints the destination type in a
+			// store either way - while the value stored is the two-word `&str`
+			// view, which llc-19 rejects. `pkg/e2e/ir_store_types.go` resolves
+			// each store against the type the stored value's own definition
+			// produces, so the container tests fail when this line goes.
 			args := c.checkArgs(v.Args, nil)
 			if len(args) == 1 {
 				args[0] = c.tryCoerce(args[0], recv.Type().Elem)

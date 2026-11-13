@@ -1,0 +1,47 @@
+// test_vec_string_push_if_expr.kova - the `push` coercion is driven by the
+// declared element type, and it still has to fire when the argument is an
+// if-expression whose arms are written differently.
+//
+// `if c { "lit" } else { owned }` has one `&str` arm and one `String` arm. The
+// checker unifies the arms to `String` and coerces the literal arm, so the
+// value that reaches `push` is already the three-word owned handle. The element
+// slot is three words wide either way, so a mistake here cannot be caught by
+// reading the store instruction - the store prints the destination type even
+// when the value it stores is two words (pkg/e2e/ir_store_types.go resolves
+// both sides). This fixture pins the observable behaviour of that path.
+fn label(n: i32) -> String {
+    let owned: String = "owned"
+    // A literal in one arm, an owned String in the other: the if-expression's
+    // type is String, so every arm materialises an owned handle.
+    let picked: String = if n > 1 { "literal-arm" } else { owned }
+    picked
+}
+
+fn main() {
+    let mut v: Vec[String] = Vec::new[String]()
+    let owned: String = "owned"
+    let two: i32 = 2
+
+    // The literal arm is taken.
+    v.push(if two > 1 { "big" } else { owned })
+    // The owned arm is taken, and the temporary produced by the if-expression
+    // is what the push stores.
+    v.push(if two > 10 { "small" } else { owned })
+    // A plain literal and a call result mixed in, so the same slot sees all
+    // three spellings.
+    v.push("plain")
+    v.push(label(two))
+
+    println(f"len = {v.len()}")
+    let mut i: i32 = 0
+    while i < v.len() {
+        println(f"{i}: {v.get(i)}")
+        i = i + 1
+    }
+    // The pushed values are independent owned handles: probing with text finds
+    // each of them even though the arms were spelled differently.
+    println(f"contains(big) = {v.contains("big")}")
+    println(f"contains(owned) = {v.contains("owned")}")
+    println(f"contains(literal-arm) = {v.contains("literal-arm")}")
+    println(f"index_of(owned) = {v.index_of("owned")}")
+}

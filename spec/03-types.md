@@ -595,7 +595,24 @@ declares a target type. Coercions are applied to:
 - a call argument,
 - a `return` value and a function's trailing expression,
 - a struct field initializer and an enum payload slot,
-- an array element when the array has a declared element type.
+- an array element when the array has a declared element type,
+- an argument of a builtin container method that stores its argument in the
+  element slot and therefore declares the element type: `push`, `contains` and
+  `index_of` on `Vec[T]`. `v.push("lit")` on a `Vec[String]` coerces the
+  `&str` literal exactly as a `let` binding of type `String` does.
+
+A coercion is the only mechanism that changes representation. Nothing on the
+store side adapts a value to its destination: the element slot of a
+`Vec[String]` is a three-word `{ ptr, len, cap }` handle and the value stored
+into it must already be one, so a program in which the coercion above were
+skipped would store a two-word `&str` view into a three-word slot - invalid IR,
+which `llc` rejects by name. That is worth knowing because the emitted `store`
+instruction prints the *destination* type in both cases and therefore looks
+identical either way; what tells them apart is the type the stored value's own
+producing instruction declares (pinned in `pkg/e2e/ir_store_types.go` and the
+`pkg/e2e` container tests, with the observable behaviour in
+`tests/integration/test_vec_string_push_literal.kova` and
+`tests/integration/test_vec_string_push_if_expr.kova`).
 
 The accepted coercions are:
 
