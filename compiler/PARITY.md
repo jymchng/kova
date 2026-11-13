@@ -114,6 +114,14 @@ with this exact escaping, on both sides:
 
 ## Reference implementation
 
+`make parity` runs `scripts/parity-corpus.py`, which builds both sides from the
+working tree before classifying anything (`go build ./cmd/frontdump`, then
+`./kova build compiler/main.kova` with the driver written outside the
+repository), refuses to run when a binary it was handed is older than the source
+files it must reflect, and prints the commit, the build time of each side and
+the newest source file behind it in the report header. The number in a commit
+message should always be quoted with that header.
+
 `./frontdump` (built from `cmd/frontdump`) is the stage-0 side of the protocol,
 and `pkg/frontdump` is the same implementation as a library, which is how
 `pkg/harness/frontend_parity_test.go` calls it (in-process, so a parity failure
@@ -185,26 +193,39 @@ which one it speaks:
   `frontend_parity_closures_test.go` and on the comprehension/repeat program in
   `frontend_parity_comprehensions_test.go`, and the refusal is pinned in the
   first.
-  Known residue on the way
-  to the full grammar, measured against a `frontdump` and a `kfront` both built
-  from this tree (not with `scripts/parity-corpus.py`, whose defaults still point
-  at a frozen snapshot — see the caveat below): of the 854 corpus files 503 are
-  byte-identical, 67 are accepted but dump differently (the parser accepts a
-  construct it does not yet mirror), 284 are refused with exit 2 and none
-  crashes. The numbers this chapter carried before the expression-position
-  control-flow, `if let`/`while let`, bracketed-list, comprehension and
-  binary-span landings (485/84/280 at `de22229` and the intermediate counts in
-  the paragraphs below) belong to those commits, not to this tree.
-  The divergences are the next parser goals; none of them is agreement.
-  The residue is one class plus two stragglers: of the differing span lines, 99
-  keep the same *start* and differ in the *end*, because stage-0 evaluates
-  `spanFrom` earlier than this parser does — a trait member
+  Known residue on the way to the full grammar, measured with
+  `scripts/parity-corpus.py`, which now builds both sides from the tree it is
+  measuring: `go build ./cmd/frontdump` and `./kova build compiler/main.kova`
+  into a scratch directory outside the repository, refusing to run against a
+  binary older than the sources it must reflect, and printing the commit and
+  both build times before the counts. At commit `ccad0f3`, two `make parity`
+  runs over the 857 corpus files produced `same=507 diverge=66 refused=284
+  crash=0` and `same=506 diverge=67 refused=284 crash=0`: the only file that
+  moved is `tests/integration/test_vec_algorithms.kova`, the driver
+  nondeterminism the caveat below still tracks, so no count here should be read
+  as more exact than +/- one fixture. The 284 refusals are the unwritten grammar
+  — 231 interpolated f-strings, 16 expression-position forms, 9 escape sequences,
+  7 field accesses, 7 angle-bracket generic-argument lists, 4 byte-string
+  literals, and one to three files each of the remaining classes — and none of
+  the 857 crashes. The `same=171 diverge=17` this chapter once reported for the
+  first slice came from a driver frozen in `/root/gotmp`, not from the commit
+  under discussion, and is superseded by the numbers above. The divergences are
+  the next parser goals; none of them is agreement, and a count quoted without
+  its commit and its second run is not a baseline. The tooling change that made
+  the script build both sides touches no file either side is built from, so the
+  same numbers hold for the commit that lands it, which is what a re-run of
+  `make parity` there should confirm rather than assume.
+  An earlier classification of the residue, taken when it held 67 divergences at
+  an older tree, found one span class plus two stragglers: of the differing span
+  lines, 99 kept the same *start* and differed in the *end*, because stage-0
+  evaluates `spanFrom` earlier than this parser does — a trait member
   `fn next(&mut self) -> Option[Self::Item];` is `6:5-6:12` there (the span stops
-  at the `(`) and `6:5-7:1` here (it runs to the end of the line). Two
-  `MatchArm.Span`s are off by one at the end, and
-  `tests/acceptance/ergonomics_slicing/main.kova` desynchronises the whole dump,
-  which is a parse difference in the slice-tail (slice-index) family rather than
-  a span one.
+  at the `(`) and `6:5-7:1` here (it runs to the end of the line). That
+  description belongs to that measurement, not to `ccad0f3`: which class each of
+  the current divergences falls into is what the goals that close them have to
+  re-measure. `tests/acceptance/ergonomics_slicing/main.kova` still
+  desynchronises the whole dump at `ccad0f3`, which remains a parse difference
+  in the slice-tail (slice-index) family rather than a span one.
 
   The `if let`/`while let` landing closed eight refusals and no divergence (485
   from 477 byte-identical, 280 refusals from 288): every such fixture now dumps
@@ -278,13 +299,18 @@ which one it speaks:
   `S: 16:12-20:1@340-393` (the `match`) against the driver's
   `S: 18:14-20:1@379-393` (the `1` of the first arm); with the change it passes.
 
-  A caveat that matters for any harness built on this corpus: the driver's dump
-  is not yet deterministic for some fixtures. Running `kfront` on
-  `tests/integration/test_vec_algorithms.kova` still yields different dumps on
-  successive runs - `Method: "get"` becomes `Method: "acc"`, an `Op: "=="`
-  becomes `Op: "ac"`, an `Ident` becomes an `IntLit` - so a single corpus pass
-  can report a fixture as byte-identical in one run and divergent in the next,
-  and no parity assertion over the full corpus can be green while it stands.
+  A caveat that matters for any harness built on this corpus, and for every
+  count quoted above: the driver's dump is not yet deterministic for some
+  fixtures. Running `kfront` on `tests/integration/test_vec_algorithms.kova`
+  still yields different dumps on successive runs - `Method: "get"` becomes
+  `Method: "acc"`, an `Op: "=="` becomes `Op: "ac"`, an `Ident` becomes an
+  `IntLit` - so a single corpus pass can report a fixture as byte-identical in
+  one run and divergent in the next, and no parity assertion over the full
+  corpus can be green while it stands. Measured at `ccad0f3` with the rebuilt
+  driver, that flapping count is exactly this one fixture: the two runs above
+  differ only in whether `test_vec_algorithms.kova` is classified `same` or
+  `diverge`, which is why the residue is quoted as 506-507 same and 66-67
+  diverging rather than as a single number.
 
   Its cause is *not* the conditionally-reassigned `let mut Vec` miscompile this
   chapter used to name: that host defect was found and fixed (the emitter

@@ -31,7 +31,7 @@ ROOT_DIR := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 # Prefix for `make install`.
 PREFIX ?= /usr/local
 
-.PHONY: all build test clean examples install fmt vet coverage test-integration test-acceptance package release release-dry-run
+.PHONY: all build test clean examples install fmt vet coverage test-integration test-acceptance package release release-dry-run parity
 
 all: build
 
@@ -57,6 +57,25 @@ test-integration:
 # programs, compiled and executed with the real compiler + runtime).
 test-acceptance:
 	./tests/run_acceptance.sh
+
+# parity: classify the front-end parity corpus (compiler/PARITY.md) with both
+# sides built from *this* working tree.
+#
+# scripts/parity-corpus.py used to default to a driver and a frontdump frozen in
+# /root/gotmp, so re-running it after a parser change printed the numbers of the
+# day those binaries were copied and a "corpus count" described a stale snapshot
+# rather than the commit under discussion. The script now builds
+# ./cmd/frontdump and compiler/main.kova into a scratch directory outside the
+# repository, refuses to run against a binary older than the sources it must
+# reflect, and prints the commit plus both build times in its header. `--rebuild`
+# (implied here) makes the number reproducible: two `make parity` runs over one
+# commit rebuild from the same sources before classifying.
+#
+#   make parity
+#   make parity PARITY_ARGS="--jobs 8"
+#   make parity PARITY_ARGS="--why tests/integration/foo.kova"
+parity:
+	@scripts/parity-corpus.py --rebuild $(PARITY_ARGS)
 
 # coverage: measure statement coverage of all compiler packages.
 # Writes a coverage profile and prints a per-package summary.
