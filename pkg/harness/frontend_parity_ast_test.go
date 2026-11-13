@@ -130,17 +130,27 @@ func testASTFirstSliceInMode(t *testing.T, mode string) {
 // naming compiler/PARITY.md and *no* block on stdout, so a partial AST can
 // never diff clean against stage-0's full one.
 //
-// The fixture is one stage-0 parses happily (a closure is still outside the
-// slice), which is what makes the refusal meaningful: the driver is declining a
-// file it could otherwise have printed half of. The guard has to name a
-// construct the slice really does not cover, so it moves whenever a production
-// lands: it named an enum with tuple-variant patterns until patterns were
-// carried, at which point the driver started parsing that file and the test
-// said so.
+// The fixture is one stage-0 parses happily, which is what makes the refusal
+// meaningful: the driver is declining a file it could otherwise have printed
+// half of. The guard has to name a construct the slice really does not cover, so
+// it moves whenever a production lands: it named an enum with tuple-variant
+// patterns until patterns were carried, then a closure, and now the
+// angle-bracket generic-argument spelling that `test_generic_ctor_angle_style`
+// writes.
+//
+// The closure fixture it named until the f-string landing was refused for the
+// wrong reason, and this is the lesson worth keeping: `test_closure_basic.kova`
+// also writes `println(f"result = {result}")`, so the driver was exiting 2 on the
+// interpolation arm several tokens past the closure it was supposed to be
+// declining. The test could not tell the two refusals apart, because a refusal
+// is a refusal; it only failed when the f-string production landed and the file
+// started parsing. A guard for "the slice does not cover X" therefore has to
+// name a fixture whose *first* unparseable construct is X, which is a property
+// of the fixture, not of the message.
 func TestFrontendParityRefusesOutsideSlice(t *testing.T) {
 	root := repoRoot(t)
 	driver := frontendDriver(t)
-	target := filepath.Join(root, "tests/integration/test_closure_basic.kova")
+	target := filepath.Join(root, "tests/integration/test_generic_ctor_angle_style.kova")
 	if _, err := os.Stat(target); err != nil {
 		t.Fatalf("the refusal fixture is missing: %v", err)
 	}

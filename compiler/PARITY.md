@@ -198,15 +198,18 @@ which one it speaks:
   measuring: `go build ./cmd/frontdump` and `./kova build compiler/main.kova`
   into a scratch directory outside the repository, refusing to run against a
   binary older than the sources it must reflect, and printing the commit and
-  both build times before the counts. At commit `ccad0f3`, two `make parity`
-  runs over the 857 corpus files produced `same=507 diverge=66 refused=284
-  crash=0` and `same=506 diverge=67 refused=284 crash=0`: the only file that
-  moved is `tests/integration/test_vec_algorithms.kova`, the driver
-  nondeterminism the caveat below still tracks, so no count here should be read
-  as more exact than +/- one fixture. The 284 refusals are the unwritten grammar
-  — 231 interpolated f-strings, 16 expression-position forms, 9 escape sequences,
-  7 field accesses, 7 angle-bracket generic-argument lists, 4 byte-string
-  literals, and one to three files each of the remaining classes — and none of
+  both build times before the counts. At this commit, one `--rebuild` run over
+  the 857 corpus files reports `same=706 diverge=88 refused=63 crash=0`, and the
+  only fixture that still moves between runs is
+  `tests/integration/test_vec_algorithms.kova` — measured this turn, eight
+  consecutive runs of the driver on that one file produced six different dumps,
+  which is the known nondeterminism the caveat below tracks — so no count here
+  should be read as more exact than +/- one fixture. The 63 refusals are the
+  unwritten grammar: 16 expression-position forms, 12 escape sequences, 8
+  angle-bracket `>` lists, 7 field accesses, 4 byte-string literals, the 4
+  backslashes and 1 lone brace the new f-string guards refuse, 3 type-argument
+  lists in a pattern, 2 `::`, 2 patterns, and one each of a `const` statement, a
+  type, a bare `{` and an `async` statement — and none of
   the 857 crashes. The `same=171 diverge=17` this chapter once reported for the
   first slice came from a driver frozen in `/root/gotmp`, not from the commit
   under discussion, and is superseded by the numbers above. The divergences are
@@ -414,18 +417,67 @@ which one it speaks:
   `CallExpr` at its `(`, not at the callee.
 
   The largest refusal groups name the grammar still missing, in the order the
-  script prints them, measured over the 857 corpus files at `2b61484` with the
-  macro-invocation production below applied (`same=508 diverge=65 refused=284
-  crash=0`): f-string interpolation (231 files, 81% of every refusal), "this
-  expression" (16), an escape sequence in a string literal (9), a field access
-  (7), the token `>` in an angle-bracket type list (7), a byte-string literal
-  (4), a type-argument list in a pattern (3), the token `::` (2), a pattern (2),
-  and one each for a `const` declaration in statement position, a type, and the
-  token `{`. Five groups this paragraph used to list are gone outright --
-  a keyword in expression position (was 76), closures (was 42), the array
-  repeat form (was 10), the four comprehension forms (24 together) and `if let`
-  (7) now all parse -- and the pattern group is down to the type-argument list
-  inside a pattern that is still refused.
+  script prints them, measured over the 857 corpus files with both sides rebuilt
+  from this tree by `scripts/parity-corpus.py --rebuild` (`same=706 diverge=88
+  refused=63 crash=0`; the report header names `f1fdd70 (dirty)` because the
+  measurement is of the working tree that is this commit): “this expression”
+  (16), an escape sequence in a string literal (12), the token `>` in an
+  angle-bracket type list (8), a field access (7), a backslash in an
+  interpolation body (4, the f-string guard below), a byte-string literal (4), a
+  type-argument list in a pattern (3), the token `::` (2), a pattern (2), and
+  one each for a `const` declaration in statement position, a type, a `}` that
+  closes no interpolation, the token `{`, and an `async` statement. Six groups
+  this paragraph used to list are gone outright — a keyword in expression
+  position (was 76), f-string interpolation (was 231), closures (was 42), the
+  array repeat form (was 10), the four comprehension forms (24 together) and
+  `if let` (7) now all parse — and the pattern group is down to the
+  type-argument list inside a pattern that is still refused.
+
+  The f-string landing is the largest single step this corpus has taken, so it
+  is worth recording what happened to the 231 files rather than only the total.
+  Measured with one baseline driver built from `f1fdd70` in a `git worktree` and
+  one from this tree, over the same 857 paths, with `--json` from both and the
+  two row sets compared per file: 200 became byte-identical, 21 now parse
+  cleanly but diverge, and 10 are still refused. The 10 are guards and other
+  gaps, not the f-string: 4 are `a backslash in an interpolation body`, 1 is a
+  `}` that closes no interpolation (stage-0 makes that E-FMT-BRACE, which is the
+  @DIAG half this parser does not carry), 3 are an escape sequence inside a
+  literal run, and 2 are unrelated (an angle-bracket `>` and an `async`
+  statement). None of the 231 crashes.
+
+  The 21 divergences are the honest cost of the change, and they are not a
+  regression of anything that used to agree: no fixture that was byte-identical
+  at `f1fdd70` stopped being so, and `crash=0` on both sides. They are files
+  that used to stop at their first f-string and now get far enough to reach the
+  next gap — 13 of the 21 name a trait, a `where` clause or an associated
+  type, 5 a `from`/generic-constructor path, and the rest a nested match or a
+  large literal magnitude — so `diverge` rose 66 -> 88 while `refused` fell
+  284 -> 63. A divergence is at least measured per file and named by its first
+  differing line; a refusal tells the next reader nothing about what is inside
+  the file.
+
+  The production itself is the only one in this parser that re-enters the
+  lexer: `parse_interp_string` walks the token's bytes once, `{{`/`}}` collapse
+  to one brace, and each `{...}` body is split from its optional `:spec` and
+  re-lexed from the file at the body's own offset (`lexer::tk_push`,
+  `lex_range`, `tk_pop`), so an expression inside an interpolation carries the
+  line and column the reader wrote. Two consequences are easy to get wrong and
+  are both visible in the dump: every `InterpPart.Span` is the *whole* token's
+  span rather than the part's own, and an absent format spec carries the zero
+  span `0:0-0:0@0-0` while a present one carries the span of the spec's own
+  bytes, which are not a token at all. `pkg/harness/frontend_parity_interp_test.go`
+  pins one fixture with all seven corpus forms in `MODE both` byte for byte and
+  then asserts the shape a diff of a *different* bug would not notice: both
+  halves of a part, both spec spellings, the collapsed `{{n}}` run and the zero
+  format span.
+
+  Two cases are refused rather than ported, because stage-0 walks the token's
+  *decoded* value while this walks the file's bytes, and in exactly these two
+  the body it would re-lex is not the body stage-0 re-lexed: a literal run whose
+  decode spells a brace (`\{`, `\x7B`, `\u{7B}`), and a body holding a
+  backslash outside a nested quoted literal (a backslash *inside* one is safe,
+  because the lexer copies a nested literal byte for byte). A refusal is honest
+  there; a node built from different text would not be.
 
   The keyword class is worth recording as closed, because two of the keywords it
   was named after turn out to have no expression production in stage-0 to port:
