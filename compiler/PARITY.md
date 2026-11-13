@@ -422,11 +422,33 @@ which one it speaks:
   pattern group is gone: patterns now parse, and what is left in this class is a
   type-argument list inside a pattern, which is still refused.
 
-  The remaining crashes are all SIGSEGV. One crash class is fixed rather than
-  diagnosed: a float literal used to abort the driver inside glibc `strtod`
-  because `float_value` passed its own source buffer as the `char **endptr`
-  out-parameter, which glibc writes through; the copy now lives in a reused
-  module static and the out-parameter is null.
+  The remaining crashes are all SIGSEGV, and at commit `a2bfdff` the corpus
+  measures `crash=0` (`same=506 diverge=67 refused=284 crash=0` over the 857
+  files, the same +/- one fixture the residue line above records). One crash class
+  is fixed rather than diagnosed: a float literal used to abort the driver inside
+  glibc `strtod`, because `float_value` passed its own source buffer as the
+  `char **endptr` out-parameter, which glibc writes through - the failure was
+  `Fatal glibc error: strtod_l.c:1499 (____strtod_l_internal): assertion failed:
+  numsize == 1 && n < d`, before a byte of the block was printed, on every file
+  holding a float literal. The copy now lives in a reused module static and the
+  out-parameter is null.
+  Two tests hold that argument in place, because nothing else in the suite would
+  notice it going back: the token half of the protocol never calls `float_value`,
+  most fixtures hold no float at all, and this script reports a dead driver as a
+  `crash` count rather than as a failure. `TestFrontendParityFloatLiterals`
+  (`pkg/harness/frontend_parity_float_literals_test.go`) compares four corpus
+  fixtures - twelve spellings in one file, `f32` literals widened to `f64`,
+  fractions in arithmetic position, `f32` and unsuffixed literals side by side in
+  an array - byte for byte with stage-0 in `MODE both` and `MODE ast`, and fails
+  naming the glibc assertion if stderr holds one; `TestDriverParsesEveryFloatSpelling`
+  does the same for one synthetic file of seventeen spellings the corpus does not
+  contain, up to a 200-digit mantissa, which is the input that takes strtod's slow
+  bignum path where the assertion lives. Reverting the one argument makes the
+  synthetic test fail with exactly that message, which is how the guard was
+  checked. Of the 39 corpus files holding a float literal, 21 now parse cleanly
+  and 18 are refused for grammar that has nothing to do with floats (f-strings,
+  keyword field access, the `f16` projections), so a float literal no longer
+  stops a fixture from being measured at all.
 
   Two divergence classes accounted for most of the rest, and both are now
   closed on the host side. A declaration's generic parameter list used to be the
