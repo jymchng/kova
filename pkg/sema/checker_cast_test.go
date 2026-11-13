@@ -179,6 +179,20 @@ func TestCastKeepsTheConversionsTheRuntimeNeeds(t *testing.T) {
 		`let q: *u8 = 0 as *u8; println(q as usize)`,
 		`let h: *i32 = p as *i32; println(h as usize)`,
 		`let w: &u8 = p as &u8; println(w as usize)`,
+		// A reference is an address for conversion purposes, exactly like a
+		// raw pointer: isAddressType in pkg/codegen/llvm covers TypeRef, and
+		// castClassOf here puts both in one castAddress class. Without the
+		// backend half every one of these passed `check` and then reached llc
+		// as an unconverted `ptr` ("'%ld.4' defined with type 'ptr' but
+		// expected 'i32'" on `store i32 %ld.4, i32* %v.3`), so the pair must
+		// stay accepted *and* stay converted.
+		`let a: usize = r as usize; println(a != 0)`,
+		`let a: i64 = r as i64; println(a)`,
+		`let a: i32 = r as i32; println(a)`,
+		`let a: u8 = r as u8; println(a)`,
+		`let rd: &i32 = n as &i32; println(rd as usize)`,
+		`let rp: *u8 = r as *u8; println(rp as usize)`,
+		`let rr: &i32 = r as &i32; println(rr as usize)`,
 		`let f: f64 = 65u8 as f64; println(f)`,
 		`let i: i32 = 1.5 as i32; println(i)`,
 		`let u: u8 = 65u16 as u8; println(u)`,

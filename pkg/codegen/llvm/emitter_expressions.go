@@ -840,6 +840,30 @@ func isIntegerWidth(t *sema.Type) bool {
 	return t != nil && (t.IsInteger() || t.Kind == sema.TypeChar)
 }
 
+// isAddressType reports whether t is an address quantity for conversion
+// purposes: a raw pointer `*T` or a reference `&T`. Both are emitted as a
+// pointer (`llvmType` returns "<elem>*" for either, see emitter.go), so
+// ptrtoint, inttoptr and the address-to-address bitcast apply to a reference
+// exactly as they apply to a raw pointer.
+//
+// Keying the pointer arms below on sema.TypePtr alone left every `&T` cast
+// falling through to the unchanged return at the end of numericConvert:
+//
+//	let n: i32 = 1; let v: &i32 = &n; let r: i32 = v as i32
+//	// ./kova check: OK
+//	// llc: '%ld.4' defined with type 'ptr' but expected 'i32'
+//	//      store i32 %ld.4, i32* %v.3
+//
+// and `0 as &i32` failed the same way in the other direction. sema's cast rule
+// agrees with this helper rather than with the old arm tests: castClassOf in
+// pkg/sema/checker_cast.go puts TypeRef and TypePtr in one castAddress class,
+// so the rule accepts `&T as i32` and `0 as &i32`. The two layers have to name
+// the same set or a program the checker accepts reaches llc with a register of
+// the wrong type, which is the defect this whole cast rule exists to prevent.
+func isAddressType(t *sema.Type) bool {
+	return t != nil && (t.Kind == sema.TypePtr || t.Kind == sema.TypeRef)
+}
+
 // numericConvert inserts the LLVM instruction that converts the scalar value
 // val from the numeric type from to the numeric type to, and returns the
 // converted register. val is returned unchanged when no conversion is needed:
@@ -924,8 +948,10 @@ func (e *Emitter) numericConvert(val, prefix string, from, to *sema.Type) string
 	// rejected the module ("'%ld.5' defined with type 'ptr' but expected
 	// 'i64'"), which left no way to test a malloc/mmap result against 0 - the
 	// one check a libc-only program needs, since `*u8 == *u8` is not a
-	// supported comparison.
-	if from.Kind == sema.TypePtr && to.IsInteger() {
+	// supported comparison. Both spellings of an address are covered
+	// (isAddressType): a reference `&T` is emitted as a pointer too, and
+	// leaving it out is what let `(&n) as i32` pass `check` and fail here.
+	if isAddressType(from) && to.IsInteger() {
 		reg := e.fresh(prefix)
 		if to.Size >= 8 {
 			e.emitf("%s = ptrtoint %s %s to %s", reg, e.llvmType(from), val, e.llvmType(to))
@@ -941,7 +967,7 @@ func (e *Emitter) numericConvert(val, prefix string, from, to *sema.Type) string
 	// written in Kova needs on every allocation it manages. Without it the
 	// value was handed on unchanged, and llc rejected the module because the
 	// register's type (`i8*`) did not match the declared type (`%GcHeader*`).
-	if from.Kind == sema.TypePtr && to.Kind == sema.TypePtr {
+	if isAddressType(from) && isAddressType(to) {
 		if e.llvmType(from) == e.llvmType(to) {
 			return val
 		}
@@ -949,7 +975,7 @@ func (e *Emitter) numericConvert(val, prefix string, from, to *sema.Type) string
 		e.emitf("%s = bitcast %s %s to %s", reg, e.llvmType(from), val, e.llvmType(to))
 		return reg
 	}
-	if from.IsInteger() && to.Kind == sema.TypePtr {
+	if from.IsInteger() && isAddressType(to) {
 		addr := val
 		if from.Size < 8 {
 			addr = e.fresh(prefix)

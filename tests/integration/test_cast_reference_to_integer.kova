@@ -1,0 +1,33 @@
+// A reference is an address for `as`, exactly like a raw pointer.
+//
+// `&T` and `*T` are both emitted as a pointer, so an address<->integer cast is
+// ptrtoint/inttoptr for either spelling. The backend used to key its pointer
+// arms on `*T` only, which meant these casts passed `./kova check` and then
+// died in llc:
+//
+//	let n: i32 = 1; let v: &i32 = &n; let r: i32 = v as i32
+//	llc: error: '%ld.4' defined with type 'ptr' but expected 'i32'
+//	     store i32 %ld.4, i32* %v.3
+//
+// This fixture pins the behaviour rather than the compilation: the address
+// survives the trip out to an integer and back, and dereferencing the recovered
+// reference still reads the value it pointed at.
+
+fn main() {
+    let n: i32 = 7
+    let v: &i32 = &n
+
+    // ptrtoint: a live address is never zero.
+    let addr: usize = v as usize
+    println(addr != 0)
+
+    // inttoptr, then read through the recovered reference. This is the check
+    // that the two conversions agree: if the round trip had been handed on
+    // unconverted the dereference would not yield 7.
+    let back: &i32 = addr as &i32
+    println(*back)
+
+    // A wider integer target goes through the same conversion.
+    let wide: i64 = v as i64
+    println(wide != 0)
+}

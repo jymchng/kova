@@ -674,9 +674,14 @@ The accepted pairs are:
 
 - number to number: every integer width, `char` and the floats `f16`, `f32`,
   `f64`, in any combination;
-- address to address: `&T` to `*U`, `*T` to `&U`, `*T` to `*U` (a bitcast, or no
-  instruction when the pointee types already agree);
-- address to integer and integer to address (`ptrtoint` / `inttoptr`).
+- address to address: `&T` to `*U`, `*T` to `&U`, `*T` to `*U`, and `&T` to
+  `&U` (a bitcast, or no instruction when the pointee types already agree);
+- address to integer and integer to address (`ptrtoint` / `inttoptr`), in
+  either spelling of an address: `p as usize` and `r as usize` are both
+  `ptrtoint`, and `0 as *u8` and `0 as &u8` are both `inttoptr`. A reference
+  `&T` and a raw pointer `*T` are the same machine address and are emitted as
+  the same pointer, so a cast treats them alike; only the rules of the language
+  keep them apart, not the conversion matrix.
 
 A `char` is a number for these purposes, not an address: `p as char` and
 `c as *u8` are `E-TYPE-045` even though `p as i32` is accepted. A boolean, a
