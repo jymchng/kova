@@ -414,13 +414,51 @@ which one it speaks:
   `CallExpr` at its `(`, not at the callee.
 
   The largest refusal groups name the grammar still missing, in the order the
-  script prints them: f-string interpolation (184 files, which needs the
-  per-token body offsets the recorded token stream does not carry yet), a
-  keyword in expression position (76, mostly `match`/`if`/`for` as values),
-  closures (42), the array repeat form (10), an escape sequence (9), the set,
-  map, tuple and array comprehensions (24 together) and `if let` (7). The
-  pattern group is gone: patterns now parse, and what is left in this class is a
-  type-argument list inside a pattern, which is still refused.
+  script prints them, measured over the 857 corpus files at `2b61484` with the
+  macro-invocation production below applied (`same=508 diverge=65 refused=284
+  crash=0`): f-string interpolation (231 files, 81% of every refusal), "this
+  expression" (16), an escape sequence in a string literal (9), a field access
+  (7), the token `>` in an angle-bracket type list (7), a byte-string literal
+  (4), a type-argument list in a pattern (3), the token `::` (2), a pattern (2),
+  and one each for a `const` declaration in statement position, a type, and the
+  token `{`. Five groups this paragraph used to list are gone outright --
+  a keyword in expression position (was 76), closures (was 42), the array
+  repeat form (was 10), the four comprehension forms (24 together) and `if let`
+  (7) now all parse -- and the pattern group is down to the type-argument list
+  inside a pattern that is still refused.
+
+  The keyword class is worth recording as closed, because two of the keywords it
+  was named after turn out to have no expression production in stage-0 to port:
+  `comptime` is an item and *statement* keyword only (`comptime if`, `comptime
+  for`), and a bare `comptime expr` is not grammar stage-0 accepts -- probed,
+  stage-0 dumps a unit for the `comptime` token and the rest of the line as a
+  separate statement, so there is no node to reproduce. What stage-0 does
+  dispatch on in expression position -- `move`, prefix `await`, `try`, `panic`,
+  the `nova` root, `self`/`Self`, and `name!(...)` -- parses here and is
+  byte-identical. `try` is one node (`ast.TryCatch`) serving both statement and
+  expression position, as stage-0's single `parseTryCatch` is; both spellings
+  compare equal.
+
+  The macro invocation was the silent one, and it is why an exit code is not a
+  parity check. A `name!(...)` in expression position used to be read as a path:
+  `foo!(1)` dumped an `Ident` "foo" and leaked the `!(1)` into a following
+  statement, so the file exited 0, its refusal count did not move, and its dump
+  differed from stage-0. stage-0 tests for the `!` *before* it consumes the
+  identifier (pkg/parser's parsePrimary, on TokenIdent and the `nova` root
+  only), and `parse_macro_call` ports that check with all three delimiter pairs
+  and comma-separated arguments; tests/integration/test_proc_macro.kova is
+  byte-identical as a result. The macro *declaration* body is still missing --
+  inside a body `$name` is a substitution variable, which parse_primary never
+  learned -- and that is the largest single cause inside the 16-file "this
+  expression" bucket (7 of the 16), tracked by its own goal rather than left
+  unnamed.
+
+  `pkg/harness/frontend_parity_keywords_test.go` pins the whole class in one
+  curated fixture compared byte for byte in `MODE both`: `move`, prefix `await`,
+  both `try` positions, `comptime if` and `comptime for`, the `nova` root,
+  `self`/`Self`, and two macro invocations. It asserts the `MacroCallExpr`
+  *count* (2) as well as the dump, because the path-reading path parsed cleanly
+  and produced zero of them.
 
   No corpus file dies on a signal at commit `feb128a`: the script measures
   `same=507 diverge=66 refused=284 crash=0` over the 857 files (the +/- one

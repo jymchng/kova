@@ -4300,6 +4300,17 @@ fn parse_primary() -> ast::Expr {
     if at("BYTESTRING") || at("RAWBYTESTRING") {
         refuse("a byte-string literal")
     }
+    // `name!(...)` is a macro invocation, and stage-0 tests for it *before* it
+    // consumes the identifier as a path head (pkg/parser's parsePrimary checks
+    // `peekN(1).Kind == OpNot` on TokenIdent/KwNova only). Parsing `foo!(1)` as
+    // a path instead does not fail loudly: it dumps an `Ident` "foo" and leaks
+    // the `!(1)` into a following statement, so every macro call diverged
+    // silently rather than being refused.
+    if at("IDENT") || at("nova") {
+        if k_is(ps_pos + 1, "!") {
+            return parse_macro_call()
+        }
+    }
     if at("IDENT") || at("nova") || at("self") || at("Self") {
         return parse_path_expr()
     }
@@ -4694,6 +4705,43 @@ fn parse_struct_lit_body(start: i64, path: Vec<String>, tf: TfList) -> ast::Expr
         fields: fields,
         turbofish_type_args: tf.types,
         turbofish_args: tf.raw,
+    }), start)
+}
+
+// parse_macro_call parses `name!(...)`, `name![...]` or `name!{...}` -- stage-0's
+// macro branch in parsePrimary, which fires when the token after an identifier
+// (or the `nova` root) is `!`. pkg/parser's parseMacroArgs accepts either of the
+// three opening delimiters and requires the matching close; the arguments are
+// ordinary expressions separated by commas. `Raw` is always empty because
+// parseMacroArgs returns "" for it in every case.
+fn parse_macro_call() -> ast::Expr {
+    let start = ps_pos
+    let name = text_of(ps_pos)
+    bump()
+    expect("!")
+    let mut close: &str = ")"
+    if at("[") {
+        close = "]"
+    } else if at("{") {
+        close = "}"
+    } else if !at("(") {
+        refuse("macro arguments that do not start with `(`, `[` or `{`")
+    }
+    bump()
+    let mut args: Vec<ast::Expr> = new_exprs()
+    while !at(close) && !at("EOF") {
+        args.push(parse_expr())
+        if !at(",") {
+            break
+        }
+        bump()
+    }
+    expect(close)
+    return mk(ast::Expr::MacroCallExpr(ast::MacroCallExpr {
+        base: ast::Base { s: span_from(start) },
+        name: name,
+        args: args,
+        raw: "",
     }), start)
 }
 
