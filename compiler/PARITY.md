@@ -809,10 +809,35 @@ which one it speaks:
   contain, up to a 200-digit mantissa, which is the input that takes strtod's slow
   bignum path where the assertion lives. Reverting the one argument makes the
   synthetic test fail with exactly that message, which is how the guard was
-  checked. Of the 39 corpus files holding a float literal, 21 now parse cleanly
-  and 18 are refused for grammar that has nothing to do with floats (f-strings,
-  keyword field access, the `f16` projections), so a float literal no longer
-  stops a fixture from being measured at all.
+  checked. Measured at feb128a with both sides built from that tree, and counting
+  a file as holding a float literal when stage-0's AST contains an `ast.FloatLit`
+  node, 33 of the 857 corpus files hold one: 19 parse cleanly, 14 are refused and
+  none crashes. Every refusal is grammar other than floats -- 13 stop at an
+  interpolated f-string and one (`test_tuple_nested_field_float.kova`, whose
+  `x.0.5f32` is a genuine float in field position) at the field-access refusal
+  that case is meant to get -- so a float literal no longer stops a fixture from
+  being measured at all. The definition is part of the number: a token-level one
+  (a `FLOAT` token in the stream) counts 35 files with the same 19 parsed but 16
+  refused, because three of its extra files hold a `FLOAT` that is a tuple index
+  and not a literal (`t.0.0` in `test_tuple_nested_field.kova`, `c.0.5` in
+  `test_tuple_nested_field_range.kova`, `r.0.0` in `test_tuple_ref_field.kova`),
+  while `test_runtime_format_in_kova.kova` is in the AST set alone because its
+  `FloatLit` is re-lexed from an interpolation body and so has no top-level
+  `FLOAT` token. Either triple reproduces from this tree with both sides built
+  from it (`go build -o /tmp/frontdump ./cmd/frontdump`,
+  `./kova build compiler/main.kova -o /tmp/kfront`):
+
+  ```
+  find tests/integration tests/acceptance -name '*.kova' -type f | sort > /tmp/corpus
+  (printf 'MODE ast\n'; cat /tmp/corpus) | /tmp/frontdump |
+    awk '/^@@FILE /{f=$2} /^ *FloatLit$/{print f}' | sort -u > /tmp/float
+  while read -r f; do printf 'MODE both\n%s\n' "$f" | /tmp/kfront >/dev/null 2>&1
+    echo $?; done < /tmp/float | sort | uniq -c
+  ```
+
+  which prints `19 0` and `14 2`; swapping `MODE ast` for `MODE tokens` and the
+  `awk` rule for `/^t [^ ]* FLOAT( |$)/` gives the token triple, `19 0` and
+  `16 2`.
 
   Two divergence classes accounted for most of the rest, and both are now
   closed on the host side. A declaration's generic parameter list used to be the
