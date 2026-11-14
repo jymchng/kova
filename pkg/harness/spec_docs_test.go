@@ -369,6 +369,97 @@ func TestSpecNineRegistryTablesMatchTheCodeRegistry(t *testing.T) {
 		t.Errorf("appendix A's total is %d codes (%d error, %d warning); pkg/diagnostics/codes.go declares %d (%d error, %d warning).",
 			want[0], want[1], want[2], got[0], got[1], got[2])
 	}
+
+	// The counts above are necessary and not sufficient. A per-area summary row
+	// and the section that lists the area's codes are written independently, so a
+	// section can be one row short while its count is right -- which is how
+	// `E-TYPE-046` shipped: registered in pkg/diagnostics/codes.go, counted in
+	// A.30's summary row (TYPE 45) and in the total (350), and absent from A.30
+	// itself, whose last row was `E-TYPE-045`. A reader who looked the new code up
+	// in what the appendix calls "the complete set of registered codes" found
+	// nothing, and every count in the chapter still matched. So compare the names
+	// in both directions: a registered code with no row, and a row that names no
+	// registered code.
+	//
+	// The retired `E-BORROW-*` numbers are the one legitimate exception, and they
+	// are structurally distinct: A.4 lists them in a two-column table
+	// (`| Retired code | Former condition |`) with no severity, because they are
+	// reserved rather than registered. A retired number that reappeared as an
+	// active row, or a registered code that somehow landed in A.4, is an error in
+	// either direction.
+	registered := map[string]bool{}
+	codeName := regexp.MustCompile(`Code = "([EW]-[A-Z0-9]+-[A-Z0-9]+(?:-[A-Z0-9]+)*)"`)
+	for _, m := range codeName.FindAllStringSubmatch(string(src), -1) {
+		registered[m[1]] = true
+	}
+	if len(registered) < 100 {
+		t.Fatalf("parsed only %d code names from codes.go: the parse is wrong, so this test proves nothing", len(registered))
+	}
+	appendixAt := strings.Index(doc, "## Appendix A.")
+	if appendixAt < 0 {
+		t.Fatal("spec/09-diagnostics.md has no `## Appendix A.` heading, so the appendix's completeness claim cannot be checked")
+	}
+	appendix := doc[appendixAt:]
+	// A row's code is the first cell of a table line: `| `E-CALL-001` | error | ...`.
+	appendixRowCode := regexp.MustCompile("(?m)^\\| `([EW]-[A-Z0-9]+-[A-Z0-9]+(?:-[A-Z0-9]+)*)` \\|")
+	listedByName := map[string]bool{}
+	for _, m := range appendixRowCode.FindAllStringSubmatch(appendix, -1) {
+		listedByName[m[1]] = true
+	}
+	if len(listedByName) < 100 {
+		t.Fatalf("parsed only %d code rows from appendix A: the parse is wrong, so this test proves nothing", len(listedByName))
+	}
+	retired := map[string]bool{}
+	retiredAt := strings.Index(appendix, "### A.4 ")
+	if retiredAt < 0 {
+		t.Fatal("appendix A has no `### A.4` retired-codes section; the one exemption this check allows cannot be read")
+	}
+	retiredSection := appendix[retiredAt:]
+	if end := strings.Index(retiredSection[1:], "\n### A.5 "); end >= 0 {
+		retiredSection = retiredSection[:end+1]
+	}
+	for _, m := range appendixRowCode.FindAllStringSubmatch(retiredSection, -1) {
+		retired[m[1]] = true
+	}
+	if len(retired) == 0 {
+		t.Fatal("A.4 lists no retired codes: the parse is wrong, so the exemption this check allows is unchecked")
+	}
+
+	var missing, extra []string
+	for code := range registered {
+		if !listedByName[code] {
+			missing = append(missing, code)
+		}
+	}
+	for code := range listedByName {
+		if !registered[code] && !retired[code] {
+			extra = append(extra, code)
+		}
+	}
+	sort.Strings(missing)
+	sort.Strings(extra)
+	if len(missing) > 0 {
+		t.Errorf("appendix A does not list %d registered code(s): %s.\n\n"+
+			"Appendix A is the chapter's complete registry, and its summary rows are written "+
+			"separately from the per-area sections, so a count can agree while a section is a row "+
+			"short. Add the missing row (with the registered summary as its condition), or retire "+
+			"the code in A.4 if it is no longer emitted.",
+			len(missing), strings.Join(missing, ", "))
+	}
+	if len(extra) > 0 {
+		t.Errorf("appendix A lists %d code(s) that pkg/diagnostics/codes.go does not declare: %s.\n\n"+
+			"Either the code was removed from the registry and its row outlived it, or the row's "+
+			"spelling drifted from the registry's. A retired number belongs in A.4, in the "+
+			"two-column form that carries no severity.",
+			len(extra), strings.Join(extra, ", "))
+	}
+	for code := range retired {
+		if registered[code] {
+			t.Errorf("%s is listed as retired in A.4 but pkg/diagnostics/codes.go still declares it.\n\n"+
+				"A retired code is never reused (chapter 00), so a code cannot be both reserved and live.",
+				code)
+		}
+	}
 }
 
 // pathExists accepts the three spellings a chapter uses for a fixture: the path

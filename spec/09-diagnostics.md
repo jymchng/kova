@@ -1056,6 +1056,7 @@ expression".
 | `E-TYPE-043` | error | the suffix <text> is not a float literal suffix (only f32 and f64 are accepted), so <text> has type f64 |
 | `E-TYPE-044` | error | the operator of a compound assignment <text> has no meaning for the type of its target, <text>, which has no arithmetic for it |
 | `E-TYPE-045` | error | cannot cast <text> to <text>: `as` converts numbers (every integer width, `char`, f16/f32/f64) and addresses (`&T`/`*T`) only, and the operand or the target is neither |
+| `E-TYPE-046` | error | <text> is a type, not a value: <text> is not a field access or a method call, and an associated item is reached with `::`, so write <text> |
 
 ### A.31 UNPACK — Destructuring
 
