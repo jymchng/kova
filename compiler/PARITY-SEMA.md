@@ -219,11 +219,76 @@ removed rather than forgotten: five by the six-diagnostic slice, and six more
 `check_binary`/`check_compound` were wired to the walkers and a `let` binding
 started carrying its initialiser's type.
 
+### Measured: which half of the contract each arm is gating
+
+Adding a refusal arm makes the histogram finer; removing one is what turns a
+refusal into an answer. Which of the two moves the corpus is a measurement, not
+a guess, and three throwaway probes settle it.
+
+**Probe 1 - no refusal at all.** Replace `refuse`'s body with nothing (so the
+walkers keep walking whatever the arm would have stopped at), rebuild, and run
+the sweep:
+
+```
+scripts/sema-corpus.py --bindir <dir>
+  classification: crash=6, diverge=556, refuse-parser=24, same=284
+  positives: same=267 diverge=257 refused=13
+  negatives: same=17  diverge=299 refused=11
+```
+
+Read both halves. **267 of the 542 fixtures stage-0 accepts need no new rule at
+all** - only a walker that reaches the end of the file, because a positive
+fixture's body is empty and every construct in it only has to be *bound*
+correctly, not *checked*. The 257 that still diverge do so because walking an
+unmodelled construct emits diagnostics stage-0 never prints (Probe 2). On the
+other side, `negatives same` barely moves (15 -> 17): a negative fixture needs
+its *rule*, and walking it harder cannot supply one. So the positive half of
+this contract is gated by refusal arms and the negative half by rules, and a
+slice that only removes arms will read as `diverge`, not as progress.
+
+**Probe 2 - false positives while walking.** The 257 divergent positives carry
+1746 analyzer lines against stage-0's zero, and all but one are
+`E-CALL-114 unknown function` (912) or `E-TYPE-035 undefined name` (251), plus a
+single `E-TYPE-044`. They are not noise: every one names something a construct
+*introduces* and the slice does not bind - a module alias from `use` (`io` 205,
+`fs` 37, `string` 14), a variant constructor (`Ok` 109, `Err` 65, `Some` 50,
+`None` 30 - variants are not functions, which is also the one permitted
+divergence), a capitalised type or trait in call position (`Vec` 57, `Shape` 41,
+`TokenStream` 32, `Primitive` 16, `HashMap` 8), a type or const generic
+parameter (`N` 9), a primitive type name used as a value (`i64` 15, `u64` 8), a
+closure parameter (`g`, `op`), a field or an `impl` member (`C`), and a
+lower-case module path segment (`shapes`, `common`). Each is one binding rule,
+and no arm can be removed until the bindings it implies exist.
+
+**Probe 3 - one arm, removed honestly.** Dropping only `a parameter type` (the
+largest class) moves `same` 36 -> 37 but takes `diverge` 1 -> 3: two negative
+fixtures that stage-0 rejects at `E-CALL-112` become silent accepts, which is
+the one outcome this document forbids. It also *creates* a 51-fixture class -
+`a return value whose type the slice cannot see` (35 accepted, 16 rejected) -
+because a `return p` whose `p` is a parameter needs the parameter's declared
+type to be a type, not `ty_unknown`. That is the whole argument for the next
+layer being a type representation rather than a wider walker.
+
+The consequence for ordering: a type representation (`Ty` plus `resolve_type`,
+so a declared type is resolved instead of refused) unlocks the parameter,
+`let`-annotation, `struct`, `enum`, `type`-alias, `const` and `static` arms and
+is what the two biggest classes are waiting on; the binding rules Probe 2 lists
+unlock the walker arms; and pattern/exhaustiveness (`E-MATCH-*`, unreachable
+for want of any `match` walker) is the third capability, whose 20 diagnostics
+across 20 fixtures cannot appear until the `match` statement is modelled.
+Making a rule fire without its arm, or an arm pass without its rule, is what
+these numbers are here to prevent.
+
 ## What parity will mean when the analyzer is complete
 
 The contract above is the whole criterion: when every fixture is either
 byte-identical or refused, the permit list is empty, and the refusal counts are
-zero, `MODE sema` claims what `kova check` claims. The three capability gaps that
-account for today's numbers — module/`use`-tree resolution, the type rules whose
-codes the analyzer cannot yet emit, and pattern/exhaustiveness — are tracked
-separately; this document fixes the format they will be judged in.
+zero, `MODE sema` claims what `kova check` claims. Of the three capability gaps
+that account for today's numbers, module/`use`-tree resolution landed first
+(`resolve_use_decl`, commit c07337f: a `std` path whose segments name a module
+the generated `sema_names::std_module_exists` table lists is resolved, and one
+that does not, or that is not rooted at `std`, or that binds a name this slice
+does not track, is refused rather than silently accepted). The other two - the
+type rules whose codes the analyzer cannot yet emit, and
+pattern/exhaustiveness - are tracked separately; this document fixes the format
+they will be judged in.
