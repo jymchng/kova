@@ -1,0 +1,49 @@
+// A unit element inside an aggregate has a real representation, so the
+// aggregate builds, the value beside it survives, and `t.0` reads the slot the
+// source names.
+//
+// `let t = (1, ())` used to type-check and then die in llc with "void type only
+// allowed for function results" on `alloca {i32, void}`, because a tuple's field
+// types come from its element expressions and a unit literal has no type. The
+// annotated spelling `let t: (i32, ()) = (1, ())` was rejected at check time
+// instead, with E-TYPE-014 "cannot assign (i32, ?) to (i32, ())" - the same nil,
+// reported one layer earlier. A struct with a unit field worked either way,
+// because a struct's field types come from its declaration, so both spellings
+// are pinned here to keep the two aggregates agreeing.
+//
+// A unit prints nothing (`println(())` has always printed just the newline), and
+// it still occupies its slot, so the fields after it are not renumbered.
+
+struct Pair {
+    n: i32,
+    tag: (),
+}
+
+fn make() -> (i32, ()) {
+    return (7, ())
+}
+
+fn first(t: (i32, ())) -> i32 {
+    return t.0
+}
+
+fn main() {
+    let t = (1, ())
+    println(t.0)             // 1 - the value beside the unit element
+    println(t.1)             //   - a unit element prints no text
+    let annotated: (i32, ()) = (2, ())
+    println(annotated.0)     // 2 - the annotation and the literal agree
+    println(make().0)        // 7 - a unit element in a return position
+    println(first((9, ())))  // 9 - and in a parameter slot
+    let (a, b) = t
+    println(a)               // 1 - destructuring keeps both slots
+    println(b)               //   - the unit half prints nothing
+    let p = Pair { n: 3, tag: () }
+    println(p.n)             // 3 - the struct's declared unit field
+    let nested = ((4, ()), (5, ()))
+    println(nested.0.0)      // 4 - a unit element in a nested tuple
+    println(nested.1.0)      // 5
+    match t {
+        (n, _) => { println(n) },  // 1 - a tuple pattern with a unit element
+    }
+}

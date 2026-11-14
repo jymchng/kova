@@ -397,13 +397,25 @@ func (e *Emitter) lowerExprInner(ex sema.Expr) string {
 		reg := e.fresh("tup")
 		e.emitf("%s = alloca %s", reg, ty)
 		for i, el := range v.Elems {
+			// The slot type is the tuple's own field type, which is what the
+			// `getelementptr` above and `llvmType(v.Ty)` were built from. It
+			// agrees with the element's own type for every element that carries
+			// a value; a unit element carries none and has a nil type in the HIR,
+			// and lowering *that* gave `store void undef` into a `void` slot of
+			// an `alloca {i32, void}` - a module llc rejects. The field type is
+			// `{}` now (see sema's tupleFieldType), so the store is well-formed
+			// and the slot keeps the index the source wrote.
+			ety := el.Type()
+			if v.Ty != nil && i < len(v.Ty.Fields) && v.Ty.Fields[i].Type != nil {
+				ety = v.Ty.Fields[i].Type
+			}
 			val := e.lowerExpr(el)
 			// A tuple element that holds a handle is an owner of it.
-			e.retainStore(val, el.Type(), isFreshHandleRef(el))
+			e.retainStore(val, ety, isFreshHandleRef(el))
 			ptr := e.fresh("tptr")
 			e.emitf("%s = getelementptr inbounds %s, %s* %s, i64 0, i32 %d",
 				ptr, ty, ty, reg, i)
-			e.emitf("store %s %s, %s* %s", e.llvmType(el.Type()), val, e.llvmType(el.Type()), ptr)
+			e.emitf("store %s %s, %s* %s", e.llvmType(ety), val, e.llvmType(ety), ptr)
 		}
 		ld := e.fresh("tupval")
 		e.emitf("%s = load %s, %s* %s", ld, ty, ty, reg)

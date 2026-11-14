@@ -2362,9 +2362,47 @@ func (c *checker) checkTupleLit(v *ast.TupleLit, expected *Type) Expr {
 		} else {
 			elems[i] = c.checkExpr(e)
 		}
-		fields = append(fields, Field{Name: strconv.Itoa(i), Type: elems[i].Type(), Index: i})
+		fields = append(fields, Field{Name: strconv.Itoa(i), Type: tupleFieldType(elems[i], c.prog.Types), Index: i})
 	}
 	return &TupleLit{SpanV: v.S, Elems: elems, Ty: &Type{Kind: TypeTuple, Fields: fields, Size: 0, Align: 1}}
+}
+
+// tupleFieldType is the slot type of one tuple element.
+//
+// For an element that carries a value the element's own type is the answer, and
+// every element keeps its own type. A unit element carries no value, and the HIR
+// spells that as a nil type (`UnitLit.Type` returns nil; pkg/codegen/llvm's
+// untypedByDesign reads the same nil the same way, and a test there keeps that
+// list and pkg/sema/hir.go in step). Storing that nil in the tuple's field list
+// left the aggregate with no width and no layout:
+//
+//	fn main() { let t = (1, ()); println(t.0) }
+//
+// checked clean and then died in llc with "void type only allowed for function
+// results" on `alloca {i32, void}` - the emitter spells a nil field as `void`
+// and a unit field as `{}`, so the arity agreed with sema but the layout did
+// not exist. The same aggregate written as a struct (`struct S { a: i32, u: () }`)
+// was already fine, because a struct's field types come from its declaration.
+// The nil also leaked into the tuple's own type, so `let t: (i32, ()) = (1, ())`
+// was rejected with E-TYPE-014 "cannot assign (i32, ?) to (i32, ())" and
+// `fn mk() -> (i32, ()) { return (1, ()) }` with E-TYPE-015.
+//
+// Unit is a real type with a real representation - zero bytes, one-byte
+// alignment, `{}` in IR, already spelled by the emitter's llvmType - so a unit
+// element's field takes it. The field count and the field indices stay exactly
+// what the source wrote, which is what makes `t.0` read the slot it names.
+//
+// A nil type on any *other* node is not unit: it is a checker gap (goal #74's
+// rule), and it is left nil here so that it keeps failing loudly rather than
+// being silently turned into a unit field.
+func tupleFieldType(el Expr, types *TypeTable) *Type {
+	if t := el.Type(); t != nil {
+		return t
+	}
+	if _, ok := el.(*UnitLit); ok {
+		return types.Unit
+	}
+	return nil
 }
 
 func (c *checker) checkInterp(v *ast.InterpString) Expr {
