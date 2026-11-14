@@ -211,7 +211,7 @@ which one it speaks:
   the body-less `FnDecl` span), while one of those 13 --
   `tests/integration/test_compound_assign_deref.kova`, which now parses -- landed
   in the divergence column instead, the node-overwrite defect already filed as
-  its own goal. Two fixtures still move between runs on a driver built at that
+  its own goal. Two fixtures moved between runs on a driver built at that
   base, so no count here should be read as more exact than +/- one fixture:
   `tests/integration/test_vec_algorithms.kova` and
   `tests/acceptance/program2_user_enums/main.kova`. Measured at `a217538` with
@@ -232,7 +232,13 @@ which one it speaks:
   is measured with that commit's own compiler); so the counts in this paragraph
   describe the pre-fix tree, and the caveat below records both measurements,
   including the `same=836 diverge=7 refused=24 crash=0` this working tree
-  measures at `f157246` with both sides built from it.
+  measures at `f157246` with both sides built from it. Nor do they describe the
+  tree this chapter is written in: the flap has not recurred since the zeroing
+  landed - the sweep over these 869 fixtures reports 7 permitted names and 0 of
+  them unstable - and both names left
+  `pkg/harness/testdata/parity_corpus_divergences.txt` by prune rather than by
+  hand, in `d93af24`, the commit that took that file from 16 names to 7 and the
+  one the paragraph on `test_primitives_roundtrip.kova` below measures.
   A driver built from `a217538` reproduces the flap in two commands — one
   reference hash, then six `MODE both` runs of one path piped through `md5sum`
   (a driver compiled by this tree against this tree's zeroing `gc.kova` is stable
@@ -666,8 +672,9 @@ which one it speaks:
   comparing the two `--json` row sets per file names exactly two files whose
   classification moved: `test_derive_push_type.kova` (refused -> same), which is
   this change, and `tests/integration/test_vec_algorithms.kova` (diverge ->
-  same), which is the flapping fixture of the determinism goals and not a result
-  of this change — six runs of this driver on it gave six hashes
+  same), which was the flapping fixture of the determinism goals on a driver of
+  that vintage and not a result of this change — six runs of this driver on it
+  gave six hashes
   (968adeeb/c5f59bfe/a3951e62/7657bed9/c1e0a19b/a3ddb52b) and four runs of the
   `e213117` driver gave three (968adeeb/7c1525c6/e0fb616f/968adeeb) against a
   reference hash of 968adeeb, so it agrees with stage-0 whenever the parse happens
@@ -706,11 +713,13 @@ which one it speaks:
   -> 724. The baseline in that comparison is `same=707 diverge=87 refused=63`,
   not the `706/88/63` the paragraph above records, and the difference is the
   one flapping row: `tests/integration/test_vec_algorithms.kova`, the fixture the
-  caveat above tracks, sat in `same` for the baseline and in `diverge` for the
-  first run over this tree. Two consecutive `--rebuild` runs over the landed
+  caveat above records as flapping at that base, sat in `same` for the
+  baseline and in `diverge` for the first run over this tree. Two consecutive
+  `--rebuild` runs over the landed
   tree therefore report `same=723 diverge=81` and `same=724 diverge=80` with
-  `refused=53` and the same flapping fixture as the only difference, which is why
-  the count is quoted here as `same=723-724 diverge=80-81 refused=53`. The ten
+  `refused=53` and the same fixture, still flapping on that tree, as the only
+  difference, which is why the count is quoted here as
+  `same=723-724 diverge=80-81 refused=53`. The ten
   are the eight
   fixtures that spell `::<..>` — the three integration constructors with their
   arity, nested, generic-function and cross-module variants, plus the two
@@ -779,8 +788,8 @@ which one it speaks:
   `test_tuple_nested_field`, `test_tuple_nested_field_range`,
   `test_tuple_ref_field`, `test_async_await_spellings` and the acceptance program
   `p4_01_async_await` - and one moved between `diverge` and `same`,
-  `tests/integration/test_vec_algorithms.kova`, which is the flapping fixture the
-  caveat above tracks and not a result of this change. `test_tuple_nested_field_float`
+  `tests/integration/test_vec_algorithms.kova`, which was the flapping fixture the
+  caveat above records and not a result of this change. `test_tuple_nested_field_float`
   is still refused, correctly: stage-0 reports E-PARSE-006 for `x.0.5f32`, so a
   node built here could not diff clean.
 
@@ -863,8 +872,9 @@ which one it speaks:
   line is a `CallExpr` against an `IntLit`, i.e. a large literal magnitude that
   no grammar would change. 21 of the 22 measure `same` at `4b4bbe9`, where that
   span rule landed. So `diverge` rose 66 -> 88 while `refused` fell 284 -> 63,
-  and the divergences are one span rule, one literal and one flapping fixture
-  rather than a backlog. A divergence is at least measured per file and named by
+  and the divergences are one span rule, one literal and one flapping fixture -
+  flapping then, closed by the allocator fix recorded above - rather than a
+  backlog. A divergence is at least measured per file and named by
   its first differing line; a refusal tells the next reader nothing about what
   is inside the file.
 

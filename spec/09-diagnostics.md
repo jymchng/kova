@@ -271,7 +271,7 @@ knows to look at a call's argument list. The areas and their scopes are:
 | `STR` | raw and byte string literals | 2 |
 | `TRAIT` | trait contracts and object safety | 4 |
 | `TRY` | `try`/`catch`/`finally` | 4 |
-| `TYPE` | types and type checking | 44 |
+| `TYPE` | types and type checking | 45 |
 | `UNPACK` | destructuring | 4 |
 | `USE` | imports, re-exports, visibility | 6 |
 | `WHERE` | `where` clauses | 4 |
@@ -522,12 +522,12 @@ condition, not the exact rendered message, which may be reworded.
 | STR — String literals | 2 | 2 | 0 |
 | TRAIT — Traits and dynamic dispatch | 4 | 4 | 0 |
 | TRY — `try`/`catch`/`finally` | 4 | 3 | 1 |
-| TYPE — Types | 44 | 44 | 0 |
+| TYPE — Types | 45 | 45 | 0 |
 | UNPACK — Destructuring | 4 | 4 | 0 |
 | USE — Imports and visibility | 6 | 6 | 0 |
 | WHERE — `where` clauses | 4 | 4 | 0 |
 | WITH — `with` statements | 5 | 4 | 1 |
-| **Total** | **349** | **342** | **7** |
+| **Total** | **350** | **343** | **7** |
 
 The totals are the codes the registry declares, counted from
 `pkg/diagnostics/codes.go`. A retired area is not counted: the seven

@@ -1282,6 +1282,17 @@ func (c *checker) receiverArgFor(recv Expr, declared *LocalVar) Expr {
 }
 
 func (c *checker) checkMethodCall(v *ast.MethodCallExpr) Expr {
+	// `Type.member()` is not a method call: a type name is not a value, so the
+	// member is an associated function and is reached with `::`. Reported here,
+	// before the receiver is checked, so the reader gets the rule instead of
+	// `undefined name Vec` plus `unknown method new on type ?`.
+	if id, ok := c.typeNameInValuePosition(v.Recv); ok {
+		name := strings.Join(id.Path, "::")
+		c.bag.Error(diagnostics.EType046, id.S,
+			"%s is a type, not a value: %s.%s is not a method call - an associated item is reached with `::`, so write %s::%s",
+			name, name, v.Method, name, v.Method)
+		return &MethodCallExpr{SpanV: v.S, Recv: &UnitLit{SpanV: id.S}, Method: nil, Ty: c.prog.Types.Unit}
+	}
 	recvWritten := c.checkExpr(v.Recv)
 	recv := recvWritten
 	// Method lookup follows a reference receiver, the way struct-field,
@@ -1994,6 +2005,19 @@ func (c *checker) checkMethodCall(v *ast.MethodCallExpr) Expr {
 }
 
 func (c *checker) checkField(v *ast.FieldExpr) Expr {
+	// `Type.member` is not a field access: a type name is not a value, so the
+	// member is an associated item and is reached with `::`. Reported before the
+	// receiver is checked, so the reader gets the rule rather than
+	// `E-TYPE-035: undefined name Vec` followed by `E-CALL-109: type ? has no
+	// field new` - a pair that blames name resolution and then a receiver which
+	// resolved to nothing.
+	if id, ok := c.typeNameInValuePosition(v.Recv); ok {
+		name := strings.Join(id.Path, "::")
+		c.bag.Error(diagnostics.EType046, id.S,
+			"%s is a type, not a value: %s.%s is not a field access - an associated item is reached with `::`, so write %s::%s",
+			name, name, v.Field, name, v.Field)
+		return &UnitLit{SpanV: v.S}
+	}
 	recv := c.checkExpr(v.Recv)
 	if recv.Type() == nil {
 		c.bag.Error(diagnostics.ECall109, v.S, "type %s has no field %s", recv.Type(), v.Field)
@@ -2029,7 +2053,18 @@ func (c *checker) checkField(v *ast.FieldExpr) Expr {
 
 func (c *checker) checkIndex(v *ast.IndexExpr) Expr {
 	recv := c.checkExpr(v.Recv)
-	idx := c.checkExpr(v.Idx)
+	// `Type.member[T]` is not a subscript: the receiver of this index is a
+	// `Type.member` field access that checkField has just rejected, and the
+	// bracketed list there is the type-argument list of the associated function
+	// the program meant to name. Checking it as an expression would add
+	// `undefined name String` to a diagnostic that already names the mistake
+	// (`Vec.new[String]()`), turning one rule into two findings.
+	var idx Expr
+	if c.assocDotIndex(v.Recv) {
+		idx = &UnitLit{SpanV: v.S}
+	} else {
+		idx = c.checkExpr(v.Idx)
+	}
 	if recv.Type() == nil {
 		return &IndexExpr{SpanV: v.S, Recv: recv, Idx: idx, Ty: c.prog.Types.Unit}
 	}
@@ -3518,3 +3553,18 @@ func (c *checker) checkMacro(v *ast.MacroCallExpr) Expr {
 	c.bag.Error(diagnostics.ECall115, v.S, "unknown macro %s", v.Name)
 	return &UnitLit{SpanV: v.S}
 }
+
+// assocDotIndex reports whether an index expression's receiver is written
+// `Type.member` - the shape checkField has already rejected with E-TYPE-046.
+// The test is the same one checkField makes, on the same receiver, so a
+// subscript on a real value's field (`s.items[0]`) is never mistaken for a
+// type's associated function.
+func (c *checker) assocDotIndex(recv ast.Expr) bool {
+	fe, ok := recv.(*ast.FieldExpr)
+	if !ok {
+		return false
+	}
+	_, isType := c.typeNameInValuePosition(fe.Recv)
+	return isType
+}
+

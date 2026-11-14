@@ -997,3 +997,80 @@ func isPrimitiveTypeName(name string) bool {
 	}
 	return false
 }
+
+// nameDenotesType reports whether a written path names a *type* in this scope,
+// without reporting anything when it does not. It is the counter-question to
+// typeNameInValuePosition, so it must stay side-effect free: every lookup below
+// is a table read, and no accessibility diagnostic is raised here (a private
+// `m::S` written as a value is reported by the ordinary undefined-name path,
+// not by this predicate).
+func (c *checker) nameDenotesType(path []string) bool {
+	if len(path) == 0 {
+		return false
+	}
+	// A qualified spelling must name a declaration, which lookupNamedType does
+	// module-aware and relative to the module the use is written in.
+	if len(path) > 1 {
+		return c.lookupNamedType(path) != nil
+	}
+	switch path[0] {
+	case "Vec", "HashMap", "Set", "Option", "Result", "Never", "Value":
+		// The builtin container and constructor types resolve before any table
+		// (resolveNamed), so they are types even when nothing declares them.
+		return true
+	}
+	if isPrimitiveTypeName(path[0]) {
+		return true
+	}
+	if c.lookupTypeParam(path[0]) != nil {
+		return true
+	}
+	return c.lookupNamedType(path) != nil
+}
+
+// typeNameInValuePosition reports whether e is an identifier path that names a
+// type rather than a value, and returns the identifier so the caller can quote
+// it and point at it.
+//
+// The shape it exists for is `Type.member` in expression position. A type name
+// is not a value, so a dot after one is neither a field access nor a method
+// call: the member is an associated item and is reached with `::`
+// (`Vec::new[String]()`, not `Vec.new[String]()`). Without this check the
+// program is reported twice and neither message names the rule - `E-TYPE-035:
+// undefined name Vec` for the receiver, then `E-CALL-109: type ? has no field
+// new` for a receiver that never resolved.
+//
+// A value of the same spelling wins, exactly as it does in checkIdent: a local,
+// comptime parameter, static, function or constant named `Vec` makes
+// `Vec.member` an ordinary field access again, so the resolution order here
+// mirrors that function's rather than guessing from capitalisation.
+func (c *checker) typeNameInValuePosition(e ast.Expr) (*ast.Ident, bool) {
+	id, ok := e.(*ast.Ident)
+	if !ok || len(id.Path) == 0 {
+		return nil, false
+	}
+	name := id.Path[len(id.Path)-1]
+	if c.scope != nil && c.scope.Lookup(name) != nil {
+		return nil, false
+	}
+	if _, isComptime := c.lookupComptimeValue(name); isComptime {
+		return nil, false
+	}
+	if c.lookupStatic(id.Path) != nil || c.lookupFunctionName(name) != nil {
+		return nil, false
+	}
+	if len(id.Path) > 1 && c.lookupQualifiedFunction(id.Path) != nil {
+		return nil, false
+	}
+	if len(id.Path) == 1 {
+		if c.lookupConstName(name) != nil {
+			return nil, false
+		}
+	} else if c.lookupQualifiedConst(id.Path) != nil {
+		return nil, false
+	}
+	if !c.nameDenotesType(id.Path) {
+		return nil, false
+	}
+	return id, true
+}

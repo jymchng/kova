@@ -15,12 +15,27 @@
 // So this fixture pins the rejection itself. If the dot form is ever accepted -
 // as an alias, a method-call shorthand, or anything else - this test fails and
 // the change has to be argued against the specs instead of landing as an
-// accident of name resolution. The second and third errors are also part of the
-// current shape: the receiver type is unresolved, so the field lookup renders
-// its receiver as `?`, and the type argument is resolved as an expression
-// operand. The diagnostic here is honest about the cause (an undefined name)
-// but does not name the `::` rule; improving that wording is a diagnostic
-// change, not a language one, and it would update this file's expectation.
+// accident of name resolution.
+//
+// THE DIAGNOSTIC NAMES THE RULE (E-TYPE-046)
+//
+// This fixture used to expect `E-TYPE-035: undefined name Vec`, followed by
+// `E-CALL-109: type ? has no field new` for a receiver that never resolved and
+// `E-TYPE-035: undefined name String` for the bracketed list, which the parser
+// had made an index expression. Three findings, none of which mentioned `::`,
+// so a reader had to work out the rule from the specs. The checker now reports
+// the rule once, at the type name the program has to spell differently:
+//
+//   error[E-TYPE-046]: Vec is a type, not a value: Vec.new is not a field
+//   access - an associated item is reached with `::`, so write Vec::new
+//
+// and the bracketed list after the rejected member is the associated function's
+// type-argument list, not a subscript, so it is no longer checked as an
+// expression. The method-call spelling (`Vec.len()`, which parses as a
+// MethodCallExpr rather than a field access plus a call) gets the same code and
+// the same sentence; pkg/sema/checker_assoc_dot_test.go pins both shapes, and
+// pkg/sema/checker_calls.go's typeNameInValuePosition documents why a value of
+// the same spelling still wins.
 fn main() {
     let mut buf = Vec.new[String]();
     buf.push("x");

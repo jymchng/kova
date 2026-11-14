@@ -1,1 +1,1 @@
-error[E-TYPE-035]: undefined name Vec
+error[E-TYPE-046]: Vec is a type, not a value: Vec.new is not a field access - an associated item is reached with `::`, so write Vec::new
