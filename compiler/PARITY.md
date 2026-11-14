@@ -671,25 +671,85 @@ which one it speaks:
   The f-string landing is the largest single step this corpus has taken, so it
   is worth recording what happened to the 231 files rather than only the total.
   Measured with one baseline driver built from `f1fdd70` in a `git worktree` and
-  one from this tree, over the same 857 paths, with `--json` from both and the
-  two row sets compared per file: 200 became byte-identical, 21 now parse
-  cleanly but diverge, and 10 are still refused. The 10 are guards and other
-  gaps, not the f-string: 4 are `a backslash in an interpolation body`, 1 is a
-  `}` that closes no interpolation (stage-0 makes that E-FMT-BRACE, which is the
-  @DIAG half this parser does not carry), 3 are an escape sequence inside a
-  literal run, and 2 are unrelated (an angle-bracket `>` and an `async`
-  statement). None of the 231 crashes.
+  one built from `9332cf6` in another, over the same 857 paths, with `--json`
+  from both and the two row sets compared per file: 199 became byte-identical,
+  22 now parse cleanly but diverge, and 10 are still refused, against a baseline
+  of `same=507 diverge=66 refused=284 crash=0` (three consecutive baseline runs
+  printed those three numbers). Both halves of that split are +/- one fixture
+  rather than exact, because two files move between `same` and `diverge` from
+  run to run even on one binary. `tests/integration/test_vec_algorithms.kova`
+  produced 7 distinct dumps in 8 baseline runs, 2 of them byte-identical to
+  stage-0, and 5 distinct dumps in 8 runs of the f-string driver, 4 of them
+  identical (a second sample of the same eight runs gave 3 distinct dumps, 6 of
+  them identical, which is why no ratio is quoted here);
+  `tests/acceptance/program2_user_enums/main.kova` - one of the 231 -
+  matched stage-0 in 4 of 6 runs of that driver. The same pairing therefore also
+  reads `508/65/284` and `200/21`, and that is the reading the 9332cf6 message
+  quotes: neither figure is wrong, but neither reproduces without the other. The
+  10 are guards and other gaps, not the f-string: 4 are `a backslash in an
+  interpolation body`, 1 is a `}` that closes no interpolation (stage-0 makes
+  that E-FMT-BRACE, which is the @DIAG half this parser does not carry), 3 are
+  an escape sequence inside a literal run, and 2 are unrelated (an
+  angle-bracket `>` and an `async` statement). None of the 231 crashes.
 
-  The 21 divergences are the honest cost of the change, and they are not a
-  regression of anything that used to agree: no fixture that was byte-identical
-  at `f1fdd70` stopped being so, and `crash=0` on both sides. They are files
-  that used to stop at their first f-string and now get far enough to reach the
-  next gap — 13 of the 21 name a trait, a `where` clause or an associated
-  type, 5 a `from`/generic-constructor path, and the rest a nested match or a
-  large literal magnitude — so `diverge` rose 66 -> 88 while `refused` fell
-  284 -> 63. A divergence is at least measured per file and named by its first
-  differing line; a refusal tells the next reader nothing about what is inside
-  the file.
+  The 22 divergences are the honest cost of the change: they are files that used
+  to stop at their first f-string and now parse far enough to reach the next
+  gap, not one of them became a refusal for a different construct, and
+  `crash=0` on both sides. That is narrower than what this paragraph used to
+  claim - "no fixture that was byte-identical at `f1fdd70` stopped being so" -
+  because a per-file diff can only support that for the run it was printed from:
+  the flapping fixture above is `same` at `f1fdd70` in some runs and `diverge`
+  in others, so the diff behind the 9332cf6 message found exactly one
+  `same`-to-`diverge` file (that one) and the diff behind this paragraph finds
+  none, and the difference between them is not a change in the parser. What the
+  next gap *was* is measurable too, and worth naming, because "they reach the
+  next gap" invites the reader to imagine twenty unwritten productions: of the
+  21 files that differ in the run classified here, 20 differ first on a
+  *declaration's base span*, of exactly the shape the body-less `FnDecl` rule
+  above records - `S: 3:5-3:12` from stage-0 against `S: 3:5-4:1` from this
+  driver in `test_trait_basic_dispatch`, whose node is the `TraitMember`'s
+  `FnDecl`: stage-0 ends `fn draw` at the name, this parser ran on to the first
+  token of the following line - and the one that is not is
+  `tests/integration/test_int_lit_u64_magnitude.kova`, whose first differing
+  line is a `CallExpr` against an `IntLit`, i.e. a large literal magnitude that
+  no grammar would change. 21 of the 22 measure `same` at `4b4bbe9`, where that
+  span rule landed. So `diverge` rose 66 -> 88 while `refused` fell 284 -> 63,
+  and the divergences are one span rule, one literal and one flapping fixture
+  rather than a backlog. A divergence is at least measured per file and named by
+  its first differing line; a refusal tells the next reader nothing about what
+  is inside the file.
+
+  The pairing reproduces from a clean tree in four commands and one comparison -
+  each side built from its own worktree, then the two row sets diffed by file
+  (every row is `{file, kind, msg}`):
+
+  ```
+  git worktree add --detach /tmp/base f1fdd70
+  git worktree add --detach /tmp/fstr 9332cf6
+  (cd /tmp/base && scripts/parity-corpus.py --rebuild --build-dir /tmp/pb --json /tmp/base.json)
+  (cd /tmp/fstr && scripts/parity-corpus.py --rebuild --build-dir /tmp/pf --json /tmp/fstr.json)
+  python3 - /tmp/base.json /tmp/fstr.json <<'EOF'
+  import json, collections, sys
+  b = {r["file"]: r["kind"] for r in json.load(open(sys.argv[1]))["rows"]}
+  f = {r["file"]: r["kind"] for r in json.load(open(sys.argv[2]))["rows"]}
+  print(collections.Counter((b[k], f[k]) for k in b if b[k] != f[k]))
+  print([k for k in b if b[k] == "same" and f.get(k) != "same"])
+  EOF
+  ```
+
+  which prints `Counter({('refused', 'same'): 199, ('refused', 'diverge'): 22})`
+  and the fixtures that lost `same` (`[]` here, the flapping one on the run the
+  message quotes), and the flap itself with eight runs of one path through each
+  driver against one run through stage-0:
+
+  ```
+  printf 'MODE both\n%s\n' "$PWD/tests/integration/test_vec_algorithms.kova" | /tmp/pb/frontdump | md5sum
+  for i in $(seq 8); do printf 'MODE both\n%s\n' "$PWD/tests/integration/test_vec_algorithms.kova" | /tmp/pb/kfront 2>/dev/null | md5sum; done | sort | uniq -c
+  ```
+
+  which prints one reference hash and then a histogram of eight dumps - 7
+  distinct with 2 matching in the sample quoted above, and a different split on
+  the next sample, which is the point.
 
   The production itself is the only one in this parser that re-enters the
   lexer: `parse_interp_string` walks the token's bytes once, `{{`/`}}` collapse
