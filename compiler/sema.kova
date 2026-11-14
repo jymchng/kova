@@ -94,7 +94,7 @@ fn unknown_fn(name: &str, sp: ast::Span) {
 
 // ---- names ----
 //
-// A scope is a flat `Vec[String]` of the names bound so far, innermost last.
+// A scope is a flat name list plus its parallel type list, innermost last.
 // Copying it on every binding keeps the walker free of shared mutable handles
 // and costs nothing on the sizes a fixture has.
 
@@ -252,30 +252,347 @@ fn bad_float_suffix(raw: &str, suf: &str, sp: ast::Span) {
     emit(ast::EType043, sp, m)
 }
 
-fn has(names: Vec[String], n: &str) -> bool {
+// ---- the type lattice this slice can see ----
+//
+// stage-0 decides most of its operator diagnostics from the types of the two
+// operands alone, so the checks below need a type for an expression. This slice
+// tracks types only as far as a literal or a `let`-bound local carries them:
+// the literal forms, a bare identifier, and the `&str` a string literal starts
+// life as. Every other expression - a call, a field, a cast, an arithmetic
+// result - is `ty_unknown`, and each rule below stays silent on an unknown
+// operand instead of inventing a diagnostic stage-0 does not report.
+const ty_unknown: i64 = 0
+const ty_str: i64 = 1
+const ty_string: i64 = 2
+const ty_int: i64 = 3
+const ty_float: i64 = 4
+const ty_bool: i64 = 5
+const ty_char: i64 = 6
+const ty_unit: i64 = 7
+
+// Scope is the lexical environment: the names bound so far and their types, in
+// two parallel vectors so `push` stays the only operation. A scope is never
+// shared: `bind` copies both lists, so a block that binds a name cannot mutate
+// the scope its parent is still using.
+struct Scope {
+    names: Vec[String],
+    tys: Vec[i64],
+}
+
+fn new_scope() -> Scope {
+    return Scope { names: Vec::new[String](), tys: Vec::new[i64]() }
+}
+
+fn name_index(sc: Scope, n: &str) -> i64 {
     let mut i: i64 = 0
-    while i < names.len() {
-        let cand = names.get(i)
+    while i < sc.names.len() {
+        let cand = sc.names.get(i)
         if same(cand[0..byte_len(cand)], n) {
-            return true
+            return i
         }
         i = i + 1
     }
-    return false
+    return -1
 }
 
-// bind returns the scope plus one more name. The result is a fresh `Vec`, never
-// the argument's buffer, so two scopes can never alias.
-fn bind(names: Vec[String], n: &str) -> Vec[String] {
+fn has(sc: Scope, n: &str) -> bool {
+    return name_index(sc, n) >= 0
+}
+
+fn ty_of_name(sc: Scope, n: &str) -> i64 {
+    let i = name_index(sc, n)
+    if i < 0 {
+        return ty_unknown
+    }
+    return sc.tys.get(i)
+}
+
+// bind returns the scope plus one more name. The result is a fresh pair of
+// vectors, never the argument's buffers, so two scopes can never alias.
+fn bind(sc: Scope, n: &str, ty: i64) -> Scope {
     let mut out: Vec[String] = Vec::new[String]()
+    let mut ot: Vec[i64] = Vec::new[i64]()
     let mut i: i64 = 0
-    while i < names.len() {
-        out.push(names.get(i))
+    while i < sc.names.len() {
+        out.push(sc.names.get(i))
+        ot.push(sc.tys.get(i))
         i = i + 1
     }
     let s: String = n
     out.push(s)
-    return out
+    ot.push(ty)
+    return Scope { names: out, tys: ot }
+}
+
+// ty_name spells a type the way stage-0's diagnostics do: `&str` for the
+// borrowed view a literal starts as, the primitive's own name otherwise.
+fn ty_name(t: i64) -> &str {
+    if t == ty_str {
+        return "&str"
+    }
+    if t == ty_string {
+        return "String"
+    }
+    if t == ty_int {
+        return "i32"
+    }
+    if t == ty_float {
+        return "f64"
+    }
+    if t == ty_bool {
+        return "bool"
+    }
+    if t == ty_char {
+        return "char"
+    }
+    if t == ty_unit {
+        return "()"
+    }
+    return "<unknown>"
+}
+
+fn is_string_ty(t: i64) -> bool {
+    if t == ty_str || t == ty_string {
+        return true
+    }
+    return false
+}
+
+fn is_numeric_ty(t: i64) -> bool {
+    if t == ty_int || t == ty_float {
+        return true
+    }
+    return false
+}
+
+fn is_comparison(op: &str) -> bool {
+    if same(op, "==") || same(op, "!=") {
+        return true
+    }
+    if same(op, "<") || same(op, ">") || same(op, "<=") || same(op, ">=") {
+        return true
+    }
+    return false
+}
+
+// ty_of_expr is the type of an expression, as far as this slice can see it.
+//
+// A suffixed literal answers unknown rather than the width it names: the slice
+// does not model the integer and float widths, and a message that said `i32`
+// about `1u8` would be a diagnostic stage-0 never prints.
+fn ty_of_expr(e: ast::Expr, sc: Scope) -> i64 {
+    match e {
+        ast::Expr::Ident(n) => {
+            if !single_path(n) {
+                return ty_unknown
+            }
+            let nm = n.path.get(0)
+            return ty_of_name(sc, nm[0..byte_len(nm)])
+        }
+        ast::Expr::IntLit(n) => {
+            let suf = int_suffix(n.raw[0..byte_len(n.raw)])
+            if byte_len(suf) > 0 {
+                return ty_unknown
+            }
+            return ty_int
+        }
+        ast::Expr::FloatLit(n) => {
+            let suf = float_suffix(n.raw[0..byte_len(n.raw)])
+            if byte_len(suf) > 0 {
+                return ty_unknown
+            }
+            return ty_float
+        }
+        ast::Expr::StringLit(n) => {
+            return ty_str
+        }
+        ast::Expr::BoolLit(n) => {
+            return ty_bool
+        }
+        ast::Expr::CharLit(n) => {
+            return ty_char
+        }
+        ast::Expr::UnitLit(n) => {
+            return ty_unit
+        }
+        ast::Expr::UnaryExpr(n) => {
+            if n.x.len() != 1 {
+                return ty_unknown
+            }
+            return ty_of_expr(n.x.get(0), sc)
+        }
+        _ => {
+            return ty_unknown
+        }
+    }
+}
+
+// check_binary applies stage-0's string rules to a binary expression whose
+// operand types this slice can see (pkg/sema/checker_exprs.go checkStringBinary),
+// including which of the four codes fires:
+//
+//	string OP number   -> E-TYPE-009, or E-TYPE-012 when the operator is a
+//	                      comparison
+//	string OP other    -> E-TYPE-010 for `+`, E-TYPE-012 for a comparison,
+//	                      E-TYPE-007 for every other operator
+//	string OP string   -> `+` and the comparisons are legal, the rest is
+//	                      E-TYPE-007
+//
+// A pair with no string operand belongs to the numeric rule and a pair with an
+// unknown operand belongs to a later slice; both are left alone here, because a
+// guess would be a diagnostic stage-0 does not report.
+fn check_binary(n: ast::BinaryExpr, sc: Scope) {
+    if n.l.len() != 1 || n.r.len() != 1 {
+        return
+    }
+    let lt = ty_of_expr(n.l.get(0), sc)
+    let rt = ty_of_expr(n.r.get(0), sc)
+    if lt == ty_unknown || rt == ty_unknown {
+        return
+    }
+    let lstr = is_string_ty(lt)
+    let rstr = is_string_ty(rt)
+    if !lstr && !rstr {
+        return
+    }
+    let op = n.op[0..byte_len(n.op)]
+    let cmp = is_comparison(op)
+    let both = lstr && rstr
+    if !both && (is_numeric_ty(lt) || is_numeric_ty(rt)) {
+        if cmp {
+            compare_error(n, lt, rt)
+            return
+        }
+        let mut hint: String = "(a string supports '+' concatenation and the comparison operators only)"
+        if same(op, "+") {
+            hint = "(a string concatenates with another string using '+')"
+        }
+        let mut m: String = "cannot apply '"
+        m = m + op
+        m = m + "' to "
+        m = m + ty_name(lt)
+        m = m + " and "
+        m = m + ty_name(rt)
+        m = m + ": the operands have no common numeric type "
+        m = m + hint
+        emit(ast::EType009, n.base.s, m)
+        return
+    }
+    if same(op, "+") {
+        if both {
+            return
+        }
+        let mut m: String = "cannot apply '+' to "
+        m = m + ty_name(lt)
+        m = m + " and "
+        m = m + ty_name(rt)
+        m = m + ": string concatenation needs two strings"
+        emit(ast::EType010, n.base.s, m)
+        return
+    }
+    if cmp {
+        if both {
+            return
+        }
+        compare_error(n, lt, rt)
+        return
+    }
+    let mut m: String = "cannot apply '"
+    m = m + op
+    m = m + "' to "
+    m = m + ty_name(lt)
+    m = m + " and "
+    m = m + ty_name(rt)
+    m = m + ": a string supports concatenation with '+' and the comparison operators only"
+    emit(ast::EType007, n.base.s, m)
+}
+
+fn compare_error(n: ast::BinaryExpr, lt: i64, rt: i64) {
+    let mut m: String = "cannot compare "
+    m = m + ty_name(lt)
+    m = m + " with "
+    m = m + ty_name(rt)
+    emit(ast::EType012, n.base.s, m)
+}
+
+// check_compound reports a compound assignment whose operator has no meaning
+// for the type of the place it writes (pkg/sema/checker_unpack.go
+// checkCompoundAssign). `x op= v` means `x = x op v`, so the operator is
+// applied to two values of the place's own type and the pair is decidable from
+// the target type alone - the right-hand side has already been checked against
+// that same type. The accepted set is what the emitter can lower: every
+// operator for an integer or `char`, `+ - * /` for a float, `+` for an owned
+// `String`, and nothing for a `&str`, because the concatenation allocates and a
+// borrowed view cannot own the buffer.
+fn check_compound(n: ast::AssignStmt, sc: Scope) {
+    let op = n.op[0..byte_len(n.op)]
+    let len = byte_len(op)
+    if len < 2 {
+        return
+    }
+    if !same(op[len - 1..len], "=") {
+        return
+    }
+    let bare = op[0..len - 1]
+    if n.target.len() != 1 {
+        return
+    }
+    let t = ty_of_expr(n.target.get(0), sc)
+    if t == ty_unknown {
+        return
+    }
+    if t == ty_char || t == ty_int {
+        return
+    }
+    if t == ty_float {
+        if same(bare, "+") || same(bare, "-") || same(bare, "*") || same(bare, "/") {
+            return
+        }
+        let mut m: String = "cannot apply '"
+        m = m + op
+        m = m + "' to "
+        m = m + ty_name(t)
+        m = m + ": '"
+        m = m + bare
+        m = m + "' is defined for integers only, and `"
+        m = m + ty_name(t)
+        m = m + "` is a float; write the arithmetic form explicitly"
+        emit(ast::EType044, n.base.s, m)
+        return
+    }
+    if t == ty_string {
+        if same(bare, "+") {
+            return
+        }
+        let mut m: String = "cannot apply '"
+        m = m + op
+        m = m + "' to "
+        m = m + ty_name(t)
+        m = m + ": a String supports '+=' (appending) only, and '"
+        m = m + bare
+        m = m + "' is defined for numbers"
+        emit(ast::EType044, n.base.s, m)
+        return
+    }
+    if t == ty_str {
+        let mut m: String = "cannot apply '"
+        m = m + op
+        m = m + "' to "
+        m = m + ty_name(t)
+        m = m + ": the concatenation allocates a buffer, and a borrowed `&str` cannot own it; declare the binding as `String` to append"
+        emit(ast::EType044, n.base.s, m)
+        return
+    }
+    let mut m: String = "cannot apply '"
+    m = m + op
+    m = m + "' to "
+    m = m + ty_name(t)
+    m = m + ": '"
+    m = m + bare
+    m = m + "' is a numeric operator and "
+    m = m + ty_name(t)
+    m = m + " has no arithmetic"
+    emit(ast::EType044, n.base.s, m)
 }
 
 // ---- what a bare name may refer to ----
@@ -464,7 +781,7 @@ fn single_path(id: ast::Ident) -> bool {
     return true
 }
 
-fn walk_expr(e: ast::Expr, names: Vec[String], fns: Vec[String], ars: Vec[i64]) {
+fn walk_expr(e: ast::Expr, names: Scope, fns: Vec[String], ars: Vec[i64]) {
     match e {
         ast::Expr::Ident(n) => {
             if !single_path(n) {
@@ -648,7 +965,7 @@ fn argv_index_type(a: ast::Expr, sp: ast::Span) {
     }
 }
 
-fn walk_call(c: ast::CallExpr, names: Vec[String], fns: Vec[String], ars: Vec[i64]) {
+fn walk_call(c: ast::CallExpr, names: Scope, fns: Vec[String], ars: Vec[i64]) {
     if c.callee.len() != 1 {
         refuse("a call without a callee")
     }
@@ -708,13 +1025,13 @@ fn walk_call(c: ast::CallExpr, names: Vec[String], fns: Vec[String], ars: Vec[i6
     }
 }
 
-fn bind_pattern(p: ast::Pattern, names: Vec[String]) -> Vec[String] {
+fn bind_pattern(p: ast::Pattern, names: Scope) -> Scope {
     match p {
         ast::Pattern::IdentPattern(n) => {
             if n.is_wild {
                 refuse("a wildcard binding")
             }
-            return bind(names, n.name[0..byte_len(n.name)])
+            return bind(names, n.name[0..byte_len(n.name)], ty_unknown)
         }
         _ => {
             refuse("this pattern")
@@ -723,7 +1040,7 @@ fn bind_pattern(p: ast::Pattern, names: Vec[String]) -> Vec[String] {
     }
 }
 
-fn walk_block(b: ast::Block, names: Vec[String], fns: Vec[String], ars: Vec[i64]) {
+fn walk_block(b: ast::Block, names: Scope, fns: Vec[String], ars: Vec[i64]) {
     let mut cur = names
     let mut i: i64 = 0
     while i < b.stmts.len() {
@@ -732,7 +1049,7 @@ fn walk_block(b: ast::Block, names: Vec[String], fns: Vec[String], ars: Vec[i64]
     }
 }
 
-fn walk_stmt(s: ast::Stmt, names: Vec[String], fns: Vec[String], ars: Vec[i64]) -> Vec[String] {
+fn walk_stmt(s: ast::Stmt, names: Scope, fns: Vec[String], ars: Vec[i64]) -> Scope {
     match s {
         ast::Stmt::Block(n) => {
             walk_block(n, names, fns, ars)
@@ -857,7 +1174,7 @@ fn walk_fn(f: ast::FnDecl, fns: Vec[String], ars: Vec[i64]) {
     if f.body.len() != 1 {
         refuse("a function without a body")
     }
-    let mut scope: Vec[String] = Vec::new[String]()
+    let mut scope = new_scope()
     let mut i: i64 = 0
     while i < f.params.len() {
         let p = f.params.get(i)
@@ -870,7 +1187,7 @@ fn walk_fn(f: ast::FnDecl, fns: Vec[String], ars: Vec[i64]) {
         if p.type_.len() > 0 {
             refuse("a parameter type")
         }
-        scope = bind(scope, p.name[0..byte_len(p.name)])
+        scope = bind(scope, p.name[0..byte_len(p.name)], ty_unknown)
         i = i + 1
     }
     walk_block(f.body.get(0), scope, fns, ars)
