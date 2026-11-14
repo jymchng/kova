@@ -119,9 +119,17 @@ func isFreshHandleRef(ex sema.Expr) bool {
 		// `last`, `front`, `back` and `peek` hand back a *copy* of a
 		// descriptor the container still owns, so the copy has to be
 		// retained before it is stored anywhere.
+		// The spellings below are the HIR's normalized `BuiltinName`s, not
+		// the source spellings: the emitter dispatches on `vec_get`, and a
+		// list written with `get` matched nothing, so every `v.get(i)` that
+		// was pushed into another container was stored *without* a retain
+		// and the copy died with the source (measured: copying a Vec[String]
+		// through `out.push(names.get(i))` turned every earlier element into
+		// the newest one). Keep this list in step with the `case` labels in
+		// emitter_calls.go that lower to an element read.
 		if v.IsBuiltin {
 			switch v.BuiltinName {
-			case "get", "pop", "first", "last", "front", "back", "peek":
+			case "vec_get", "vec_first", "vec_last", "hashmap_get":
 				return false
 			}
 		}

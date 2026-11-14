@@ -1,0 +1,44 @@
+// A container that copies an element out of another container owns it.
+//
+// `out.push(names.get(i))` reads an element through `vec_get`, which hands back
+// a *copy* of the element's descriptor: the source Vec still owns the string.
+// The copy therefore has to be retained before the destination buffer stores
+// it, because the destination releases what it holds when it dies.
+//
+// The classification that decides this (pkg/codegen/llvm/emitter_rc.go,
+// isFreshHandleRef) was written with the source spellings `get`/`last`/... while
+// the HIR carries the normalized names `vec_get`/`vec_last`/..., so it matched
+// nothing and every copied element went in unretained. Measured then: the
+// second call printed `v2|v2` and the third `v3|v3|v3`, because the source Vec's
+// release freed each string the copy still named and the next call's `String`
+// allocation reused the block. This fixture is the behaviour that bug broke.
+fn grow(names: Vec[String], n: &str) -> Vec[String] {
+    let mut out: Vec[String] = Vec::new[String]()
+    let mut i: i64 = 0
+    while i < names.len() {
+        out.push(names.get(i))
+        i = i + 1
+    }
+    out.push(n)
+    return out
+}
+
+fn dump(tag: &str, v: Vec[String]) {
+    let mut line: String = tag
+    let mut i: i64 = 0
+    while i < v.len() {
+        line = line + "|" + v.get(i)
+        i = i + 1
+    }
+    println(line)
+}
+
+fn main() {
+    let mut sc: Vec[String] = Vec::new[String]()
+    sc = grow(sc, "v1")
+    dump("one", sc)
+    sc = grow(sc, "v2")
+    dump("two", sc)
+    sc = grow(sc, "v3")
+    dump("three", sc)
+}
