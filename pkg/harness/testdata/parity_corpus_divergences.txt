@@ -58,8 +58,14 @@
 #
 # A name here also promises that the fixture still *parses*: if one of these
 # starts refusing, the test fails. A name that starts agreeing is progress - the
-# test says so in its log line so the entry can be pruned. The list may only
-# shrink.
+# test says so in its log line so the entry can be pruned. "The list may only
+# shrink" is about both directions and not a ban on naming a defect: a name may
+# be added only for a divergence whose cause, span and owner are written down,
+# never to absorb new or unexplained residue, and a name that starts agreeing is
+# pruned rather than kept. tests/integration/test_primitives_roundtrip.kova and
+# tests/integration/test_vec_algorithms.kova left this file that way, by prune
+# and not by hand, once the zeroing fix in std/runtime/gc.kova cleared the one
+# root cause behind both (compiler/PARITY.md records the measurement).
 tests/integration/test_for_expr_loop_position.kova
 tests/integration/test_int_lit_u64_overflow.kova
 tests/integration/test_self_assoc_path.kova

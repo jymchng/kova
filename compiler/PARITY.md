@@ -288,7 +288,7 @@ which one it speaks:
   backslash with E-LEX-010, so those files belong to the diagnostics half of the
   contract, not to this one.
   Landing that decoder moved one fixture from the refusal column into the
-  comparison and it does **not** agree:
+  comparison, where that landing measured it **not** agreeing:
   `tests/integration/test_primitives_roundtrip.kova` was refused for its
   `"h\u{e9}llo"`, and now that `\u{...}` decodes it parses — and its dump differs
   from stage-0 on every run, at the `check(Primitive::I8((-7) as i8));` statement
@@ -304,19 +304,57 @@ which one it speaks:
   smaller cut-downs of the file (its own `check`, `main` grown one statement at
   a time) all agree, so the trigger needs the whole file, which is why the
   node-overwrite is filed as its own goal rather than guessed at here.
-  That goal owns the fix, and until it lands the fixture is *named* in
-  `pkg/harness/testdata/parity_corpus_divergences.txt` under a comment that says
-  exactly that, the way `tests/integration/test_vec_algorithms.kova` is named for
-  the flapping defect goal #69 tracks: the entry is a promise about this dump
-  (deterministic, five of five runs, first differing line named above), and the
-  sweep has to stay green while a measured defect exists. The entry is removed,
-  not pruned by degree, when the node overwrite is fixed; the test reports a
-  listed name that starts agreeing, so the removal cannot be forgotten. An
-  earlier version of this paragraph said the "the list may only shrink" rule kept
-  the file out. That rule is about not absorbing new or *unexplained* residue,
-  and applying it here left `TestFrontendParityWholeCorpus` failing on every run
-  instead - a worse record than a named entry whose cause, span and owner are
-  written down.
+  That measurement did not survive the fix, and the fix turned out not to be in
+  the parser at all. The node overwrite and the run-to-run flap were one runtime
+  defect, the one goals #94/#111 recorded: `gc_alloc` (std/runtime/gc.kova)
+  handed back uninitialised `malloc` payload, and `gc_child_count` walks a
+  strided payload by *capacity*, so `gc_free_object` released the stale pointers
+  sitting in element slots the program had never written. Those spurious
+  releases decremented the count of whatever live object was at that address,
+  freed it early, and a later allocation handed the same bytes back for a
+  different `Vec` - which is the slot the dump then read. Zeroing every
+  allocation made each unwritten slot read null, and `gc_free_object` skips
+  those. Both fixtures this paragraph is about now agree with stage-0. Measured
+  on the tree this paragraph is written in - `a35cd1d` plus an uncommitted
+  diagnostic that adds one `Code` constant and changes no parser production or
+  dump output - with both sides built from it, two `MODE both` runs apiece:
+  `tests/integration/test_primitives_roundtrip.kova` prints
+  `2b91089272f934fa368b5a5585e2846f` and
+  `tests/integration/test_vec_algorithms.kova` prints
+  `968adeeb71d8803f6c9d24cddb061686`, the hash this chapter already quotes as
+  stage-0's, each matching stage-0's own dump on both runs.
+  So neither entry was removed by hand when the node overwrite was fixed: both
+  were *pruned*, because both had started agreeing, in the commit that took the
+  permit list from 16 names to 7 (`d93af24`; its own message says 15 and
+  `6e00e38` corrects the census). Pruning is the direction the sweep rewards
+  rather than fails on, and it says so in its own line, wrapped here (only the
+  elapsed time moves between runs):
+
+    whole-corpus MODE both: 838 of 869 fixtures byte-identical to stage-0, 7
+    permitted to differ (0 of them unstable, goal #69), 24 refused cleanly, 25
+    driver rounds (0 retried after an intermittent exit), 4.805s; every listed
+    name still diverges
+
+  which is re-checkable per fixture with
+
+    for f in tests/integration/test_primitives_roundtrip.kova \
+             tests/integration/test_vec_algorithms.kova; do
+      printf 'MODE both\n%s\n' "$PWD/$f" | kfront | md5sum
+    done
+
+  against the same loop through `frontdump`.
+  The "the list may only shrink" rule an earlier version of this paragraph
+  invoked is about exactly that direction, not its opposite: a name may be added
+  only for a divergence whose cause, span and owner are written down, never to
+  absorb new or *unexplained* residue, and a name that starts agreeing is pruned
+  instead of kept. Read as a ban on naming a measured divergence, that rule kept
+  this fixture out and left `TestFrontendParityWholeCorpus` failing on every run
+  - a worse record than an entry whose cause, span and owner are written down.
+  `pkg/harness/testdata/parity_corpus_divergences.txt` now closes with the same
+  reading, so the list and this chapter cannot tell a reader two different
+  things about these two files: the entry was a promise about a measured dump,
+  the fix was found in the runtime rather than in the parser, and the prune the
+  test reports - not a hand edit - is what retired it.
   The `same=171 diverge=17` this chapter once reported for the
   first slice came from a driver frozen in `/root/gotmp`, not from the commit
   under discussion, and is superseded by the numbers above. The divergences are
