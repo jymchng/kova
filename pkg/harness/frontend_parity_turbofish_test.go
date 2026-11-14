@@ -50,6 +50,28 @@
 //     raw (comptime) type argument. The port reproduces that on purpose and the
 //     case `index_then_call_is_a_turbofish_in_stage_0` pins it, because reading
 //     the bracket as an index there would be the divergence.
+//
+// Goal #86 - "accept a parenthesised type inside a bracketed type-argument list"
+// - was filed on two premises, only one of which held. The *tuple* half is a
+// real gap and is fixed in compiler/parser.kova: tf_safe_token, the pre-screen's
+// per-token test, listed no `(` or `)`, so `Box2[(i32, i64)]` was never offered
+// to the type parser and the `{` of the struct literal tripped in apply_postfix.
+// tf_safe_token_after now allows `)` anywhere and `(` only where a type can
+// begin (`[`, `,`, `fn`, `->`), which is what keeps `A[pick(0)]` an index
+// expression while admitting a tuple type and a function type.
+//
+// The *fn* half was not a gap: stage-0's first-argument gate is canStartType
+// (pkg/parser/parser_types.go:303), which does not accept KwFn, so
+// `Box2[fn(i32) -> i32]` is not a turbofish there at all. The gesture the goal
+// prescribed - "allow `(` after `fn`" - combined with the port's wider first
+// token set (which did accept `fn`, `dyn`, `Self`, `nova` and `<`) would have
+// made the port commit a list stage-0 never built. parse_turbofish_maybe's gate
+// is therefore narrowed to stage-0's own set - canStartType plus the
+// comptime-value kinds - and the leading-`fn` shape is pinned as a *refusal* by
+// TestFrontendParityRefusesALeadingFunctionTypeArgument, with stage-0's five
+// recovery diagnostics quoted there. A `fn` type stays legal as a later
+// argument, where both sides call parseType directly
+// (`fn_type_as_a_later_argument`).
 package harness
 
 import (
@@ -124,6 +146,68 @@ fn main() {
 `,
 		want:    []string{"IndexExpr"},
 		missing: []string{"TurbofishArgs: [2]"},
+	},
+	{
+		name: "index_key_is_a_call_on_a_capitalised_path",
+		why: "`A[pick(0)]` is the case the `(` guard exists for: stage-0 reads " +
+			"`pick` as a type, finds `(` where it wants `]`, discards the " +
+			"speculative errors and backtracks, so the bracket is an index " +
+			"expression even though the receiver is constructor-shaped - note " +
+			"that `A[i]` on the same receiver *is* a turbofish (stage-0's third " +
+			"clause, pinned by index_on_a_capitalised_path), so a parser cannot " +
+			"use the receiver alone to decide",
+		src: `static A: [i32; 3] = [7, 8, 9]
+
+fn pick(n: i32) -> i32 {
+    return n
+}
+
+fn main() {
+    println(A[pick(0)])
+}
+`,
+		want:    []string{"IndexExpr"},
+		missing: []string{"TurbofishTypeArgs: [1]", "TurbofishArgs: [1]"},
+	},
+	{
+		name: "tuple_type_argument",
+		why: "goal #86's tuple half: parse_type accepts `(` as a type start, so " +
+			"`Box2[(i32, i64)] { v: (1, 2) }` is a turbofish with one TupleType " +
+			"argument - the shape the pre-screen used to drop because `(` and " +
+			"`)` were not type-list tokens, which left the `{` of the literal to " +
+			"apply_postfix and refused the file",
+		src: `struct Box2[T] {
+    v: T,
+}
+
+fn main() {
+    let b = Box2[(i32, i64)] { v: (1, 2) }
+    println(b.v)
+}
+`,
+		want: []string{"StructLit", "TurbofishTypeArgs: [1]", "TupleType"},
+	},
+	{
+		name: "fn_type_as_a_later_argument",
+		why: "a function type is legal as a *later* type argument on both sides, " +
+			"because stage-0 parses every non-first argument with parseType " +
+			"directly: narrowing the first-token gate to canStartType must not " +
+			"remove this shape along with the leading `fn` one",
+		src: `struct Pair[A, B] {
+    a: A,
+    b: B,
+}
+
+fn inc(n: i32) -> i32 {
+    return n + 1
+}
+
+fn main() {
+    let p = Pair[i32, fn(i32) -> i32] { a: 1, b: inc }
+    println(p.b(p.a))
+}
+`,
+		want: []string{"StructLit", "TurbofishTypeArgs: [2]", "FnType"},
 	},
 	{
 		name: "turbofish_call",
@@ -239,5 +323,78 @@ func TestFrontendParityTurbofishVsIndex(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestFrontendParityRefusesALeadingFunctionTypeArgument pins the one shape goal
+// #86 named that must stay a refusal: `Box2[fn(i32) -> i32] { v: 0 }`.
+//
+// Stage-0 does not parse it as a turbofish. Its first-argument gate is
+// canStartType, which accepts TokenIdent, `&`, `*`, `(` and `[` - not KwFn - so
+// the bracket is left to the postfix path, where `[` opens an index expression
+// that stage-0 then fails to recover into. frontdump at d532176 exits 0 with
+// five recovery diagnostics for the shape in this test:
+//
+//	d E-PARSE-016 6:18-6:20@59-61 "expected expression, found fn"
+//	d E-PARSE-006 6:26-6:28@67-69 "expected ']', found ->"
+//	d E-PARSE-016 6:26-6:28@67-69 "expected expression, found ->"
+//	d E-PARSE-016 6:32-6:33@73-74 "expected expression, found ]"
+//	d E-PARSE-016 6:37-6:38@78-79 "expected expression, found :"
+//
+// and dumps an error-recovered IndexExpr whose Idx is a CallExpr on a UnitLit
+// callee - no `TurbofishTypeArgs: [1]` anywhere. compiler/parser.kova has no
+// diagnostic sink (see compiler/PARITY.md), so it cannot reproduce that block;
+// the correct port behaviour is therefore a clean refusal, and the alternative
+// goal #86 proposed - "allow `(` after `fn`" - would make the port *commit* a
+// turbofish stage-0 never built, i.e. replace a refusal with a divergence.
+func TestFrontendParityRefusesALeadingFunctionTypeArgument(t *testing.T) {
+	driver := frontendDriver(t)
+	src := filepath.Join(t.TempDir(), "leading_fn_type.kova")
+	const program = `struct Box2[T] {
+    v: T,
+}
+
+fn main() {
+    let b = Box2[fn(i32) -> i32] { v: 0 }
+    println(b.v)
+}
+`
+	if err := os.WriteFile(src, []byte(program), 0o644); err != nil {
+		t.Fatalf("writing the fixture failed: %v", err)
+	}
+
+	// The reference side must keep dumping an IndexExpr with diagnostics; if
+	// stage-0 ever starts accepting this shape the case has to be revisited
+	// rather than silently left as a refusal.
+	want, err := frontdump.Block("both", src)
+	if err != nil {
+		t.Fatalf("the reference front end cannot render this case: %v", err)
+	}
+	if !strings.Contains(want, "IndexExpr") || strings.Contains(want, "TurbofishTypeArgs: [1]") {
+		t.Fatalf("stage-0 no longer reads `Box2[fn(i32) -> i32]` as an index expression, so this refusal case needs re-deriving:\n%s", want)
+	}
+	if !strings.Contains(want, `E-PARSE-006 6:26-6:28@67-69 "expected ']', found ->"`) {
+		t.Fatalf("stage-0's recovery for this shape changed, so the refusal is no longer justified by the recorded diagnostics:\n%s", want)
+	}
+
+	cmd := exec.Command(driver)
+	cmd.Stdin = strings.NewReader("MODE both\n" + src + "\n")
+	cmd.Env = cleanEnv("KOVA_STD=" + filepath.Join(repoRoot(t), "std"))
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err = cmd.Run()
+	if err == nil {
+		t.Fatalf("a leading `fn` type argument must stay refused (stage-0 only error-recovers it), but the driver exited 0\nstdout:\n%s", stdout.String())
+	}
+	exitErr, ok := err.(*exec.ExitError)
+	if !ok || exitErr.ExitCode() != 2 {
+		t.Fatalf("a refusal must exit 2, got %v", err)
+	}
+	if !strings.Contains(stderr.String(), "PARITY.md") {
+		t.Fatalf("the refusal should point at compiler/PARITY.md, said:\n%s", stderr.String())
+	}
+	if stdout.Len() != 0 {
+		t.Fatalf("a refused file must print no block, printed:\n%s", stdout.String())
 	}
 }

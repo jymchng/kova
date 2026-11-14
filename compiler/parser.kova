@@ -5180,6 +5180,21 @@ fn tok_is_value_arg(i: i64) -> bool {
         ttext(k, "STRING") || ttext(k, "-")
 }
 
+// tf_first_starts_type is the first-argument gate of stage-0's
+// parseTurbofishMaybe, written as one predicate: canStartType - TokenIdent, `&`,
+// `*`, `(` and `[` - or one of the comptime-value kinds. It is deliberately
+// narrower than tok_starts_type, which is what parse_type itself dispatches on:
+// a list that opens with `fn`, `dyn`, `Self`, `nova` or `<` is not started by
+// stage-0 either, so its bracket stays an index expression there (with the
+// recovery diagnostics that shape earns) and this parser must not commit a
+// turbofish stage-0 never built. A `fn` type is still legal as a later argument,
+// where both sides reach parse_type directly - see parse_tf_args.
+fn tf_first_starts_type(i: i64) -> bool {
+    let k = kd(i)
+    return ttext(k, "IDENT") || ttext(k, "&") || ttext(k, "*") ||
+        ttext(k, "(") || ttext(k, "[") || tok_is_value_arg(i)
+}
+
 // starts_upper is startsUpperIdent: the constructor-shape test that commits
 // `None[i32]` and `Box[i32] { .. }` as turbofish while leaving `a[i]` an index
 // expression.
@@ -5292,6 +5307,7 @@ fn looks_like_struct_lit() -> bool {
 // list can hold. `v[i as usize]` and `v[len(v)]` are index expressions: `as`
 // and a call shape are not type-list tokens, so the brackets are never offered
 // to the type parser and cannot raise a refusal on their contents.
+// Parenthesised types are handled by tf_safe_token_after, which wraps this set.
 fn tf_safe_token(k: &str) -> bool {
     return ttext(k, "IDENT") || ttext(k, "Self") || ttext(k, "nova") ||
         ttext(k, "dyn") || ttext(k, "fn") || ttext(k, "mut") ||
@@ -5304,6 +5320,36 @@ fn tf_safe_token(k: &str) -> bool {
         ttext(k, "[") || ttext(k, "]") ||
         ttext(k, "INT") || ttext(k, "true") || ttext(k, "false") ||
         ttext(k, "STRING") || ttext(k, "-")
+}
+
+// tf_safe_token_after is tf_safe_token plus the two parentheses of a
+// parenthesised type. stage-0 parses every non-value argument with parseType,
+// and parseType's own canStartType accepts `(`, so `Box2[(i32, i64)] { .. }` (a
+// tuple type) and `Box2[fn(i32) -> i32]`-as-a-later-argument (a function type,
+// whose parameter list is parenthesised) are turbofishes there; without `(` and
+// `)` in the contents check this pre-screen never offers them to the type parser,
+// and the `{` of the struct literal then trips in apply_postfix instead.
+//
+// `(` is allowed only where a type can begin - at the front of the list, after
+// an argument comma, after `fn` (whose parameter list it opens) and after `->`
+// (whose result type it starts) - because an index expression can also hold a
+// call: `A[pick(1)]` is an IndexExpr on both sides (stage-0 reads `pick` as a
+// type, finds `(` where it wants `]`, discards the speculative errors and
+// backtracks), so a `(` after an identifier keeps the bracket on the index path.
+// `)` needs no guard of its own: it can only follow a `(` this predicate has
+// already allowed.
+fn tf_safe_token_after(prev: &str, k: &str) -> bool {
+    if tf_safe_token(k) {
+        return true
+    }
+    if ttext(k, ")") {
+        return true
+    }
+    if ttext(k, "(") {
+        return ttext(prev, "[") || ttext(prev, ",") || ttext(prev, "fn") ||
+            ttext(prev, "->")
+    }
+    return false
 }
 
 // tf_commit_ahead answers, before a token is consumed, whether the bracket at
@@ -5337,10 +5383,11 @@ fn tf_commit_ahead(last_upper: bool) -> bool {
     if rb < 0 {
         return false
     }
-    // Contents: everything between the brackets must be a type-list token.
+    // Contents: everything between the brackets must be a type-list token (or a
+    // parenthesis, in the positions tf_safe_token_after allows).
     let mut j = ps_pos + 1
     while j < rb {
-        if !tf_safe_token(kd(j)) {
+        if !tf_safe_token_after(kd(j - 1), kd(j)) {
             return false
         }
         j = j + 1
@@ -5369,12 +5416,15 @@ fn tf_commit_ahead(last_upper: bool) -> bool {
 // only when what follows proves it is one - a call `(`, or a
 // constructor-shaped path in front of a struct literal, a further `::segment`,
 // or nothing that could continue an index expression. Otherwise the cursor
-// rewinds and the bracket is left to apply_postfix as an index.
+// rewinds and the bracket is left to apply_postfix as an index. The first
+// argument has to pass stage-0's own canStartType gate; later arguments only
+// have to be parseable as a type, which is why parse_tf_args keeps the wider
+// tok_starts_type.
 fn parse_turbofish_maybe(last_upper: bool) -> TfList {
     if !at("[") {
         return empty_tf()
     }
-    if !(tok_starts_type(ps_pos + 1) || tok_is_value_arg(ps_pos + 1)) {
+    if !tf_first_starts_type(ps_pos + 1) {
         return empty_tf()
     }
     if !tf_commit_ahead(last_upper) {
