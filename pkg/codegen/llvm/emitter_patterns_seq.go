@@ -91,7 +91,9 @@ func (e *Emitter) seqElemValue(data, idx, elemLL string) string {
 func (e *Emitter) emitSeqPatternCond(p *sema.SeqPat, val string, ty *sema.Type) (string, bool) {
 	v, t := e.patternValue(val, ty)
 	if t == nil {
-		return "", true
+		// Unresolved scrutinee: reported where it was lowered. Never-match (see
+		// emitBuiltinVariantCond).
+		return "false", false
 	}
 	// An array's arity and indices are compile-time facts: read the elements out
 	// of the value and test only the patterns that are refutable.
@@ -117,7 +119,12 @@ func (e *Emitter) emitSeqPatternCond(p *sema.SeqPat, val string, ty *sema.Type) 
 	}
 	data, length, elemLL, ok := e.seqLayout(v, t)
 	if !ok {
-		return "", true
+		// The scrutinee type has no sequence layout (it is neither an array, a
+		// slice nor a `Vec`), so there is no length to test and no element to
+		// read. Irrefutable here meant the arm ran for every value with no
+		// diagnostic (measured: `br label %mexpr_armN` with Err() nil).
+		return e.failUntestablePattern("a sequence pattern", p,
+			"the scrutinee is not an array, a slice or a `Vec`, so there is no length or element to test")
 	}
 	// The length test *is* the pattern's arity: exactly k elements without a
 	// rest, at least k with one.

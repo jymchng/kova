@@ -55,7 +55,23 @@ func fieldIndexByName(t *sema.Type, name string) int {
 // branch to the arm unconditionally.
 func (e *Emitter) emitTuplePatternCond(p *sema.TuplePat, val string, ty *sema.Type) (string, bool) {
 	v, t := e.patternValue(val, ty)
-	if t == nil || t.Kind != sema.TypeTuple || len(t.Fields) == 0 {
+	if t == nil {
+		// Unresolved scrutinee: reported where it was lowered. Never-match, so
+		// an untestable arm cannot swallow every value (see
+		// emitBuiltinVariantCond).
+		return "false", false
+	}
+	if t.Kind != sema.TypeTuple {
+		// A tuple pattern against something that is not a tuple has no field to
+		// extract; answering "irrefutable" made the arm match every value with
+		// no diagnostic (measured: `br label %mexpr_armN` with Err() nil), the
+		// same silent control-flow rewrite emitEnumPatternCond reports.
+		return e.failUntestablePattern("a tuple pattern", p,
+			"the scrutinee is not a tuple, so there is no field to test")
+	}
+	if len(t.Fields) == 0 {
+		// A zero-field tuple pattern (the unit pattern) genuinely matches every
+		// value of its type: there is nothing to test.
 		return "", true
 	}
 	structLL := e.llvmType(t)
@@ -86,7 +102,20 @@ func (e *Emitter) emitTuplePatternCond(p *sema.TuplePat, val string, ty *sema.Ty
 // every named field's sub-pattern must match that field.
 func (e *Emitter) emitStructPatternCond(p *sema.StructPat, val string, ty *sema.Type) (string, bool) {
 	v, t := e.patternValue(val, ty)
-	if t == nil || len(t.Fields) == 0 {
+	if t == nil {
+		// Unresolved scrutinee: reported where it was lowered. Never-match (see
+		// emitBuiltinVariantCond).
+		return "false", false
+	}
+	if t.Kind != sema.TypeStruct {
+		// No field table to look a field up in: the pattern cannot be tested.
+		// Irrefutable would widen the arm to every value, reported instead.
+		return e.failUntestablePattern("a struct pattern", p,
+			"the scrutinee is not a struct, so there is no field to test")
+	}
+	if len(t.Fields) == 0 {
+		// An empty struct has no field to test, so its pattern genuinely matches
+		// every value of that type.
 		return "", true
 	}
 	structLL := e.llvmType(t)

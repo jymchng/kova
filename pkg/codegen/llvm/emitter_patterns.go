@@ -1,6 +1,7 @@
 package llvm
 
 import (
+	"github.com/kova/kova-compiler/pkg/diagnostics"
 	"github.com/kova/kova-compiler/pkg/sema"
 )
 
@@ -36,27 +37,64 @@ func (e *Emitter) emitPatternCond(pat sema.Pattern, val string, ty *sema.Type) (
 		// arm path handles an or-pattern itself (see emitPatternTest).
 		return e.emitOrPatternCond(p, val, ty)
 	}
-	// Unknown pattern: conservative "always matches".
-	return "", true
+	// A pattern node the emitter does not know cannot be tested at all. Answering
+	// "always matches" widened the arm to every value with no diagnostic, which is
+	// the same silent control-flow rewrite as the literal-pattern case below; the
+	// node kind is named and the build stops.
+	return e.failUntestablePattern("a pattern of an unrecognised kind", pat,
+		"the emitter has no condition for this pattern node")
+}
+
+// failUntestablePattern records a pattern whose condition cannot be computed and
+// answers never-match.
+//
+// (reg, false) is a real test; ("", true) means "this pattern matches every
+// value". A pattern the emitter cannot test must never answer the second one: the
+// arm body then runs for a scrutinee it does not match, the program is wrong, and
+// nothing says so. The report turns that into a build failure, and `false` is a
+// defined condition for the arm - a branch that is never taken - rather than a
+// guess. There is no expression to name (the gap is in the pattern's shape, not
+// in a value), so `construct` and `node` carry the reader's terms and the node
+// kind, exactly as the unresolved payload-field case in emitEnumPatternCond does.
+func (e *Emitter) failUntestablePattern(construct string, pat sema.Pattern, detail string) (string, bool) {
+	e.failLowering(construct, patternNodeName(pat), diagnostics.Span{}, detail)
+	return "false", false
 }
 
 // emitBuiltinVariantCond computes the condition for a built-in Ok/Err/Some/None
 // pattern, including any sub-pattern. It is used when such a pattern appears
 // nested inside another pattern.
+//
+// A nil scrutinee type means the pattern cannot be tested at all. That cannot
+// happen *unreported* for a match lowered through lowerExpr (the scrutinee is an
+// expression and lowerExpr records its nil type), so this only has to answer
+// something *defined*: never-match. Answering "irrefutable" - which is what this
+// did - turned an arm no one could test into an arm that matches every value, so
+// the program ran the wrong body with no diagnostic: the same invisible failure
+// as a dropped instruction, one call site over (see the literal-pattern case in
+// emitLitPatternCond).
 func (e *Emitter) emitBuiltinVariantCond(p *sema.BuiltinVariantPat, val string, ty *sema.Type) (string, bool) {
 	if ty == nil {
-		return "", true
+		return "false", false
 	}
 	isResult := ty.IsResult()
 	isOption := ty.IsOption()
 	if !isResult && !isOption {
-		return "", true
+		// `Ok`/`Err`/`Some`/`None` are patterns over Result and Option only; on any
+		// other type there is no tag to read, so the pattern cannot be tested.
+		return e.failUntestablePattern("a built-in variant pattern on a non-Result, non-Option scrutinee", p,
+			"the scrutinee type `"+ty.String()+"` is neither `Result` nor `Option`, so there is no variant tag to compare")
 	}
 	if isResult && (ty.Elem == nil || ty.Output == nil) {
-		return "", true
+		// The declared payload type is what the extract would be typed by, so an
+		// unresolved one means the test cannot be built. Skipping it widened the
+		// arm to every value of the variant with no diagnostic.
+		return e.failUntestablePattern("a Result pattern whose payload type is unresolved", p,
+			"`Result` was declared without a resolved Ok or Err payload type, so the variant test has no width")
 	}
 	if isOption && ty.Elem == nil {
-		return "", true
+		return e.failUntestablePattern("an Option pattern whose payload type is unresolved", p,
+			"`Option` was declared without a resolved payload type, so the variant test has no width")
 	}
 
 	var disc string
@@ -89,7 +127,11 @@ func (e *Emitter) emitBuiltinVariantCond(p *sema.BuiltinVariantPat, val string, 
 		cond = e.fresh("bv.cmp")
 		e.emitf("%s = icmp eq i8 %s, 0", cond, disc)
 	default:
-		return "", true
+		// A built-in variant pattern is one of these four by construction, so an
+		// unknown name is a checker gap. Answering irrefutable would run the arm
+		// for every value.
+		return e.failUntestablePattern("a built-in variant pattern with an unrecognised variant name", p,
+			"`"+p.Variant+"` is not one of `Ok`, `Err`, `Some` or `None`, so there is no tag value to compare against")
 	}
 
 	if subIdx >= 0 && subTy != nil && len(p.Subs) == 1 && p.Subs[0] != nil {
@@ -115,8 +157,17 @@ func (e *Emitter) emitBuiltinVariantCond(p *sema.BuiltinVariantPat, val string, 
 // corresponding payload field. It mirrors bindEnumPatternVars so that binding
 // only happens for values that really matched.
 func (e *Emitter) emitEnumPatternCond(p *sema.EnumPat, val string, ty *sema.Type) (string, bool) {
+	if ty == nil {
+		// Unresolved scrutinee: reported where the scrutinee was lowered.
+		// Never-match rather than irrefutable - see emitBuiltinVariantCond.
+		return "false", false
+	}
 	if enumTypeOf(ty) == nil {
-		return "", true
+		// An enum pattern over a type that is not an enum: there is no discriminant
+		// to read. Answering irrefutable ran the arm for every value with no
+		// diagnostic.
+		return e.failUntestablePattern("an enum pattern on a non-enum scrutinee", p,
+			"the scrutinee type `"+ty.String()+"` is not an enum, so there is no variant discriminant to compare")
 	}
 	enumLL := e.llvmType(ty)
 	disc := e.fresh("mt.disc")
@@ -143,7 +194,16 @@ func (e *Emitter) emitEnumPatternCond(p *sema.EnumPat, val string, ty *sema.Type
 		}
 		f := variant.Fields[fi]
 		if f.Type == nil {
-			continue
+			// The payload field's declared type was left unresolved, so this
+			// sub-pattern cannot be compared. Skipping it used to widen the arm
+			// to every value of the variant with no diagnostic; the field is
+			// declared in the enum's own definition, so there is no expression
+			// to name - record the gap against the pattern and make the arm
+			// never-match (the build stops on the record).
+			e.failLowering("the payload field `"+f.Name+"` of a variant pattern", "EnumPat",
+				diagnostics.Span{},
+				"the field's declared type is unresolved, so the sub-pattern cannot be compared")
+			return "false", false
 		}
 		fLL := e.llvmType(f.Type)
 		fv := e.loadEnumField(enumLL, arrLL, slot, fLL, offs[fi])
@@ -165,9 +225,37 @@ func (e *Emitter) emitEnumPatternCond(p *sema.EnumPat, val string, ty *sema.Type
 //
 // It returns (reg, false) when a comparison was emitted, or ("", true) when
 // the pattern cannot be tested and must be treated as irrefutable.
+//
+// A literal whose *value* has no type is the case this must never answer
+// "irrefutable" for. `if ty == nil { return }` used to be the whole story here,
+// and `("", true)` means the arm matches every value: `match 1 { 1 => one, _ =>
+// other }` printed `one` for every scrutinee, with no diagnostic and a module
+// that built and ran (measured: 320 504 bytes of IR accepted, `Err()` nil). The
+// type is nil because the checker left it unresolved, so it is recorded like any
+// other untyped expression (emitter_failures.go) and the arm is made to
+// never-match, which is a defined condition rather than a guess.
 func (e *Emitter) emitLitPatternCond(p *sema.LitPat, val string, ty *sema.Type) (string, bool) {
-	if p == nil || p.Value == nil || p.Value.Type() == nil || ty == nil {
-		return "", true
+	if p == nil {
+		return e.failUntestablePattern("a literal pattern", nil,
+			"the pattern node is missing, so there is no value to compare against")
+	}
+	if p.Value == nil {
+		// A literal pattern with no value expression is untestable for the same
+		// reason a nil-typed one is, and it is the same class of gap one level
+		// earlier: the checker never attached a value. Answering "irrefutable"
+		// here widened the arm to every scrutinee exactly as the nil-typed case
+		// did (measured: `match 1 { <no value> => one, _ => other }` emitted
+		// `br label %mexpr_arm1_0` with Err() nil), so it reports instead.
+		return e.failUntestablePattern("a literal pattern", p,
+			"the pattern has no value expression, so there is nothing to compare the scrutinee with")
+	}
+	if p.Value.Type() == nil {
+		e.failUntyped(p.Value, "the value of a literal pattern")
+		return "false", false
+	}
+	if ty == nil {
+		// The scrutinee was lowered by lowerExpr, which recorded its nil type.
+		return "false", false
 	}
 	litVal := e.lowerExpr(p.Value)
 	// String comparison: length + byte compare via kova_str_eq, which returns

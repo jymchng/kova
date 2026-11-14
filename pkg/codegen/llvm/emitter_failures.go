@@ -187,6 +187,23 @@ func exprNodeName(ex sema.Expr) string {
 	return name
 }
 
+// patternNodeName names an HIR pattern for a diagnostic, the same way
+// exprNodeName names an expression: the Go type without its package qualifier
+// (`*sema.OrPat` -> `OrPat`).
+//
+// A pattern is not an expression, so a pattern whose *shape* the emitter cannot
+// test has nothing to point at in the source; naming the node kind is what keeps
+// the report actionable instead of anonymous.
+func patternNodeName(pat sema.Pattern) string {
+	if pat == nil {
+		return ""
+	}
+	name := fmt.Sprintf("%T", pat)
+	name = strings.TrimPrefix(name, "*")
+	name = strings.TrimPrefix(name, "sema.")
+	return name
+}
+
 // failUntyped records an expression that reached the backend with no type.
 // construct names what was being lowered, in the reader's terms.
 func (e *Emitter) failUntyped(ex sema.Expr, construct string) {
