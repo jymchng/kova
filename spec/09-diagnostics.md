@@ -756,7 +756,7 @@ expression".
 | `E-CLI-004` | error | an external build tool (llc, gcc, ar) failed |
 | `E-CLI-005` | error | the compiled program could not be executed |
 | `E-CLI-006` | error | an output or scratch file could not be created or written |
-| `E-CLI-007` | error | `KOVA_STD` names `<text>`, which is not a standard-library directory: it holds no `.kova` module and no `runtime/*.kova` runtime source |
+| `E-CLI-007` | error | `KOVA_STD` names `<text>`, which holds no standard-library sources (a `<name>.kova` file, a `<name>/mod.kova` directory module, or `runtime/*.kova`); set it to the std/ directory or unset it |
 
 ### A.9 CONST — Constants and const generics
 

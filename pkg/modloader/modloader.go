@@ -629,8 +629,8 @@ func ExplicitStdDir() (string, error) {
 			"%s=%s does not name a standard-library directory: it holds no `.kova` module "+
 				"(a `<name>.kova` file or a `<name>/mod.kova` directory module) and no "+
 				"`runtime/*.kova` runtime source. Set it to the directory that holds the standard "+
-				"library -- the one `make build` finds as `std/` -- or unset it to use the "+
-				"compiler's own",
+				"library -- the one `make build` finds as `std/` -- or unset it to use the tree "+
+				"the compiler was built against.",
 			StdEnvVar, dir)
 	}
 	return dir, nil
