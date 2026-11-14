@@ -765,10 +765,18 @@ which one it speaks:
   dying on it.
   What could still kill the driver was *nesting depth*. It runs on the machine
   stack, so 157 nested parenthesised expressions, 310 nested `!`, 362 nested
-  `Vec[..]`, 598 nested `match` and 670 nested blocks exhausted that stack and
-  the process died with SIGSEGV - empty stdout, empty stderr - which is why such
-  a file could only ever appear as an unclassified `crash` count rather than as a
-  refusal. The same is true in kind, not degree, for the iteratively built
+  `Vec[..]`, 598 nested `match`, 628 nested `if` and 670 nested blocks exhausted
+  that stack and the process died with SIGSEGV - empty stdout, empty stderr -
+  which is why such a file could only ever appear as an unclassified `crash`
+  count rather than as a refusal. Those are the *first* depths that died; the
+  deepest that finished is one less in every case (156/309/361/597/627/669), and
+  the header of `pkg/harness/frontend_parity_depth_test.go` records that
+  spelling, so the two lists are one measurement quoted two ways and must not be
+  read as disagreeing. The boundary is a property of the shape as much as of the
+  machine - re-measured on a driver built from feb128a, a nested `match` dies at
+  595 inside a braced arm but at 133 as a bare arm expression - so every shape
+  pinned below is built far past its number rather than one level past it.
+  The same is true in kind, not degree, for the iteratively built
   chains: `a.b.b...` and `1+1+...` recurse once per link, so a single expression
   with twenty thousand of them died too. stage-0 is a Go program with a growable
   stack and renders all of these, so this is a limitation of the port and not of

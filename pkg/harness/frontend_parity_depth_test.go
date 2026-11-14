@@ -3,11 +3,31 @@
 //
 // compiler/parser.kova is recursive descent and the driver runs on the machine
 // stack, so a pathologically nested file exhausts it and the process dies with
-// SIGSEGV. Measured before the guard, with a driver built from feb128a: 156
-// nested parenthesised expressions were the deepest that finished, 157 died, and
-// the other shapes died later (309 nested `!`, 361 nested `Vec[..]`, 597 nested
-// `match`, 669 nested blocks) - silently, with empty stdout and empty stderr, so
-// `scripts/parity-corpus.py` could only report it as an unclassified `crash`.
+// SIGSEGV. Measured before the guard, with a driver built from feb128a, and
+// recorded the one way round this file means it everywhere below - the *deepest
+// depth that finished*, with a signal at one level more:
+//
+//	156 nested parenthesised expressions   (a signal at 157)
+//	309 nested `!`                         (a signal at 310)
+//	361 nested `Vec[..]`                   (a signal at 362)
+//	597 nested `match`                     (a signal at 598)
+//	627 nested `if`                        (a signal at 628)
+//	669 nested blocks                      (a signal at 670)
+//
+// The death is silent - empty stdout, empty stderr - so
+// `scripts/parity-corpus.py` could only report such a file as an unclassified
+// `crash`. compiler/PARITY.md and the message of 2b61484 (the commit that added
+// the guard) quote the other spelling of the same measurement, the first depth
+// that dies (157/310/362/598/628/670); the pairs above are what keeps the two
+// from reading as a disagreement, and they are also why every shape in this file
+// is built far past its number (2000, or 20 000 chain links) rather than one
+// level past it. The boundary belongs to the spelling as much as to the machine:
+// re-measured here, a nested `match` finishes at 594 and dies at 595 inside a
+// braced arm but dies at 133 as a bare arm expression, an `if` expression in a
+// `let` finishes at 624 and dies at 625, and that last level moves by one
+// between runs, so a recorded number is a shape-and-headroom-dependent pair
+// rather than a constant.
+//
 // The twenty-thousand-link chains are worse in kind: `a.b.b...` and `1+1+...`
 // are parsed by recursions that build one node per link, so a file with a single
 // expression depth way past the limit died too.
@@ -46,7 +66,7 @@ var deepNestingCases = []struct {
 }{
 	{
 		Name:  "parens",
-		Why:   "the tightest shape measured: 157 nested `(...)` killed the driver, and each level charges two counted levels (expression and unary)",
+		Why:   "the tightest shape measured: 156 nested `(...)` finished and 157 killed the driver, and each level charges two counted levels (expression and unary)",
 		Depth: 2000,
 		Source: func(n int) string {
 			return "fn main() { " + strings.Repeat("(", n) + "1" + strings.Repeat(")", n) + " }\n"
@@ -54,19 +74,19 @@ var deepNestingCases = []struct {
 	},
 	{
 		Name:   "unary",
-		Why:    "`!` recurses through parse_unary alone, so a guard placed only on parse_expr would miss it (measured failure at 310)",
+		Why:    "`!` recurses through parse_unary alone, so a guard placed only on parse_expr would miss it (309 finished, a signal at 310)",
 		Depth:  2000,
 		Source: func(n int) string { return "fn main() { let x = " + strings.Repeat("!", n) + "true }\n" },
 	},
 	{
 		Name:   "blocks",
-		Why:    "nested blocks recurse parse_block into parse_stmt (measured failure at 670)",
+		Why:    "nested blocks recurse parse_block into parse_stmt (669 finished, a signal at 670)",
 		Depth:  2000,
 		Source: func(n int) string { return "fn main() " + strings.Repeat("{", n) + strings.Repeat("}", n) + "\n" },
 	},
 	{
 		Name:  "generic-type",
-		Why:   "type arguments recurse parse_type (measured failure at 362 nested `Vec[..]`)",
+		Why:   "type arguments recurse parse_type (361 nested `Vec[..]` finished, a signal at 362)",
 		Depth: 2000,
 		Source: func(n int) string {
 			return "fn f(x: " + strings.Repeat("Vec[", n) + "i32" + strings.Repeat("]", n) + ") {}\n"
