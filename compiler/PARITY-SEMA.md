@@ -121,12 +121,22 @@ whole-corpus MODE sema: 36 of 870 fixtures byte-identical to stage-0,
 So the analyzer covers name resolution, the literal and builtin shape rules, the
 string-operand operator rules (`E-TYPE-007/009/010/012`), the compound
 assignment rule (`E-TYPE-044`) and the declared-return-type boundary
-(`E-TYPE-001`, `E-TYPE-015`) - thirteen codes in all - for the slice those 43
-fixtures use, and refuses the rest rather than printing an empty `@DIAG` body it
-did not earn: 803 files hit a construct `compiler/sema.kova` does not model, and
-24 are outside the Kova *parser* (`compiler/PARITY.md`) and never reach semantic
-analysis at all. Both refusals are exit 2 with no block on stdout, and the test
-fails if the message stops naming one of the two contract documents.
+(`E-TYPE-001`, `E-TYPE-015`) - thirteen codes in all - for the slice those 37
+non-refused fixtures use, and refuses the rest rather than printing an empty
+`@DIAG` body it did not earn: 809 files hit a construct `compiler/sema.kova`
+does not model, and 24 are outside the Kova *parser* (`compiler/PARITY.md`) and
+never reach semantic analysis at all. Both refusals are exit 2 with no block on
+stdout, and the test fails if the message stops naming one of the two contract
+documents.
+
+That test builds both sides from the tree it is run in - `cmd/kova`, then
+`compiler/main.kova` with it, then `pkg/semadump.Block` over the same list - so
+a sweep cannot score the analyzer against a driver binary left over from an
+earlier commit. It also asserts the two things a count cannot: every fixture is
+accounted for by exactly one of the four outcomes, and the number actually
+compared has a floor (`semaParityMinCompared`), so "the analyzer started
+refusing everything" fails instead of quietly shrinking the comparison to the
+one fixture that still agrees.
 
 ### Which constructs to write next
 

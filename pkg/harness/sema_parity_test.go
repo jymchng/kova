@@ -3,15 +3,22 @@
 // compiler/PARITY-SEMA.md fixes the contract (the analyzer must print the same
 // diagnostic code, span and message text as stage-0, in the same order, so
 // parity is a byte diff of the @DIAG body) and pkg/semadump is the reference
-// side. This file is the test that contract exists for: it runs
+// side - the same library cmd/semadump wraps, so the probe and this test measure
+// one implementation. This file is the test that contract exists for: it runs
 // pkg/semadump.Block over *every* .kova fixture in tests/integration and
 // tests/acceptance, runs the Kova driver in `MODE sema` over the same path, and
 // compares the two bodies byte for byte.
 //
+// Both sides are built inside the test from the tree (frontendDriver builds
+// cmd/kova and then `compiler/main.kova` with it), because a sweep that scored
+// the analyzer against a driver binary left over from an earlier commit would
+// report that commit's state under this one's name.
+//
 // Why one process per fixture: the driver calls exit(2) at the first construct
 // outside its slice, which is what makes a refusal print no partial block. With
-// 827 of 870 fixtures refusing today, a batch run would stop at the first one,
-// and the front-end corpus test's "maximal run" loop would degenerate into one
+// 833 of 870 fixtures refusing today (809 analyzer, 24 parser), a batch run would
+// stop at the first one, and the front-end corpus test's "maximal run" loop would
+// degenerate into one
 // round per refusal - the same number of parses with more machinery. One
 // process per fixture also attributes a refusal to its own file instead of to a
 // stream that went wrong earlier.
@@ -21,8 +28,8 @@
 //
 //   - A fixture the driver claims must be byte-identical to stage-0, or named in
 //     testdata/sema_parity_divergences.txt. That list is a permit-list measured
-//     with the eleven-diagnostic slice in compiler/sema.kova (32 agree, 11
-//     differ, 827 refuse - 803 analyzer, 24 parser - and 0 crash), not a
+//     with the thirteen-diagnostic slice in compiler/sema.kova (36 agree, 1
+//     differs, 833 refuse - 809 analyzer, 24 parser - and 0 crash), not a
 //     wish-list: it may only shrink, a name on it that starts agreeing is
 //     reported as progress to prune, and a name on it that stops being analyzed
 //     fails as a regression rather than passing as "refused like everything
@@ -60,12 +67,12 @@ import (
 
 const (
 	// semaParityMinCompared is the floor on fixtures actually compared
-	// byte-for-byte against stage-0. 32 agree today, so a floor of 28 fails when
+	// byte-for-byte against stage-0. 36 agree today, so a floor of 32 fails when
 	// the analyzer regresses into refusing the corpus it used to check, and
-	// leaves room for a few fixtures to move without turning this into a lie.
+	// leaves room for four fixtures to move without turning this into a lie.
 	// A higher floor would be a stronger assertion and a worse test: the honest
 	// count is a property of the commit, and the permit-list measures the rest.
-	semaParityMinCompared = 28
+	semaParityMinCompared = 32
 
 	// semaDivergenceList is the measured permit-list of fixtures the analyzer
 	// claims but reports differently from stage-0. See this file's header.
