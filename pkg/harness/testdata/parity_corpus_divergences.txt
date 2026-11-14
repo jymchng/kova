@@ -27,12 +27,21 @@
 # with the corpus rather than against it: the earlier header's 867/836 is this
 # same sweep taken before the last two landed, and 869/838 is that plus them.
 #
-# The last measurement before this file shrank held 15 names. Nine of them now
-# agree with stage-0 and were pruned, and they shared one root cause, which is
-# worth recording because it was not a parser difference at all: `gc_alloc`
-# (std/runtime/gc.kova) handed back uninitialised `malloc` memory while
-# `gc_child_count` walks a strided payload by *capacity* (`size / stride`), so
-# `gc_free_object` released the stale pointers sitting in element slots the
+# The file held 16 names before this prune, not the 15 the comment that used to
+# sit here computed: of the 88 names it held at fb830e0, 73 had started agreeing,
+# 72 of those were pruned in that commit and the 73rd,
+# tests/integration/test_vec_algorithms.kova, was held back for flapping - so
+# 88 - 72 = 16, and that is what
+#
+#   git show <commit>:pkg/harness/testdata/parity_corpus_divergences.txt \
+#     | grep -c '^[^#].*\.kova$'
+#
+# prints for it. Nine of the 16 now agree with stage-0 (each measured on its own
+# path through both sides) and are pruned here, leaving the 7 below. They shared
+# one root cause, worth recording because it was not a parser difference at all:
+# `gc_alloc` (std/runtime/gc.kova) handed back uninitialised `malloc` memory
+# while `gc_child_count` walks a strided payload by *capacity* (`size / stride`),
+# so `gc_free_object` released the stale pointers sitting in element slots the
 # program had never written. Those spurious releases decremented the count of
 # whatever live object was at that address, freed it early, and the program then
 # read the wrong node out of a slot a later allocation had reused - the
