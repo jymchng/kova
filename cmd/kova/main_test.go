@@ -8,6 +8,7 @@ import (
 
 	"github.com/kova/kova-compiler/pkg/codegen/llvm"
 	"github.com/kova/kova-compiler/pkg/diagnostics"
+	"github.com/kova/kova-compiler/pkg/modloader"
 )
 
 // A module that lost a value must never reach llc.
@@ -115,4 +116,105 @@ func TestUnitProgramIsNotACodegenFailure(t *testing.T) {
 		t.Fatal("println(()) produced no IR path")
 	}
 	os.Remove(ir)
+}
+
+// $KOVA_STD is an instruction, not a hint: a value that names no std sources
+// must fail the compilation instead of falling back to the repository's tree.
+//
+// The fallback was invisible, which is what made it dangerous. Measured at
+// 8ca90e6 with a compiler built from the tree,
+// `KOVA_STD=/nonexistent/xyz kova run tests/integration/test_gc_vec_pop_transfer.kova`
+// printed the fixture's three lines with rc=0 - byte-identical to the real std
+// tree - so a measurement recipe that prefixed absolute paths with $PWD "ran"
+// four columns of a table without reverting a single file. Each of the three
+// tests below pins one arm of the new rule: a bogus explicit tree is refused,
+// an unset variable keeps resolving the compiler's own std/, and a valid
+// explicit tree is still accepted (otherwise "refuse everything" would pass).
+func TestExplicitStdThatNamesNoSourcesIsRefused(t *testing.T) {
+	bogus := filepath.Join(t.TempDir(), "nonexistent", "xyz")
+	t.Setenv(modloader.StdEnvVar, bogus)
+
+	err := checkStdEnv()
+	if err == nil {
+		t.Fatalf("%s=%s was accepted; the search would have fallen back to another candidate and reported a result measured against a tree the caller never named", modloader.StdEnvVar, bogus)
+	}
+	// The message is the whole value of the diagnostic: it has to name the
+	// variable and the path the caller wrote, or the reader cannot tell which
+	// setting was wrong.
+	for _, want := range []string{modloader.StdEnvVar, bogus} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the rejection does not name %q: %s", want, err.Error())
+		}
+	}
+	if !strings.Contains(err.Error(), "standard-library") {
+		t.Errorf("the rejection does not say what the path failed to be: %s", err.Error())
+	}
+}
+
+// TestUnsetStdEnvKeepsTheCompilerOwnTree is the control for the rejection: with
+// no override the search is unchanged, and the default candidate still resolves
+// this repository's std/runtime sources - the thing every fixture build needs.
+func TestUnsetStdEnvKeepsTheCompilerOwnTree(t *testing.T) {
+	root := repoRoot(t)
+	// An empty value is how the shell harness and the tests spell "no
+	// override", and it must keep meaning that.
+	t.Setenv(modloader.StdEnvVar, "")
+
+	if err := checkStdEnv(); err != nil {
+		t.Fatalf("an unset %s was refused: %v", modloader.StdEnvVar, err)
+	}
+
+	// The default resolution has to keep working, not merely stay unrejected:
+	// the build root is what a relocated binary falls back to.
+	prev := buildRootDir
+	buildRootDir = root
+	t.Cleanup(func() { buildRootDir = prev })
+
+	files, err := modloader.RuntimeSources()
+	if err != nil {
+		t.Fatalf("the unset default no longer resolves the repository's runtime sources: %v", err)
+	}
+	found := false
+	for _, f := range files {
+		if filepath.Dir(f) == filepath.Join(root, "std", "runtime") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("the default search resolved %v, not this repository's std/runtime", files)
+	}
+}
+
+// TestValidExplicitStdTreeIsAccepted is the other control: the check has to be
+// a check, not a refusal of the mechanism. A copied std/ tree - the shape every
+// measurement recipe uses, and one whose directory name is not "std" - must be
+// accepted and returned verbatim.
+func TestValidExplicitStdTreeIsAccepted(t *testing.T) {
+	root := repoRoot(t)
+	// A copy under a different name is exactly what
+	// `cp -r std "$TMPDIR/std_gc_at_HEAD"` produces.
+	copied := filepath.Join(t.TempDir(), "std_gc_at_HEAD")
+	if err := os.MkdirAll(filepath.Join(copied, "runtime"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body, err := os.ReadFile(filepath.Join(root, "std", "runtime", "gc.kova"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(copied, "runtime", "gc.kova"), body, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(modloader.StdEnvVar, copied)
+
+	if err := checkStdEnv(); err != nil {
+		t.Fatalf("%s=%s was refused, so no measurement recipe could select a tree: %v", modloader.StdEnvVar, copied, err)
+	}
+	dir, err := modloader.ExplicitStdDir()
+	if err != nil {
+		t.Fatalf("ExplicitStdDir: %v", err)
+	}
+	if dir != copied {
+		t.Fatalf("ExplicitStdDir = %q, want the directory that was named, %q", dir, copied)
+	}
 }

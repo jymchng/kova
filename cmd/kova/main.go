@@ -79,7 +79,10 @@ Options:
   --keep-o   Keep intermediate .o file
 
 Environment:
-  KOVA_STD   Path to the standard library (std/), which holds std/runtime/*.kova`)
+  KOVA_STD   Path to the standard library (std/), which holds std/runtime/*.kova.
+             An explicitly set value that names no std sources is an error
+             (E-CLI-007) rather than a silent fallback; unset uses the
+             compiler's own tree.`)
 }
 
 type opts struct {
@@ -138,9 +141,34 @@ func fail(code diagnostics.Code, format string, args ...any) {
 	os.Exit(1)
 }
 
+// checkStdEnv refuses an explicitly set $KOVA_STD that does not name a
+// standard-library tree.
+//
+// An explicit override is an instruction: the search used to skip a path it
+// could not find and fall through to the repository's own std/, so
+// `KOVA_STD=/nonexistent/xyz kova run fixture.kova` printed the same output as
+// the real tree with rc=0 and no diagnostic. That made an environment fault
+// indistinguishable from a result - a measurement recipe pointing at a copy of
+// std/ measured the working tree instead, once per iteration, without
+// reverting a file - so the driver now refuses before it loads anything.
+//
+// It is a separate function rather than three lines inside compileToIR so the
+// decision can be tested in process: the failure path below reports through
+// fail(), which exits, and an exit is exactly what a unit test cannot observe.
+func checkStdEnv() error {
+	_, err := modloader.ExplicitStdDir()
+	return err
+}
+
 // compileToIR runs the front-end and returns the path to a .ll file.
 func compileToIR(files []string, o *opts) (string, *diagnostics.Bag) {
 	bag := diagnostics.NewBag()
+
+	// A $KOVA_STD the compiler cannot use is an error naming the variable and
+	// the path, never a silent fallback to another candidate (see checkStdEnv).
+	if err := checkStdEnv(); err != nil {
+		fail(diagnostics.ECliStd, "%v", err)
+	}
 
 	// The standard-library search is independent of the working directory: the
 	// module loader looks beside the running executable itself, and the project

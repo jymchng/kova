@@ -225,6 +225,12 @@ const (
 	ECliOutput     Code = "E-CLI-006"
 	ECliRun        Code = "E-CLI-005"
 	ECliToolchain  Code = "E-CLI-004"
+	// ECliStd: $KOVA_STD is set (so it is an instruction, not a hint) but the
+	// directory it names holds no standard-library sources. The lookup used to
+	// skip a path it could not find and fall through to the repository's own
+	// std/, so `KOVA_STD=/nonexistent/xyz kova run f.kova` compiled and ran
+	// with exit status 0: an environment fault that read as a measurement.
+	ECliStd        Code = "E-CLI-007"
 	// ECodegenUnresolved: the checker accepted an expression but left its type
 	// unresolved, so the backend has no width, layout or instruction for it.
 	// Emitting nothing was how `println(a::x)` - a cross-module static whose
@@ -720,6 +726,7 @@ var registryEntries = []Entry{
 	{Code: ECodegenUnresolved, Severity: SeverityError, Summary: "codegen could not lower <text>: <text>"},
 	{Code: ECliOutput, Severity: SeverityError, Summary: "an output or scratch file could not be created or written"},
 	{Code: ECliRun, Severity: SeverityError, Summary: "the compiled program could not be executed"},
+	{Code: ECliStd, Severity: SeverityError, Summary: "KOVA_STD names <text>, which holds no standard-library sources (a `<name>.kova` file, a `<name>/mod.kova` directory module, or `runtime/*.kova`); set it to the std/ directory or unset it"},
 	{Code: EConst001, Severity: SeverityError, Summary: "constant <text> has no initializer"},
 	{Code: EConst002, Severity: SeverityError, Summary: "constant <text> is defined in terms of itself"},
 	{Code: EConst004, Severity: SeverityError, Summary: "constant <text> must be initialised with a constant expression: a literal, another constant, or arithmetic or comparison on those"},

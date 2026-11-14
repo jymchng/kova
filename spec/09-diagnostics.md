@@ -249,7 +249,7 @@ knows to look at a call's argument list. The areas and their scopes are:
 | `BYTES` | byte strings used as text | 1 |
 | `CALL` | calls, methods, builtins, patterns, field access, unknown names | 121 |
 | `CG` | codegen lowering: a construct the backend cannot lower | 1 |
-| `CLI` | command-line driver and external tools | 6 |
+| `CLI` | command-line driver, its environment, and external tools | 7 |
 | `CONST` | constants and const generics | 11 |
 | `CONV` | `?` error conversion and `From` impls | 13 |
 | `CTOR` | enum/variant construction | 5 |
@@ -500,7 +500,7 @@ condition, not the exact rendered message, which may be reworded.
 | BYTES — Byte strings | 1 | 1 | 0 |
 | CALL — Calls, methods, patterns, and builtins | 121 | 120 | 1 |
 | CG — Codegen lowering | 1 | 1 | 0 |
-| CLI — Command-line driver | 6 | 6 | 0 |
+| CLI — Command-line driver | 7 | 7 | 0 |
 | CONST — Constants and const generics | 11 | 11 | 0 |
 | CONV — Error conversion (`?` and `From`) | 13 | 13 | 0 |
 | CTOR — Enum and variant construction | 5 | 5 | 0 |
@@ -527,7 +527,7 @@ condition, not the exact rendered message, which may be reworded.
 | USE — Imports and visibility | 6 | 6 | 0 |
 | WHERE — `where` clauses | 4 | 4 | 0 |
 | WITH — `with` statements | 5 | 4 | 1 |
-| **Total** | **348** | **341** | **7** |
+| **Total** | **349** | **342** | **7** |
 
 The totals are the codes the registry declares, counted from
 `pkg/diagnostics/codes.go`. A retired area is not counted: the seven
@@ -756,6 +756,7 @@ expression".
 | `E-CLI-004` | error | an external build tool (llc, gcc, ar) failed |
 | `E-CLI-005` | error | the compiled program could not be executed |
 | `E-CLI-006` | error | an output or scratch file could not be created or written |
+| `E-CLI-007` | error | `KOVA_STD` names `<text>`, which is not a standard-library directory: it holds no `.kova` module and no `runtime/*.kova` runtime source |
 
 ### A.9 CONST — Constants and const generics
 

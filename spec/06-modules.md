@@ -415,6 +415,17 @@ search directories are, in priority order:
    directory;
 5. `/usr/local/share/kova/std`.
 
+`$KOVA_STD` is an instruction, not a hint. When it is set and the directory it
+names holds no standard-library source -- no `<name>.kova` module, no
+`<name>/mod.kova` directory module, and no `runtime/*.kova` runtime source -- the
+compiler refuses to build, with `E-CLI-007` (chapter 09, appendix A.8) naming
+the variable and the path. The driver does not skip a `KOVA_STD` it cannot use
+and fall through to the directories below: a misspelt path would then compile
+against a different standard library than the invocation asked for, and the exit
+status the caller measured would describe the repository rather than the request.
+The remaining directories are the default, used when `$KOVA_STD` is unset or
+empty.
+
 The executable's own directory deliberately comes before the current working
 directory, so `kova run` finds the standard library from any directory. A module
 that is not found is `E-MOD-NOTFOUND` naming every searched path and a

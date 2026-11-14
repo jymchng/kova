@@ -118,7 +118,7 @@ type importFrame struct {
 
 type Loader struct {
 	novaDir string
-	bag      *diagnostics.Bag
+	bag     *diagnostics.Bag
 	// states maps a module path to its load state; it is what makes repeated
 	// imports and shared dependencies cheap.
 	states map[string]LoadState
@@ -154,7 +154,7 @@ func New(novaDir string, bag *diagnostics.Bag) *Loader {
 		// relative to the nova whether the caller passed an absolute entry
 		// file (as the test harness does) or a relative one (as a user typing
 		// `kova check src/main.kova` does).
-		novaDir:       canonicalPath(novaDir),
+		novaDir:        canonicalPath(novaDir),
 		bag:            bag,
 		states:         make(map[string]LoadState),
 		fileStates:     make(map[string]LoadState),
@@ -595,11 +595,103 @@ func executableDirs() []string {
 	return dirs
 }
 
+// StdEnvVar is the environment variable that overrides the standard-library
+// search. It is exported because the driver names it in a diagnostic: a reader
+// who sees `KOVA_STD=/some/tree` in a build log has to be able to find the
+// sentence that says why it was refused.
+const StdEnvVar = "KOVA_STD"
+
+// ExplicitStdDir returns the standard-library directory named by $KOVA_STD, or
+// "" when the variable is unset (an empty value counts as unset, which is how
+// the test harness spells "no override").
+//
+// An explicitly set $KOVA_STD is an *instruction*, so a value that names no std
+// sources is an error instead of a hint the search quietly skips. The search
+// used to do exactly that: `KOVA_STD=/nonexistent/xyz kova run file.kova`
+// compiled and ran against the repository's own `std/` with no diagnostic, rc=0
+// and byte-identical output. That is how a measurement recipe came to "confirm"
+// four columns of a table without reverting a single file - every iteration set
+// KOVA_STD to a path that did not exist, fell through to the working tree, and
+// printed the working tree's numbers under four different names. An environment
+// fault must not read as a result, so the driver refuses to compile at all
+// (E-CLI-007) and names both the variable and the path.
+//
+// Leaving the variable unset is unaffected: the ordinary search
+// (stdSearchDirs) then resolves the repository's, the installed or the
+// build-root `std/` as it always did.
+func ExplicitStdDir() (string, error) {
+	dir := os.Getenv(StdEnvVar)
+	if dir == "" {
+		return "", nil
+	}
+	if !HoldsStdSources(dir) {
+		return "", fmt.Errorf(
+			"%s=%s does not name a standard-library directory: it holds no `.kova` module "+
+				"(a `<name>.kova` file or a `<name>/mod.kova` directory module) and no "+
+				"`runtime/*.kova` runtime source. Set it to the directory that holds the standard "+
+				"library -- the one `make build` finds as `std/` -- or unset it to use the "+
+				"compiler's own",
+			StdEnvVar, dir)
+	}
+	return dir, nil
+}
+
+// HoldsStdSources reports whether dir is a directory holding standard-library
+// sources: a `<name>.kova` module (or a `<name>/mod.kova` directory module) at
+// its top level, or the `runtime/*.kova` sources every compiled program is
+// built with.
+//
+// The check is deliberately about *sources*, not about the directory's name: a
+// measurement recipe copies std/ to `$TMPDIR/std_gc_at_HEAD` and points
+// KOVA_STD at the copy, and a name test would reject every such tree. It is
+// also deliberately structural rather than a spelling of the two layouts: what
+// makes a directory usable is that the compiler can find a module or the
+// runtime in it, and that is what is checked.
+func HoldsStdSources(dir string) bool {
+	fi, err := os.Stat(dir)
+	if err != nil || !fi.IsDir() {
+		return false
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if !e.IsDir() {
+			if strings.HasSuffix(name, ".kova") {
+				return true
+			}
+			continue
+		}
+		if name == "runtime" {
+			runtimeEntries, err := os.ReadDir(filepath.Join(dir, name))
+			if err != nil {
+				continue
+			}
+			for _, r := range runtimeEntries {
+				if !r.IsDir() && strings.HasSuffix(r.Name(), ".kova") {
+					return true
+				}
+			}
+			continue
+		}
+		// A directory module (`<name>/mod.kova`) is a module without being a
+		// top-level .kova file.
+		if fi, err := os.Stat(filepath.Join(dir, name, "mod.kova")); err == nil && !fi.IsDir() {
+			return true
+		}
+	}
+	return false
+}
+
 // stdSearchDirs returns the directories that may hold the standard library
 // (each is searched as `<dir>/<name>.kova` and `<dir>/<name>/mod.kova`), in
 // priority order:
 //
-//  1. $KOVA_STD, when set: an explicit instruction, so it comes first.
+//  1. $KOVA_STD, when set: an explicit instruction, so it comes first. It is
+//     also the one candidate that is *checked*: an explicit value that names
+//     no std sources is an error (see ExplicitStdDir), not a hint to ignore.
 //  2. directories derived from the running executable -- `<exe-dir>/std` (the
 //     in-tree layout `make build` produces), `<exe-dir>/../std` and
 //     `<exe-dir>/../share/kova/std` (the installed `<prefix>/bin/kova` layout).
@@ -623,7 +715,7 @@ func stdSearchDirs() []string {
 		seen[p] = true
 		dirs = append(dirs, p)
 	}
-	if env := os.Getenv("KOVA_STD"); env != "" {
+	if env := os.Getenv(StdEnvVar); env != "" {
 		add(env)
 	}
 	for _, d := range executableDirs() {
