@@ -3,76 +3,58 @@
 # fixture the driver claims and fails on a divergence that is not named here, so
 # this is a permit-list measured at the commit below, not a wish-list.
 #
-# Measured over all 861 fixtures at 10be58d with both sides built from the tree
+# Measured over all 869 fixtures at 54a0703 with both sides built from the tree
 # (`go build ./cmd/frontdump` and `./kova build compiler/main.kova`), with this
-# file holding 88 names at the time: 819 fixtures byte-identical, 16 permitted to
-# differ (2 of them unstable, goal #69), 24 refused cleanly, 25 driver rounds,
-# 3.766s. The same run reported
+# file holding 7 names: 838 fixtures byte-identical, 7 permitted to differ
+# (0 of them unstable), 24 refused cleanly, 25 driver rounds, 0 retried after an
+# intermittent exit, 4.2s, and every name listed here still diverging. The sweep
+# was run four times on that tree and printed those six numbers each time; only
+# the elapsed time moved, between 3.6s and 4.7s.
 #
-#   73 measured names now agree - progress, not a failure - prune them: ...
+# The fixture totals are tracked counts, so they can be re-derived rather than
+# remembered:
 #
-# and that is the direction this file is *supposed* to move in: 88 - 73 = 15
-# names still did not agree, 72 of the 73 stale ones were pruned in the commit
-# that recorded that line, and the 73rd, tests/integration/test_vec_algorithms.kova,
-# is held back because it flaps - judging it by one agreeing run would delete a
-# name the next run needs. (This file's own history is why the count in
-# b5a3b2c's message, 87, is one short today: fb830e0 added the node-overwrite
-# entry afterwards, so the list held 88 when it was measured.) A
-# grammar landing must be able to agree with stage-0 without breaking the build,
-# so agreement is reported and pruned, never failed on; only a *new* divergence
-# (a name that is not here) fails, and so does a listed name whose fixture stops
+#   git ls-tree -r --name-only <commit> | grep -c '^tests/\(integration\|acceptance\)/.*\.kova$'
+#
+# prints 862 at 8ca90e6, 863 at f157246, 865 at e0de1bf and 869 at 54a0703, and
+# no .kova file is left untracked in the tree this was measured on, so the corpus
+# and the census agree. Seven fixtures joined it over that span -
+# tests/integration/test_gc_vec_pop_transfer.kova, the four files under
+# test_static_private_same_module/ and test_static_private_xmod/, and
+# test_assoc_call_position_rule.kova with
+# test_assoc_call_dot_spelling_rejected.kova - and each was fed to both sides on
+# its own and came back byte-identical, which is why the agreeing count rises
+# with the corpus rather than against it: the earlier header's 867/836 is this
+# same sweep taken before the last two landed, and 869/838 is that plus them.
+#
+# The last measurement before this file shrank held 15 names. Nine of them now
+# agree with stage-0 and were pruned, and they shared one root cause, which is
+# worth recording because it was not a parser difference at all: `gc_alloc`
+# (std/runtime/gc.kova) handed back uninitialised `malloc` memory while
+# `gc_child_count` walks a strided payload by *capacity* (`size / stride`), so
+# `gc_free_object` released the stale pointers sitting in element slots the
+# program had never written. Those spurious releases decremented the count of
+# whatever live object was at that address, freed it early, and the program then
+# read the wrong node out of a slot a later allocation had reused - the
+# "wrong-node substitution" of goals #87/#89/#96/#99/#104-#106 and the run-to-run
+# flapping of goals #58/#69/#79/#84/#97, all in one place. Zeroing every
+# allocation made each unwritten slot read null, which `gc_free_object` skips.
+#
+# That is also the direction this file is *supposed* to move in: a grammar
+# landing must be able to agree with stage-0 without breaking the build, so
+# agreement is reported and pruned, never failed on; only a *new* divergence (a
+# name that is not here) fails, and so does a listed name whose fixture stops
 # parsing or stops existing, because those are smaller answers than the dump this
 # entry promises.
 #
-# The flapping ones are deliberately *not* listed unless the flap cannot be
-# cleared by re-running them alone: the driver's dump is not yet deterministic
-# (goal #69, root cause named by goal #79 - a local's saved token index does not
-# survive a nested call), so a name here would be a lie that hides the next real
-# divergence in that file. Instead the test re-runs an unlisted divergence five
-# times and only fails when it differs every time; a file that agrees at least
-# once is reported as unstable under goal #69.
-# compiler/PARITY.md records what this residue is waiting for.
-#
 # A name here also promises that the fixture still *parses*: if one of these
-# starts refusing, the test fails, because a refusal is a smaller answer than a
-# divergent dump. A name that starts agreeing is progress - the test says so in
-# its log line so the entry can be pruned. The list may only shrink.
-tests/acceptance/ergonomics_slicing/main.kova
+# starts refusing, the test fails. A name that starts agreeing is progress - the
+# test says so in its log line so the entry can be pruned. The list may only
+# shrink.
 tests/integration/test_for_expr_loop_position.kova
-tests/integration/test_if_value_positions.kova
-tests/integration/test_int_lit_u64_magnitude.kova
 tests/integration/test_int_lit_u64_overflow.kova
-tests/integration/test_match_arm_block_if.kova
-# Named although the divergence is a *bug*, not residue: this fixture's dump is
-# wrong in the same way on every run (measured 5 of 5 at 277395f), because one
-# AST node of the file is overwritten by a later one - the `ExprStmt` for the
-# `check(Primitive::I8((-7) as i8));` statement of `main` is dumped as the
-# `IntLit` of the `4000000000` written seven statements later, span
-# `91:26-91:36@4507-4517`. The decoder landed in 277395f is not the cause: the
-# same dump comes from a driver built at 2f12a51 on a copy of the fixture with
-# `\u{e9}` spelled `e`, which that parser already accepted. The node-overwrite
-# goal owns the fix; remove this name - not prune it by degree - when it lands,
-# and the sweep holds the file to stage-0 again. This is the same precedent as
-# the `test_vec_algorithms` entry at the end of this file: a sweep has to stay
-# green while a measured,
-# located defect exists, and a name with a cause and an owner is a better record
-# than a test that fails on every run.
-tests/integration/test_primitives_roundtrip.kova
 tests/integration/test_self_assoc_path.kova
-tests/integration/test_std_collections.kova
 tests/integration/test_try_catch_no_handler.kova
-tests/integration/test_turbofish_struct_lit_arg.kova
-tests/integration/test_type_alias_enum.kova
 tests/integration/test_where_malformed.kova
 tests/integration/test_with_no_binding.kova
 tests/integration/use_nova_prefix_rejected/main.kova
-
-# Listed although it flaps, and sledgehammered on purpose: this fixture's dump
-# is not a function of its source at all today - ten runs of `kfront` on it give
-# ten different blocks (measured, goal #69/#79), and unlike the other flapping
-# fixtures its *cold* parse is wrong too, so re-running it alone cannot clear
-# it as unstable. Naming it here is the only way for the sweep to stay green
-# while the defect exists; it is also the fixture the test's own header names as
-# the reason the reproduce-alone rule exists. Remove this name when goal #69
-# lands, and the test will hold the file to stage-0 again.
-tests/integration/test_vec_algorithms.kova
