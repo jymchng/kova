@@ -104,12 +104,37 @@ pub extern "C" fn kova_vec_get(data: *u8, len: i64, elem_size: i64, idx: i64) ->
 
 // kova_vec_pop copies the last element into `out` and shortens the Vec. It
 // returns the C `int` the emitter tests: 1 popped, 0 the Vec was empty.
+//
+// The vacated slot is cleared, so the buffer never claims a reference to an
+// element it has handed to the caller: the element is copied into `out` and the
+// child walk in gc_free_object covers the whole *capacity* (gc_child_count), so
+// a slot left holding the pointer would be released as a child of a buffer that
+// no longer owns it.
+//
+// That is an accounting invariant, not a measured requirement. At 8ca90e6,
+// reverting this file alone to the parent commit - so pop leaves its vacated
+// slot as it was, while gc.kova still zeroes - changes no fixture's output and
+// leaves every wrong-node dump byte-identical to stage-0's (the pointer-slot
+// reducer, tests/integration/test_compound_assign_deref.kova,
+// tests/acceptance/ergonomics_slicing/main.kova,
+// tests/integration/test_vec_algorithms.kova). The over-release those dumps
+// came from was an *unwritten* slot carrying a previous owner's bytes, which
+// gc_alloc's zeroing closes; see gc_alloc. No shape has been found in which
+// this clear is load-bearing - the measurement, including
+// MALLOC_PERTURB_=0/8/85/170/255, is recorded in
+// tests/integration/test_gc_vec_pop_transfer.kova.
 pub extern "C" fn kova_vec_pop(data: *u8, len: *i64, elem_size: i64, out: *u8) -> i32 {
     if *(len) == 0 {
         return 0
     }
     (*(len)) = (*(len)) - 1
-    kova_bytes_copy(out, data + (*(len)) * elem_size, elem_size)
+    let slot: *u8 = data + (*(len)) * elem_size
+    kova_bytes_copy(out, slot, elem_size)
+    let i: i64 = 0
+    while i < elem_size {
+        *(slot + i) = 0u8
+        i = i + 1
+    }
     return 1
 }
 

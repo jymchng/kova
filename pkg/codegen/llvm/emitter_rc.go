@@ -228,6 +228,25 @@ func (e *Emitter) retainStore(val string, t *sema.Type, fresh bool) {
 // element size. A Vec of integers, floats, chars, structs or arrays owns no
 // heap memory, so nothing is recorded and the collector under-counts (keeping
 // objects alive rather than freeing them).
+//
+// The recorded count is the buffer's *capacity*, because that is what the
+// buffer object knows (std/runtime/gc.kova gc_child_count), so "exactly true"
+// rests on the slots between len and cap reading null: gc_alloc zeroes every
+// allocation, and kova_vec_pop clears the slot it vacates.
+//
+// Only the zeroing is measured load-bearing. At 8ca90e6, keeping the zeroing
+// and reverting std/runtime/collections.kova to the parent commit - so pop
+// leaves its vacated slot exactly as it was - leaves every fixture that the
+// zeroing fixed byte-identical to stage-0's dump: the pointer-slot reducer
+// /root/gotmp/g94e/r2.kova, tests/integration/test_compound_assign_deref.kova,
+// tests/acceptance/ergonomics_slicing/main.kova and
+// tests/integration/test_vec_algorithms.kova. Reverting the zeroing instead
+// brings the wrong-node dumps back. So the stale pointer that released a live
+// object lived in a slot the program had *never written*, not in one pop had
+// vacated, and pop's clear is a documented invariant of the buffer's accounting
+// - a vacated slot must not keep claiming a reference it has handed over -
+// whose load-bearing shape has not been found. The null measurement is recorded
+// in tests/integration/test_gc_vec_pop_transfer.kova.
 func (e *Emitter) tagVecBuffer(dataPtr string, elemTy *sema.Type, elemSize int64) {
 	if !isHandleType(elemTy) || dataPtr == "" || elemSize <= 0 {
 		return

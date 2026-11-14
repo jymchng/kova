@@ -250,6 +250,15 @@ fn gc_table_grow() {
 
 // gc_child_count is how many heap pointers a payload holds. Only the recorded
 // stride layout has children; anything else has none.
+//
+// The count is the *capacity* (`size / stride`), not the live length, because
+// the buffer object does not carry a length - the Vec descriptor does. That is
+// only sound because an element slot the program has not written reads as null:
+// gc_alloc zeroes every allocation, and the operations that empty a slot
+// (kova_vec_pop) clear it. A slot holding a stale pointer would be released here
+// as if the buffer still owned it, decrementing the count of whatever live
+// object lives at that address - which is how a freed-but-still-referenced AST
+// node produced a wrong dump (the front-end "wrong-node substitution").
 fn gc_child_count(obj: *GcObject) -> i64 {
     if (*(obj)).kind != gc_kind_stride {
         return 0
@@ -282,7 +291,21 @@ pub fn gc_alloc(size: i64, stride: i64) -> *u8 {
             gc_threshold = (gc_live_bytes_total + sz) * 2
         }
     }
-    let raw: *u8 = malloc((gc_header_bytes + sz) as usize)
+    // Zeroed, not plain malloc: a strided payload is walked by capacity (see
+    // gc_child_count), so every element slot the program has not written yet
+    // must read as null rather than as whatever the previous owner of this
+    // block left there.
+    //
+    // Measured, because the symptom reads like an emitter bug: switching this
+    // line alone to zeroed memory - collections.kova and emitter_rc.go left at
+    // their parent commit - makes the front-end's wrong-node dumps byte-
+    // identical to stage-0's, for the 14-line pointer-slot reducer and for
+    // tests/integration/test_compound_assign_deref.kova alike. The fault is
+    // therefore this walk reading a slot the program never wrote, not a store
+    // that dropped a retain and not an over-release at a releaseSlots site;
+    // numbering those releases finds whichever one happens to trigger the free,
+    // never the cause.
+    let raw: *u8 = calloc((gc_header_bytes + sz) as usize, 1)
     if (raw as i64) == 0 {
         // The C runtime printed the requested size here. There is no formatted
         // error path in the runtime yet, so the process aborts without the

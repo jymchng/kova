@@ -1,0 +1,116 @@
+// A `Vec::pop` result must still be intact after the buffer it came from is
+// gone and the allocator has been churned hard.
+//
+// WHAT THIS PINS
+//
+// `build_last` returns the value that `pop` removed from a `Vec` which dies at
+// the `return`, and `main` then pushes 512 strings through a second `Vec`
+// before reading it. The assertion is behavioural: the popped `String` still
+// prints "popped-value", still reports a length of 12 and still compares equal,
+// so the value the caller holds was neither freed along with the buffer nor
+// overwritten by the churn that follows.
+//
+// WHAT THIS DOES *NOT* PIN, measured because the first version of this header
+// claimed otherwise
+//
+// It does not pin `kova_vec_pop`'s slot clear, and it does not pin `gc_alloc`
+// handing back zeroed memory. Both runtime changes landed alongside this
+// fixture; running it against a std tree built from the parent commit of either
+// one prints the same three lines:
+//
+//   std tree                  gc.kova    pop            output
+//   std (working tree)        zeroes     clears slot    popped-value / 12 / true
+//   std_collections_at_HEAD   zeroes     leaves slot    popped-value / 12 / true
+//   std_gc_at_HEAD            mallocs    clears slot    popped-value / 12 / true
+//   std_both_at_HEAD          mallocs    leaves slot    popped-value / 12 / true
+//
+// Each `_at_HEAD` tree is the working tree with exactly the named file replaced
+// by `git show HEAD:std/runtime/...`, so the pop column is the working tree's
+// `collections.kova` unless that is the file being reverted. All four trees
+// print identically under MALLOC_PERTURB_=0/8/85/170/255: 45 runs over the first
+// three (3 trees x 5 perturbation values x 3 runs) share one md5 and that md5 is
+// the `.expected` file above, and the fourth tree prints the same three lines
+// under the same five values.
+//
+// The allocator counters, measured the same way. Appending 100 push-then-pop
+// cycles over this program's own `churn` buffer and printing the deltas of
+// `gc_alloc_count()`, `gc_free_count()` and `gc_live_bytes()` gives the same
+// three numbers for all four trees - 1 allocation, 1 free, +12288 live bytes
+// (the buffer still holds the 512 strings pushed above, so the growth is
+// emphatically not zero). The shape that would put a fresh buffer in every
+// iteration cannot be measured at all yet: `Vec.new[String]()` inside a `while`
+// body is rejected with `E-TYPE-035: undefined name Vec`, while the identical
+// statement compiles at a function's statement level in some files and not in
+// others (tracked as its own defect), so there is no per-cycle buffer to count.
+// This paragraph used to claim "200 allocations, 200 frees and 0 bytes of
+// live-byte growth" plus three `-fsanitize=address` shapes reporting no
+// use-after-free; none of that reproduces here and it is withdrawn, not
+// softened.
+//
+// So the slot clear is a documented invariant of the buffer's accounting - a
+// vacated slot must not keep claiming a reference it has handed over - whose
+// load-bearing shape has not been found yet; it is not something this fixture
+// can fail on.
+//
+// Why it is not load-bearing here, from the emitted code rather than from a
+// story about it: `./kova ir tests/integration/test_gc_vec_pop_transfer.kova`
+// shows `@kova___build_last` doing `call i32 @kova_vec_pop(...)`, reloading the
+// popped `String`, `call void @kova_release(<the buffer>)` and then
+// `ret <the popped String>` - and nothing retains the returned value in
+// between. The tempting explanation for the identical output above (a
+// return-path retain compensating for the missing transfer) is therefore not in
+// the emitted code at all, and the real reason a String named by an uncleared
+// slot survives the buffer's release walk is still unexplained. Until it is
+// explained, nothing here supports the clear.
+//
+// Reproduce the columns with one compiler and four std trees (use any writable
+// directory; `$TMPDIR` is only a default, and a full /tmp makes every column
+// look like a failure). Pass KOVA_STD an absolute path, as below: a KOVA_STD
+// that does not exist is not an error, it silently falls back to this
+// repository's `std`, so a loop written `KOVA_STD=$PWD/$t` over these absolute
+// paths measures the working tree four times and "confirms" every column without
+// reverting anything.
+//
+//   cd "$(git rev-parse --show-toplevel)"
+//   go build -o "$TMPDIR/kova" ./cmd/kova
+//   cp -r std "$TMPDIR/std_collections_at_HEAD"
+//   git show HEAD:std/runtime/collections.kova \
+//       > "$TMPDIR/std_collections_at_HEAD/runtime/collections.kova"
+//   cp -r std "$TMPDIR/std_gc_at_HEAD"
+//   git show HEAD:std/runtime/gc.kova > "$TMPDIR/std_gc_at_HEAD/runtime/gc.kova"
+//   cp -r std "$TMPDIR/std_both_at_HEAD"
+//   git show HEAD:std/runtime/collections.kova \
+//       > "$TMPDIR/std_both_at_HEAD/runtime/collections.kova"
+//   git show HEAD:std/runtime/gc.kova > "$TMPDIR/std_both_at_HEAD/runtime/gc.kova"
+//   for t in "$PWD/std" "$TMPDIR"/std_*_at_HEAD; do
+//     echo "== $t"
+//     KOVA_STD=$t "$TMPDIR/kova" run tests/integration/test_gc_vec_pop_transfer.kova
+//   done
+//
+// Why the fixture is still worth keeping: the `pop` lowering
+// (pkg/codegen/llvm/emitter_calls.go, "vec_pop") copies the element out of the
+// buffer, so the caller's copy and the buffer's slot name the same object until
+// one of them gives its reference up - and the buffer's child walk covers its
+// whole capacity, not its length (std/runtime/gc.kova gc_child_count). This is
+// therefore the shape in which a value outliving its buffer would break first;
+// as a plain behavioural fixture it costs nothing and fails if any future
+// change makes the popped value die with the buffer.
+fn build_last() -> String {
+    let mut v: Vec[String] = Vec::new[String]();
+    v.push("kept");
+    v.push("popped-value");
+    return v.pop();
+}
+
+fn main() {
+    let s: String = build_last();
+    let mut churn: Vec[String] = Vec::new[String]();
+    let mut i: i32 = 0;
+    while i < 512 {
+        churn.push("XXXXXXXXXXXXXXXXXXXXXXXXXXXX");
+        i = i + 1;
+    }
+    println(s);
+    println(s.len());
+    println(s == "popped-value");
+}
