@@ -9,7 +9,7 @@
 // so a partial analyzer can never diff clean against stage-0.
 //
 // What the slice models, and the thirteen diagnostics it can therefore produce
-// (the first six predate the operator and return-boundary rules):
+// (the first six predate the operator, return-boundary and module rules):
 //
 //	E-TYPE-035  undefined name <n>      a name read in value position that no
 //	                                    `let` binding, parameter or function in
@@ -25,24 +25,44 @@
 //	            arguments               the wrong argument count
 //	E-CALL-091  arg() index must be an  a call to `arg` whose index is a literal
 //	            integer, but got &str   of a type that is not an integer
+//	E-TYPE-007  cannot apply '-' to     a string operand in a binary expression
+//	            &str and &str           whose operator is not `+`, a comparison
+//	                                    or another string
+//	E-TYPE-009  cannot apply '-' to     a string operand paired with a number
+//	            &str and i32            under a non-comparison operator
+//	E-TYPE-010  cannot apply '+' to     `+` where exactly one operand is a
+//	            &str and i32            string
+//	E-TYPE-012  cannot compare &str     a comparison with a string on one side
+//	            with i32                and a non-string on the other
+//	E-TYPE-044  cannot apply '%=' to    a compound assignment whose operator the
+//	            f64                     target's own type has no arithmetic for
+//	E-TYPE-001  integer literal 300     a return literal the declared integer
+//	            does not fit in i8      type cannot represent
+//	E-TYPE-015  cannot return i32 from  a return value whose type is not the
+//	            a function declared     declared return type
+//	            to return &str
 //
-// The last four are not name resolution: they are the first type rules the
+// The last seven are not name resolution: they are the first type rules the
 // analyzer carries, and each one is reported exactly where stage-0 reports it
-// (the literal itself for the two suffix codes, the call's own span for the two
-// E-CALL codes), because a code with the wrong span is a divergence too.
+// (the literal itself for E-TYPE-001/037/043, the binary expression's own span
+// for 007/009/010/012, the assignment's for 044, the call's for the two E-CALL
+// codes), because a code with the wrong span is a divergence too.
 //
-// Everything else is outside the slice and refuses: a `use` declaration (an
-// import decides what a path names and whether the module exists at all, which
-// needs the module loader), a return value whose type the slice cannot see or a
-// declared return type it cannot resolve, `use`/`mod`-qualified
-// paths, generics, type annotations (a type reference is its own resolution
-// problem), struct/enum/trait/impl/const/static/type items, patterns other
-// than a plain identifier binding, `match`, `for`, `loop`, closures, field and
-// index accesses, turbofish lists, and any call whose arity or callee shape a
-// later slice will have to check. The two item boundaries above are refusals
-// rather than rules because an empty `@DIAG` body for an import the analyzer
-// never resolved, or for a return value it never checked, reads exactly like a
-// program stage-0 accepted.
+// Everything else is outside the slice and refuses: a `use` declaration whose
+// path the standard library alone cannot settle - one not rooted at `std` (a
+// sibling module, `crate`, `self`, `super`, `nova` need the project loader), or
+// one binding a name this slice does not track (an alias, a glob, a group), or
+// one naming a standard-library module that is not there, which stays a refusal
+// rather than `E-MOD-NOTFOUND` for the reason the module-path section records;
+// a return value whose type the slice cannot see or a declared return type it
+// cannot resolve, `use`/`mod`-qualified paths, generics, type annotations (a
+// type reference is its own resolution problem), struct/enum/trait/impl/const/
+// static/type items, patterns other than a plain identifier binding, `match`,
+// `for`, `loop`, closures, field and index accesses, turbofish lists, and any
+// call whose arity or callee shape a later slice will have to check. The
+// boundaries above are refusals rather than rules because an empty `@DIAG` body
+// for an import the analyzer never resolved, or for a return value it never
+// checked, reads exactly like a program stage-0 accepted.
 //
 // The two rules that are not obvious:
 //
@@ -1101,6 +1121,93 @@ fn arity_of(fns: Vec[String], ars: Vec[i64], n: &str) -> i64 {
     return -1
 }
 
+// ---- module paths (a `use` declaration) ----
+//
+// A `use` decides what a path names and whether the module behind it exists, so
+// an empty arm here is exactly the silent accept the contract forbids: a
+// program that imports a module that is not there must not diff clean against
+// stage-0, which loads the module through pkg/modloader and reports
+// `E-MOD-NOTFOUND`.
+//
+// This slice resolves the *standard library only*, and it applies modloader's
+// own rule (loadStdUseLeaf): the longest prefix of the path that names a module
+// is the module loaded and the rest of the path names an item in it, which is
+// why `use std::io;` and `use std::convert::From;` both load a real file. The
+// module set is generated - compiler/sema_names.kova's std_module_exists, from
+// the same std tree modloader searches in the same `std/<a>/<b>.kova` spelling -
+// so the analyzer and the loader cannot disagree about which modules exist.
+//
+// Everything a module name alone cannot settle refuses rather than accepts: a
+// path that is not rooted at `std` (a sibling module, `crate`, `self`, `super`
+// and `nova` all need the project loader), an alias, a glob and a group (each
+// binds a name this slice does not track), `std` on its own, and a `std` path
+// whose segments name no module.
+//
+// A module that is not there stays a *refusal* and deliberately does not print
+// `E-MOD-NOTFOUND`: stage-0's message embeds the searched-path list, which
+// cmd/kova derives from the executable's own directory (`<dir>/std/nope.kova`,
+// ...), so the analyzer cannot reproduce that string byte for byte and a
+// hand-written approximation would be a divergence dressed as a rule.
+
+// mod_upto joins the module segments of a use path - parts[1..upto] - with the
+// `/` modloader joins them with, so `std::net::tcp` asks for `net/tcp`.
+fn mod_upto(parts: Vec[String], upto: i64) -> String {
+    let mut s: String = ""
+    let mut i: i64 = 1
+    while i < upto {
+        if i > 1 {
+            s = s + "/"
+        }
+        s = s + parts.get(i)
+        i = i + 1
+    }
+    return s
+}
+
+// resolve_use_path checks one leaf of a use tree, accepting it only when the
+// standard-library module it names is one the generated table holds.
+fn resolve_use_path(p: ast::UsePath) {
+    if p.group.len() > 0 {
+        refuse("a `use` group")
+    }
+    if p.glob {
+        refuse("a `use` glob")
+    }
+    if byte_len(p.alias) > 0 {
+        refuse("a `use` alias")
+    }
+    let parts = p.parts
+    if parts.len() < 2 {
+        refuse("a `use` of the `std` module itself")
+    }
+    let head = parts.get(0)
+    if !same(head[0..byte_len(head)], "std") {
+        refuse("a `use` path that is not rooted at `std`")
+    }
+    let mut i: i64 = parts.len() as i64
+    while i >= 2 {
+        let cand = mod_upto(parts, i)
+        if sema_names::std_module_exists(cand[0..byte_len(cand)]) {
+            return
+        }
+        i = i - 1
+    }
+    refuse("a `use` of a standard-library module that is not there")
+}
+
+// resolve_use_decl checks every member of one `use` declaration. A declaration
+// with no members cannot be accepted either: it names nothing.
+fn resolve_use_decl(n: ast::UseDecl) {
+    if n.paths.len() == 0 {
+        refuse("a `use` declaration with no path")
+    }
+    let mut i: i64 = 0
+    while i < n.paths.len() {
+        resolve_use_path(n.paths.get(i))
+        i = i + 1
+    }
+}
+
 // ---- the walk ----
 
 fn single_path(id: ast::Ident) -> bool {
@@ -1587,13 +1694,11 @@ pub fn analyze(f: ast::File) {
                 ars.push(n.params.len() as i64)
             }
             ast::Item::UseDecl(n) => {
-                // A `use` decides what a path names and whether the module
-                // exists at all: stage-0 loads it through pkg/modloader and
-                // reports E-MOD-NOTFOUND for a module that is not there. This
-                // slice resolves neither, so it must not accept the import -
-                // an empty item arm is exactly the silent accept the contract
-                // forbids.
-                refuse("a `use` declaration")
+                // Both passes check the import: it is what decides whether a
+                // path names anything at all, and a program that imports a
+                // module that is not there must not be accepted (see
+                // resolve_use_decl).
+                resolve_use_decl(n)
             }
             ast::Item::StructDecl(n) => {
                 refuse("a `struct` declaration")
@@ -1636,13 +1741,9 @@ pub fn analyze(f: ast::File) {
                 walk_fn(n, fns, ars)
             }
             ast::Item::UseDecl(n) => {
-                // A `use` decides what a path names and whether the module
-                // exists at all: stage-0 loads it through pkg/modloader and
-                // reports E-MOD-NOTFOUND for a module that is not there. This
-                // slice resolves neither, so it must not accept the import -
-                // an empty item arm is exactly the silent accept the contract
-                // forbids.
-                refuse("a `use` declaration")
+                // Resolved in the first pass too: an import is checked for
+                // existence, never accepted unchecked.
+                resolve_use_decl(n)
             }
             ast::Item::StructDecl(n) => {
                 refuse("a `struct` declaration")

@@ -86,15 +86,31 @@ the stage-0 rule that produces it rather than invented:
 | `E-TYPE-001` | `checkIntLitFits` (`pkg/sema/checker_exprs.go`): an integer literal a declared type cannot represent - `integer literal 300 does not fit in u8` | the literal |
 | `E-TYPE-015` | `checkDeclaredReturn` (same file): a value a declared return type cannot accept - `cannot return &str from a function declared to return i32` | the `return` statement, or the trailing expression |
 
-Two boundaries are refusals rather than rules, and both were silent accepts
-before: a `use` declaration (an import decides what a path names and whether the
-module exists at all - stage-0 loads it through `pkg/modloader` and reports
-`E-MOD-NOTFOUND` for a module that is not there, and this slice resolves neither
-the module nor the names it brings in), and a return value at a declared return
-type whose pair this slice cannot decide - a value whose type it cannot see, a
-declared type it cannot resolve (a path, a generic application, a `&T` other than
-`&str`, a tuple, an array, `i128`/`u128`/`f16`/`f128`), or a magnitude its `i64`
-arithmetic cannot hold. Refusing there is the whole point: an empty `@DIAG` body
+One of the two boundaries is a rule now, and it was a silent accept before: a
+`use` declaration used to be skipped, so a program naming a module that is not
+there diffed clean against stage-0. The analyzer resolves the standard library
+the way `pkg/modloader` does - the longest prefix of the path whose `/`-joined
+segments name a module in the tree (`std::io` -> `io`, `std::net::tcp` ->
+`net/tcp`, `std::convert::From` -> `convert`) - against `std_module_exists` in
+the generated `compiler/sema_names.kova`, which `cmd/semagen` derives from the
+same std files (18 module paths today, one entry per file, so a directory that
+holds no `mod.kova` is not a module and `use std::net;` does not resolve).
+`pkg/harness/sema_use_tree_test.go` pins both halves of that rule.
+
+What stays a refusal is every import the standard library alone cannot settle: a
+path not rooted at `std` (a sibling module, `crate`, `self`, `super`, `nova` need
+the project loader), an alias, a glob or a group (each binds a name this slice
+does not track), a bare `use std;`, and a `std` path with no module behind it.
+That last one is deliberately a refusal and *not* `E-MOD-NOTFOUND`: stage-0's
+message embeds the searched-path list `cmd/kova` derives from the executable's own
+directory, so the analyzer cannot reproduce it byte for byte, and a hand-written
+approximation would be a divergence dressed as a rule.
+
+The other boundary is a return value at a declared return type whose pair this
+slice cannot decide - a value whose type it cannot see, a declared type it cannot
+resolve (a path, a generic application, a `&T` other than `&str`, a tuple, an
+array, `i128`/`u128`/`f16`/`f128`), or a magnitude its `i64` arithmetic cannot
+hold. Refusing there is the whole point: an empty `@DIAG` body
 for a program stage-0 rejects reads exactly like an accepted program, and only a
 refusal can be told apart from it.
 
@@ -152,27 +168,39 @@ classification: diverge=1, refuse-analyzer=809, refuse-parser=24, same=36
 positives: same=21 diverge=0 refused=521
 negatives: same=15 diverge=1 refused=312
 refusal reasons (count, whether stage-0 accepts the fixture):
-   102 pos  a parameter type
-    94 pos  a `struct` declaration
-    63 pos  a `use` declaration
-    52 pos  a `mod` declaration
-    45 neg  a type annotation
-    41 neg  a `struct` declaration
+   110 pos  a parameter type
+   101 pos  a `struct` declaration
+    57 pos  a `mod` declaration
+    46 neg  a type annotation
+    44 neg  a `struct` declaration
+    41 pos  a call through a qualified name or a type-argument list
     40 neg  a `mod` declaration
+    36 pos  an `enum` declaration
     33 neg  a parameter type
-    31 pos  an `enum` declaration
+    31 pos  a type annotation
     ...
 ```
+
+The `a `use` declaration` row an earlier measurement of this block carried (63
+accepted fixtures) is gone: resolving the standard library moved those files to
+the arms behind the import, which is why `a parameter type` reads 110 here where
+that earlier measurement read 102, `a `struct` declaration` reads 101 where it
+read 94 and `a `mod` declaration` reads 57 where it read 52. The classification
+itself did not move (`same=36`, `diverge=1`, `refuse-analyzer=809`,
+`refuse-parser=24` before and after), because a newly analysed import still meets
+a construct the slice refuses a line or two later - the three unknown-module
+fixtures now refuse with the precise arm instead of the blanket one.
 
 Read the `pos`/`neg` column before optimising: a class with a large `pos`
 count is capability the analyzer is missing on programs stage-0 *accepts* (so
 modelling it turns refusals into `same`), while a large `neg` count is a rule
 the analyzer cannot check (so modelling the construct without the rule turns a
 clean refusal into a silent accept, which is the one outcome this contract
-forbids). The two biggest classes today are parameter types (110 accepted
-fixtures) and `struct` declarations (101), and both are gated on the same
-missing layer: a type representation, so a declared type can be resolved
-instead of refused.
+forbids). The two biggest classes today are parameter types (110 accepted, 33
+rejected) and `struct` declarations (101 accepted, 44 rejected), read off the
+`pos`/`neg` rows of the histogram above rather than counted a second time here,
+and both are gated on the same missing layer: a type representation, so a
+declared type can be resolved instead of refused.
 
 Every refusal name in that histogram is an arm of `compiler/sema.kova`'s
 catch-alls - one arm per AST variant, so a new construct gets its own line
