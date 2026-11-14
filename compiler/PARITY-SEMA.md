@@ -112,6 +112,45 @@ empty `@DIAG` body it did not earn: 803 files hit a construct
 are exit 2 with no block on stdout, and the test fails if the message stops
 naming one of the two contract documents.
 
+### Which constructs to write next
+
+A count says how far the slice reaches; it does not say *where* to push. The
+driver names the construct it refuses, and `scripts/sema-corpus.py` collects
+those names into a histogram, so the next production to write is a measurement
+rather than a guess:
+
+```
+$ scripts/sema-corpus.py            # rebuilds both sides, then measures
+corpus=870 (stage-0 accepts 542, rejects 328)
+classification: diverge=17, refuse-analyzer=803, refuse-parser=24, same=26
+positives: same=21 diverge=0 refused=521
+negatives: same=5 diverge=17 refused=306
+refusal reasons (count, whether stage-0 accepts the fixture):
+   110 pos  a parameter type
+   101 pos  a `struct` declaration
+    57 pos  a `mod` declaration
+    46 neg  a type annotation
+    44 neg  a `struct` declaration
+    42 pos  a call through a qualified name or a type-argument list
+    36 pos  an `enum` declaration
+    ...
+```
+
+Read the `pos`/`neg` column before optimising: a class with a large `pos`
+count is capability the analyzer is missing on programs stage-0 *accepts* (so
+modelling it turns refusals into `same`), while a large `neg` count is a rule
+the analyzer cannot check (so modelling the construct without the rule turns a
+clean refusal into a silent accept, which is the one outcome this contract
+forbids). The two biggest classes today are parameter types (110 accepted
+fixtures) and `struct` declarations (101), and both are gated on the same
+missing layer: a type representation, so a declared type can be resolved
+instead of refused.
+
+Every refusal name in that histogram is an arm of `compiler/sema.kova`'s
+catch-alls - one arm per AST variant, so a new construct gets its own line
+instead of joining "this expression" - and `--list <class>` names the fixtures
+behind a count.
+
 The 17 divergences are measured, not permitted by degree:
 `pkg/harness/testdata/sema_parity_divergences.txt` names each one, with the class
 it belongs to (16 silent accepts of programs stage-0 rejects, and 1 fixture where

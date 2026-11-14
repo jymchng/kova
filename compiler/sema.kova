@@ -526,8 +526,92 @@ fn walk_expr(e: ast::Expr, names: Vec[String], fns: Vec[String], ars: Vec[i64]) 
         ast::Expr::CallExpr(n) => {
             walk_call(n, names, fns, ars)
         }
-        _ => {
-            refuse("this expression")
+        // Every remaining expression kind names itself in the refusal, so
+        // `scripts/sema-corpus.py`'s histogram says which production to write
+        // next instead of collapsing 100 fixtures into "this expression".
+        ast::Expr::FieldExpr(n) => {
+            refuse("a field access")
+        }
+        ast::Expr::MethodCallExpr(n) => {
+            refuse("a method call")
+        }
+        ast::Expr::IndexExpr(n) => {
+            refuse("an index expression")
+        }
+        ast::Expr::SliceExpr(n) => {
+            refuse("a slice expression")
+        }
+        ast::Expr::StructLit(n) => {
+            refuse("a struct literal")
+        }
+        ast::Expr::TupleLit(n) => {
+            refuse("a tuple literal")
+        }
+        ast::Expr::ArrayLit(n) => {
+            refuse("an array literal")
+        }
+        ast::Expr::RefExpr(n) => {
+            refuse("a reference expression")
+        }
+        ast::Expr::DerefExpr(n) => {
+            refuse("a dereference")
+        }
+        ast::Expr::CastExpr(n) => {
+            refuse("a cast")
+        }
+        ast::Expr::AssignExpr(n) => {
+            refuse("an assignment in expression position")
+        }
+        ast::Expr::RangeExpr(n) => {
+            refuse("a range expression")
+        }
+        ast::Expr::TupleFieldExpr(n) => {
+            refuse("a tuple-field access")
+        }
+        ast::Expr::IfExpr(n) => {
+            refuse("an `if` expression")
+        }
+        ast::Expr::MatchExpr(n) => {
+            refuse("a `match` expression")
+        }
+        ast::Expr::BlockExpr(n) => {
+            refuse("a block expression")
+        }
+        ast::Expr::ForExpr(n) => {
+            refuse("a comprehension of the lazy form")
+        }
+        ast::Expr::ComprehensionExpr(n) => {
+            refuse("a comprehension")
+        }
+        ast::Expr::ClosureExpr(n) => {
+            refuse("a closure")
+        }
+        ast::Expr::AwaitExpr(n) => {
+            refuse("`await`")
+        }
+        ast::Expr::TryExpr(n) => {
+            refuse("a `try` expression")
+        }
+        ast::Expr::TryCatch(n) => {
+            refuse("a `try`/`catch` block")
+        }
+        ast::Expr::MoveExpr(n) => {
+            refuse("`move`")
+        }
+        ast::Expr::InterpString(n) => {
+            refuse("an interpolated f-string")
+        }
+        ast::Expr::ByteStringLit(n) => {
+            refuse("a byte-string literal")
+        }
+        ast::Expr::MacroCallExpr(n) => {
+            refuse("a macro call")
+        }
+        ast::Expr::MacroRepeatExpr(n) => {
+            refuse("a macro repetition")
+        }
+        ast::Expr::PanicExpr(n) => {
+            refuse("`panic` in expression position")
         }
     }
 }
@@ -730,9 +814,32 @@ fn walk_stmt(s: ast::Stmt, names: Vec[String], fns: Vec[String], ars: Vec[i64]) 
             }
             return names
         }
-        _ => {
-            refuse("this statement")
-            return names
+        ast::Stmt::MatchStmt(n) => {
+            refuse("a `match` statement")
+        }
+        ast::Stmt::ForStmt(n) => {
+            refuse("a `for` loop")
+        }
+        ast::Stmt::LoopStmt(n) => {
+            refuse("a `loop`")
+        }
+        ast::Stmt::BreakStmt(n) => {
+            refuse("`break`")
+        }
+        ast::Stmt::ContinueStmt(n) => {
+            refuse("`continue`")
+        }
+        ast::Stmt::ComptimeIfStmt(n) => {
+            refuse("a `comptime if`")
+        }
+        ast::Stmt::ComptimeForStmt(n) => {
+            refuse("a `comptime for`")
+        }
+        ast::Stmt::TryCatch(n) => {
+            refuse("a `try`/`catch` block")
+        }
+        ast::Stmt::WithStmt(n) => {
+            refuse("a `with` block")
         }
     }
 }
@@ -786,8 +893,35 @@ pub fn analyze(f: ast::File) {
             }
             ast::Item::UseDecl(n) => {
             }
-            _ => {
-                refuse("this item")
+            ast::Item::StructDecl(n) => {
+                refuse("a `struct` declaration")
+            }
+            ast::Item::EnumDecl(n) => {
+                refuse("an `enum` declaration")
+            }
+            ast::Item::TraitDecl(n) => {
+                refuse("a `trait` declaration")
+            }
+            ast::Item::ImplDecl(n) => {
+                refuse("an `impl` block")
+            }
+            ast::Item::ModDecl(n) => {
+                refuse("a `mod` declaration")
+            }
+            ast::Item::ConstDecl(n) => {
+                refuse("a `const` declaration")
+            }
+            ast::Item::StaticDecl(n) => {
+                refuse("a `static` declaration")
+            }
+            ast::Item::TypeAliasDecl(n) => {
+                refuse("a `type` alias")
+            }
+            ast::Item::LetStmt(n) => {
+                refuse("a top-level `let`")
+            }
+            ast::Item::MacroDef(n) => {
+                refuse("a macro definition")
             }
         }
         i = i + 1
@@ -801,8 +935,35 @@ pub fn analyze(f: ast::File) {
             }
             ast::Item::UseDecl(n) => {
             }
-            _ => {
-                refuse("this item")
+            ast::Item::StructDecl(n) => {
+                refuse("a `struct` declaration")
+            }
+            ast::Item::EnumDecl(n) => {
+                refuse("an `enum` declaration")
+            }
+            ast::Item::TraitDecl(n) => {
+                refuse("a `trait` declaration")
+            }
+            ast::Item::ImplDecl(n) => {
+                refuse("an `impl` block")
+            }
+            ast::Item::ModDecl(n) => {
+                refuse("a `mod` declaration")
+            }
+            ast::Item::ConstDecl(n) => {
+                refuse("a `const` declaration")
+            }
+            ast::Item::StaticDecl(n) => {
+                refuse("a `static` declaration")
+            }
+            ast::Item::TypeAliasDecl(n) => {
+                refuse("a `type` alias")
+            }
+            ast::Item::LetStmt(n) => {
+                refuse("a top-level `let`")
+            }
+            ast::Item::MacroDef(n) => {
+                refuse("a macro definition")
             }
         }
         i = i + 1
