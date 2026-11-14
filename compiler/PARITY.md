@@ -200,13 +200,26 @@ which one it speaks:
   binary older than the sources it must reflect, and printing the commit and
   both build times before the counts. At the literal-decoding commit (2f12a51
   with that work in the tree), one `--rebuild --json` run over the 865 corpus
-  files reports `same=747 diverge=81 refused=37 crash=0`, and the
+  files reports `same=747 diverge=81 refused=37 crash=0`; the working tree that
+  carries the macro-body landing (`$` arm, `*` statement-start guard and the
+  body-less `FnDecl` span pin, all described below) measures
+  `same=825 diverge=16 refused=24 crash=0` the same way, and against a driver
+  built from that base commit over the 861 files both runs share the per-file
+  diff is exactly `same=743 diverge=81 refused=37` -> `same=821 diverge=16
+  refused=24`: 13 files left the refusal column (the 8 macro fixtures plus five
+  pointer-store fixtures) and 66 left the divergence column (every one of them
+  the body-less `FnDecl` span), while one of those 13 --
+  `tests/integration/test_compound_assign_deref.kova`, which now parses -- landed
+  in the divergence column instead, the node-overwrite defect already filed as
+  its own goal. The
   only fixture that still moves between runs is
   `tests/integration/test_vec_algorithms.kova` — measured this turn, eight
   consecutive runs of the driver on that one file produced six different dumps,
   which is the known nondeterminism the caveat below tracks — so no count here
-  should be read as more exact than +/- one fixture. The 37 refusals are the
-  unwritten grammar: 16 expression-position forms, 6 literals whose decoded
+  should be read as more exact than +/- one fixture. After the macro-body landing
+  the 24 refusals are the unwritten grammar: 3 expression-position forms (down
+  from 16 -- 8 were macro bodies and 5 more were the pointer stores the `*`
+  guard now parses), 6 literals whose decoded
   value is not valid UTF-8, the 4 backslashes and 1 lone brace the f-string
   guards refuse, 3 type-argument lists in a pattern, 2 patterns, 1 field
   access, and one each of a `const` statement in statement position, an empty
@@ -739,11 +752,12 @@ which one it speaks:
   identifier (pkg/parser's parsePrimary, on TokenIdent and the `nova` root
   only), and `parse_macro_call` ports that check with all three delimiter pairs
   and comma-separated arguments; tests/integration/test_proc_macro.kova is
-  byte-identical as a result. The macro *declaration* body is still missing --
-  inside a body `$name` is a substitution variable, which parse_primary never
-  learned -- and that is the largest single cause inside the 16-file "this
-  expression" bucket (7 of the 16), tracked by its own goal rather than left
-  unnamed.
+  byte-identical as a result. The macro *declaration* body was the other half --
+  inside a body `$name` is a substitution variable, which parse_primary had
+  never learned -- and it was the largest single cause inside what was then a
+  16-file "this expression" bucket. It has since landed, and the two paragraphs
+  after the keyword fixture describe it and the two productions its own fixtures
+  needed on the way.
 
   `pkg/harness/frontend_parity_keywords_test.go` pins the whole class in one
   curated fixture compared byte for byte in `MODE both`: `move`, prefix `await`,
@@ -751,6 +765,55 @@ which one it speaks:
   `self`/`Self`, and two macro invocations. It asserts the `MacroCallExpr`
   *count* (2) as well as the dump, because the path-reading path parsed cleanly
   and produced zero of them.
+
+  The `$` arm itself is three productions behind one `if at("$")` in
+  `parse_primary`, because stage-0's OpDollar dispatch has three shapes and only
+  one of them is a macro *call*. Inside a body `$name` is an `Ident` spanning
+  from the `$` to the *start of the following token* -- in
+  `frontend_parity_macros_test.go`'s fixture `$a + $b` dumps its `$a` as
+  3:5-3:8, not 3:5-3:7 -- and `$($name ...)sep*`/`sep+` is a `MacroRepeatExpr`
+  whose `Var`, `Separator` and `Body` are stage-0's fields. A repetition's
+  template is the captured variable extended by stage-0's `parseAddFrom`
+  (`continuePostfix` -> `continueBinaryFrom` -> `parseAddFrom`), so a template
+  may carry `+`/`-` links and nothing looser, and each link's `Base` is the
+  zero-width span that loop builds at the token after its right operand --
+  reproduced literally rather than corrected, because the dump prints it.
+  Outside a body `$name!(args)` is a `MacroCallExpr` whose base starts at the
+  `$`; `parse_macro_call_tail` is shared with the `name!(args)` spelling so the
+  two cannot drift apart in their argument handling. The arm is pinned by
+  `pkg/harness/frontend_parity_macros_test.go`, whose fixture writes `$a + $b`, a
+  `,`-separated `*` repetition, a `,`-separated `+` repetition, a repetition
+  around an arithmetic template (`[$($x + 1),*]`), a block body and a
+  `$name!(...)` invocation, and which asserts the `MacroDef`, `MacroRepeatExpr`,
+  `MacroCallExpr`, `MacroParam` and separator counts plus the substitution's span
+  as well as the byte comparison -- because a parser that read the `$` as
+  punctuation exits 0 and only the dump would notice.
+  Eight fixtures left the refusal column for it and every one is byte-identical
+  in `MODE both`: `test_macro_basic`, `test_macro_arithmetic`,
+  `test_macro_hygiene`, `test_macro_hygiene_shadow`, `test_macro_repetition`,
+  `test_macro_repetition_array`, `user_macro_xmod/macros.kova` and
+  `test_private_module_helpers`. The last one needs a second production to parse
+  at all, which is the next paragraph.
+
+  The same landing carries two productions the macro fixtures needed on the way,
+  and both are visible in the counts below, so they are named here rather than
+  left to look like free movement:
+
+  * a `*` that begins a line and is followed on that line by an assignment
+    operator starts a *statement*, not a multiplication
+    (`star_starts_assignment_statement`, consulted from `mul_op`). Without it
+    `let p = &mut n` / `*p = 5` reads as `&mut n * p` and the `=` has nothing to
+    attach to, which is why `test_private_module_helpers` (whose body stores
+    through `*p`) and three other pointer-store fixtures were refused. Four
+    corpus files left the refusal column for it and all four are byte-identical.
+  * a body-less `FnDecl`'s base is pinned right after the name, the way stage-0
+    sets `fn.S = spanFrom(startTok)` and only re-spans a function that has a
+    body. This is not an `extern`-only rule: a trait or `impl` member written
+    `fn f(self) -> i32;` is the same node, and 66 corpus files -- traits, impls,
+    `where` clauses, dyn-trait programs, `From` conversions and the overload
+    fixtures among them -- were diverging on exactly that span
+    (`S: 10:5-10:12` from stage-0 against `S: 10:5-11:5` from this parser, i.e.
+    the whole signature and its `;`) and are byte-identical now.
 
   No corpus file dies on a signal at commit `feb128a`: the script measures
   `same=507 diverge=66 refused=284 crash=0` over the 857 files (the +/- one

@@ -661,6 +661,14 @@ fn parse_fn(attrs: Vec<ast::Attribute>, vis: i64) -> ast::FnDecl {
     expect("fn")
     let name_i = expect_ident()
     let name = text_of(name_i)
+    // stage-0 pins an FnDecl's span from `fn` to the token that follows its name
+    // and only re-spans it once a body has been parsed, so a body-less
+    // declaration (`extern "C" fn write(fd: i32, buf: *u8, n: usize) -> isize;`)
+    // keeps `fn write` as its span instead of covering the whole signature and
+    // the `;`. Measured against frontdump: stage-0's FnDecl base for that line is
+    // 23:16-23:24 (from `fn` up to the `(`), while spanning the declaration
+    // printed 23:16-24:5 - the start of the next item.
+    let head = base_from(start)
     let mut generics: Vec<ast::GenericParam> = new_generics()
     if at("[") {
         generics = parse_generic_params()
@@ -684,7 +692,7 @@ fn parse_fn(attrs: Vec<ast::Attribute>, vis: i64) -> ast::FnDecl {
     if at(";") {
         bump()
         return ast::FnDecl {
-            base: base_from(start),
+            base: head,
             visibility: vis,
             is_async: false,
             is_comptime: false,
@@ -2887,6 +2895,58 @@ fn is_assign_op() -> bool {
     return false
 }
 
+// assign_op_at is is_assign_op for an arbitrary token index, for the lookahead in
+// star_starts_assignment_statement.
+fn assign_op_at(i: i64) -> bool {
+    let k = kd(i)
+    if ttext(k, "=") || ttext(k, "+=") || ttext(k, "-=") || ttext(k, "*=") {
+        return true
+    }
+    if ttext(k, "/=") || ttext(k, "%=") || ttext(k, "&=") || ttext(k, "|=") {
+        return true
+    }
+    if ttext(k, "^=") || ttext(k, "<<=") || ttext(k, ">>=") {
+        return true
+    }
+    return false
+}
+
+// star_starts_assignment_statement is pkg/parser's starStartsAssignmentStatement,
+// which is what keeps a pointer store readable as a statement:
+//
+//	let p = &mut n
+//	*p = 5
+//
+// The `*` begins a new line and an assignment operator appears later on that same
+// line, so it starts a statement rather than continuing the previous one as a
+// multiplication (`&mut n * p` would otherwise swallow the `*p` and leave the
+// `=` with nothing to attach to, which is how `*p = 5` after a `let` was refused
+// while the same store alone on its line parsed). A `*` on the same line as the
+// token before it is an ordinary multiplication: a statement cannot end in the
+// middle of a line without a `;`. The lookahead stops at a `;`, at the end of the
+// line and at the end of the input.
+fn star_starts_assignment_statement() -> bool {
+    if ps_pos == 0 {
+        return false
+    }
+    if lexer::tk_sl(ps_pos) == lexer::tk_el(ps_pos - 1) {
+        return false
+    }
+    let line = lexer::tk_sl(ps_pos)
+    let mut i = ps_pos
+    while i < ps_n {
+        let k = kd(i)
+        if ttext(k, "EOF") || ttext(k, ";") || lexer::tk_sl(i) != line {
+            return false
+        }
+        if assign_op_at(i) {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
 fn assign_op_text() -> String {
     if at("+=") {
         return "+="
@@ -3589,6 +3649,12 @@ fn parse_add_tail(left: ast::Expr, op: String, right: ast::Expr) -> ast::Expr {
 
 fn mul_op() -> String {
     if at("*") {
+        // A `*` that begins a statement (`*p = v`) must not be read as a
+        // multiplication of the previous line; see
+        // star_starts_assignment_statement.
+        if star_starts_assignment_statement() {
+            return ""
+        }
         return "*"
     }
     if at("/") {
@@ -4956,8 +5022,128 @@ fn parse_primary() -> ast::Expr {
         }
         refuse("`async` before anything but a closure or a block")
     }
+    if at("$") {
+        return parse_dollar()
+    }
     refuse("this expression")
     return ast::Expr::UnitLit(ast::UnitLit { base: base_from(start) })
+}
+
+// ---- macro bodies and `$` expressions ----
+//
+// stage-0's parsePrimary has an OpDollar arm whose shape depends on
+// inMacroBody, which parseMacroDef sets around a definition's body only:
+//
+//   in a body, `$($name ...)sep*` -> MacroRepeatExpr
+//   in a body, `$name`            -> Ident (a substitution variable)
+//   outside,   `$name!(args)`     -> MacroCallExpr
+//
+// so the first two are reachable only from a macro definition and the third only
+// from code that invokes one. This file had no `$` arm at all, so every macro
+// body fell through to "this expression" even though the declaration and the
+// call already parsed - which is why the eight corpus fixtures holding one were
+// refused while `let r = foo!(1);` alone was fine.
+
+fn parse_dollar() -> ast::Expr {
+    if !ps_in_macro {
+        let start = ps_pos
+        bump()
+        let name = text_of(expect_ident())
+        return parse_macro_call_tail(start, name)
+    }
+    if k_is(ps_pos + 1, "(") {
+        return parse_macro_repeat()
+    }
+    let start = ps_pos
+    bump()
+    let name_i = expect_ident()
+    // stage-0 spans the node from the `$` to the start of the token that follows
+    // the name, so the left operand of `$x + $x` spans from `$` to the `+`.
+    return mk(ast::Expr::Ident(ast::Ident {
+        base: ast::Base { s: span_from(start) },
+        path: one_str(text_of(name_i)),
+        turbofish_type_args: new_types(),
+        turbofish_args: new_turbofish(),
+    }), start)
+}
+
+// parse_macro_repeat is the `$($name ...)sep*` shape: the repeated variable, a
+// template over it, an optional separator and the required `*`/`+` marker.
+//
+// Both ends of the node's span are stage-0's `spanFrom(the outer `$`)`: it starts
+// at the `$` and ends at the start of whatever follows the marker, which is why
+// the base is built after the marker has been consumed.
+fn parse_macro_repeat() -> ast::Expr {
+    let start = ps_pos
+    bump()
+    expect("(")
+    expect("$")
+    let var_i = expect_ident()
+    let var = text_of(var_i)
+    let template = parse_repeat_template(var_i)
+    expect(")")
+    let mut sep: String = ""
+    if at(",") {
+        sep = ","
+        bump()
+    } else if at(";") {
+        sep = ";"
+        bump()
+    }
+    // stage-0 reports E-PARSE-008 here and carries on; a missing marker is
+    // outside the grammar this parser reproduces, so it refuses instead of
+    // guessing at the node the reference would have built.
+    if !at("*") && !at("+") {
+        refuse("a repetition with no `*` or `+` after it")
+    }
+    bump()
+    return mk(ast::Expr::MacroRepeatExpr(ast::MacroRepeatExpr {
+        base: base_from(start),
+        var: var,
+        separator: sep,
+        body: one_expr(template),
+    }), start)
+}
+
+// parse_repeat_template is the body of `$( ... )sep*`. stage-0 builds a bare
+// `$name` Ident - spanning the identifier itself, not the `$` - and hands it to
+// continuePostfix, which delegates to parseAddFrom: the template may carry
+// `+`/`-` links whose right-hand sides are full multiplicative expressions, and
+// nothing looser.
+fn parse_repeat_template(name_i: i64) -> ast::Expr {
+    let id = mk(ast::Expr::Ident(ast::Ident {
+        base: ast::Base { s: tok_span(name_i) },
+        path: one_str(text_of(name_i)),
+        turbofish_type_args: new_types(),
+        turbofish_args: new_turbofish(),
+    }), name_i)
+    return repeat_template_tail(id)
+}
+
+// repeat_template_tail is parseAddFrom's loop. Its binary node does *not* take
+// spanFromExpr: the reference writes `spanFrom(p.peek())` after the right
+// operand has been parsed, and spanFrom ends where the same token starts, so the
+// span is zero-width at the token that follows the right operand (`)` for the
+// last link). The dump prints it, so it is reproduced literally rather than
+// corrected here.
+fn repeat_template_tail(left: ast::Expr) -> ast::Expr {
+    if !at("+") && !at("-") {
+        return left
+    }
+    let mut op: String = "+"
+    if at("-") {
+        op = "-"
+    }
+    bump()
+    let right = parse_mul()
+    let p = cur_start()
+    let node = mkp(ast::Expr::BinaryExpr(ast::BinaryExpr {
+        base: ast::Base { s: ast::Span { start: p, end: p } },
+        op: op,
+        l: one_expr(left),
+        r: one_expr(right),
+    }), p)
+    return repeat_template_tail(node)
 }
 
 // ---- turbofish ----
@@ -5269,6 +5455,13 @@ fn parse_macro_call() -> ast::Expr {
     let start = ps_pos
     let name = text_of(ps_pos)
     bump()
+    return parse_macro_call_tail(start, name)
+}
+
+// parse_macro_call_tail parses `!(args)` given the call's start token and its
+// name, which is all that differs between the two spellings: `name!(...)` starts
+// at the name, and stage-0's `$name!(...)` starts at the `$`.
+fn parse_macro_call_tail(start: i64, name: String) -> ast::Expr {
     expect("!")
     let mut close: &str = ")"
     if at("[") {

@@ -15,12 +15,13 @@
 // counts, which count a divergent file and a matching one the same way unless
 // the dump is compared. This test compares the dump.
 //
-// One limit is deliberate: the fixture writes `foo!(1)` *without* a matching
-// `macro foo(...)` declaration. A macro *declaration* still refuses, because its
-// body's `$name` substitution is not implemented yet (compiler/PARITY.md and the
-// macro-body goal), and a fixture that declared one would fail here for that
-// unrelated reason. The invocation form is what this test pins; stage-0 parses
-// an undeclared invocation the same way, so the comparison is still exact.
+// The fixture writes `foo!(1)` *without* a matching `macro foo(...)`
+// declaration. That is no longer a limit of the parser -- a declaration, its
+// body and the `$name` substitutions inside it all parse now, and
+// frontend_parity_macros_test.go pins that half -- but it is still deliberate
+// here: this test pins the *invocation* form alone, so a failure names the
+// invocation rather than the body, and stage-0 parses an undeclared invocation
+// the same way, so the comparison is still exact.
 package harness
 
 import (
