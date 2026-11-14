@@ -115,21 +115,67 @@ func isFreshHandleRef(ex sema.Expr) bool {
 	case *sema.MethodCallExpr:
 		// Most methods that return a handle build a new one (`to_string`,
 		// `split`, `map`, `trim`, ...), so the result carries its own
-		// reference. The element readers do not: `get`, `pop`, `first`,
-		// `last`, `front`, `back` and `peek` hand back a *copy* of a
-		// descriptor the container still owns, so the copy has to be
-		// retained before it is stored anywhere.
+		// reference. The element readers do not: `get`, `first`, `last`,
+		// `front`, `back` and `peek` hand back a *copy* of a descriptor the
+		// container still owns, so the copy has to be retained before it is
+		// stored anywhere. `pop` is the exception - it removes the element
+		// and hands its reference over - and `option_unwrap`/`result_unwrap`
+		// are readers like `get`, not element removals.
 		// The spellings below are the HIR's normalized `BuiltinName`s, not
 		// the source spellings: the emitter dispatches on `vec_get`, and a
 		// list written with `get` matched nothing, so every `v.get(i)` that
 		// was pushed into another container was stored *without* a retain
 		// and the copy died with the source (measured: copying a Vec[String]
 		// through `out.push(names.get(i))` turned every earlier element into
-		// the newest one). Keep this list in step with the `case` labels in
-		// emitter_calls.go that lower to an element read.
+		// the newest one).
+		//
+		// `option_unwrap` and `result_unwrap` are on this list for that same
+		// reason: their lowering is an `extractvalue` of the payload word out
+		// of the option's own `{ tag, payload }` aggregate (emitter_calls.go,
+		// the "option_unwrap"/"result_unwrap" arms), so what they hand back is
+		// a second name for a descriptor the option still owns. Measured with
+		// one compiler and a one-line edit to this list per row, on a program
+		// that pushes `o.unwrap()` into a Vec, lets the Option and the local
+		// that fed it die inside a block, allocates 50 same-size strings, and
+		// then reads the Vec:
+		//
+		//	classified   element after the churn
+		//	fresh        ZZZZ-ZZZZ-ZZZZ / false  (the owner's release freed it)
+		//	copy         oooo-oooo-oooo / true
+		//
+		// The Option has to be built inline from a live local for that
+		// comparison to be about this row. An Option *returned* from a function
+		// currently hands back a payload the callee has already released (the
+		// `Some(x)` store does not retain), so a program written that way
+		// measures that defect instead and prints ZZZZ under either
+		// classification.
+		//
+		// `vec_pop` is the opposite case and must stay *off* this list: it is a
+		// transfer, not a read. `kova_vec_pop` removes the element and clears
+		// the vacated slot (std/runtime/collections.kova), so the caller
+		// receives the reference the buffer used to hold and storing it into a
+		// new owner must not retain again. Both classifications print every
+		// value correctly, so the transfer has to be pinned by a byte count -
+		// and the count only moves once the buffers are gone. 100 push-then-pop
+		// iterations inside one function, `gc_live_bytes()` sampled before and
+		// after the call:
+		//
+		//	classified   live bytes left behind
+		//	fresh        0
+		//	copy         1500  (15 per iteration, one payload block each)
+		//
+		// Sampling inside the loop instead reads 0 for both builds, because the
+		// destination Vec still owns every element at that point; the extra
+		// reference only becomes visible once the container is released. That
+		// is the trap the first version of this comment fell into.
+		//
+		// Keep this list in step with the `case` labels in emitter_calls.go that
+		// lower to an element read: emitter_rc_fresh_test.go reads that file,
+		// finds every such label, and compares it with this classification.
 		if v.IsBuiltin {
 			switch v.BuiltinName {
-			case "vec_get", "vec_first", "vec_last", "hashmap_get":
+			case "vec_get", "vec_first", "vec_last", "hashmap_get",
+				"option_unwrap", "result_unwrap":
 				return false
 			}
 		}

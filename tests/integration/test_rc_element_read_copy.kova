@@ -1,0 +1,52 @@
+// An `unwrap` is a read, so the store that keeps its result must retain.
+//
+// WHAT THIS PINS
+//
+// `option_unwrap` and `result_unwrap` do not call into the runtime: their
+// lowering is an `extractvalue` of the payload word out of the option's own
+// `{ tag, payload }` aggregate, so what they hand back is a second name for a
+// descriptor the Option still owns. Storing that into another owner without a
+// retain means the element dies with the Option and the next allocations reuse
+// the block. Both `Option` and `Result` are exercised below, each built inline
+// from a local that dies inside the same block, then read back after 50
+// same-size strings have been allocated:
+//
+//   classified fresh   ZZZZ-ZZZZ-ZZZZ / false
+//   classified copy    oooo-oooo-oooo / true     (what this fixture expects)
+//
+// The Option is deliberately built inline rather than returned from a function:
+// `Some(x)` currently stores its payload without retaining, so a function that
+// returns an `Option[String]` hands back a block it has already released and
+// would print `ZZZZ` under either classification. That defect is a store that is
+// missing its retain, not a misclassification of the read, and this fixture is
+// about the read.
+
+fn churn() {
+    let mut i: i32 = 0;
+    while i < 50 {
+        let junk: String = "ZZZZ" + "-ZZZZ-ZZZZ";
+        i = i + 1;
+    }
+}
+
+fn main() {
+    let mut opts: Vec[String] = Vec::new[String]();
+    {
+        let s: String = "oooo" + "-oooo-oooo";
+        let o: Option[String] = Some(s);
+        opts.push(o.unwrap());
+    }
+
+    let mut results: Vec[String] = Vec::new[String]();
+    {
+        let s: String = "rrrr" + "-rrrr-rrrr";
+        let r: Result[String, i32] = Ok(s);
+        results.push(r.unwrap());
+    }
+
+    churn();
+    println(opts.get(0));
+    println(opts.get(0) == "oooo-oooo-oooo");
+    println(results.get(0));
+    println(results.get(0) == "rrrr-rrrr-rrrr")
+}

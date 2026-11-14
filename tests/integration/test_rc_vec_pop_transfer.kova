@@ -1,0 +1,43 @@
+// `Vec::pop` hands the caller the reference the buffer used to hold.
+//
+// WHAT THIS PINS
+//
+// `isFreshHandleRef` classifies `vec_pop` as a *transfer*, not as a read: the
+// runtime's `kova_vec_pop` removes the element and clears the vacated slot, so
+// the caller receives the one reference the buffer used to own and the store
+// into `dst` must not retain again. `fill` runs 100 push-then-pop cycles and
+// lets both Vecs die before returning, so every reference the stores created is
+// released here exactly once.
+//
+// The assertion is the byte count, not the output: both classifications print
+// every value correctly. `gc_live_bytes()` measured around `fill` leaves
+//
+//   fresh (transfer)   0
+//   copy              1500   (15 bytes per iteration, one payload block each)
+//
+// which is why the last line below is `0`. Sampling inside the loop reads 0 for
+// both builds - the destination Vec still owns every element at that point - so
+// a version of this fixture that measured there would pin nothing.
+//
+// This is the fixture that fails when `vec_pop` is added to the copy list in
+// `isFreshHandleRef`; the element reads (`get`, the unwraps) are pinned by
+// `tests/integration/test_rc_element_read_copy.kova`.
+
+fn fill() {
+    let mut src: Vec[String] = Vec::new[String]();
+    let mut dst: Vec[String] = Vec::new[String]();
+    let mut i: i32 = 0;
+    while i < 100 {
+        src.push("aaaa" + "-aaaa-aaaa");
+        dst.push(src.pop());
+        i = i + 1;
+    }
+    println(dst.len());
+    println(dst.get(99) == "aaaa-aaaa-aaaa");
+}
+
+fn main() {
+    let before: i64 = gc_live_bytes();
+    fill();
+    println(gc_live_bytes() - before)
+}
