@@ -925,6 +925,35 @@ run_test() {
     rm -rf "$tmpdir"
 }
 
+# ---------------------------------------------------------------------------
+# How many cases a run counts, and how to quote the total.
+#
+# A case is one of exactly three things the loop below finds:
+#   * a top-level `*.kova` file in the case directory,
+#   * a directory holding `main.kova` (compiled from its entry file),
+#   * a directory with no `main.kova` but a sibling `<dir>.expected` in the case
+#     directory - the flat directory-walk entry mode.
+# A `.expected` file with no `.kova` beside it is not a case, and a directory
+# with neither shape is skipped, so a total can be predicted before running:
+#
+#   (ls tests/integration/*.kova
+#    for e in tests/integration/*/; do b=$(basename "$e")
+#        [ -f "$e/main.kova" ] || [ -f "tests/integration/$b.expected" ] && echo x
+#    done) | wc -l
+#
+# Measured totals, each read off the `Results:` line of a run on the tree it
+# names: 716 at 0787f48 (660 + 50 + 6), 717 at f157246 (661 + 50 + 6, the commit
+# that added tests/integration/test_gc_vec_pop_transfer.kova), and 721 at
+# 3e3cda4 (663 + 52 + 6: e0de1bf added the two top-level test_assoc_call_*
+# fixtures and 3e3cda4 the two static-visibility directories
+# test_static_private_same_module/ and test_static_private_xmod/). The census
+# above reproduces all three from those commit trees, so a total quoted in a
+# commit message or in a plan must be copied from that run's own `Results:` line
+# at that commit, never carried forward from an older total and never adjusted
+# by arithmetic: the count moves with every fixture that lands, and a figure one
+# above 717 was repeated in three commit goals for a tree that never reported it.
+# ---------------------------------------------------------------------------
+
 # Find and run tests.
 # Tests can be:
 #   - Single .kova files (test_name.kova)

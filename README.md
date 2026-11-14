@@ -7541,7 +7541,7 @@ Reproducing the whole checklist takes four commands:
 
 ```sh
 go test ./...                    # Go unit tests, all packages
-./tests/run_integration.sh       # 662 passed, 0 failed (0 skipped)
+./tests/run_integration.sh       # prints its own "Results: N passed, 0 failed" line
 ./tests/run_acceptance.sh        # 57 passed, 0 failed (the programs below)
 make examples                    # 20 example programs (single-file + multi-file novas)
 ```
@@ -7960,12 +7960,23 @@ instead runs the program with stdin closed (`0<&-`), which is how the
 `Err`, not EOF. The piped form is used by the e2e_io_stdin,
 e2e_io_read_all, e2e_io_eof, e2e_io_rlr_*, and e2e_wordcount tests.
 
-The current pass count is shown at the end of the integration run:
+The pass count is printed at the end of the integration run, in this shape:
 
 ```
-Results: 477 passed, 0 failed (0 skipped)
+Results: N passed, 0 failed (0 skipped)
 All tests passed!
 ```
+
+`N` is a property of the tree, not of the harness, so it is read off that line
+rather than remembered: `tests/run_integration.sh` counts one case per top-level
+`*.kova` file, per directory holding `main.kova`, and per directory with no
+`main.kova` but a sibling `<dir>.expected`, and its header carries the census
+command and the totals measured at named commits (716 at `0787f48`, 717 at
+`f157246`, 721 at `3e3cda4`, each figure read from that run's own `Results:`
+line with the census agreeing). A total copied forward from an older tree is how
+two stale figures survived in this document after the corpus had moved past
+them - one of them by more than two hundred cases - and the same remembered
+number is how a plan came to expect a total that no tree reported.
 
 ### Packaging the release
 
