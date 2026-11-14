@@ -228,15 +228,15 @@ which one it speaks:
   slots whose bytes were never written, so a cold parse read what the previous
   allocation had left there. Replacing only that one file — with the version
   that zeroes the block it hands out — inside an otherwise `a217538` tree makes
-  both fixtures dump identically in 8 of 8 runs, each of them stage-0's, and
-  makes four consecutive corpus runs agree on `same=836 diverge=7 refused=24
-  crash=0` (the swap is measured with that commit's own compiler); so the counts
-  in this paragraph describe the pre-fix tree, and the caveat below records both
-  measurements.
+  both fixtures dump identically in 8 of 8 runs, each of them stage-0's (the swap
+  is measured with that commit's own compiler); so the counts in this paragraph
+  describe the pre-fix tree, and the caveat below records both measurements,
+  including the `same=836 diverge=7 refused=24 crash=0` this working tree
+  measures at `f157246` with both sides built from it.
   A driver built from `a217538` reproduces the flap in two commands — one
   reference hash, then six `MODE both` runs of one path piped through `md5sum`
-  (this tree's compiler builds a stable driver; the caveat below records that
-  difference rather than hiding it):
+  (a driver compiled by this tree against this tree's zeroing `gc.kova` is stable
+  - the caveat below records the difference rather than hiding it):
 
   ```
   printf 'MODE both\n%s\n' "$PWD/tests/acceptance/program2_user_enums/main.kova" | /path/to/frontdump | md5sum
@@ -336,8 +336,9 @@ which one it speaks:
   re-measure. `tests/acceptance/ergonomics_slicing/main.kova` still
   desynchronises the whole dump at `ccad0f3`. That sentence used to call the
   cause a parse difference in the slice-tail family; measured at `bf5a54f` it is
-  not (every slice tail in the file parses), and the postfix-tail paragraph below
-  records what the first differing node actually is.
+  not (every slice tail in the file parses), the postfix-tail paragraph below
+  records the node it actually was and the allocator defect behind it, and the
+  file is byte-identical to stage-0 on a driver built from this tree.
 
   The `if let`/`while let` landing closed eight refusals and no divergence (485
   from 477 byte-identical, 280 refusals from 288): every such fixture now dumps
@@ -442,18 +443,66 @@ which one it speaks:
   nor a warm re-parse of the same path can see it. Zeroing the block `gc_alloc`
   returns removes the symptom: at `a217538`, a driver whose only difference from
   that commit is `std/runtime/gc.kova` dumps both fixtures identically in 8 of 8
-  runs, every one of them stage-0's, and four consecutive corpus runs agree on
-  `same=836 diverge=7 refused=24 crash=0` over the 867 files this tree carries
-  (two of them new fixtures, which is why that count is not over the same 861
-  files the paragraph above quotes). That swap is the extent of the claim: it
+  runs, every one of them stage-0's. That swap is the extent of the claim: it
   holds for the driver `a217538`'s compiler builds, and not as a statement about
   every driver, because a driver compiled by *this* tree is stable on both
-  fixtures with either version of the file (6 of 6 identical runs each, all
-  stage-0's) - a read of undefined memory shows up as a function of the code the
-  driver's own emitter produced and of the heap it then walks, not of the
-  allocator's version alone. Counts measured before the fix are still quoted
-  with the commit they were measured on, and the +/- one fixture they carry is
-  an artefact of that allocator, not of the grammar.
+  fixtures only with the zeroing file. Measured at `f157246` with the same `kova`
+  and `KOVA_STD` pointed at two `std` trees, the zeroing one gives three
+  identical runs apiece for all nine paths this class is filed under, every one
+  of them stage-0's: `/root/gotmp/g94e/r2.kova` `eb1eae53`, its 17-line cut-down
+  `/root/gotmp/g94/min.kova` `d3d2672e`, `test_compound_assign_deref.kova`
+  `f89ff1c4`, `ergonomics_slicing/main.kova` `a82fdf38`,
+  `test_assign_target_not_place.kova` `5939ad65`,
+  `test_cast_reference_to_integer.kova` `591c7647`, `/root/gotmp/v111/cast89.kova`
+  `99632aec`, `test_vec_algorithms.kova` `a48ae231` and
+  `program2_user_enums/main.kova` `6cd10c54`; the parent commit's `malloc` file
+  leaves the two flapping fixtures unstable - five distinct dumps in six runs of
+  `test_vec_algorithms.kova`, two of them stage-0's `968adeeb`, and six distinct
+  dumps in six runs of `program2_user_enums/main.kova`, none of them stage-0's
+  `01c7b155` - and `ergonomics_slicing/main.kova` diverges deterministically on
+  it (6 of 6 runs, `2c7e0e72`, first at block line 1476). A read of undefined
+  memory therefore shows up as a function of the code the driver's own emitter
+  produced and of the heap it then walks, not of the allocator's version alone.
+  Counts measured before the fix are still quoted with the commit they were
+  measured on, and the +/- one fixture they carry is an artefact of that
+  allocator, not of the grammar; the `same=836 diverge=7 refused=24 crash=0` this
+  chapter now quotes is this working tree's sweep at `f157246` over the 867
+  fixtures it carries - the 863 it tracks (`a217538`'s 861 plus
+  `test_gc_vec_pop_transfer.kova` and `test_unit_in_aggregate.kova`) and the four
+  untracked static-visibility fixtures.
+
+  A note on *how* that class was found, because the obvious tool cannot see it.
+  The defect is a free-then-reallocate: the stale descriptor names a buffer that
+  was released and then handed to a different `Vec` at the same address, so the
+  read is of live memory belonging to another object and no address-based
+  sanitizer can flag it. Measured at `e81cb6c` with a sanitizer build of the
+  driver - `./kova ir compiler/main.kova -o main.ll`,
+  `llc-19 -O1 -relocation-model=pic -filetype=obj -o main.o main.ll`,
+  `gcc -fsanitize=address -g -O1 main.o -o kfront_asan` - and `MODE both` for a
+  cut-down of `test_compound_assign_deref.kova` (a `malloc`'d block written
+  through `*p` and then through a cast `*Header`, with compound stores): the
+  plain driver diverges from stage-0 at block line 456 - stage-0's `CallExpr`
+  against the driver's `FieldExpr`, `d3d2672e` against `f782c6a3` - while the
+  ASan driver prints stage-0's block byte for byte (`d3d2672e` both) and reports
+  no invalid access at all. Its only output is LeakSanitizer's: 61 440 bytes in
+  4 objects from `kova_dumpio_grow`, 13 512 bytes in 563 objects from
+  `kova_lexer_ob_num`, 74 952 bytes in 567 allocations in total. The quarantine
+  erased the symptom instead of exposing it. `MALLOC_PERTURB_` says the same
+  thing from the other side and is a diagnosis aid rather than a detector: on
+  that driver the cut-down is stage-0's under `8`, `85`, `170` and `255` and the
+  divergent dump only under the default `0`, which is malloc's reuse pattern
+  changing, not the program becoming right. This class therefore has to be
+  chased through the runtime's allocation and release bookkeeping rather than an
+  address sanitizer - and there the attribution needs care too: a probe that
+  numbers the `releaseSlots` releases points at the *nearest preceding* release,
+  not at the free, because `gc_free_object` walks children and re-enters
+  `kova_release` for each, so the mark recorded when an object finally reaches
+  zero belongs to its outer trigger (the run that produced the fix traced a
+  poison/keep-unreused build instead, and the culprit was the uninitialised
+  block `gc_alloc` handed out, not a mis-retained store). Its smallest
+  *deterministic* reproducer is `tests/integration/test_compound_assign_deref.kova`
+  at block line 486 (stage-0's `CallExpr` against the driver's `FieldExpr`), not
+  the slicing fixture that first showed it.
 
   Two of the dump rules the corpus pinned down are worth naming, because both
   were invisible in the tree's shape and only a byte diff could show them. A
@@ -707,14 +756,28 @@ which one it speaks:
   `v[1..]`, `v[0..=1]`, `v[..=1]`, `v[1..3..2]`, `s[..0]` and a plain `v[i]` -
   parses, so that half needed a pin rather than a production:
   `pkg/harness/frontend_parity_postfix_test.go` now holds each shape, counting
-  the nodes because a byte diff alone cannot say which tail was read. The
-  divergence in `ergonomics_slicing/main.kova` is *not* a slice-tail parse
-  difference, contrary to the sentence this chapter used to carry: its first
-  differing node is the `X` of an `ExprStmt` for `println(head)`, which this
-  driver dumps as the `Ident` for a `Vec::new[i32]` written thirty lines later -
-  a node built once and read back as another, the same family as the
-  conditionally reassigned `let mut Vec` miscompile and the flapping fixture, and
-  it is measured per file by the corpus sweep rather than explained here.
+  the nodes because a byte diff alone cannot say which tail was read.
+
+  The divergence in `ergonomics_slicing/main.kova` was *not* a slice-tail parse
+  difference either, contrary to the sentence this chapter used to carry, and it
+  is no longer a divergence: its first differing node was the `X` of an
+  `ExprStmt` for `println(head)`, which this driver dumped as the `Ident` for a
+  `Vec::new[i32]` written thirty lines later - one element slot holding a node a
+  later allocation had built, which is the allocator defect the caveat above
+  records and not a grammar gap. Measured with both sides built from the tree
+  that zeroes `gc_alloc`, the whole `MODE both` block is stage-0's byte for byte:
+  eight separate runs of the driver on that file, and three parses of it inside
+  one process, all produced the one hash `frontdump` produces. Measured the other
+  way, with the parent commit's `gc.kova` (the `malloc` version) in an otherwise
+  identical `std` tree and the same compiler, the file diverges first at block
+  line 1476 - stage-0's `CallExpr` against the driver's `Ident` - so the grammar
+  half was already right and the fixture was measuring the allocator. Both
+  directions are pinned by `pkg/harness/frontend_parity_repeat_dump_test.go`,
+  which parses that file, its 13-line cut-down, `test_compound_assign_deref.kova`
+  with its 14-line cut-down, and the two fixtures that used to flap, three times
+  apiece *inside one process*, and requires every block to equal both its
+  neighbours and stage-0's: the run-to-run half is what the flapping fixtures
+  violated, and a test that parses each file once cannot see it.
 
   The f-string landing is the largest single step this corpus has taken, so it
   is worth recording what happened to the 231 files rather than only the total.
