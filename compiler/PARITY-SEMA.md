@@ -100,17 +100,18 @@ Measured by that test (`go test ./pkg/harness -run
 TestSemaParityWholeCorpus -v`), over all 870 fixtures:
 
 ```
-whole-corpus MODE sema: 26 of 870 fixtures byte-identical to stage-0,
-17 permitted to differ, 803 refused by the analyzer, 24 refused by the parser
+whole-corpus MODE sema: 32 of 870 fixtures byte-identical to stage-0,
+11 permitted to differ, 803 refused by the analyzer, 24 refused by the parser
 ```
 
-So the analyzer covers name resolution plus those four literal/builtin rules for
-the slice those 43 fixtures use, and refuses the rest rather than printing an
-empty `@DIAG` body it did not earn: 803 files hit a construct
-`compiler/sema.kova` does not model, and 24 are outside the Kova *parser*
-(`compiler/PARITY.md`) and never reach semantic analysis at all. Both refusals
-are exit 2 with no block on stdout, and the test fails if the message stops
-naming one of the two contract documents.
+So the analyzer covers name resolution, the literal and builtin shape rules, the
+string-operand operator rules (`E-TYPE-007/009/010/012`) and the compound
+assignment rule (`E-TYPE-044`) - eleven codes in all - for the slice those 43
+fixtures use, and refuses the rest rather than printing an empty `@DIAG` body it
+did not earn: 803 files hit a construct `compiler/sema.kova` does not model, and
+24 are outside the Kova *parser* (`compiler/PARITY.md`) and never reach semantic
+analysis at all. Both refusals are exit 2 with no block on stdout, and the test
+fails if the message stops naming one of the two contract documents.
 
 ### Which constructs to write next
 
@@ -122,9 +123,9 @@ rather than a guess:
 ```
 $ scripts/sema-corpus.py            # rebuilds both sides, then measures
 corpus=870 (stage-0 accepts 542, rejects 328)
-classification: diverge=17, refuse-analyzer=803, refuse-parser=24, same=26
+classification: diverge=11, refuse-analyzer=803, refuse-parser=24, same=32
 positives: same=21 diverge=0 refused=521
-negatives: same=5 diverge=17 refused=306
+negatives: same=11 diverge=11 refused=306
 refusal reasons (count, whether stage-0 accepts the fixture):
    110 pos  a parameter type
    101 pos  a `struct` declaration
@@ -151,13 +152,16 @@ catch-alls - one arm per AST variant, so a new construct gets its own line
 instead of joining "this expression" - and `--list <class>` names the fixtures
 behind a count.
 
-The 17 divergences are measured, not permitted by degree:
+The 11 divergences are measured, not permitted by degree:
 `pkg/harness/testdata/sema_parity_divergences.txt` names each one, with the class
-it belongs to (16 silent accepts of programs stage-0 rejects, and 1 fixture where
+it belongs to (10 silent accepts of programs stage-0 rejects, and 1 fixture where
 the driver reports `E-CALL-114 unknown function` instead of stage-0's
 `E-CTOR-002`). That list may only shrink, and a name on it that starts agreeing
-is logged as progress to prune - which is how the five names pruned by the
-six-diagnostic slice were removed rather than forgotten.
+is logged as progress to prune - which is how the eleven names pruned so far were
+removed rather than forgotten: five by the six-diagnostic slice, and six more
+(the four string-operator fixtures and the two compound-assignment ones) when
+`check_binary`/`check_compound` were wired to the walkers and a `let` binding
+started carrying its initialiser's type.
 
 ## What parity will mean when the analyzer is complete
 

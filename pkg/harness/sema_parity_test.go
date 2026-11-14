@@ -21,11 +21,12 @@
 //
 //   - A fixture the driver claims must be byte-identical to stage-0, or named in
 //     testdata/sema_parity_divergences.txt. That list is a permit-list measured
-//     with the six-diagnostic slice in compiler/sema.kova (26 agree, 17 differ,
-//     827 refuse - 803 analyzer, 24 parser - and 0 crash), not a wish-list: it
-//     may only shrink, a name on it that starts agreeing is reported as progress
-//     to prune, and a name on it that stops being analyzed fails as a regression
-//     rather than passing as "refused like everything else".
+//     with the eleven-diagnostic slice in compiler/sema.kova (32 agree, 11
+//     differ, 827 refuse - 803 analyzer, 24 parser - and 0 crash), not a
+//     wish-list: it may only shrink, a name on it that starts agreeing is
+//     reported as progress to prune, and a name on it that stops being analyzed
+//     fails as a regression rather than passing as "refused like everything
+//     else".
 //   - A fixture the driver refuses must be refused cleanly: exit 2, a message
 //     naming compiler/PARITY-SEMA.md, and no block at all on stdout. That is the
 //     property goal #12's slice rests on - the analyzer must never print an
@@ -59,12 +60,12 @@ import (
 
 const (
 	// semaParityMinCompared is the floor on fixtures actually compared
-	// byte-for-byte against stage-0. 26 agree today, so a floor of 20 fails when
+	// byte-for-byte against stage-0. 32 agree today, so a floor of 28 fails when
 	// the analyzer regresses into refusing the corpus it used to check, and
 	// leaves room for a few fixtures to move without turning this into a lie.
 	// A higher floor would be a stronger assertion and a worse test: the honest
 	// count is a property of the commit, and the permit-list measures the rest.
-	semaParityMinCompared = 20
+	semaParityMinCompared = 28
 
 	// semaDivergenceList is the measured permit-list of fixtures the analyzer
 	// claims but reports differently from stage-0. See this file's header.

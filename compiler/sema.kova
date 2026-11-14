@@ -834,6 +834,10 @@ fn walk_expr(e: ast::Expr, names: Scope, fns: Vec[String], ars: Vec[i64]) {
             if n.r.len() == 1 {
                 walk_expr(n.r.get(0), names, fns, ars)
             }
+            // The operator rule reads the operand types, so it runs after both
+            // operands have been walked (pkg/sema/checker_exprs.go
+            // checkStringBinary).
+            check_binary(n, names)
         }
         ast::Expr::UnaryExpr(n) => {
             if n.x.len() == 1 {
@@ -1025,13 +1029,13 @@ fn walk_call(c: ast::CallExpr, names: Scope, fns: Vec[String], ars: Vec[i64]) {
     }
 }
 
-fn bind_pattern(p: ast::Pattern, names: Scope) -> Scope {
+fn bind_pattern(p: ast::Pattern, names: Scope, ty: i64) -> Scope {
     match p {
         ast::Pattern::IdentPattern(n) => {
             if n.is_wild {
                 refuse("a wildcard binding")
             }
-            return bind(names, n.name[0..byte_len(n.name)], ty_unknown)
+            return bind(names, n.name[0..byte_len(n.name)], ty)
         }
         _ => {
             refuse("this pattern")
@@ -1067,8 +1071,13 @@ fn walk_stmt(s: ast::Stmt, names: Scope, fns: Vec[String], ars: Vec[i64]) -> Sco
             }
             if n.init.len() == 1 {
                 walk_expr(n.init.get(0), names, fns, ars)
+                // The binding carries the type of the expression that
+                // initialises it, so a rule that reads the name later sees the
+                // literal's type instead of `ty_unknown` - `let a = "x"` binds
+                // `&str`, which is what makes `a - b` reportable at all.
+                return bind_pattern(n.pattern.get(0), names, ty_of_expr(n.init.get(0), names))
             }
-            return bind_pattern(n.pattern.get(0), names)
+            return bind_pattern(n.pattern.get(0), names, ty_unknown)
         }
         ast::Stmt::ExprStmt(n) => {
             if n.x.len() == 1 {
@@ -1129,6 +1138,11 @@ fn walk_stmt(s: ast::Stmt, names: Scope, fns: Vec[String], ars: Vec[i64]) -> Sco
             if n.value.len() == 1 {
                 walk_expr(n.value.get(0), names, fns, ars)
             }
+            // `x op= v` means `x = x op v`, so the operator is applied to two
+            // values of the target's own type and the pair is decidable from
+            // the target type alone (pkg/sema/checker_unpack.go
+            // checkCompoundAssign).
+            check_compound(n, names)
             return names
         }
         ast::Stmt::MatchStmt(n) => {
