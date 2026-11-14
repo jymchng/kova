@@ -69,7 +69,41 @@ d error E-TYPE-027 14:5-14:9@649-653 "recursive struct `Node` has infinite size 
 @@END
 ```
 
-The Kova side will be `compiler/main.kova` in `MODE sema`, and
-`pkg/harness/sema_parity_test.go` will run both over `tests/integration` and
-`tests/acceptance`, failing on the first divergence with the file, the line and
-the diagnostic.
+## Where the two sides stand today
+
+The Kova side is `compiler/main.kova` in `MODE sema`, and
+`pkg/harness/sema_parity_test.go` runs both over every `.kova` file in
+`tests/integration` and `tests/acceptance`, failing on the first divergence with
+the file, the line and the diagnostic.
+
+Measured at `97285a3` by that test (`go test ./pkg/harness -run
+TestSemaParityWholeCorpus -v`), over all 870 fixtures:
+
+```
+whole-corpus MODE sema: 21 of 870 fixtures byte-identical to stage-0,
+22 permitted to differ, 803 refused by the analyzer, 24 refused by the parser
+```
+
+So the analyzer covers name resolution for the slice those 43 fixtures use, and
+refuses the rest rather than printing an empty `@DIAG` body it did not earn:
+803 files hit a construct `compiler/sema.kova` does not model, and 24 are
+outside the Kova *parser* (`compiler/PARITY.md`) and never reach semantic
+analysis at all. Both refusals are exit 2 with no block on stdout, and the test
+fails if the message stops naming one of the two contract documents.
+
+The 22 divergences are measured, not permitted by degree:
+`pkg/harness/testdata/sema_parity_divergences.txt` names each one, with the class
+it belongs to (18 silent accepts of programs stage-0 rejects, 3 fixtures where
+the driver reports `E-CALL-114 unknown function` instead of stage-0's
+`E-CALL-092`/`E-CALL-091`/`E-CTOR-002`, and 1 false positive where it rejects a
+program stage-0 accepts). That list may only shrink, and a name on it that
+starts agreeing is logged as progress to prune.
+
+## What parity will mean when the analyzer is complete
+
+The contract above is the whole criterion: when every fixture is either
+byte-identical or refused, the permit list is empty, and the refusal counts are
+zero, `MODE sema` claims what `kova check` claims. The three capability gaps that
+account for today's numbers — module/`use`-tree resolution, the type rules whose
+codes the analyzer cannot yet emit, and pattern/exhaustiveness — are tracked
+separately; this document fixes the format they will be judged in.

@@ -1,0 +1,383 @@
+// Sema parity: stage-0's semantic analysis against the Kova-written analyzer.
+//
+// compiler/PARITY-SEMA.md fixes the contract (the analyzer must print the same
+// diagnostic code, span and message text as stage-0, in the same order, so
+// parity is a byte diff of the @DIAG body) and pkg/semadump is the reference
+// side. This file is the test that contract exists for: it runs
+// pkg/semadump.Block over *every* .kova fixture in tests/integration and
+// tests/acceptance, runs the Kova driver in `MODE sema` over the same path, and
+// compares the two bodies byte for byte.
+//
+// Why one process per fixture: the driver calls exit(2) at the first construct
+// outside its slice, which is what makes a refusal print no partial block. With
+// 827 of 870 fixtures refusing today, a batch run would stop at the first one,
+// and the front-end corpus test's "maximal run" loop would degenerate into one
+// round per refusal - the same number of parses with more machinery. One
+// process per fixture also attributes a refusal to its own file instead of to a
+// stream that went wrong earlier.
+//
+// The staged state is pinned in two directions, so the test is useful at the
+// slice it covers today without being rewritten as the analyzer grows:
+//
+//   - A fixture the driver claims must be byte-identical to stage-0, or named in
+//     testdata/sema_parity_divergences.txt. That list is a permit-list measured
+//     at 97285a3 (21 agree, 22 differ, 827 refuse, 0 crash), not a wish-list: it
+//     may only shrink, a name on it that starts agreeing is reported as progress
+//     to prune, and a name on it that stops being analyzed fails as a regression
+//     rather than passing as "refused like everything else".
+//   - A fixture the driver refuses must be refused cleanly: exit 2, a message
+//     naming compiler/PARITY-SEMA.md, and no block at all on stdout. That is the
+//     property goal #12's slice rests on - the analyzer must never print an
+//     empty @DIAG body for a program it cannot check, because an empty body is
+//     exactly how "stage-0 found nothing" is spelled, so a silent accept would
+//     diff clean against a probe it never performed.
+//
+// Two properties matter more than the counts, and both are asserted rather than
+// described: it can never pass vacuously (every fixture is accounted for, and
+// the number actually compared has a floor, so "the analyzer started refusing
+// everything" fails instead of shrinking the comparison to nothing), and the
+// whole sweep is held to a wall-clock ceiling.
+package harness
+
+import (
+	"bufio"
+	"bytes"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/kova/kova-compiler/pkg/semadump"
+)
+
+const (
+	// semaParityMinCompared is the floor on fixtures actually compared
+	// byte-for-byte against stage-0. 21 agree today, so a floor of 15 fails when
+	// the analyzer regresses into refusing the corpus it used to check, and
+	// leaves room for one fixture to move without turning this into a lie.
+	// A higher floor would be a stronger assertion and a worse test: the honest
+	// count is a property of the commit, and the permit-list measures the rest.
+	semaParityMinCompared = 15
+
+	// semaDivergenceList is the measured permit-list of fixtures the analyzer
+	// claims but reports differently from stage-0. See this file's header.
+	semaDivergenceList = "testdata/sema_parity_divergences.txt"
+
+	// semaParityBudget is the ceiling the sweep is held to. The reference side
+	// loads each fixture's module through pkg/modloader and runs sema over it, so
+	// the sweep is bound by stage-0's own analysis cost, not by the driver.
+	semaParityBudget = 4 * time.Minute
+
+	// semaParityWorkers is how many driver processes run at once. The driver
+	// side is a process spawn per fixture and the reference side is serial
+	// (pkg/modloader and sema are not written for concurrent module loads, and a
+	// race here would be a fixture flapping rather than a failure), so the pool
+	// exists only to hide the spawn cost behind the analysis.
+	semaParityWorkers = 8
+)
+
+// semaDrive is the driver's half of one comparison.
+type semaDrive struct {
+	stdout string
+	stderr string
+	err    error
+}
+
+// TestSemaParityWholeCorpus compares `MODE sema` with stage-0 over every
+// fixture, holding each path to "equal, permitted by the measured list, or
+// refused cleanly and on its own".
+func TestSemaParityWholeCorpus(t *testing.T) {
+	root := repoRoot(t)
+	driver := frontendDriver(t)
+	rels := parityCorpus(t, root)
+	if len(rels) < 800 {
+		t.Fatalf("corpus shrank to %d files; this sweep is meant to cover the whole fixture tree", len(rels))
+	}
+	permitted := semaDivergences(t)
+
+	// Absolute paths, because both sides print the path in their @@FILE header
+	// and the driver is not run from the repository root: a relative path would
+	// be resolved against the driver's working directory.
+	abs := make([]string, len(rels))
+	for i, rel := range rels {
+		abs[i] = filepath.Join(root, rel)
+	}
+
+	started := time.Now()
+
+	// The driver side runs in the background while this goroutine computes the
+	// reference bodies, so the sweep costs one stage-0 analysis per fixture
+	// rather than that plus one process spawn.
+	drives := make([]semaDrive, len(abs))
+	queue := make(chan int, len(abs))
+	for i := range abs {
+		queue <- i
+	}
+	close(queue)
+	var wg sync.WaitGroup
+	for w := 0; w < semaParityWorkers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range queue {
+				drives[i] = runSemaDriver(root, driver, abs[i])
+			}
+		}()
+	}
+
+	wants := make([]string, len(abs))
+	wantErrs := make([]error, len(abs))
+	for i := range abs {
+		wants[i], wantErrs[i] = semadump.Block(abs[i])
+	}
+	wg.Wait()
+
+	classifySemaSweep(t, root, rels, abs, wants, wantErrs, drives, permitted, started)
+}
+
+// runSemaDriver feeds one path to the driver in `MODE sema`.
+//
+// Stdout and stderr are kept apart on purpose: "exit 2 with a block on stdout"
+// and "exit 2 with a message naming PARITY-SEMA.md" are different failures, and
+// CombinedOutput could not tell them apart.
+func runSemaDriver(root, driver, abs string) semaDrive {
+	cmd := exec.Command(driver)
+	cmd.Dir = root
+	cmd.Env = cleanEnv("KOVA_STD=" + filepath.Join(root, "std"))
+	cmd.Stdin = strings.NewReader("MODE sema\n" + abs + "\n")
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	return semaDrive{stdout: stdout.String(), stderr: stderr.String(), err: err}
+}
+
+// classifySemaSweep does the accounting and reports the first real divergence.
+// It takes the collected raw strings so a failure here is a statement about the
+// analyzer, never about the goroutine that happened to run it.
+func classifySemaSweep(t *testing.T, root string, rels, abs []string, wants []string, wantErrs []error, drives []semaDrive, permitted map[string]bool, started time.Time) {
+	t.Helper()
+
+	var compared, diverged, refused, parserRefused int
+	seen := make(map[string]int, len(permitted))
+
+	for i, rel := range rels {
+		if wantErrs[i] != nil {
+			t.Fatalf("stage-0 cannot analyze %s: %v", rel, wantErrs[i])
+		}
+		wantBody, ok := semaDiagBody(wants[i], abs[i])
+		if !ok {
+			t.Fatalf("stage-0's block for %s is not @@FILE/@DIAG/@@END around a body:\n%s", rel, wants[i])
+		}
+
+		d := drives[i]
+		var exitErr *exec.ExitError
+		switch {
+		case d.err == nil:
+			gotBody, ok := semaDiagBody(d.stdout, abs[i])
+			if !ok {
+				t.Fatalf("%s: the driver exited 0 without a well-formed block; a claimed fixture must print @@FILE/@DIAG/@@END:\n%s", rel, d.stdout)
+			}
+			if semaLinesEqual(wantBody, gotBody) {
+				compared++
+				continue
+			}
+			if permitted[rel] {
+				diverged++
+				seen[rel]++
+				continue
+			}
+			failSemaDivergence(t, rel, wantBody, gotBody)
+
+		case errors.As(d.err, &exitErr) && signalOf(exitErr) == "" && exitErr.ExitCode() == 2:
+			if strings.TrimSpace(d.stdout) != "" {
+				t.Fatalf("%s: the driver refused with exit 2 but still printed a block; a refusal must print nothing, or a partial @DIAG body could diff clean against nothing\nstdout:\n%s",
+					rel, d.stdout)
+			}
+			// Two honest refusals exist and they must stay tellable apart: the
+			// parser does not cover the grammar (compiler/PARITY.md), or the
+			// analyzer does not cover the construct (compiler/PARITY-SEMA.md).
+			// Anything else is a crash wearing a refusal's exit code.
+			analyzerRefusal := strings.Contains(d.stderr, "PARITY-SEMA.md")
+			parserRefusal := strings.Contains(d.stderr, "PARITY.md")
+			if !analyzerRefusal && !parserRefusal {
+				t.Fatalf("%s: refused with exit 2 but the message names neither compiler/PARITY.md nor compiler/PARITY-SEMA.md, so a reader cannot tell an unimplemented construct from a crash\nstderr:\n%s",
+					rel, d.stderr)
+			}
+			if permitted[rel] {
+				t.Fatalf("%s is listed in %s as a fixture the analyzer claims but reports differently, and it is now refused: a refusal where a comparison used to exist is a regression, not residue\nstderr:\n%s",
+					rel, semaDivergenceList, d.stderr)
+			}
+			if analyzerRefusal {
+				refused++
+			} else {
+				parserRefused++
+			}
+
+		case errors.As(d.err, &exitErr):
+			stopped := signalOf(exitErr)
+			if stopped == "" {
+				stopped = "exit status " + strconv.Itoa(exitErr.ExitCode())
+			}
+			t.Fatalf("%s: the driver did not finish: %s; a refusal is exit 2 naming PARITY-SEMA.md\nstderr:\n%s",
+				rel, stopped, d.stderr)
+
+		default:
+			t.Fatalf("could not run the driver on %s: %v", rel, d.err)
+		}
+	}
+
+	// Accounting: every fixture is compared, permitted to differ, or refused,
+	// and none of the three may be the only real one.
+	if got, want := compared+diverged+refused+parserRefused, len(rels); got != want {
+		t.Fatalf("accounting: %d compared + %d permitted divergences + %d analyzer refusals + %d parser refusals = %d, but the corpus has %d files",
+			compared, diverged, refused, parserRefused, got, want)
+	}
+	if compared == 0 {
+		t.Fatalf("no fixture was compared; the analyzer refuses everything, so this sweep proves nothing")
+	}
+	if compared < semaParityMinCompared {
+		t.Fatalf("only %d of %d fixtures matched stage-0 byte for byte (%d permitted divergences, %d analyzer refusals, %d parser refusals); %d agreeing files is not parity over this slice",
+			compared, len(rels), diverged, refused, parserRefused, compared)
+	}
+
+	// A listed file that no longer diverges is progress, not a failure: name it
+	// so the list gets pruned instead of rotting. A listed name whose fixture is
+	// gone is a stale list, and that would silently permit a path nothing renders.
+	var prunable, missing []string
+	for rel := range permitted {
+		if seen[rel] != 0 {
+			continue
+		}
+		if fileMissing(filepath.Join(root, rel)) {
+			missing = append(missing, rel)
+			continue
+		}
+		prunable = append(prunable, rel)
+	}
+	if len(missing) > 0 {
+		sort.Strings(missing)
+		t.Fatalf("%d names in %s are not fixtures any more (renamed or deleted?): %s",
+			len(missing), semaDivergenceList, strings.Join(missing, ", "))
+	}
+
+	elapsed := time.Since(started)
+	if elapsed > semaParityBudget {
+		t.Fatalf("the %s sweep took %s, over the %s ceiling (%d compared, %d permitted divergences, %d refused)",
+			semaDivergenceList, elapsed.Round(time.Millisecond), semaParityBudget, compared, diverged, refused)
+	}
+	t.Logf("whole-corpus MODE sema: %d of %d fixtures byte-identical to stage-0, %d permitted to differ, %d refused by the analyzer, %d refused by the parser, %s; %s",
+		compared, len(rels), diverged, refused, parserRefused, elapsed.Round(time.Millisecond), semaPruneNote(prunable))
+}
+
+// semaDiagBody takes the lines between @DIAG and @@END out of a block, or
+// reports that the block is not shaped the way the contract says.
+func semaDiagBody(block, abs string) ([]string, bool) {
+	lines := paritySplitLines(block)
+	if len(lines) < 3 {
+		return nil, false
+	}
+	if lines[0] != "@@FILE "+abs {
+		return nil, false
+	}
+	if lines[1] != "@DIAG" {
+		return nil, false
+	}
+	if lines[len(lines)-1] != "@@END" {
+		return nil, false
+	}
+	return lines[2 : len(lines)-1], true
+}
+
+// semaLinesEqual compares two diagnostic bodies line for line. Kept separate
+// from linesEqual (the front-end helper) because the bodies are already split
+// and the comparison must not re-trim a message that ends in a space.
+func semaLinesEqual(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// failSemaDivergence reports the first @DIAG line that differs, which is the
+// first divergence in bag order - the same line a reader would find by eyeballing
+// the two blocks.
+func failSemaDivergence(t *testing.T, rel string, want, got []string) {
+	t.Helper()
+	n := len(want)
+	if len(got) > n {
+		n = len(got)
+	}
+	for i := 0; i < n; i++ {
+		w, g := "<missing>", "<missing>"
+		if i < len(want) {
+			w = want[i]
+		}
+		if i < len(got) {
+			g = got[i]
+		}
+		if w != g {
+			t.Fatalf("%s: the analyzer's diagnostic on @DIAG line %d differs from stage-0\n  stage-0: %s\n  kova:    %s\n(the body has %d stage-0 lines and %d analyzer lines; add the fixture to pkg/harness/%s only if the divergence is measured, reproduces every run, and is tracked by a pending goal)",
+				rel, i+1, w, g, len(want), len(got), semaDivergenceList)
+		}
+	}
+	t.Fatalf("%s: the bodies agree line for line but differ in length (%d stage-0 lines, %d analyzer lines)", rel, len(want), len(got))
+}
+
+// semaPruneNote names the permit-list entries that no longer diverge, for the
+// same reason pruneNote does: a count alone leaves the reader to re-run the
+// sweep to learn which entries are stale.
+func semaPruneNote(prunable []string) string {
+	if len(prunable) == 0 {
+		return "every listed name still diverges"
+	}
+	names := append([]string(nil), prunable...)
+	sort.Strings(names)
+	if len(names) == 1 {
+		return "1 measured name now agrees - progress, not a failure - prune it: " + names[0]
+	}
+	return strconv.Itoa(len(names)) + " measured names now agree - progress, not a failure - prune them: " +
+		strings.Join(names, ", ")
+}
+
+// semaDivergences reads the measured permit-list. An unreadable list is a
+// failure rather than an empty set: silently permitting nothing would turn every
+// measured divergence into a failure here, and silently permitting everything
+// would defeat the test.
+func semaDivergences(t *testing.T) map[string]bool {
+	t.Helper()
+	path := filepath.Join(repoRoot(t), "pkg", "harness", filepath.FromSlash(semaDivergenceList))
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatalf("cannot read the measured divergence list %s: %v", semaDivergenceList, err)
+	}
+	defer f.Close()
+
+	permitted := make(map[string]bool)
+	sc := bufio.NewScanner(f)
+	for line := 1; sc.Scan(); line++ {
+		text := strings.TrimSpace(sc.Text())
+		if text == "" || strings.HasPrefix(text, "#") {
+			continue
+		}
+		if !strings.HasSuffix(text, ".kova") {
+			t.Fatalf("%s:%d: %q is not a fixture path", semaDivergenceList, line, text)
+		}
+		permitted[text] = true
+	}
+	if err := sc.Err(); err != nil {
+		t.Fatalf("reading %s: %v", semaDivergenceList, err)
+	}
+	return permitted
+}
