@@ -200,6 +200,67 @@ turn: the block header is `@@FILE `, seven characters, so a line split at
 reads as "agree 0, diverge 43". `scripts/sema-corpus.py` splits at
 `len("@@FILE ")`; a hand-written batch has to do the same.
 
+### The positive/negative split, which is the number a total hides
+
+The classification above counts four outcomes over one corpus. Which *half* of
+the contract each outcome lands on is the split, and it is the one to measure
+progress against, because a refusal is not a neutral result: it covers most of
+both halves.
+
+| stage-0 | fixtures | `same` | `diverge` | refused |
+| --- | --- | --- | --- | --- |
+| accepts (`@DIAG` empty) - `97285a3` | 542 | 20 | 1 | 521 |
+| rejects (a diagnostic) - `97285a3` | 328 | 1 | 21 | 306 |
+| accepts - `2f27f23` | 544 | 21 | 0 | 523 (510 analyzer, 13 parser) |
+| rejects - `2f27f23` | 328 | 15 | 1 | 312 (301 analyzer, 11 parser) |
+
+So "every positive fixture is accepted" fails for 523 of 544 fixtures, and
+"every negative fixture matches" for 313 of 328 - 835 of the 872 fixtures are
+hidden behind a refusal today, which is why the sweep can report a clean pass
+over 36 of them. The 36 `same` are 21 + 15: a total that reads refusals as
+neutral moves when a *rule* lands (a negative stops being refused) and when an
+*arm* lands (a positive stops being refused), and only the split says which -
+Probe 3 below is the case where dropping one arm moved `same` by one and
+`diverge` by two.
+
+The one divergence is `test_generic_ctor_ambiguous` on the negative side, so
+`diverge=1` is not a single class today: positives have none, negatives have a
+wrong code (`E-CALL-114` for `E-CTOR-002`).
+
+### How many diagnostic codes each side has
+
+Three counts, each with its own definition, because the numbers this goal was
+written against (157, 278, 2) do not reproduce and a count whose definition is
+unstated cannot be checked:
+
+* **stage-0 over the corpus: 160 distinct codes.** 401 diagnostic lines across
+  328 files (which is the 328 rejects exactly), and 160 distinct codes on them -
+  156 `E-` and 4 `W-` (`W-LET-EXHAUST`, `W-MATCH-001`, `W-MATCH-002`,
+  `W-WITH-UNUSED`). Read the code out of field 3 of a `d` line: five `note`
+  lines carry no code (the field is empty), so a naive `sort -u | wc -l` over
+  that field prints 161.
+* **the registry: 350 codes**, 343 error and 7 warning, which is the `Total`
+  row `spec/09-diagnostics.md` prints and the length of
+  `pkg/diagnostics/registryEntries`; every one of the 160 is a registered code.
+* **the analyzer: 13 codes.** The table in "The diagnostics the analyzer can
+  emit" above, counted as the distinct `ast::E...` constants
+  `compiler/sema.kova` passes to `emit`.
+
+```
+$ { printf 'MODE sema\n'; find tests/integration tests/acceptance -name '*.kova' -type f | sort; } \
+    | semadump | awk '$1 == "d" && $3 ~ /^[EW]-/ {print $3}' | sort -u | wc -l
+160
+$ grep -c '{Code: ' pkg/diagnostics/codes.go
+350
+$ grep -oE 'ast::E[A-Za-z0-9]+' compiler/sema.kova | grep -v '^ast::Expr$' | sort -u | wc -l
+13
+```
+
+The `-type f` is load-bearing: `find ... -name '*.kova'` alone prints 873
+paths, because `tests/integration/test_module_read_error/child.kova` is a
+*directory*, and a batched driver reports "is a directory" for it while the
+corpus is 872 files - the same off-by-one a total hides.
+
 **What has moved since, item by item.** Diffing those 870 rows against today's
 872 gives 21 fixtures changing class, none of them backwards:
 
