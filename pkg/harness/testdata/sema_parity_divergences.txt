@@ -3,12 +3,12 @@
 # fixture the driver claims and fails on a divergence that is not named here, so
 # this is a permit-list measured at the commit below, not a wish-list.
 #
-# Measured over all 870 fixtures with both sides built from the tree (the driver
+# Measured over all 872 fixtures with both sides built from the tree (the driver
 # from `./kova build compiler/main.kova`, the reference from pkg/semadump) and
-# this file holding 1 name: 36 fixtures byte-identical, 1 permitted to differ,
-# 809 refused cleanly (exit 2 naming compiler/PARITY-SEMA.md, no block on
+# this file holding 0 names: 61 fixtures byte-identical, 0 permitted to differ,
+# 787 refused cleanly (exit 2 naming compiler/PARITY-SEMA.md, no block on
 # stdout), 24 outside the Kova parser (exit 2 naming compiler/PARITY.md),
-# 0 crashes. The 36+1+809+24 sums to the 870 fixtures, so the sweep accounts for
+# 0 crashes. The 61+0+787+24 sums to the 872 fixtures, so the sweep accounts for
 # every file. The measurement is reproducible with
 # `go test ./pkg/harness -run TestSemaParityWholeCorpus -v`.
 #
@@ -32,23 +32,21 @@
 # cannot accept (pkg/sema/checker_exprs.go checkDeclaredReturn). The names are
 # kept here so the shrink stays legible.
 #
-# The one divergence that remains is a wrong code, not a silent accept, and it
-# belongs to a pending goal rather than to this list:
-#
-#   wrong code (1) - the driver reports E-CALL-114 "unknown function" where
-#   stage-0 reports the real rule: test_generic_ctor_ambiguous.kova
-#   (E-CTOR-002, "cannot infer type arguments for `Ok()`"). Constructor
-#   resolution is not in the slice at all: `Ok`/`Err`/`Some`/`None` are enum
-#   variant constructors rather than functions, so the generated name tables
-#   behind E-CALL-114 cannot describe them.
+# The list is empty. The one name it held - test_generic_ctor_ambiguous.kova,
+# where the driver reported E-CALL-114 "unknown function" for `Ok()` while
+# stage-0 reported E-CTOR-002 ("cannot infer type arguments for `Ok()`") - left
+# when a call to a type or variant constructor became a named refusal: the
+# constructor rules (inference, arity, the payload's own type) are not in the
+# slice, and a refusal is the honest answer for a rule that is not there. The
+# note is kept so the shrink stays legible.
 #
 # The list may only shrink: a name here that starts agreeing is reported by the
-# test as progress to prune, and a name here that stops parsing fails as a
-# regression (a refusal is a smaller answer than a divergent body, and a fixture
-# that used to be analyzed and is now outside the slice is not residue).
+# test as progress to prune, and a name here that stops being claimed at all
+# fails as a regression (a refusal is a smaller answer than a divergent body,
+# and a fixture that used to be analyzed and is now outside the slice is not
+# residue - it is a name that should have left this file in the same commit).
 #
 # The fixture total is a tracked count, so it can be re-derived rather than
 # remembered:
 #
 #   git ls-tree -r --name-only HEAD | grep -c '^tests/\(integration\|acceptance\)/.*\.kova$'
-tests/integration/test_generic_ctor_ambiguous.kova

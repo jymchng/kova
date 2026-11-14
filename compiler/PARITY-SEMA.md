@@ -335,28 +335,89 @@ count is capability the analyzer is missing on programs stage-0 *accepts* (so
 modelling it turns refusals into `same`), while a large `neg` count is a rule
 the analyzer cannot check (so modelling the construct without the rule turns a
 clean refusal into a silent accept, which is the one outcome this contract
-forbids). The two biggest classes today are parameter types (110 accepted, 33
-rejected) and `struct` declarations (101 accepted, 44 rejected), read off the
-`pos`/`neg` rows of the histogram above rather than counted a second time here,
-and both are gated on the same missing layer: a type representation, so a
-declared type can be resolved instead of refused.
+forbids). The two biggest classes in that measurement were parameter types (110
+accepted, 33 rejected) and `struct` declarations (101 accepted, 44 rejected),
+read off the `pos`/`neg` rows of the histogram above rather than counted a
+second time here, and both were gated on the same missing layer: a type
+representation, so a declared type can be resolved instead of refused. That
+layer is the subject of the next subsection; the histogram now starts at `a call
+through a qualified name or a type-argument list` (54 accepted), because the
+parameter and `struct` rows are gone.
 
 Every refusal name in that histogram is an arm of `compiler/sema.kova`'s
 catch-alls - one arm per AST variant, so a new construct gets its own line
 instead of joining "this expression" - and `--list <class>` names the fixtures
 behind a count.
 
-The 1 divergence is measured, not permitted by degree:
-`pkg/harness/testdata/sema_parity_divergences.txt` names it -
-`tests/integration/test_generic_ctor_ambiguous.kova`, where the driver reports
+The 1 divergence that measurement carried was measured, not permitted by degree:
+`pkg/harness/testdata/sema_parity_divergences.txt` named it -
+`tests/integration/test_generic_ctor_ambiguous.kova`, where the driver reported
 `E-CALL-114 unknown function` instead of stage-0's `E-CTOR-002`, because variant
 constructors are not functions and the generated name tables cannot describe
-them. That list may only shrink, and a name on it that starts agreeing is logged
+them. The type representation below turned it into a named refusal, and the list
+is now empty. That list may only shrink, and a name on it that starts agreeing is logged
 as progress to prune - which is how the twenty-one names pruned so far were
 removed rather than forgotten: five by the six-diagnostic slice, and six more
 (the four string-operator fixtures and the two compound-assignment ones) when
 `check_binary`/`check_compound` were wired to the walkers and a `let` binding
 started carrying its initialiser's type.
+
+### The type representation, and the arms it unlocked (measured)
+
+`compiler/sema.kova` now carries a `Ty` - the rendered type name plus the class
+the rules branch on - and `resolve_type(t, generics, decls)` answers it for the
+primitives, `Vec`/`HashMap`/`Set`/`Option`/`Result` with their arguments,
+`&T`/`*T`, `[T; N]`/`[T]`, a tuple, a function type, a generic parameter in
+scope and a declared `struct`/`enum`/alias. A type it cannot resolve is refused
+by name and never approximated: `dyn`, `Self`, a module-qualified path, an
+associated-type projection, a function-trait type and a type argument list on a
+declared type each have their own arm.
+
+That one layer replaced the largest blanket arms - `a parameter type` (110
+accepted fixtures), a `struct` declaration (101 accepted, 44 rejected), a type
+annotation (33 accepted, 46 rejected), an `enum` declaration, a `type` alias, a
+`const` and a `static` - and each replacement landed with the rule that enables
+it: E-TYPE-014 for a parameter, E-TYPE-015/E-TYPE-001 for the declared type of a
+binding and of a return, E-CALL-112 for an argument, and the duplicate-field and
+recursive-size rules for the two declaration forms.
+
+Measured with both sides rebuilt from the tree, before and after:
+
+| | before | after |
+| --- | --- | --- |
+| `same` | 36 | 61 |
+| positives `same` | 21 | 39 |
+| negatives `same` | 15 | 22 |
+| `diverge` | 1 | 0 |
+| `refuse-analyzer` | 811 | 787 |
+| `refuse-parser` | 24 | 24 |
+
+```
+corpus=872 (stage-0 accepts 544, rejects 328)
+classification: refuse-analyzer=787, refuse-parser=24, same=61
+positives: same=39 diverge=0 refused=505
+negatives: same=22 diverge=0 refused=306
+```
+
+`diverge` fell from 1 to 0 rather than rising, and that is the part that took
+the work. Resolving a type lets the walkers reach constructs the old slice
+refused a line earlier, and four families of rules that had been unreachable
+since the first commit became reachable *and unmodelled* - twelve negative
+fixtures accepted silently: named and keyword arguments, decorators, a variant
+constructor, and three integer-literal range rules (plus the mixed int/float
+operator rule). Each is a named refusal now - `a call with a named argument`,
+`an attributed function`, `a call to a type or variant constructor`, `an
+integer literal beside a narrower sibling`, `an integer literal wider than u64`,
+`an assignment of an integer literal the target cannot hold`, `a binary
+operator that mixes an integer and a float` - so the next slice aims at a rule
+instead of at an empty answer. Two positive fixtures that used to agree now
+refuse for that reason: a refusal is a smaller answer than a silent accept, and
+`same` still rose 36 -> 61.
+
+The permit-list is empty for the first time.
+`tests/integration/test_generic_ctor_ambiguous.kova`, its only name, now
+refuses as `a call to a type or variant constructor` instead of printing
+`E-CALL-114 unknown function` where stage-0 prints `E-CTOR-002`.
 
 ### Measured: which half of the contract each arm is gating
 
