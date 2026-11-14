@@ -127,19 +127,25 @@ The Kova side is `compiler/main.kova` in `MODE sema`, and
 the file, the line and the diagnostic.
 
 Measured by that test (`go test ./pkg/harness -run
-TestSemaParityWholeCorpus -v`), over all 870 fixtures:
+TestSemaParityWholeCorpus -v`), over all 872 fixtures:
 
 ```
-whole-corpus MODE sema: 36 of 870 fixtures byte-identical to stage-0,
-1 permitted to differ, 809 refused by the analyzer, 24 refused by the parser
+whole-corpus MODE sema: 36 of 872 fixtures byte-identical to stage-0,
+1 permitted to differ, 811 refused by the analyzer, 24 refused by the parser,
+43.448s; every listed name still diverges
 ```
+
+(The corpus was 870 files for every measurement before `fbd1f9c`; the two
+fixtures that commit added, `test_rc_element_read_copy.kova` and
+`test_rc_vec_pop_transfer.kova`, are the difference, and both are refused by the
+analyzer.)
 
 So the analyzer covers name resolution, the literal and builtin shape rules, the
 string-operand operator rules (`E-TYPE-007/009/010/012`), the compound
 assignment rule (`E-TYPE-044`) and the declared-return-type boundary
 (`E-TYPE-001`, `E-TYPE-015`) - thirteen codes in all - for the slice those 37
 non-refused fixtures use, and refuses the rest rather than printing an empty
-`@DIAG` body it did not earn: 809 files hit a construct `compiler/sema.kova`
+`@DIAG` body it did not earn: 811 files hit a construct `compiler/sema.kova`
 does not model, and 24 are outside the Kova *parser* (`compiler/PARITY.md`) and
 never reach semantic analysis at all. Both refusals are exit 2 with no block on
 stdout, and the test fails if the message stops naming one of the two contract
@@ -154,6 +160,78 @@ compared has a floor (`semaParityMinCompared`), so "the analyzer started
 refusing everything" fails instead of quietly shrinking the comparison to the
 one fixture that still agrees.
 
+### The baseline these numbers are measured against (97285a3)
+
+The counts above are today's. The baseline they move against is `97285a3`, the
+commit the whole-corpus sweep was first run against (`dc88ac0` added
+`pkg/harness/sema_parity_test.go` and changed no analyzer code, so the two trees
+are the same slice), and it reproduces exactly from that commit:
+
+```
+$ git worktree add --detach /tmp/wt 97285a3     # 870 corpus files there
+$ cp scripts/sema-corpus.py /tmp/wt/scripts/    # the script landed in 83f5b8b
+$ cd /tmp/wt && scripts/sema-corpus.py --bindir /tmp/bin
+corpus=870 (stage-0 accepts 542, rejects 328)
+classification: diverge=22, refuse-analyzer=803, refuse-parser=24, same=21
+positives: same=20 diverge=1 refused=521
+negatives: same=1 diverge=21 refused=306
+```
+
+That is 43 fixtures the analyzer does not refuse (21 agree, 22 diverge) and 827
+it refuses (803 by the analyzer, 24 by the parser), with no crash on either
+side. The 22 are the number worth keeping, because they are not 22 of one kind:
+
+| class | count | fixtures |
+| --- | --- | --- |
+| silent accept: an empty `@DIAG` body on a program stage-0 rejects | 18 | the two literal-suffix fixtures (`test_int_suffix_unknown`, `test_float_literal_suffix_f128`), the six string-operand and compound-assignment fixtures (`test_string_minus`, `test_string_plus_bool`, `test_string_plus_nonstring`, `test_mixed_width_arith_str`, `compound_assign_float_bitwise`, `compound_assign_str_ref`), the four declared-return-type fixtures (`test_return_type_mismatch`, `test_return_literal_out_of_range`, `test_trailing_return_mismatch`, `test_trailing_literal_out_of_range`) and the six module fixtures (`test_module_import_unknown_std`, `test_module_imports_neg`, `test_nested_std_unknown_module`, `test_walk_std_unknown/x`, `use_tree/facade`, `program5_use_tree/facade`) |
+| false positive: a diagnostic stage-0 does not print | 1 | `test_debug_assert`, twice `E-CALL-114 unknown function debug_assert`, because a prelude builtin was not in the hand-written name table |
+| wrong code or span | 3 | `test_argv_arity` and `test_argv_index_type`, which report `E-CALL-114` where stage-0 reports `E-CALL-092` and `E-CALL-091`, and `test_generic_ctor_ambiguous`, which reports `E-CALL-114` for `E-CTOR-002` |
+
+The positive/negative split of the same run is the part a total hides: stage-0
+accepts 542 fixtures and the analyzer agreed with 20 of them (1 diverged, 521
+refused), while stage-0 rejects 328 and the analyzer agreed with exactly 1
+(`test_bare_block_scope`; 21 diverged, 306 refused). Refusing is not a neutral
+outcome - it covers 521 acceptances and 306 rejections - which is why the column
+this contract is judged on is `same` and not `refused`.
+
+Reproducing that by hand has one trap worth writing down, because it cost a
+turn: the block header is `@@FILE `, seven characters, so a line split at
+`[8:]` drops the first byte of every path, every key mismatches, and the run
+reads as "agree 0, diverge 43". `scripts/sema-corpus.py` splits at
+`len("@@FILE ")`; a hand-written batch has to do the same.
+
+**What has moved since, item by item.** Diffing those 870 rows against today's
+872 gives 21 fixtures changing class, none of them backwards:
+
+| movement | count | fixtures |
+| --- | --- | --- |
+| diverge -> same | 15 | the two suffix, six string/compound, four return-type and two argv fixtures above, plus `test_debug_assert` |
+| diverge -> refused by the analyzer | 6 | the six module fixtures above, which stage-0 rejects and the analyzer now refuses instead of accepting |
+| still diverging | 1 | `test_generic_ctor_ambiguous`, the only name left in `pkg/harness/testdata/sema_parity_divergences.txt` |
+| new fixtures | 2 | `test_rc_element_read_copy`, `test_rc_vec_pop_transfer` (added by `fbd1f9c`), both refused by the analyzer |
+
+The arithmetic closes, which is the check the sweep itself makes: 21 + 15 = 36
+agree, 22 - 15 - 6 = 1 diverges, 803 + 6 + 2 = 811 refused by the analyzer, and
+the parser's 24 do not move. The rules that closed the 15 are the ones the
+commits between the two measurements name - `b08640d` (literal suffixes and the
+argv shapes: `E-TYPE-037/043`, `E-CALL-091/092`), `031d2dd` (the string-operand
+and compound-assignment rules, `E-TYPE-007/009/010/012/044`), `99243b2` (the
+generated name tables, which is why a prelude `debug_assert` stopped being an
+unknown function) and `b309a50` (the import refusal and the return boundary,
+`E-TYPE-001/015`). This paragraph compares the two endpoints; the per-commit
+splits those messages quote are measured at their own commits, not re-derived
+here.
+
+**The premise this replaces.** The refusal-arms goal recorded "21 of the 31
+fixtures the analyzer does not refuse still diverge, 18 of them silent accepts".
+Measured twice, the tree does not say that: the analyzer does not refuse 43
+fixtures, not 31, and 22 of them diverge, not 21. The `18` was right and the two
+totals it was divided out of were not, so the divergence rate being aimed at is
+22/43 (51%) rather than 21/31 (68%), and it is now 1/37 (2.7%). Both totals are
+re-measured from a fresh build of both sides at the commit above rather than
+read off a previous report - the frozen-binary trap `scripts/parity-corpus.py`
+had to fix is the reason that rule is stated instead of assumed.
+
 ### Which constructs to write next
 
 A count says how far the slice reaches; it does not say *where* to push. The
@@ -163,9 +241,9 @@ rather than a guess:
 
 ```
 $ scripts/sema-corpus.py            # rebuilds both sides, then measures
-corpus=870 (stage-0 accepts 542, rejects 328)
-classification: diverge=1, refuse-analyzer=809, refuse-parser=24, same=36
-positives: same=21 diverge=0 refused=521
+corpus=872 (stage-0 accepts 544, rejects 328)
+classification: diverge=1, refuse-analyzer=811, refuse-parser=24, same=36
+positives: same=21 diverge=0 refused=523
 negatives: same=15 diverge=1 refused=312
 refusal reasons (count, whether stage-0 accepts the fixture):
    110 pos  a parameter type
@@ -177,7 +255,7 @@ refusal reasons (count, whether stage-0 accepts the fixture):
     40 neg  a `mod` declaration
     36 pos  an `enum` declaration
     33 neg  a parameter type
-    31 pos  a type annotation
+    33 pos  a type annotation
     ...
 ```
 
@@ -186,7 +264,7 @@ accepted fixtures) is gone: resolving the standard library moved those files to
 the arms behind the import, which is why `a parameter type` reads 110 here where
 that earlier measurement read 102, `a `struct` declaration` reads 101 where it
 read 94 and `a `mod` declaration` reads 57 where it read 52. The classification
-itself did not move (`same=36`, `diverge=1`, `refuse-analyzer=809`,
+itself did not move (`same=36`, `diverge=1`, `refuse-analyzer=811`,
 `refuse-parser=24` before and after), because a newly analysed import still meets
 a construct the slice refuses a line or two later - the three unknown-module
 fixtures now refuse with the precise arm instead of the blanket one.
