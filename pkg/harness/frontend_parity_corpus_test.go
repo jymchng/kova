@@ -199,7 +199,7 @@ func TestFrontendParityWholeCorpus(t *testing.T) {
 			compared, len(abs), diverged, refused, compared)
 	}
 
-	// A listed file that no longer diverges is progress, not a failure: count it
+	// A listed file that no longer diverges is progress, not a failure: name it
 	// so the list gets pruned instead of rotting. A listed name whose fixture is
 	// gone is a stale list, and that is worth failing over — it would silently
 	// permit a path nothing renders.
@@ -225,9 +225,28 @@ func TestFrontendParityWholeCorpus(t *testing.T) {
 		t.Fatalf("the whole-corpus MODE both sweep took %s, over the %s budget (%d compared, %d permitted divergences, %d refused in %d rounds)",
 			elapsed.Round(time.Millisecond), parityCorpusBudget, compared, diverged, refused, rounds)
 	}
-	t.Logf("whole-corpus MODE both: %d of %d fixtures byte-identical to stage-0, %d permitted to differ (%d of them unstable, goal #69), %d refused cleanly, %d driver rounds (%d retried after an intermittent exit), %s; %d measured names now agree - prune them",
+	t.Logf("whole-corpus MODE both: %d of %d fixtures byte-identical to stage-0, %d permitted to differ (%d of them unstable, goal #69), %d refused cleanly, %d driver rounds (%d retried after an intermittent exit), %s; %s",
 		compared, len(abs), diverged, unstableCount, refused, rounds, intermittent,
-		elapsed.Round(time.Millisecond), len(prunable))
+		elapsed.Round(time.Millisecond), pruneNote(prunable))
+}
+
+// pruneNote is what the sweep logs about the names in the permit-list that no
+// longer diverge. It names them, and not only counts them, for two reasons: a
+// reader who is told "2 measured names now agree - prune them" has to re-run
+// the sweep to learn *which* two entries are stale, and a count alone is what
+// let commit b5a3b2c's message describe this direction as a failure. The names
+// are sorted so the same tree logs the same sentence twice.
+func pruneNote(prunable []string) string {
+	if len(prunable) == 0 {
+		return "every listed name still diverges"
+	}
+	names := append([]string(nil), prunable...)
+	sort.Strings(names)
+	if len(names) == 1 {
+		return "1 measured name now agrees - progress, not a failure - prune it: " + names[0]
+	}
+	return strconv.Itoa(len(names)) + " measured names now agree - progress, not a failure - prune them: " +
+		strings.Join(names, ", ")
 }
 
 // corpusDivergences reads the measured permit-list: the fixtures that print a
