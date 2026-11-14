@@ -13,6 +13,14 @@
 *.a
 *.test
 
+# Binaries a bare `go build ./cmd/<name>` drops in the tree root. The tools
+# under cmd/ are generators, so this is the one-liner people copy out of the
+# docs and run; without these the tree dirtiness gate fails for no reason.
+/semagen
+/astgen
+/frontdump
+/semadump
+
 # Go and Python tooling caches.
 __pycache__/
 *.pyc

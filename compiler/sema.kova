@@ -51,6 +51,7 @@
 mod ast;
 mod dumpio;
 mod lexer;
+mod sema_names;
 
 use std::io;
 
@@ -597,159 +598,22 @@ fn check_compound(n: ast::AssignStmt, sc: Scope) {
 
 // ---- what a bare name may refer to ----
 
-// is_builtin is stage-0's builtin dispatch (pkg/sema/checker_calls.go), the
-// names a program may call without declaring anything.
+// is_builtin and is_std are generated, not written here. Both are surfaces of
+// something else in the tree, and a hand-written copy of a surface drifts: the
+// table this replaced listed 33 std names, missed about a hundred real ones
+// (malloc, kova_str_concat, gc_alloc, __read, ...), and pointed at a guard test
+// that did not exist, so nothing could have caught it.
+//
+// compiler/sema_names.kova is derived by cmd/semagen: is_builtin from stage-0's
+// dispatch in pkg/sema/checker_calls.go, is_std from the `pub fn` surface of
+// std/ unioned with the runtime sources pkg/rtsrc embeds. `go test ./cmd/semagen`
+// fails when the committed table stops matching what the tree says.
 fn is_builtin(n: &str) -> bool {
-    if same(n, "print") {
-        return true
-    }
-    if same(n, "println") {
-        return true
-    }
-    if same(n, "eprint") {
-        return true
-    }
-    if same(n, "eprintln") {
-        return true
-    }
-    if same(n, "panic") {
-        return true
-    }
-    if same(n, "assert") {
-        return true
-    }
-    if same(n, "debug_assert") {
-        return true
-    }
-    if same(n, "arg") {
-        return true
-    }
-    if same(n, "arg_count") {
-        return true
-    }
-    if same(n, "len") {
-        return true
-    }
-    if same(n, "len_bytes") {
-        return true
-    }
-    if same(n, "byte_len") {
-        return true
-    }
-    if same(n, "byte_at") {
-        return true
-    }
-    if same(n, "gc_collect") {
-        return true
-    }
-    return false
+    return sema_names::is_builtin(n)
 }
 
-// is_std is the `pub fn` surface of std/ (every module plus std/runtime/), the
-// functions stage-0 resolves because pkg/semadump analyzes a program against
-// the Kova-written runtime. pkg/harness/sema_std_surface_test.go re-derives this
-// list from std/ and fails when the two disagree, so it cannot rot silently.
 fn is_std(n: &str) -> bool {
-    if same(n, "append_string") {
-        return true
-    }
-    if same(n, "append_string_legacy") {
-        return true
-    }
-    if same(n, "bytes_to_string") {
-        return true
-    }
-    if same(n, "bytes_to_string_legacy") {
-        return true
-    }
-    if same(n, "describe") {
-        return true
-    }
-    if same(n, "eof") {
-        return true
-    }
-    if same(n, "eprint") {
-        return true
-    }
-    if same(n, "eprintln") {
-        return true
-    }
-    if same(n, "exists") {
-        return true
-    }
-    if same(n, "file_size") {
-        return true
-    }
-    if same(n, "gc_alloc") {
-        return true
-    }
-    if same(n, "gc_alloc_owned") {
-        return true
-    }
-    if same(n, "gc_unlink") {
-        return true
-    }
-    if same(n, "is_ascii") {
-        return true
-    }
-    if same(n, "is_valid_utf8") {
-        return true
-    }
-    if same(n, "map_errno_to_io_err") {
-        return true
-    }
-    if same(n, "mkdir") {
-        return true
-    }
-    if same(n, "print") {
-        return true
-    }
-    if same(n, "println") {
-        return true
-    }
-    if same(n, "primitive_is_numeric") {
-        return true
-    }
-    if same(n, "primitive_name") {
-        return true
-    }
-    if same(n, "primitive_size") {
-        return true
-    }
-    if same(n, "read_all") {
-        return true
-    }
-    if same(n, "read_line") {
-        return true
-    }
-    if same(n, "read_line_result") {
-        return true
-    }
-    if same(n, "read_to_string") {
-        return true
-    }
-    if same(n, "read_to_string_legacy") {
-        return true
-    }
-    if same(n, "remove") {
-        return true
-    }
-    if same(n, "rename") {
-        return true
-    }
-    if same(n, "utf8_char_count") {
-        return true
-    }
-    if same(n, "write_bytes") {
-        return true
-    }
-    if same(n, "write_string") {
-        return true
-    }
-    if same(n, "write_string_legacy") {
-        return true
-    }
-    return false
+    return sema_names::is_std(n)
 }
 
 // arity_of is the declared parameter count of a function in this file, or -1
