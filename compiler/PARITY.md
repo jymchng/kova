@@ -458,13 +458,15 @@ which one it speaks:
 
   A caveat that matters for any harness built on this corpus, and for every
   count quoted above: on a driver built from `a217538`, whose
-  `gc_alloc` did not zero the block it returned, the dump is not deterministic
+  `gc_alloc` did not zero the block it returned, the dump was not deterministic
   for two fixtures. Running such a `kfront` on
-  `tests/integration/test_vec_algorithms.kova` yields different dumps on
-  successive runs - `Method: "get"` becomes `Method: "acc"`, an `Op: "=="`
-  becomes `Op: "ac"`, an `Ident` becomes an `IntLit` - so a single corpus pass
-  can report a fixture as byte-identical in one run and divergent in the next,
-  and no parity assertion over the full corpus can be green while it stands.
+  `tests/integration/test_vec_algorithms.kova` yielded different dumps on
+  successive runs - `Method: "get"` became `Method: "acc"`, an `Op: "=="`
+  became `Op: "ac"`, an `Ident` became an `IntLit` - so a single corpus pass
+  could report a fixture as byte-identical in one run and divergent in the next,
+  and no parity assertion over the full corpus could be green while it stood.
+  The whole-corpus sweep is green today because the allocator read below was
+  fixed, not because that assertion was weakened or the fixture dropped.
   Measured at `a217538` with both sides built from the tree, eight `MODE both`
   runs of one path produced five distinct dumps on that fixture, four of them
   stage-0's, and eight runs of `tests/acceptance/program2_user_enums/main.kova`
@@ -834,7 +836,7 @@ which one it speaks:
   22 now parse cleanly but diverge, and 10 are still refused, against a baseline
   of `same=507 diverge=66 refused=284 crash=0` (three consecutive baseline runs
   printed those three numbers). Both halves of that split are +/- one fixture
-  rather than exact, because two files move between `same` and `diverge` from
+  rather than exact, because two files moved between `same` and `diverge` from
   run to run even on one binary. `tests/integration/test_vec_algorithms.kova`
   produced 7 distinct dumps in 8 baseline runs, 2 of them byte-identical to
   stage-0, and 5 distinct dumps in 8 runs of the f-string driver, 4 of them
