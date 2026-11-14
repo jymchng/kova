@@ -8,7 +8,8 @@
 // (exit 2, naming the contract) the moment it meets a construct it does not,
 // so a partial analyzer can never diff clean against stage-0.
 //
-// What the slice models, and the six diagnostics it can therefore produce:
+// What the slice models, and the thirteen diagnostics it can therefore produce
+// (the first six predate the operator and return-boundary rules):
 //
 //	E-TYPE-035  undefined name <n>      a name read in value position that no
 //	                                    `let` binding, parameter or function in
@@ -30,12 +31,18 @@
 // (the literal itself for the two suffix codes, the call's own span for the two
 // E-CALL codes), because a code with the wrong span is a divergence too.
 //
-// Everything else is outside the slice and refuses: `use`/`mod`-qualified
+// Everything else is outside the slice and refuses: a `use` declaration (an
+// import decides what a path names and whether the module exists at all, which
+// needs the module loader), a return value whose type the slice cannot see or a
+// declared return type it cannot resolve, `use`/`mod`-qualified
 // paths, generics, type annotations (a type reference is its own resolution
 // problem), struct/enum/trait/impl/const/static/type items, patterns other
 // than a plain identifier binding, `match`, `for`, `loop`, closures, field and
 // index accesses, turbofish lists, and any call whose arity or callee shape a
-// later slice will have to check.
+// later slice will have to check. The two item boundaries above are refusals
+// rather than rules because an empty `@DIAG` body for an import the analyzer
+// never resolved, or for a return value it never checked, reads exactly like a
+// program stage-0 accepted.
 //
 // The two rules that are not obvious:
 //
@@ -270,6 +277,10 @@ const ty_float: i64 = 4
 const ty_bool: i64 = 5
 const ty_char: i64 = 6
 const ty_unit: i64 = 7
+// An unsuffixed integer literal above i32's range is an i64 in stage-0's own
+// typing, and a message that said `i32` about it would be a diagnostic stage-0
+// never prints, so the lattice keeps the two widths apart.
+const ty_int64: i64 = 8
 
 // Scope is the lexical environment: the names bound so far and their types, in
 // two parallel vectors so `push` stays the only operation. A scope is never
@@ -337,6 +348,9 @@ fn ty_name(t: i64) -> &str {
     if t == ty_int {
         return "i32"
     }
+    if t == ty_int64 {
+        return "i64"
+    }
     if t == ty_float {
         return "f64"
     }
@@ -360,7 +374,7 @@ fn is_string_ty(t: i64) -> bool {
 }
 
 fn is_numeric_ty(t: i64) -> bool {
-    if t == ty_int || t == ty_float {
+    if t == ty_int || t == ty_int64 || t == ty_float {
         return true
     }
     return false
@@ -395,6 +409,15 @@ fn ty_of_expr(e: ast::Expr, sc: Scope) -> i64 {
             if byte_len(suf) > 0 {
                 return ty_unknown
             }
+            // stage-0 gives an unsuffixed literal i32 while its magnitude fits
+            // and i64 above that, which is why `return 9000000000` from a
+            // `-> f64` function says "cannot return i64".
+            if n.big {
+                return ty_unknown
+            }
+            if n.value > 2147483647 {
+                return ty_int64
+            }
             return ty_int
         }
         ast::Expr::FloatLit(n) => {
@@ -426,6 +449,454 @@ fn ty_of_expr(e: ast::Expr, sc: Scope) -> i64 {
             return ty_unknown
         }
     }
+}
+
+// ---- a declared return type ----
+//
+// A function body is an expression, so `return <v>` and a trailing expression
+// are one boundary. stage-0 checks the value against the declared type there
+// (pkg/sema/checker_exprs.go checkDeclaredReturn) and reports one of two codes:
+// E-TYPE-001 "integer literal <n> does not fit in <T>" at the literal itself,
+// and E-TYPE-015 "cannot return <S> from a function declared to return <T>" at
+// the `return` statement or at the trailing expression.
+//
+// The matrix below is measured against stage-0 rather than assumed: for every
+// (declared type, value) pair this file lets through, `MODE sema` and
+// cmd/semadump print the same @DIAG body, and the pairs stage-0 *accepts* are
+// the ones it accepts (`&str` where `String` is declared, `char` where `i32` is,
+// any integer for any integer, `()` and `()`). Every pair whose answer the slice
+// cannot decide exactly - a declared type it cannot resolve, a value whose type
+// it cannot see, a magnitude its i64 arithmetic cannot hold - **refuses**
+// instead of printing an empty body stage-0 would not print, because a refusal
+// is a smaller answer than a silent accept, which is the one outcome
+// compiler/PARITY-SEMA.md forbids.
+const sn_ret_none: i64 = 0
+const sn_ret_i8: i64 = 1
+const sn_ret_i16: i64 = 2
+const sn_ret_i32: i64 = 3
+const sn_ret_i64: i64 = 4
+const sn_ret_u8: i64 = 5
+const sn_ret_u16: i64 = 6
+const sn_ret_u32: i64 = 7
+const sn_ret_u64: i64 = 8
+const sn_ret_usize: i64 = 9
+const sn_ret_isize: i64 = 10
+const sn_ret_f32: i64 = 11
+const sn_ret_f64: i64 = 12
+const sn_ret_bool: i64 = 13
+const sn_ret_char: i64 = 14
+const sn_ret_string: i64 = 15
+const sn_ret_str: i64 = 16
+const sn_ret_unit: i64 = 17
+
+// ret_name spells the declared type the way stage-0's E-TYPE-015 message does.
+fn ret_name(id: i64) -> &str {
+    if id == sn_ret_i8 { return "i8" }
+    if id == sn_ret_i16 { return "i16" }
+    if id == sn_ret_i32 { return "i32" }
+    if id == sn_ret_i64 { return "i64" }
+    if id == sn_ret_u8 { return "u8" }
+    if id == sn_ret_u16 { return "u16" }
+    if id == sn_ret_u32 { return "u32" }
+    if id == sn_ret_u64 { return "u64" }
+    if id == sn_ret_usize { return "usize" }
+    if id == sn_ret_isize { return "isize" }
+    if id == sn_ret_f32 { return "f32" }
+    if id == sn_ret_f64 { return "f64" }
+    if id == sn_ret_bool { return "bool" }
+    if id == sn_ret_char { return "char" }
+    if id == sn_ret_string { return "String" }
+    if id == sn_ret_str { return "&str" }
+    if id == sn_ret_unit { return "()" }
+    return "<unknown>"
+}
+
+fn ret_is_int(id: i64) -> bool {
+    if id >= sn_ret_i8 && id <= sn_ret_isize {
+        return true
+    }
+    return false
+}
+
+// ret_bits is the width the integer-literal fit rule uses, in bits. usize and
+// isize are the 64-bit pair here, which is measured, not assumed: `return
+// 9000000000` from a `-> usize` function is accepted by stage-0.
+fn ret_bits(id: i64) -> i64 {
+    if id == sn_ret_i8 || id == sn_ret_u8 { return 8 }
+    if id == sn_ret_i16 || id == sn_ret_u16 { return 16 }
+    if id == sn_ret_i32 || id == sn_ret_u32 { return 32 }
+    return 64
+}
+
+fn ret_signed(id: i64) -> bool {
+    if id == sn_ret_i8 || id == sn_ret_i16 || id == sn_ret_i32 || id == sn_ret_i64 {
+        return true
+    }
+    if id == sn_ret_isize {
+        return true
+    }
+    return false
+}
+
+// ret_id resolves a written return type, or sn_ret_none for one this slice
+// cannot decide (a path, a generic application, a `&T` other than `&str`, a
+// tuple, an array, a width it does not model).
+fn ret_id(t: ast::Type) -> i64 {
+    match t {
+        ast::Type::PrimitiveType(n) => {
+            let nm = n.name[0..byte_len(n.name)]
+            if same(nm, "i8") { return sn_ret_i8 }
+            if same(nm, "i16") { return sn_ret_i16 }
+            if same(nm, "i32") { return sn_ret_i32 }
+            if same(nm, "i64") { return sn_ret_i64 }
+            if same(nm, "u8") { return sn_ret_u8 }
+            if same(nm, "u16") { return sn_ret_u16 }
+            if same(nm, "u32") { return sn_ret_u32 }
+            if same(nm, "u64") { return sn_ret_u64 }
+            if same(nm, "usize") { return sn_ret_usize }
+            if same(nm, "isize") { return sn_ret_isize }
+            if same(nm, "f32") { return sn_ret_f32 }
+            if same(nm, "f64") { return sn_ret_f64 }
+            if same(nm, "bool") { return sn_ret_bool }
+            if same(nm, "char") { return sn_ret_char }
+            return sn_ret_none
+        }
+        ast::Type::NamedType(n) => {
+            if n.args.len() > 0 {
+                return sn_ret_none
+            }
+            if n.path.len() != 1 {
+                return sn_ret_none
+            }
+            let nm = n.path.get(0)
+            if same(nm[0..byte_len(nm)], "String") {
+                return sn_ret_string
+            }
+            return sn_ret_none
+        }
+        ast::Type::RefType(n) => {
+            if n.inner.len() != 1 {
+                return sn_ret_none
+            }
+            match n.inner.get(0) {
+                ast::Type::PrimitiveType(p) => {
+                    if same(p.name[0..byte_len(p.name)], "str") {
+                        return sn_ret_str
+                    }
+                    return sn_ret_none
+                }
+                _ => {
+                    return sn_ret_none
+                }
+            }
+        }
+        ast::Type::UnitType(n) => {
+            return sn_ret_unit
+        }
+        _ => {
+            return sn_ret_none
+        }
+    }
+}
+
+// lit_neg reports whether a literal is written under a unary `-`: stage-0's
+// intLitMagOf looks through the sign, so `return -1` is a literal too.
+fn lit_neg(e: ast::Expr) -> bool {
+    match e {
+        ast::Expr::UnaryExpr(n) => {
+            if n.x.len() != 1 {
+                return false
+            }
+            let op = n.op[0..byte_len(n.op)]
+            if same(op, "-") {
+                return true
+            }
+            if same(op, "+") {
+                return lit_neg(n.x.get(0))
+            }
+            return false
+        }
+        _ => {
+            return false
+        }
+    }
+}
+
+// lit_mag is an integer literal's magnitude as stage-0's fit rule reads it, or
+// -1 when the expression is not a literal, or its magnitude does not fit the
+// i64 this file's arithmetic can hold (a `big` literal, or one above i64 max).
+fn lit_mag(e: ast::Expr) -> i64 {
+    match e {
+        ast::Expr::IntLit(n) => {
+            if n.big {
+                return -1
+            }
+            if n.value < 0 {
+                return -1
+            }
+            return n.value
+        }
+        ast::Expr::UnaryExpr(n) => {
+            if n.x.len() != 1 {
+                return -1
+            }
+            let op = n.op[0..byte_len(n.op)]
+            if same(op, "-") || same(op, "+") {
+                return lit_mag(n.x.get(0))
+            }
+            return -1
+        }
+        _ => {
+            return -1
+        }
+    }
+}
+
+// int_fits is litMag.fitsIn: a magnitude is representable inside the type's own
+// range, with the sign taken into account, so -1 is a u8 that does not fit and
+// 300 is a u8 that does not fit but an i32 that does.
+fn int_fits(mag: i64, neg: bool, id: i64) -> bool {
+    let bits = ret_bits(id)
+    if neg {
+        if !ret_signed(id) {
+            return false
+        }
+        if bits >= 64 {
+            return true
+        }
+        return mag <= 1 << (bits - 1)
+    }
+    if ret_signed(id) {
+        if bits >= 64 {
+            return true
+        }
+        return mag <= (1 << (bits - 1)) - 1
+    }
+    if bits >= 64 {
+        return true
+    }
+    return mag < 1 << bits
+}
+
+// span_of_expr is an expression's own span, which the trailing-expression form
+// reports E-TYPE-015 at (stage-0 uses f.Body.Expr.Span(), not the statement's,
+// so the newline terminator is not part of it).
+fn span_of_expr(e: ast::Expr) -> ast::Span {
+    match e {
+        ast::Expr::Ident(n) => {
+            return n.base.s
+        }
+        ast::Expr::IntLit(n) => {
+            return n.base.s
+        }
+        ast::Expr::FloatLit(n) => {
+            return n.base.s
+        }
+        ast::Expr::StringLit(n) => {
+            return n.base.s
+        }
+        ast::Expr::ByteStringLit(n) => {
+            return n.base.s
+        }
+        ast::Expr::InterpString(n) => {
+            return n.base.s
+        }
+        ast::Expr::BoolLit(n) => {
+            return n.base.s
+        }
+        ast::Expr::CharLit(n) => {
+            return n.base.s
+        }
+        ast::Expr::UnitLit(n) => {
+            return n.base.s
+        }
+        ast::Expr::ArrayLit(n) => {
+            return n.base.s
+        }
+        ast::Expr::TupleLit(n) => {
+            return n.base.s
+        }
+        ast::Expr::BinaryExpr(n) => {
+            return n.base.s
+        }
+        ast::Expr::UnaryExpr(n) => {
+            return n.base.s
+        }
+        ast::Expr::RefExpr(n) => {
+            return n.base.s
+        }
+        ast::Expr::DerefExpr(n) => {
+            return n.base.s
+        }
+        ast::Expr::CallExpr(n) => {
+            return n.base.s
+        }
+        ast::Expr::MethodCallExpr(n) => {
+            return n.base.s
+        }
+        ast::Expr::FieldExpr(n) => {
+            return n.base.s
+        }
+        ast::Expr::IndexExpr(n) => {
+            return n.base.s
+        }
+        ast::Expr::SliceExpr(n) => {
+            return n.base.s
+        }
+        ast::Expr::IfExpr(n) => {
+            return n.base.s
+        }
+        ast::Expr::MatchExpr(n) => {
+            return n.base.s
+        }
+        ast::Expr::BlockExpr(n) => {
+            return n.base.s
+        }
+        ast::Expr::ForExpr(n) => {
+            return n.base.s
+        }
+        ast::Expr::ClosureExpr(n) => {
+            return n.base.s
+        }
+        ast::Expr::AwaitExpr(n) => {
+            return n.base.s
+        }
+        ast::Expr::TryExpr(n) => {
+            return n.base.s
+        }
+        ast::Expr::TryCatch(n) => {
+            return n.base.s
+        }
+        ast::Expr::MoveExpr(n) => {
+            return n.base.s
+        }
+        ast::Expr::CastExpr(n) => {
+            return n.base.s
+        }
+        ast::Expr::AssignExpr(n) => {
+            return n.base.s
+        }
+        ast::Expr::RangeExpr(n) => {
+            return n.base.s
+        }
+        ast::Expr::TupleFieldExpr(n) => {
+            return n.base.s
+        }
+        ast::Expr::StructLit(n) => {
+            return n.base.s
+        }
+        ast::Expr::MacroCallExpr(n) => {
+            return n.base.s
+        }
+        ast::Expr::MacroRepeatExpr(n) => {
+            return n.base.s
+        }
+        ast::Expr::PanicExpr(n) => {
+            return n.base.s
+        }
+        ast::Expr::ComprehensionExpr(n) => {
+            return n.base.s
+        }
+    }
+}
+
+// emit_not_fit writes the E-TYPE-001 line stage-0 writes for a literal the
+// declared type cannot represent. The number goes through dnum because stage-0
+// prints the magnitude in decimal, whatever base the source spelled it in.
+fn emit_not_fit(sp: ast::Span, mag: i64, neg: bool, tname: &str) {
+    dumpio::put("d error ")
+    dumpio::put(ast::EType001)
+    dumpio::put(" ")
+    dumpio::span(sp)
+    dumpio::put(" ")
+    dumpio::put("\"integer literal ")
+    if neg {
+        dumpio::put("-")
+    }
+    dumpio::dnum(mag)
+    dumpio::put(" does not fit in ")
+    dumpio::put(tname)
+    dumpio::put("\"\n")
+}
+
+fn cannot_return(sp: ast::Span, vname: &str, dname: &str) {
+    let mut m: String = "cannot return "
+    m = m + vname
+    m = m + " from a function declared to return "
+    m = m + dname
+    emit(ast::EType015, sp, m)
+}
+
+// check_return_value decides one value at a declared return boundary. The
+// accept list is the measured one; anything else either reports the code
+// stage-0 reports or refuses.
+fn check_return_value(e: ast::Expr, sp: ast::Span, names: Scope, ret: i64) {
+    let vt = ty_of_expr(e, names)
+    if vt == ty_unit {
+        // stage-0 returns early on a unit value: () is the absence of a value.
+        return
+    }
+    if vt == ty_unknown {
+        refuse("a return value whose type the slice cannot see")
+    }
+    if ret == sn_ret_none {
+        refuse("a declared return type the slice cannot resolve")
+    }
+    if vt == ty_int || vt == ty_int64 {
+        if ret_is_int(ret) {
+            let m = lit_mag(e)
+            if m >= 0 {
+                let neg = lit_neg(e)
+                if !int_fits(m, neg, ret) {
+                    if neg {
+                        // stage-0 reports the fit failure at the literal; a
+                        // negated one has two spans to choose from, so this
+                        // slice refuses rather than guess.
+                        refuse("a negated return literal that does not fit")
+                    }
+                    emit_not_fit(span_of_expr(e), m, false, ret_name(ret))
+                }
+            }
+            return
+        }
+        if ret == sn_ret_char && vt == ty_int {
+            // char and i32 are one register: stage-0 accepts the pair.
+            return
+        }
+        cannot_return(sp, ty_name(vt), ret_name(ret))
+        return
+    }
+    if vt == ty_float {
+        if ret == sn_ret_f64 {
+            return
+        }
+        cannot_return(sp, ty_name(vt), ret_name(ret))
+        return
+    }
+    if vt == ty_str || vt == ty_string {
+        if ret == sn_ret_string || ret == sn_ret_str {
+            // &str -> String allocates a copy, String -> &str drops the
+            // capacity: both are coercions stage-0 accepts.
+            return
+        }
+        cannot_return(sp, ty_name(vt), ret_name(ret))
+        return
+    }
+    if vt == ty_bool {
+        if ret == sn_ret_bool {
+            return
+        }
+        cannot_return(sp, ty_name(vt), ret_name(ret))
+        return
+    }
+    if vt == ty_char {
+        if ret == sn_ret_char || ret == sn_ret_i32 {
+            return
+        }
+        cannot_return(sp, ty_name(vt), ret_name(ret))
+        return
+    }
+    refuse("a return value whose type the slice cannot see")
 }
 
 // check_binary applies stage-0's string rules to a binary expression whose
@@ -908,19 +1379,38 @@ fn bind_pattern(p: ast::Pattern, names: Scope, ty: i64) -> Scope {
     }
 }
 
-fn walk_block(b: ast::Block, names: Scope, fns: Vec[String], ars: Vec[i64]) {
+fn walk_block(b: ast::Block, names: Scope, fns: Vec[String], ars: Vec[i64], ret: i64) {
     let mut cur = names
     let mut i: i64 = 0
     while i < b.stmts.len() {
-        cur = walk_stmt(b.stmts.get(i), cur, fns, ars)
+        cur = walk_stmt(b.stmts.get(i), cur, fns, ars, ret)
         i = i + 1
     }
 }
 
-fn walk_stmt(s: ast::Stmt, names: Scope, fns: Vec[String], ars: Vec[i64]) -> Scope {
+// walk_body is walk_block plus the block-value rule: a body whose last statement
+// carries no `;` is the function's value, so it is the value a declared return
+// type has to accept. A nested block is walked without that rule, because its
+// value is an ordinary expression of the enclosing body.
+fn walk_body(b: ast::Block, names: Scope, fns: Vec[String], ars: Vec[i64], ret: i64) {
+    if ret != sn_ret_none && b.stmts.len() > 0 {
+        match b.stmts.get(b.stmts.len() - 1) {
+            ast::Stmt::ExprStmt(n) => {
+                if !n.semi && n.x.len() == 1 {
+                    check_return_value(n.x.get(0), span_of_expr(n.x.get(0)), names, ret)
+                }
+            }
+            _ => {
+            }
+        }
+    }
+    walk_block(b, names, fns, ars, ret)
+}
+
+fn walk_stmt(s: ast::Stmt, names: Scope, fns: Vec[String], ars: Vec[i64], ret: i64) -> Scope {
     match s {
         ast::Stmt::Block(n) => {
-            walk_block(n, names, fns, ars)
+            walk_block(n, names, fns, ars, ret)
             return names
         }
         ast::Stmt::LetStmt(n) => {
@@ -952,6 +1442,9 @@ fn walk_stmt(s: ast::Stmt, names: Scope, fns: Vec[String], ars: Vec[i64]) -> Sco
         ast::Stmt::ReturnStmt(n) => {
             if n.value.len() == 1 {
                 walk_expr(n.value.get(0), names, fns, ars)
+                if ret != sn_ret_none {
+                    check_return_value(n.value.get(0), n.base.s, names, ret)
+                }
             }
             return names
         }
@@ -960,10 +1453,10 @@ fn walk_stmt(s: ast::Stmt, names: Scope, fns: Vec[String], ars: Vec[i64]) -> Sco
                 walk_expr(n.cond.get(0), names, fns, ars)
             }
             if n.then.len() == 1 {
-                walk_block(n.then.get(0), names, fns, ars)
+                walk_block(n.then.get(0), names, fns, ars, ret)
             }
             if n.else_.len() == 1 {
-                walk_stmt(n.else_.get(0), names, fns, ars)
+                walk_stmt(n.else_.get(0), names, fns, ars, ret)
             }
             return names
         }
@@ -972,7 +1465,7 @@ fn walk_stmt(s: ast::Stmt, names: Scope, fns: Vec[String], ars: Vec[i64]) -> Sco
                 walk_expr(n.cond.get(0), names, fns, ars)
             }
             if n.body.len() == 1 {
-                walk_block(n.body.get(0), names, fns, ars)
+                walk_block(n.body.get(0), names, fns, ars, ret)
             }
             return names
         }
@@ -1068,7 +1561,14 @@ fn walk_fn(f: ast::FnDecl, fns: Vec[String], ars: Vec[i64]) {
         scope = bind(scope, p.name[0..byte_len(p.name)], ty_unknown)
         i = i + 1
     }
-    walk_block(f.body.get(0), scope, fns, ars)
+    // The declared return type is the one boundary the slice checks; a type it
+    // cannot resolve is not accepted, because a value crossing it would then go
+    // unchecked (see check_return_value).
+    let mut ret = sn_ret_none
+    if f.ret_type.len() == 1 {
+        ret = ret_id(f.ret_type.get(0))
+    }
+    walk_body(f.body.get(0), scope, fns, ars, ret)
 }
 
 // analyze walks the file and appends its diagnostics to dumpio's buffer.
@@ -1087,6 +1587,13 @@ pub fn analyze(f: ast::File) {
                 ars.push(n.params.len() as i64)
             }
             ast::Item::UseDecl(n) => {
+                // A `use` decides what a path names and whether the module
+                // exists at all: stage-0 loads it through pkg/modloader and
+                // reports E-MOD-NOTFOUND for a module that is not there. This
+                // slice resolves neither, so it must not accept the import -
+                // an empty item arm is exactly the silent accept the contract
+                // forbids.
+                refuse("a `use` declaration")
             }
             ast::Item::StructDecl(n) => {
                 refuse("a `struct` declaration")
@@ -1129,6 +1636,13 @@ pub fn analyze(f: ast::File) {
                 walk_fn(n, fns, ars)
             }
             ast::Item::UseDecl(n) => {
+                // A `use` decides what a path names and whether the module
+                // exists at all: stage-0 loads it through pkg/modloader and
+                // reports E-MOD-NOTFOUND for a module that is not there. This
+                // slice resolves neither, so it must not accept the import -
+                // an empty item arm is exactly the silent accept the contract
+                // forbids.
+                refuse("a `use` declaration")
             }
             ast::Item::StructDecl(n) => {
                 refuse("a `struct` declaration")

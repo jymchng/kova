@@ -5,14 +5,14 @@
 #
 # Measured over all 870 fixtures with both sides built from the tree (the driver
 # from `./kova build compiler/main.kova`, the reference from pkg/semadump) and
-# this file holding 11 names: 32 fixtures byte-identical, 11 permitted to
-# differ, 803 refused cleanly (exit 2 naming compiler/PARITY-SEMA.md, no block
-# on stdout), 24 outside the Kova parser (exit 2 naming compiler/PARITY.md),
-# 0 crashes. The 32+11+803+24 sums to the 870 fixtures, so the sweep accounts
-# for every file. The measurement is reproducible with
+# this file holding 1 name: 36 fixtures byte-identical, 1 permitted to differ,
+# 809 refused cleanly (exit 2 naming compiler/PARITY-SEMA.md, no block on
+# stdout), 24 outside the Kova parser (exit 2 naming compiler/PARITY.md),
+# 0 crashes. The 36+1+809+24 sums to the 870 fixtures, so the sweep accounts for
+# every file. The measurement is reproducible with
 # `go test ./pkg/harness -run TestSemaParityWholeCorpus -v`.
 #
-# Eleven names have been pruned in two rounds. The first five went when the
+# Twenty-one names have been pruned in four rounds. The first five went when the
 # analyzer grew from two diagnostics to six: the two literal-suffix fixtures
 # (E-TYPE-037, E-TYPE-043), the two argv builtin shape fixtures (E-CALL-092,
 # E-CALL-091) and test_debug_assert.kova, which was the false positive. The
@@ -21,28 +21,26 @@
 # string-operand rules (E-TYPE-007/009/010/012) and the compound-assignment rule
 # (E-TYPE-044) fire: test_string_minus.kova, test_string_plus_bool.kova,
 # test_string_plus_nonstring.kova, test_mixed_width_arith_str.kova,
-# compound_assign_float_bitwise.kova and compound_assign_str_ref.kova. They are
-# listed here only so the shrink is legible.
+# compound_assign_float_bitwise.kova and compound_assign_str_ref.kova.
 #
-# The divergence classes that remain are the analyzer capabilities still
-# missing, and each class belongs to a pending goal rather than to this list:
+# The fourth round is the declared-return-type boundary. Ten names left it: the
+# six module/`use` fixtures became clean refusals (an import needs the module
+# loader, so the analyzer refuses the item instead of importing nothing), and
+# four became *byte-identical* rather than permitted, because the slice now
+# carries stage-0's two return-boundary rules - E-TYPE-001 for an integer
+# literal the declared type cannot represent and E-TYPE-015 for a value it
+# cannot accept (pkg/sema/checker_exprs.go checkDeclaredReturn). The names are
+# kept here so the shrink stays legible.
 #
-#   silent accept (10) - the analyzer accepted a program stage-0 rejects, so its
-#   @DIAG body is empty where stage-0 reports one. Module/`use` resolution is
-#   unmodelled (compiler/sema.kova's two UseDecl arms are empty): facade.kova,
-#   use_tree/facade.kova, test_module_import_unknown_std.kova,
-#   test_module_imports_neg.kova, test_nested_std_unknown_module.kova,
-#   test_walk_std_unknown/x.kova. The rest are the declared-return-type rules the
-#   slice does not check: test_return_literal_out_of_range.kova,
-#   test_return_type_mismatch.kova, test_trailing_literal_out_of_range.kova and
-#   test_trailing_return_mismatch.kova. This is the class goal #129 makes the
-#   analyzer refuse until it can check it.
+# The one divergence that remains is a wrong code, not a silent accept, and it
+# belongs to a pending goal rather than to this list:
 #
 #   wrong code (1) - the driver reports E-CALL-114 "unknown function" where
 #   stage-0 reports the real rule: test_generic_ctor_ambiguous.kova
-#   (E-CTOR-002). Constructor resolution is not in the slice at all, and the
-#   builtin/std name tables behind E-CALL-114 are hand-written, which is
-#   goal #128.
+#   (E-CTOR-002, "cannot infer type arguments for `Ok()`"). Constructor
+#   resolution is not in the slice at all: `Ok`/`Err`/`Some`/`None` are enum
+#   variant constructors rather than functions, so the generated name tables
+#   behind E-CALL-114 cannot describe them.
 #
 # The list may only shrink: a name here that starts agreeing is reported by the
 # test as progress to prune, and a name here that stops parsing fails as a
@@ -53,14 +51,4 @@
 # remembered:
 #
 #   git ls-tree -r --name-only HEAD | grep -c '^tests/\(integration\|acceptance\)/.*\.kova$'
-tests/acceptance/program5_use_tree/facade.kova
 tests/integration/test_generic_ctor_ambiguous.kova
-tests/integration/test_module_import_unknown_std.kova
-tests/integration/test_module_imports_neg.kova
-tests/integration/test_nested_std_unknown_module.kova
-tests/integration/test_return_literal_out_of_range.kova
-tests/integration/test_return_type_mismatch.kova
-tests/integration/test_trailing_literal_out_of_range.kova
-tests/integration/test_trailing_return_mismatch.kova
-tests/integration/test_walk_std_unknown/x.kova
-tests/integration/use_tree/facade.kova

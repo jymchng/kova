@@ -83,6 +83,20 @@ the stage-0 rule that produces it rather than invented:
 | `E-TYPE-043` | the same file's `floatSuffix`: a float literal whose suffix is not `f32`/`f64` | the literal |
 | `E-CALL-092` | `pkg/sema/checker_calls.go`: `arg_count()` takes none, `arg(i)` takes exactly one | the call |
 | `E-CALL-091` | the same place: `arg(i)`'s index must be an integer | the call |
+| `E-TYPE-001` | `checkIntLitFits` (`pkg/sema/checker_exprs.go`): an integer literal a declared type cannot represent - `integer literal 300 does not fit in u8` | the literal |
+| `E-TYPE-015` | `checkDeclaredReturn` (same file): a value a declared return type cannot accept - `cannot return &str from a function declared to return i32` | the `return` statement, or the trailing expression |
+
+Two boundaries are refusals rather than rules, and both were silent accepts
+before: a `use` declaration (an import decides what a path names and whether the
+module exists at all - stage-0 loads it through `pkg/modloader` and reports
+`E-MOD-NOTFOUND` for a module that is not there, and this slice resolves neither
+the module nor the names it brings in), and a return value at a declared return
+type whose pair this slice cannot decide - a value whose type it cannot see, a
+declared type it cannot resolve (a path, a generic application, a `&T` other than
+`&str`, a tuple, an array, `i128`/`u128`/`f16`/`f128`), or a magnitude its `i64`
+arithmetic cannot hold. Refusing there is the whole point: an empty `@DIAG` body
+for a program stage-0 rejects reads exactly like an accepted program, and only a
+refusal can be told apart from it.
 
 Everything else refuses. That is the property this document exists to keep:
 `MODE sema` may only print a `@DIAG` body it earned, so a construct outside the
@@ -100,13 +114,14 @@ Measured by that test (`go test ./pkg/harness -run
 TestSemaParityWholeCorpus -v`), over all 870 fixtures:
 
 ```
-whole-corpus MODE sema: 32 of 870 fixtures byte-identical to stage-0,
-11 permitted to differ, 803 refused by the analyzer, 24 refused by the parser
+whole-corpus MODE sema: 36 of 870 fixtures byte-identical to stage-0,
+1 permitted to differ, 809 refused by the analyzer, 24 refused by the parser
 ```
 
 So the analyzer covers name resolution, the literal and builtin shape rules, the
-string-operand operator rules (`E-TYPE-007/009/010/012`) and the compound
-assignment rule (`E-TYPE-044`) - eleven codes in all - for the slice those 43
+string-operand operator rules (`E-TYPE-007/009/010/012`), the compound
+assignment rule (`E-TYPE-044`) and the declared-return-type boundary
+(`E-TYPE-001`, `E-TYPE-015`) - thirteen codes in all - for the slice those 43
 fixtures use, and refuses the rest rather than printing an empty `@DIAG` body it
 did not earn: 803 files hit a construct `compiler/sema.kova` does not model, and
 24 are outside the Kova *parser* (`compiler/PARITY.md`) and never reach semantic
@@ -123,17 +138,19 @@ rather than a guess:
 ```
 $ scripts/sema-corpus.py            # rebuilds both sides, then measures
 corpus=870 (stage-0 accepts 542, rejects 328)
-classification: diverge=11, refuse-analyzer=803, refuse-parser=24, same=32
+classification: diverge=1, refuse-analyzer=809, refuse-parser=24, same=36
 positives: same=21 diverge=0 refused=521
-negatives: same=11 diverge=11 refused=306
+negatives: same=15 diverge=1 refused=312
 refusal reasons (count, whether stage-0 accepts the fixture):
-   110 pos  a parameter type
-   101 pos  a `struct` declaration
-    57 pos  a `mod` declaration
-    46 neg  a type annotation
-    44 neg  a `struct` declaration
-    42 pos  a call through a qualified name or a type-argument list
-    36 pos  an `enum` declaration
+   102 pos  a parameter type
+    94 pos  a `struct` declaration
+    63 pos  a `use` declaration
+    52 pos  a `mod` declaration
+    45 neg  a type annotation
+    41 neg  a `struct` declaration
+    40 neg  a `mod` declaration
+    33 neg  a parameter type
+    31 pos  an `enum` declaration
     ...
 ```
 
@@ -152,12 +169,13 @@ catch-alls - one arm per AST variant, so a new construct gets its own line
 instead of joining "this expression" - and `--list <class>` names the fixtures
 behind a count.
 
-The 11 divergences are measured, not permitted by degree:
-`pkg/harness/testdata/sema_parity_divergences.txt` names each one, with the class
-it belongs to (10 silent accepts of programs stage-0 rejects, and 1 fixture where
-the driver reports `E-CALL-114 unknown function` instead of stage-0's
-`E-CTOR-002`). That list may only shrink, and a name on it that starts agreeing
-is logged as progress to prune - which is how the eleven names pruned so far were
+The 1 divergence is measured, not permitted by degree:
+`pkg/harness/testdata/sema_parity_divergences.txt` names it -
+`tests/integration/test_generic_ctor_ambiguous.kova`, where the driver reports
+`E-CALL-114 unknown function` instead of stage-0's `E-CTOR-002`, because variant
+constructors are not functions and the generated name tables cannot describe
+them. That list may only shrink, and a name on it that starts agreeing is logged
+as progress to prune - which is how the twenty-one names pruned so far were
 removed rather than forgotten: five by the six-diagnostic slice, and six more
 (the four string-operator fixtures and the two compound-assignment ones) when
 `check_binary`/`check_compound` were wired to the walkers and a `let` binding
