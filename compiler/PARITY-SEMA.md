@@ -69,6 +69,26 @@ d error E-TYPE-027 14:5-14:9@649-653 "recursive struct `Node` has infinite size 
 @@END
 ```
 
+## The diagnostics the analyzer can emit
+
+The slice in `compiler/sema.kova` is a slice, so the honest way to read the
+numbers below is to know exactly which rules it carries. Six, each copied from
+the stage-0 rule that produces it rather than invented:
+
+| code | stage-0 rule it reproduces | emitted at |
+| --- | --- | --- |
+| `E-TYPE-035` | a name in value position that no `let`, parameter, function, builtin or `pub fn` of `std` introduces | the name |
+| `E-CALL-114` | a call whose callee is a single-segment name that is no function and no builtin/std name | the callee |
+| `E-TYPE-037` | `pkg/sema/checker_helpers.go`'s `intSuffix`/`suffixType`: a literal whose suffix is not an integer (or `f32`/`f64`) type | the literal |
+| `E-TYPE-043` | the same file's `floatSuffix`: a float literal whose suffix is not `f32`/`f64` | the literal |
+| `E-CALL-092` | `pkg/sema/checker_calls.go`: `arg_count()` takes none, `arg(i)` takes exactly one | the call |
+| `E-CALL-091` | the same place: `arg(i)`'s index must be an integer | the call |
+
+Everything else refuses. That is the property this document exists to keep:
+`MODE sema` may only print a `@DIAG` body it earned, so a construct outside the
+slice stops the process with exit 2 and a message naming this file, never an
+empty body that a reader would mistake for "stage-0 found nothing".
+
 ## Where the two sides stand today
 
 The Kova side is `compiler/main.kova` in `MODE sema`, and
@@ -76,28 +96,29 @@ The Kova side is `compiler/main.kova` in `MODE sema`, and
 `tests/integration` and `tests/acceptance`, failing on the first divergence with
 the file, the line and the diagnostic.
 
-Measured at `97285a3` by that test (`go test ./pkg/harness -run
+Measured by that test (`go test ./pkg/harness -run
 TestSemaParityWholeCorpus -v`), over all 870 fixtures:
 
 ```
-whole-corpus MODE sema: 21 of 870 fixtures byte-identical to stage-0,
-22 permitted to differ, 803 refused by the analyzer, 24 refused by the parser
+whole-corpus MODE sema: 26 of 870 fixtures byte-identical to stage-0,
+17 permitted to differ, 803 refused by the analyzer, 24 refused by the parser
 ```
 
-So the analyzer covers name resolution for the slice those 43 fixtures use, and
-refuses the rest rather than printing an empty `@DIAG` body it did not earn:
-803 files hit a construct `compiler/sema.kova` does not model, and 24 are
-outside the Kova *parser* (`compiler/PARITY.md`) and never reach semantic
-analysis at all. Both refusals are exit 2 with no block on stdout, and the test
-fails if the message stops naming one of the two contract documents.
+So the analyzer covers name resolution plus those four literal/builtin rules for
+the slice those 43 fixtures use, and refuses the rest rather than printing an
+empty `@DIAG` body it did not earn: 803 files hit a construct
+`compiler/sema.kova` does not model, and 24 are outside the Kova *parser*
+(`compiler/PARITY.md`) and never reach semantic analysis at all. Both refusals
+are exit 2 with no block on stdout, and the test fails if the message stops
+naming one of the two contract documents.
 
-The 22 divergences are measured, not permitted by degree:
+The 17 divergences are measured, not permitted by degree:
 `pkg/harness/testdata/sema_parity_divergences.txt` names each one, with the class
-it belongs to (18 silent accepts of programs stage-0 rejects, 3 fixtures where
+it belongs to (16 silent accepts of programs stage-0 rejects, and 1 fixture where
 the driver reports `E-CALL-114 unknown function` instead of stage-0's
-`E-CALL-092`/`E-CALL-091`/`E-CTOR-002`, and 1 false positive where it rejects a
-program stage-0 accepts). That list may only shrink, and a name on it that
-starts agreeing is logged as progress to prune.
+`E-CTOR-002`). That list may only shrink, and a name on it that starts agreeing
+is logged as progress to prune - which is how the five names pruned by the
+six-diagnostic slice were removed rather than forgotten.
 
 ## What parity will mean when the analyzer is complete
 

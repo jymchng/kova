@@ -3,40 +3,45 @@
 # fixture the driver claims and fails on a divergence that is not named here, so
 # this is a permit-list measured at the commit below, not a wish-list.
 #
-# Measured over all 870 fixtures at 97285a3 with both sides built from the tree
-# (the driver from `./kova build compiler/main.kova`, the reference from
-# pkg/semadump) and this file holding 22 names: 21 fixtures byte-identical,
-# 22 permitted to differ, 827 refused cleanly (exit 2 naming
-# compiler/PARITY-SEMA.md, no block on stdout), 0 crashes. Two full sweeps on
-# that tree printed the same classification and the same 22 names, so none of
-# these entries is a flapping measurement.
+# Measured over all 870 fixtures with both sides built from the tree (the driver
+# from `./kova build compiler/main.kova`, the reference from pkg/semadump) and
+# this file holding 17 names: 26 fixtures byte-identical, 17 permitted to
+# differ, 803 refused cleanly (exit 2 naming compiler/PARITY-SEMA.md, no block
+# on stdout), 24 outside the Kova parser (exit 2 naming compiler/PARITY.md),
+# 0 crashes. The 26+17+803+24 sums to the 870 fixtures, so the sweep accounts
+# for every file. The measurement is reproducible with
+# `go test ./pkg/harness -run TestSemaParityWholeCorpus -v`.
 #
-# The divergence classes are the analyzer capabilities still missing, and each
-# class belongs to a pending goal rather than to this list:
+# Five names were pruned when the analyzer grew from two diagnostics to six: the
+# two literal-suffix fixtures (E-TYPE-037, E-TYPE-043), the two argv builtin
+# shape fixtures (E-CALL-092, E-CALL-091) and test_debug_assert.kova, which was
+# the false positive. They are listed here only so the shrink is legible:
+# tests/integration/test_int_suffix_unknown.kova,
+# tests/integration/test_float_literal_suffix_f128.kova,
+# tests/integration/test_argv_arity.kova,
+# tests/integration/test_argv_index_type.kova,
+# tests/integration/test_debug_assert.kova.
 #
-#   silent accept (18) - the analyzer accepted a program stage-0 rejects, so its
+# The divergence classes that remain are the analyzer capabilities still
+# missing, and each class belongs to a pending goal rather than to this list:
+#
+#   silent accept (16) - the analyzer accepted a program stage-0 rejects, so its
 #   @DIAG body is empty where stage-0 reports one. Module/`use` resolution is
 #   unmodelled (compiler/sema.kova's two UseDecl arms are empty): facade.kova,
 #   use_tree/facade.kova, test_module_import_unknown_std.kova,
 #   test_module_imports_neg.kova, test_nested_std_unknown_module.kova,
 #   test_walk_std_unknown/x.kova. The rest are type rules the slice does not
 #   check: compound_assign_float_bitwise.kova and compound_assign_str_ref.kova
-#   (E-TYPE-044), test_float_literal_suffix_f128.kova and
-#   test_int_suffix_unknown.kova (E-TYPE-043), the out-of-range literal and
-#   return-mismatch fixtures, and the string operator fixtures
-#   (test_string_minus, test_string_plus_bool, test_string_plus_nonstring,
-#   test_mixed_width_arith_str). This is the class goal #129 makes the analyzer
-#   refuse until it can check it.
+#   (E-TYPE-044), the out-of-range literal and return-mismatch fixtures, and the
+#   string operator fixtures (test_string_minus, test_string_plus_bool,
+#   test_string_plus_nonstring, test_mixed_width_arith_str). This is the class
+#   goal #129 makes the analyzer refuse until it can check it.
 #
-#   wrong code (3) - the driver reports E-CALL-114 "unknown function" where
-#   stage-0 reports the real rule: test_argv_arity.kova (E-CALL-092),
-#   test_argv_index_type.kova (E-CALL-091) and test_generic_ctor_ambiguous.kova
-#   (E-CTOR-002). The builtin/std name tables are hand-written, which is
+#   wrong code (1) - the driver reports E-CALL-114 "unknown function" where
+#   stage-0 reports the real rule: test_generic_ctor_ambiguous.kova
+#   (E-CTOR-002). Constructor resolution is not in the slice at all, and the
+#   builtin/std name tables behind E-CALL-114 are hand-written, which is
 #   goal #128.
-#
-#   false positive (1) - test_debug_assert.kova: the driver reports E-CALL-114
-#   for `debug_assert` while stage-0 accepts the program. Same hand-written
-#   table as the row above.
 #
 # The list may only shrink: a name here that starts agreeing is reported by the
 # test as progress to prune, and a name here that stops parsing fails as a
@@ -52,12 +57,7 @@
 tests/acceptance/program5_use_tree/facade.kova
 tests/integration/compound_assign_float_bitwise.kova
 tests/integration/compound_assign_str_ref.kova
-tests/integration/test_argv_arity.kova
-tests/integration/test_argv_index_type.kova
-tests/integration/test_debug_assert.kova
-tests/integration/test_float_literal_suffix_f128.kova
 tests/integration/test_generic_ctor_ambiguous.kova
-tests/integration/test_int_suffix_unknown.kova
 tests/integration/test_mixed_width_arith_str.kova
 tests/integration/test_module_import_unknown_std.kova
 tests/integration/test_module_imports_neg.kova

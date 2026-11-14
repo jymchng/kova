@@ -8,7 +8,7 @@
 // (exit 2, naming the contract) the moment it meets a construct it does not,
 // so a partial analyzer can never diff clean against stage-0.
 //
-// What the slice models, and the two diagnostics it can therefore produce:
+// What the slice models, and the six diagnostics it can therefore produce:
 //
 //	E-TYPE-035  undefined name <n>      a name read in value position that no
 //	                                    `let` binding, parameter or function in
@@ -16,6 +16,19 @@
 //	                                    builtin or a `pub fn` of std)
 //	E-CALL-114  unknown function <n>    a call whose callee is a single-segment
 //	                                    name that names no function at all
+//	E-TYPE-037  unknown integer type    a literal whose suffix is not one of
+//	            suffix "zz" in 42zz     stage-0's integer type suffixes
+//	E-TYPE-043  "f128" is not a float   a float literal whose suffix is not
+//	            literal suffix          `f32`/`f64`
+//	E-CALL-092  arg_count() takes no    a call to one of the argv builtins with
+//	            arguments               the wrong argument count
+//	E-CALL-091  arg() index must be an  a call to `arg` whose index is a literal
+//	            integer, but got &str   of a type that is not an integer
+//
+// The last four are not name resolution: they are the first type rules the
+// analyzer carries, and each one is reported exactly where stage-0 reports it
+// (the literal itself for the two suffix codes, the call's own span for the two
+// E-CALL codes), because a code with the wrong span is a divergence too.
 //
 // Everything else is outside the slice and refuses: `use`/`mod`-qualified
 // paths, generics, type annotations (a type reference is its own resolution
@@ -89,6 +102,156 @@ fn same(a: &str, b: &str) -> bool {
     return lexer::span_eq_text(a, 0, byte_len(a), b)
 }
 
+// ---- literal suffixes ----
+//
+// stage-0 types a literal from the suffix the author wrote and reports a suffix
+// it does not know at the literal itself, instead of quietly typing the literal
+// as if it were unsuffixed (pkg/sema/checker_exprs.go's IntLit and FloatLit
+// arms, with intSuffix/floatSuffix/suffixType from pkg/sema/checker_helpers.go).
+// The analyzer can apply the same rule without a type system, because the
+// parser keeps each literal's source text in `raw`.
+
+// base_digit reports whether c is a digit of `base`, or the '_' separator that
+// intSuffix also walks past. Inside a hex literal a-f are digits, which is what
+// keeps `0xFFu8`'s `u8` recognisable as a suffix.
+fn base_digit(c: i64, base: i64) -> bool {
+    if c == 95 {
+        return true
+    }
+    if c >= 48 && c <= 57 {
+        return (c - 48) < base || base == 16
+    }
+    if base == 16 {
+        if c >= 97 && c <= 102 {
+            return true
+        }
+        if c >= 65 && c <= 70 {
+            return true
+        }
+    }
+    return false
+}
+
+fn letter(c: i64) -> bool {
+    if c >= 97 && c <= 122 {
+        return true
+    }
+    if c >= 65 && c <= 90 {
+        return true
+    }
+    return false
+}
+
+// int_suffix mirrors intSuffix: skip the base prefix, then the first byte that
+// is neither a digit of that base nor '_' starts the suffix ("42zz" -> "zz",
+// "0xFFu8" -> "u8", "42" -> "").
+fn int_suffix(raw: &str) -> &str {
+    let n = byte_len(raw)
+    let mut i: i64 = 0
+    let mut base: i64 = 10
+    if n >= 2 {
+        if byte_at(raw, 0) as i64 == 48 {
+            let c1 = byte_at(raw, 1) as i64
+            if c1 == 120 || c1 == 88 {
+                base = 16
+                i = 2
+            }
+            if c1 == 111 || c1 == 79 {
+                base = 8
+                i = 2
+            }
+            if c1 == 98 || c1 == 66 {
+                base = 2
+                i = 2
+            }
+        }
+    }
+    while i < n {
+        if !base_digit(byte_at(raw, i) as i64, base) {
+            return raw[i..n]
+        }
+        i = i + 1
+    }
+    return ""
+}
+
+// float_suffix mirrors floatSuffix: walk back over the digits, separators and
+// exponent characters, and the run of letters before them is the suffix
+// ("1.5f128" -> "f128", "1.5" -> "", "1e10f64" -> "f64").
+fn float_suffix(raw: &str) -> &str {
+    let n = byte_len(raw)
+    let mut i: i64 = n - 1
+    while i >= 0 {
+        let c = byte_at(raw, i) as i64
+        if (c >= 48 && c <= 57) || c == 95 || c == 46 || c == 101 || c == 69 || c == 43 || c == 45 {
+            i = i - 1
+        } else {
+            let mut j: i64 = i
+            while j > 0 {
+                if !letter(byte_at(raw, j - 1) as i64) {
+                    break
+                }
+                j = j - 1
+            }
+            return raw[j..n]
+        }
+    }
+    return ""
+}
+
+// int_suffix_known is suffixType's integer half: an integer literal may carry
+// any of these and keeps its default type here (typing a suffixed literal is a
+// later slice's problem, not a diagnostic).
+fn int_suffix_known(suf: &str) -> bool {
+    if same(suf, "i8") || same(suf, "i16") || same(suf, "i32") || same(suf, "i64") {
+        return true
+    }
+    if same(suf, "isize") || same(suf, "usize") {
+        return true
+    }
+    if same(suf, "u8") || same(suf, "u16") || same(suf, "u32") || same(suf, "u64") {
+        return true
+    }
+    if same(suf, "f32") || same(suf, "f64") {
+        return true
+    }
+    return false
+}
+
+// float_suffix_known is the only two suffixes spec/03 section 2.4 gives a float
+// literal: `f16` and `f128` name types but are not literal suffixes.
+fn float_suffix_known(suf: &str) -> bool {
+    if same(suf, "f32") || same(suf, "f64") {
+        return true
+    }
+    return false
+}
+
+fn bad_int_suffix(raw: &str, suf: &str, sp: ast::Span) {
+    let mut m: String = "unknown integer type suffix \""
+    m = m + suf
+    m = m + "\" in literal "
+    m = m + raw
+    emit(ast::EType037, sp, m)
+}
+
+fn bad_float_suffix(raw: &str, suf: &str, sp: ast::Span) {
+    let mut m: String = "\""
+    m = m + suf
+    m = m + "\" is not a float literal suffix in "
+    m = m + raw
+    m = m + " (only f32 and f64 are), so the literal has type f64"
+    if same(suf, "f16") {
+        // The remedy is spelled out only when the suffix names a float type
+        // that exists: `f16` does, while `f128` resolves to `()` and
+        // `1.5 as f128` would not compile.
+        m = m + "; write "
+        m = m + raw[0..byte_len(raw) - byte_len(suf)]
+        m = m + " as f16 instead"
+    }
+    emit(ast::EType043, sp, m)
+}
+
 fn has(names: Vec[String], n: &str) -> bool {
     let mut i: i64 = 0
     while i < names.len() {
@@ -136,6 +299,15 @@ fn is_builtin(n: &str) -> bool {
         return true
     }
     if same(n, "assert") {
+        return true
+    }
+    if same(n, "debug_assert") {
+        return true
+    }
+    if same(n, "arg") {
+        return true
+    }
+    if same(n, "arg_count") {
         return true
     }
     if same(n, "len") {
@@ -315,8 +487,20 @@ fn walk_expr(e: ast::Expr, names: Vec[String], fns: Vec[String], ars: Vec[i64]) 
             if n.big {
                 refuse("an integer literal wider than i64")
             }
+            let suf = int_suffix(n.raw[0..byte_len(n.raw)])
+            if byte_len(suf) > 0 {
+                if !int_suffix_known(suf) {
+                    bad_int_suffix(n.raw[0..byte_len(n.raw)], suf, n.base.s)
+                }
+            }
         }
         ast::Expr::FloatLit(n) => {
+            let suf = float_suffix(n.raw[0..byte_len(n.raw)])
+            if byte_len(suf) > 0 {
+                if !float_suffix_known(suf) {
+                    bad_float_suffix(n.raw[0..byte_len(n.raw)], suf, n.base.s)
+                }
+            }
         }
         ast::Expr::StringLit(n) => {
         }
@@ -348,6 +532,38 @@ fn walk_expr(e: ast::Expr, names: Vec[String], fns: Vec[String], ars: Vec[i64]) 
     }
 }
 
+fn argv_index_type(a: ast::Expr, sp: ast::Span) {
+    let mut ty: &str = ""
+    match a {
+        ast::Expr::StringLit(_) => {
+            ty = "&str"
+        }
+        ast::Expr::BoolLit(_) => {
+            ty = "bool"
+        }
+        ast::Expr::CharLit(_) => {
+            ty = "char"
+        }
+        ast::Expr::UnitLit(_) => {
+            ty = "()"
+        }
+        ast::Expr::FloatLit(n) => {
+            if same(float_suffix(n.raw[0..byte_len(n.raw)]), "f32") {
+                ty = "f32"
+            } else {
+                ty = "f64"
+            }
+        }
+        _ => {
+        }
+    }
+    if byte_len(ty) > 0 {
+        let mut m: String = "arg() index must be an integer, but got "
+        m = m + ty
+        emit(ast::ECall091, sp, m)
+    }
+}
+
 fn walk_call(c: ast::CallExpr, names: Vec[String], fns: Vec[String], ars: Vec[i64]) {
     if c.callee.len() != 1 {
         refuse("a call without a callee")
@@ -365,6 +581,28 @@ fn walk_call(c: ast::CallExpr, names: Vec[String], fns: Vec[String], ars: Vec[i6
             }
             let ar = arity_of(fns, ars, s)
             if ar < 0 {
+                if same(s, "arg_count") {
+                    // stage-0 enforces the argv builtins' shapes where the
+                    // builtin is recognised (pkg/sema/checker_calls.go) and
+                    // reports at the call's own span, then returns a unit
+                    // literal - so the arguments are not checked afterwards.
+                    if c.args.len() != 0 {
+                        let m: String = "arg_count() takes no arguments"
+                        emit(ast::ECall092, c.base.s, m)
+                        return
+                    }
+                    return
+                }
+                if same(s, "arg") {
+                    if c.args.len() != 1 {
+                        let m: String = "arg(i) takes exactly one argument"
+                        emit(ast::ECall092, c.base.s, m)
+                        return
+                    }
+                    walk_expr(c.args.get(0), names, fns, ars)
+                    argv_index_type(c.args.get(0), c.base.s)
+                    return
+                }
                 if is_builtin(s) || is_std(s) {
                     // The builtin and std surfaces are checked by their own
                     // slices: their arity rules are not modelled here.
