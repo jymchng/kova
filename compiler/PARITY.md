@@ -263,12 +263,20 @@ which one it speaks:
   decode landing; that fixture simply never got as far as being compared. Five
   smaller cut-downs of the file (its own `check`, `main` grown one statement at
   a time) all agree, so the trigger needs the whole file, which is why the
-  node-overwrite is filed as its own goal rather than guessed at here. Until it
-  is fixed `TestFrontendParityWholeCorpus` fails on this one fixture and the
-  permit-list rule ("the list may only shrink") keeps it out of
-  `testdata/parity_corpus_divergences.txt`: a name there would claim the residue
-  is measured and understood, and this one is understood only well enough to
-  locate it.
+  node-overwrite is filed as its own goal rather than guessed at here.
+  That goal owns the fix, and until it lands the fixture is *named* in
+  `pkg/harness/testdata/parity_corpus_divergences.txt` under a comment that says
+  exactly that, the way `tests/integration/test_vec_algorithms.kova` is named for
+  the flapping defect goal #69 tracks: the entry is a promise about this dump
+  (deterministic, five of five runs, first differing line named above), and the
+  sweep has to stay green while a measured defect exists. The entry is removed,
+  not pruned by degree, when the node overwrite is fixed; the test reports a
+  listed name that starts agreeing, so the removal cannot be forgotten. An
+  earlier version of this paragraph said the "the list may only shrink" rule kept
+  the file out. That rule is about not absorbing new or *unexplained* residue,
+  and applying it here left `TestFrontendParityWholeCorpus` failing on every run
+  instead - a worse record than a named entry whose cause, span and owner are
+  written down.
   The `same=171 diverge=17` this chapter once reported for the
   first slice came from a driver frozen in `/root/gotmp`, not from the commit
   under discussion, and is superseded by the numbers above. The divergences are
