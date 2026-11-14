@@ -1,0 +1,9 @@
+while 0 0
+while 0 1 w
+while 1 0
+while 1 1 w
+if 1 t
+block 1 b
+for 0 1 f
+for 1 1 f
+arg 0

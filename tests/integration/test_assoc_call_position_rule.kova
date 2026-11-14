@@ -1,0 +1,69 @@
+// test_assoc_call_position_rule.kova - an associated function is spelled
+// `Type::item`, and that spelling works in every expression position.
+//
+// WHAT THIS PINS
+//
+// The same expression - `Vec::new[String]()` - is evaluated in six different
+// positions: a `while` body, an `if` body, a bare block, a `for` body, a call
+// argument, and a function's own statement level. Every one of them binds a
+// fresh, empty buffer (each `len()` on a newly constructed `Vec` prints 0
+// before the push and 1 after), so the six lines are what a reader gets if the
+// type name resolves in expression position at all, and a compile failure if it
+// does not.
+//
+// WHY SIX POSITIONS
+//
+// A withdrawn header elsewhere in this directory claimed the shape "is rejected
+// with `E-TYPE-035: undefined name Vec` inside a `while` body" and only
+// "compiles at a function's statement level in some files and not in others".
+// The measured reason for that disagreement is spelling, not position: the
+// claim was written against `Vec.new[String]()` - a dot - which is not a
+// spelling this language has. The dot form fails identically at every position
+// and in every file, with three errors, because `Vec` in operand position is an
+// undefined name, the receiver type is then unresolved, and the field lookup is
+// reported against the unknown type:
+//
+//   dot.kova:2:19: error[E-TYPE-035]: undefined name Vec
+//   dot.kova:2:22: error[E-CALL-109]: type ? has no field new
+//   dot.kova:2:27: error[E-TYPE-035]: undefined name String
+//
+// The double-colon form passes the same check with rc=0. The rule is not new:
+// spec/04-expressions.md 5.2 says an associated function "is called through the
+// type ... It has no receiver", and spec/02-grammar.md, spec/07-memory.md and
+// spec/08-runtime-abi.md all write `Vec::new[T]()`. So this fixture exists to
+// keep the six positions pinned to the spelling the specs already mandate, and
+// to keep the next reader from re-deriving the loop-body story from a dot.
+//
+// `arg 0` is the one line that differs from the others by design: it constructs
+// and calls `len()` on a buffer that is never pushed to, which also shows the
+// call nests inside a call argument rather than needing a `let`.
+fn main() {
+    let mut i = 0;
+    while i < 2 {
+        let mut a = Vec::new[String]();
+        println(f"while {i} {a.len()}");
+        a.push("w");
+        println(f"while {i} {a.len()} {a.get(0)}");
+        i = i + 1;
+    }
+
+    if i == 2 {
+        let mut b = Vec::new[String]();
+        b.push("t");
+        println(f"if {b.len()} {b.get(0)}");
+    }
+
+    {
+        let mut c = Vec::new[String]();
+        c.push("b");
+        println(f"block {c.len()} {c.get(0)}");
+    }
+
+    for k in 0..2 {
+        let mut d = Vec::new[String]();
+        d.push("f");
+        println(f"for {k} {d.len()} {d.get(0)}");
+    }
+
+    println(f"arg {Vec::new[String]().len()}");
+}

@@ -1,0 +1,28 @@
+// test_assoc_call_dot_spelling_rejected.kova - a type name is not a value, so
+// `Vec.new[String]()` (a dot) is rejected rather than treated as `Vec::new`.
+//
+// WHY THIS IS A NEGATIVE FIXTURE
+//
+// The dot form was reported as a loop-body bug: "`Vec.new[String]()` inside a
+// `while` body is rejected with `E-TYPE-035: undefined name Vec`". It is
+// rejected, but the position is irrelevant - the same three errors appear at a
+// function's statement level, in a block, and in every other file, and the fix
+// is to spell the call `Vec::new[String]()`, as spec/04-expressions.md 5.2
+// requires for an associated function ("called through the type ... It has no
+// receiver") and as spec/02-grammar.md, spec/07-memory.md and
+// spec/08-runtime-abi.md all write it.
+//
+// So this fixture pins the rejection itself. If the dot form is ever accepted -
+// as an alias, a method-call shorthand, or anything else - this test fails and
+// the change has to be argued against the specs instead of landing as an
+// accident of name resolution. The second and third errors are also part of the
+// current shape: the receiver type is unresolved, so the field lookup renders
+// its receiver as `?`, and the type argument is resolved as an expression
+// operand. The diagnostic here is honest about the cause (an undefined name)
+// but does not name the `::` rule; improving that wording is a diagnostic
+// change, not a language one, and it would update this file's expectation.
+fn main() {
+    let mut buf = Vec.new[String]();
+    buf.push("x");
+    println(f"{buf.len()}");
+}

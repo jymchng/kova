@@ -38,10 +38,20 @@
 // three numbers for all four trees - 1 allocation, 1 free, +12288 live bytes
 // (the buffer still holds the 512 strings pushed above, so the growth is
 // emphatically not zero). The shape that would put a fresh buffer in every
-// iteration cannot be measured at all yet: `Vec.new[String]()` inside a `while`
-// body is rejected with `E-TYPE-035: undefined name Vec`, while the identical
-// statement compiles at a function's statement level in some files and not in
-// others (tracked as its own defect), so there is no per-cycle buffer to count.
+// iteration does compile, and the reason this paragraph used to say it could
+// not is spelling: `Vec.new[String]()` is written with a dot, which this
+// language does not have, so it fails with three errors at every position and
+// in every file - `E-TYPE-035: undefined name Vec`, then `E-CALL-109: type ?
+// has no field new` against the now-unresolved receiver, then `E-TYPE-035:
+// undefined name String` for the type argument. With the double colon the
+// `while` body binds a fresh empty buffer on every pass; the six positions that
+// spelling works in (while, if, bare block, for, call argument, statement
+// level) are pinned by `test_assoc_call_position_rule.kova` next to this file.
+// What is still not measured here is the allocator deltas for that per-cycle
+// shape: the counters `gc_alloc_count()` / `gc_free_count()` / `gc_live_bytes()`
+// are `extern "C"` functions defined inside `std/runtime/gc.kova` and are not
+// callable from a program, so the numbers below are the ones this program's own
+// two buffers produce, not the ones a 100-cycle fresh-buffer loop would.
 // This paragraph used to claim "200 allocations, 200 frees and 0 bytes of
 // live-byte growth" plus three `-fsanitize=address` shapes reporting no
 // use-after-free; none of that reproduces here and it is withdrawn, not
