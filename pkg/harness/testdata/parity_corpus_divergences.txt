@@ -4,17 +4,20 @@
 # this is a permit-list measured at the commit below, not a wish-list.
 #
 # Measured over all 861 fixtures at 10be58d with both sides built from the tree
-# (`go build ./cmd/frontdump` and `./kova build compiler/main.kova`): 819
-# byte-identical, 16 listed below differ on every run, 2 of those 16 also flap
-# between runs, 24 refused on every run (counted, not listed), and the sweep took
-# 3.766s over 25 driver rounds. The same run reported
+# (`go build ./cmd/frontdump` and `./kova build compiler/main.kova`), with this
+# file holding 88 names at the time: 819 fixtures byte-identical, 16 permitted to
+# differ (2 of them unstable, goal #69), 24 refused cleanly, 25 driver rounds,
+# 3.766s. The same run reported
 #
 #   73 measured names now agree - progress, not a failure - prune them: ...
 #
-# and that is the direction this file is *supposed* to move in: 72 of those names
-# were pruned in the commit that recorded that line (the 73rd,
-# tests/integration/test_vec_algorithms.kova, is held back because it flaps -
-# judging it by one agreeing run would delete a name the next run needs). A
+# and that is the direction this file is *supposed* to move in: 88 - 73 = 15
+# names still did not agree, 72 of the 73 stale ones were pruned in the commit
+# that recorded that line, and the 73rd, tests/integration/test_vec_algorithms.kova,
+# is held back because it flaps - judging it by one agreeing run would delete a
+# name the next run needs. (This file's own history is why the count in
+# b5a3b2c's message, 87, is one short today: fb830e0 added the node-overwrite
+# entry afterwards, so the list held 88 when it was measured.) A
 # grammar landing must be able to agree with stage-0 without breaking the build,
 # so agreement is reported and pruned, never failed on; only a *new* divergence
 # (a name that is not here) fails, and so does a listed name whose fixture stops
