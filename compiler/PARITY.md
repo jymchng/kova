@@ -211,12 +211,39 @@ which one it speaks:
   the body-less `FnDecl` span), while one of those 13 --
   `tests/integration/test_compound_assign_deref.kova`, which now parses -- landed
   in the divergence column instead, the node-overwrite defect already filed as
-  its own goal. The
-  only fixture that still moves between runs is
-  `tests/integration/test_vec_algorithms.kova` — measured this turn, eight
-  consecutive runs of the driver on that one file produced six different dumps,
-  which is the known nondeterminism the caveat below tracks — so no count here
-  should be read as more exact than +/- one fixture. After the macro-body landing
+  its own goal. Two fixtures still move between runs on a driver built at that
+  base, so no count here should be read as more exact than +/- one fixture:
+  `tests/integration/test_vec_algorithms.kova` and
+  `tests/acceptance/program2_user_enums/main.kova`. Measured at `a217538` with
+  both sides built from the tree, eight consecutive `MODE both` runs of the
+  driver on the first file produced five distinct dumps, four of them
+  byte-identical to stage-0's one, and eight runs on the second also produced
+  five distinct dumps with four matching stage-0; over the whole corpus the same
+  driver classified the 861 files as `same=820 diverge=17 refused=24`, then as
+  `821/16/24`, then as `820/17/24` again, one row moving between `same` and
+  `diverge`, and one run in four classified
+  `tests/acceptance/program2_user_enums/main.kova` as `crash` with `signal 11`,
+  so the +/- one caveat covers the crash column too. The flap is diagnosed, and
+  it is not in the parser: `std/runtime/gc.kova`'s `gc_alloc` returned payload
+  slots whose bytes were never written, so a cold parse read what the previous
+  allocation had left there. Replacing only that one file — with the version
+  that zeroes the block it hands out — inside an otherwise `a217538` tree makes
+  both fixtures dump identically in 8 of 8 runs, each of them stage-0's, and
+  makes four consecutive corpus runs agree on `same=836 diverge=7 refused=24
+  crash=0` (the swap is measured with that commit's own compiler); so the counts
+  in this paragraph describe the pre-fix tree, and the caveat below records both
+  measurements.
+  A driver built from `a217538` reproduces the flap in two commands — one
+  reference hash, then six `MODE both` runs of one path piped through `md5sum`
+  (this tree's compiler builds a stable driver; the caveat below records that
+  difference rather than hiding it):
+
+  ```
+  printf 'MODE both\n%s\n' "$PWD/tests/acceptance/program2_user_enums/main.kova" | /path/to/frontdump | md5sum
+  for i in $(seq 6); do printf 'MODE both\n%s\n' "$PWD/tests/acceptance/program2_user_enums/main.kova" | /path/to/kfront 2>/dev/null | md5sum; done | sort | uniq -c
+  ```
+
+  After the macro-body landing
   the 24 refusals are the unwritten grammar: 3 expression-position forms (down
   from 16 -- 8 were macro bodies and 5 more were the pointer stores the `*`
   guard now parses), 6 literals whose decoded
@@ -385,27 +412,48 @@ which one it speaks:
   `S: 18:14-20:1@379-393` (the `1` of the first arm); with the change it passes.
 
   A caveat that matters for any harness built on this corpus, and for every
-  count quoted above: the driver's dump is not yet deterministic for some
-  fixtures. Running `kfront` on `tests/integration/test_vec_algorithms.kova`
-  still yields different dumps on successive runs - `Method: "get"` becomes
-  `Method: "acc"`, an `Op: "=="` becomes `Op: "ac"`, an `Ident` becomes an
-  `IntLit` - so a single corpus pass can report a fixture as byte-identical in
-  one run and divergent in the next, and no parity assertion over the full
-  corpus can be green while it stands. Measured at `ccad0f3` with the rebuilt
-  driver, that flapping count is exactly this one fixture: the two runs above
-  differ only in whether `test_vec_algorithms.kova` is classified `same` or
-  `diverge`, which is why the residue is quoted as 506-507 same and 66-67
-  diverging rather than as a single number.
+  count quoted above: on a driver built from `a217538`, whose
+  `gc_alloc` did not zero the block it returned, the dump is not deterministic
+  for two fixtures. Running such a `kfront` on
+  `tests/integration/test_vec_algorithms.kova` yields different dumps on
+  successive runs - `Method: "get"` becomes `Method: "acc"`, an `Op: "=="`
+  becomes `Op: "ac"`, an `Ident` becomes an `IntLit` - so a single corpus pass
+  can report a fixture as byte-identical in one run and divergent in the next,
+  and no parity assertion over the full corpus can be green while it stands.
+  Measured at `a217538` with both sides built from the tree, eight `MODE both`
+  runs of one path produced five distinct dumps on that fixture, four of them
+  stage-0's, and eight runs of `tests/acceptance/program2_user_enums/main.kova`
+  also produced five distinct dumps with four stage-0's - so the earlier reading
+  that this was "exactly this one fixture" (`ccad0f3`, one run) was one fixture
+  short, and the corpus it moves in is quoted as a range for that reason
+  (`820/17` and `821/16` in three runs over the 861 files at `a217538`).
 
   Its cause is *not* the conditionally-reassigned `let mut Vec` miscompile this
   chapter used to name: that host defect was found and fixed (the emitter
   registered a reassigned handle slot for release a second time in the assigning
   block's scope, so the block's exit freed the value the local still held), and
   the fixture above was re-measured afterwards at HEAD with a freshly built
-  driver - eight runs produced five distinct dumps, so the flapping survives the
-  fix and is a separate, still unidentified uninitialised or freed read. Until it
-  is found, quote a corpus count only together with the commit it was measured
-  on, twice in a row.
+  driver - eight runs produced five distinct dumps, so the flapping survived that
+  fix. It is identified now, and the read is in the allocator rather than in the
+  parser: `gc_alloc` returned `malloc`'d payload slots whose bytes were never
+  written, so a cold parse read whatever the previous allocation had left there
+  - the same defect the wrong-node notes below record from the other side, which
+  is also why neither AddressSanitizer (the bytes read belong to a live object)
+  nor a warm re-parse of the same path can see it. Zeroing the block `gc_alloc`
+  returns removes the symptom: at `a217538`, a driver whose only difference from
+  that commit is `std/runtime/gc.kova` dumps both fixtures identically in 8 of 8
+  runs, every one of them stage-0's, and four consecutive corpus runs agree on
+  `same=836 diverge=7 refused=24 crash=0` over the 867 files this tree carries
+  (two of them new fixtures, which is why that count is not over the same 861
+  files the paragraph above quotes). That swap is the extent of the claim: it
+  holds for the driver `a217538`'s compiler builds, and not as a statement about
+  every driver, because a driver compiled by *this* tree is stable on both
+  fixtures with either version of the file (6 of 6 identical runs each, all
+  stage-0's) - a read of undefined memory shows up as a function of the code the
+  driver's own emitter produced and of the heap it then walks, not of the
+  allocator's version alone. Counts measured before the fix are still quoted
+  with the commit they were measured on, and the +/- one fixture they carry is
+  an artefact of that allocator, not of the grammar.
 
   Two of the dump rules the corpus pinned down are worth naming, because both
   were invisible in the tree's shape and only a byte diff could show them. A
