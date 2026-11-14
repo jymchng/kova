@@ -1,0 +1,17 @@
+// tests/integration/test_static_private_same_module/main.kova - A private static
+// used by its own module and a `pub` static named from elsewhere both work
+// (chapter 05 §8).
+
+mod m
+
+// A root-module static is in the program-wide bare-name table, but it is still
+// private, so only this module may read it.
+static root_priv: i32 = 42
+
+fn main() {
+    println(m::get())
+    println(m::bump())
+    println(m::bump())
+    println(m::shared)
+    println(root_priv)
+}

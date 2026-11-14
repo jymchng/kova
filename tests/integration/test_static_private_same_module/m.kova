@@ -1,0 +1,21 @@
+// tests/integration/test_static_private_same_module/m.kova - The allowed half of
+// static visibility: a module reads and writes its own non-`pub` static.
+//
+// Every state static of the runtime (`std/runtime/gc.kova`, `io.kova`,
+// `format.kova`) and of the front end (`compiler/*.kova`) is private like this,
+// so a privacy check that reached inside the declaring module would break the
+// standard library.
+
+static f_n: i32 = 10
+static mut count: i32 = 0
+
+pub static shared: i32 = 7
+
+pub fn get() -> i32 {
+    return f_n
+}
+
+pub fn bump() -> i32 {
+    count = count + 1
+    return count
+}

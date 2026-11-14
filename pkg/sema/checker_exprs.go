@@ -1893,12 +1893,21 @@ func (c *checker) checkIdent(v *ast.Ident) Expr {
 			// A static is storage: the reference names the global, and the
 			// emitter loads or stores it. It has no stack slot, which is why
 			// the *Static travels on the var reference.
+			//
+			// `pub` governs whether another module may name it here, exactly
+			// as it does for a function or a constant (staticAccessible).
+			if !c.staticAccessible(sym.Static, name, v.S) {
+				return &UnitLit{SpanV: v.S}
+			}
 			return staticRef(sym.Static, v.S)
 		}
 	}
 	// A `static` is not a lexical binding, so the scope lookup above does not
 	// see it; it is a module item with one address for the whole run.
 	if s := c.lookupStatic(v.Path); s != nil {
+		if !c.staticAccessible(s, strings.Join(v.Path, "::"), v.S) {
+			return &UnitLit{SpanV: v.S}
+		}
 		return staticRef(s, v.S)
 	}
 	// If the path has multiple segments, look up by qualified path. The

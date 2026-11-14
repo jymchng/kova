@@ -3,6 +3,7 @@ package sema
 import (
 	"strings"
 
+	"github.com/kova/kova-compiler/pkg/ast"
 	"github.com/kova/kova-compiler/pkg/diagnostics"
 )
 
@@ -292,6 +293,58 @@ func staticRef(s *Static, span diagnostics.Span) Expr {
 		SpanV: span,
 		Var:   &LocalVar{Name: s.Name, Type: s.Type, IsMut: s.IsMut, Static: s, Span: span},
 	}
+}
+
+// staticUseKey identifies one use site of one static, so the privacy
+// diagnostic is emitted once per site even when an expression is checked more
+// than once (a compound assignment reads its target and writes it, `&S` builds
+// an address of the same name).
+type staticUseKey struct {
+	s    *Static
+	file string
+	off  int
+}
+
+// staticAccessible reports whether a use of the static `s`, written as
+// `written`, is allowed from the module currently being checked, and reports a
+// source-spanned diagnostic when it is not.
+//
+// It is constAccessible's rule applied to storage: a private static is not
+// reachable from a *different* module, whether it is written qualified
+// (`m::f_n`) or by a bare name that the program-wide table happens to hold (the
+// root module's statics are in that table whatever their visibility).
+//
+// This was the last item kind with no visibility check at all, which is what
+// made chapter 05 §8's "`pub` governs only whether another module may name it
+// at all" false: a child module declaring `static f_n: i32 = 10` without `pub`
+// and a root module reading `println(m::f_n)` type-checked clean and printed
+// 10, while the same shape for a private constant (`m::SECRET`) or function
+// (`m::hidden()`) was correctly `E-USE-PRIVATE`.
+//
+// A `pub` static, a static used inside the very module that declares it, and
+// any static whose declaring module cannot be determined are always allowed, so
+// a module's own state and every `pub` static keep working exactly as before -
+// which is why every state static of the runtime (`std/runtime/gc.kova`,
+// `io.kova`, `format.kova`) and of the front end (`compiler/*.kova`) can stay
+// private: each is read and written only by its own module.
+func (c *checker) staticAccessible(s *Static, written string, span diagnostics.Span) bool {
+	if s == nil || s.Decl == nil || s.Decl.Visibility == ast.VisPub {
+		return true
+	}
+	if c.cur == nil || s.Mod == nil || s.Mod.FullPath == c.cur.FullPath {
+		return true
+	}
+	key := staticUseKey{s: s, file: span.Start.File, off: span.Start.Offset}
+	if c.staticPrivateReported[key] {
+		return false
+	}
+	if c.staticPrivateReported == nil {
+		c.staticPrivateReported = make(map[staticUseKey]bool)
+	}
+	c.staticPrivateReported[key] = true
+	c.bag.Error(diagnostics.EUsePrivate, span, "static %s is private and cannot be accessed from module %s",
+		written, c.cur.FullPath)
+	return false
 }
 
 // lookupStatic finds a static by the written path, relative to the module the

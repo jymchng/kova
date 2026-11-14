@@ -554,6 +554,14 @@ static carries that declared type even when the reading module is checked
 first - one test (`tests/integration/test_static_same_name_across_modules`)
 pins both halves.
 
+A use that `pub` does not permit is `E-USE-PRIVATE`, exactly as for a constant, a
+function or a type: a static is an item like any other, so a `pub`-less static's
+storage is no more nameable from a sibling module than its declaration is -
+neither by its qualified path (`m::f_n`) nor by a bare name. The declaring module
+keeps full access to its own storage, `pub` statics stay reachable across
+modules, and `tests/integration/test_static_private_xmod` /
+`test_static_private_same_module` pin the rejected and the allowed halves.
+
 ## 9. Type aliases
 
 ```ebnf

@@ -1,0 +1,14 @@
+// tests/integration/test_static_private_xmod/main.kova - Negative test for a
+// private static reached across a module boundary (chapter 05 §8,
+// E-USE-PRIVATE).
+//
+// `f_n` is declared without `pub`, so naming it from the root module is
+// rejected exactly like a private constant, function or type. Before the check
+// this program type-checked clean and printed 10.
+
+mod m
+
+fn main() {
+    println(m::get())
+    println(m::f_n)
+}

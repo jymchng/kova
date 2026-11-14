@@ -242,6 +242,12 @@ type checker struct {
 	// expression resolved for a type annotation and again for the array
 	// literal) is reported once rather than once per visit.
 	constPrivateReported map[constUseKey]bool
+
+	// staticPrivateReported is the same record for a static read that reached
+	// across a module boundary. A static use is reported once per site, so an
+	// expression the checker visits twice (an assignment target that is also
+	// read, a `&S` operand) does not produce two diagnostics for one mistake.
+	staticPrivateReported map[staticUseKey]bool
 }
 
 // maxEnumMonoDepth bounds nested enum instantiation. A cycle declared in the

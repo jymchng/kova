@@ -1,0 +1,11 @@
+// tests/integration/test_static_private_xmod/m.kova - A module whose own state
+// is private.
+//
+// `f_n` is read and written only by this module, so it needs no `pub`; the root
+// module reading `m::f_n` is the mistake the fixture asserts on.
+
+static f_n: i32 = 10
+
+pub fn get() -> i32 {
+    return f_n
+}
