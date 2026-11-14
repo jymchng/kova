@@ -107,6 +107,39 @@ pub fn flush() {
     db_len = 0
 }
 
+// stash and unstash park the buffered bytes so a caller can emit something
+// else first and put them back afterwards.
+//
+// main.kova needs exactly that: the analyzer has to run *before* any output is
+// flushed (a refusal must leave the block unwritten) but its diagnostics belong
+// after the AST dump, so its text is stashed while the dump is produced.
+static st_buf: *u8 = 0 as *u8
+static st_len: i64 = 0
+static st_cap: i64 = 0
+
+pub fn stash() {
+    if db_len > st_cap {
+        st_buf = malloc(db_len as usize)
+        st_cap = db_len
+    }
+    let mut i: i64 = 0
+    while i < db_len {
+        (*(st_buf + i)) = *(db_buf + i)
+        i = i + 1
+    }
+    st_len = db_len
+    db_len = 0
+}
+
+pub fn unstash() {
+    let mut i: i64 = 0
+    while i < st_len {
+        byte((*(st_buf + i)) as i64)
+        i = i + 1
+    }
+    st_len = 0
+}
+
 // ind indents n spaces: the protocol indents two spaces per level.
 pub fn ind(n: i64) {
     // Two spaces per unit, the same unit frontdump's indent() uses: a value's

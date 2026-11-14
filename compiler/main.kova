@@ -28,16 +28,19 @@ mod ast;
 mod dump;
 mod dumpio;
 mod parser;
+mod sema;
 
 use std::io;
 use std::fs;
 
 extern "C" fn exit(code: i32);
 
-// Mode codes: 1 = tokens, 2 = ast, 3 = both (the default, as in stage-0).
+// Mode codes: 1 = tokens, 2 = ast, 3 = both (the default, as in stage-0),
+// 4 = sema (the semantic-parity protocol of compiler/PARITY-SEMA.md).
 const mode_tokens: i64 = 1
 const mode_ast: i64 = 2
 const mode_both: i64 = 3
+const mode_sema: i64 = 4
 
 // next_line is read_line_result without the Result in the caller's face: the
 // protocol has no way to ask for a line twice, so an I/O error ends the stream
@@ -62,6 +65,9 @@ fn mode_of(line: &str) -> i64 {
     }
     if lexer::span_eq_text(line, 5, n, "both") {
         return mode_both
+    }
+    if lexer::span_eq_text(line, 5, n, "sema") {
+        return mode_sema
     }
     return 0
 }
@@ -112,6 +118,45 @@ fn emit_parsed(mode: i64, path: String, src: String) {
     lexer::flush()
 }
 
+// emit_sema writes the sema block of compiler/PARITY-SEMA.md: one `d` line per
+// diagnostic the Kova analyzer found, in the order it found them.
+//
+// The order of the three steps is the whole point of the mode:
+//
+//  1. the file is parsed, because the analyzer walks the AST and a parse the
+//     parser's slice does not cover must refuse before any output exists;
+//  2. the analyzer runs and writes into dumpio's buffer, so the diagnostics are
+//     text that has not reached stdout yet - an analyzer that meets a construct
+//     outside its own slice exits 2 and the block is never written, which is
+//     how a partial analyzer is kept from diffing clean against stage-0;
+//  3. only then is the header written, the parked diagnostic text unstashed
+//     behind it, and @@END closed, so a reader sees either a whole block or
+//     nothing at all.
+//
+// A file with no diagnostics still gets its @@FILE / @DIAG / @@END block: an
+// accepted program and a program whose diagnostics were not reproduced are
+// different results, and only the empty body says the analyzer accepted it.
+fn emit_sema(path: String, src: String) {
+    // The lexer records the token stream the parser walks; parser::reset only
+    // sets its cursor over that record, so the lexing has to come first. This
+    // is the same order MODE ast uses.
+    lexer::lex(src)
+    parser::reset(src)
+    let f = parser::parse_file(path)
+    dumpio::reset()
+    sema::analyze(f)
+    dumpio::stash()
+    lexer::reset()
+    lexer::put("@@FILE ")
+    lexer::put(path)
+    lexer::put("\n@DIAG\n")
+    lexer::flush()
+    dumpio::unstash()
+    dumpio::flush()
+    lexer::put("@@END\n")
+    lexer::flush()
+}
+
 // emit_file reads one path and writes its block. A read failure is reported on
 // stderr and turns into exit status 1, with no block emitted.
 fn emit_file(mode: i64, path: String) -> bool {
@@ -123,6 +168,10 @@ fn emit_file(mode: i64, path: String) -> bool {
     let src = res.unwrap()
     if mode == mode_tokens {
         emit_tokens_only(path, src)
+        return true
+    }
+    if mode == mode_sema {
+        emit_sema(path, src)
         return true
     }
     emit_parsed(mode, path, src)

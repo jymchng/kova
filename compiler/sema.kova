@@ -1,0 +1,572 @@
+// sema.kova - the Kova semantic analyzer's first slice.
+//
+// compiler/PARITY-SEMA.md fixes the contract: for every fixture, the Kova
+// analyzer must print the same `d <severity> <code> <span> "<message>"` lines,
+// in the same order, that stage-0's diagnostics bag holds. This file is the
+// Kova side of that contract, and like compiler/parser.kova it is a *slice*:
+// it resolves names for the part of the grammar it models and **refuses**
+// (exit 2, naming the contract) the moment it meets a construct it does not,
+// so a partial analyzer can never diff clean against stage-0.
+//
+// What the slice models, and the two diagnostics it can therefore produce:
+//
+//	E-TYPE-035  undefined name <n>      a name read in value position that no
+//	                                    `let` binding, parameter or function in
+//	                                    the file introduces (and that is not a
+//	                                    builtin or a `pub fn` of std)
+//	E-CALL-114  unknown function <n>    a call whose callee is a single-segment
+//	                                    name that names no function at all
+//
+// Everything else is outside the slice and refuses: `use`/`mod`-qualified
+// paths, generics, type annotations (a type reference is its own resolution
+// problem), struct/enum/trait/impl/const/static/type items, patterns other
+// than a plain identifier binding, `match`, `for`, `loop`, closures, field and
+// index accesses, turbofish lists, and any call whose arity or callee shape a
+// later slice will have to check.
+//
+// The two rules that are not obvious:
+//
+//  1. Scope is lexical and dies at the end of the block that opened it, so the
+//     walker folds the binding list forward (`work_stmt` returns the scope the
+//     next statement sees) instead of pushing onto a shared `Vec`: a `Vec` is a
+//     handle, and pushing onto a handle another frame also holds is how a
+//     growable list acquires a stale pointer.
+//  2. A function's own name is in scope before its body (Kova allows a
+//     recursive call), and so is every other function in the file, which is why
+//     the names are collected in a first pass over the items.
+
+mod ast;
+mod dumpio;
+mod lexer;
+
+use std::io;
+
+extern "C" fn exit(code: i32);
+
+// refuse reports a construct outside the slice and stops the process. Nothing
+// has been flushed at this point - main.kova analyzes before it writes the
+// block - so a refused file prints no block at all, exactly as the parser's
+// refusal does.
+fn refuse(what: &str) {
+    let mut m: String = "kfront: the analyzer does not cover "
+    m = m + what
+    m = m + "; see compiler/PARITY-SEMA.md"
+    io::eprintln(m)
+    exit(2)
+}
+
+// ---- the diagnostics sink (compiler/PARITY-SEMA.md's `d` line) ----
+
+fn emit(code: ast::Code, sp: ast::Span, msg: String) {
+    dumpio::put("d error ")
+    dumpio::put(code)
+    dumpio::put(" ")
+    dumpio::span(sp)
+    dumpio::put(" ")
+    dumpio::desc(msg[0..byte_len(msg)])
+    dumpio::put("\n")
+}
+
+fn undef(name: &str, sp: ast::Span) {
+    let mut m: String = "undefined name "
+    m = m + name
+    emit(ast::EType035, sp, m)
+}
+
+fn unknown_fn(name: &str, sp: ast::Span) {
+    let mut m: String = "unknown function "
+    m = m + name
+    emit(ast::ECall114, sp, m)
+}
+
+// ---- names ----
+//
+// A scope is a flat `Vec[String]` of the names bound so far, innermost last.
+// Copying it on every binding keeps the walker free of shared mutable handles
+// and costs nothing on the sizes a fixture has.
+
+fn same(a: &str, b: &str) -> bool {
+    return lexer::span_eq_text(a, 0, byte_len(a), b)
+}
+
+fn has(names: Vec[String], n: &str) -> bool {
+    let mut i: i64 = 0
+    while i < names.len() {
+        let cand = names.get(i)
+        if same(cand[0..byte_len(cand)], n) {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+// bind returns the scope plus one more name. The result is a fresh `Vec`, never
+// the argument's buffer, so two scopes can never alias.
+fn bind(names: Vec[String], n: &str) -> Vec[String] {
+    let mut out: Vec[String] = Vec::new[String]()
+    let mut i: i64 = 0
+    while i < names.len() {
+        out.push(names.get(i))
+        i = i + 1
+    }
+    let s: String = n
+    out.push(s)
+    return out
+}
+
+// ---- what a bare name may refer to ----
+
+// is_builtin is stage-0's builtin dispatch (pkg/sema/checker_calls.go), the
+// names a program may call without declaring anything.
+fn is_builtin(n: &str) -> bool {
+    if same(n, "print") {
+        return true
+    }
+    if same(n, "println") {
+        return true
+    }
+    if same(n, "eprint") {
+        return true
+    }
+    if same(n, "eprintln") {
+        return true
+    }
+    if same(n, "panic") {
+        return true
+    }
+    if same(n, "assert") {
+        return true
+    }
+    if same(n, "len") {
+        return true
+    }
+    if same(n, "len_bytes") {
+        return true
+    }
+    if same(n, "byte_len") {
+        return true
+    }
+    if same(n, "byte_at") {
+        return true
+    }
+    if same(n, "gc_collect") {
+        return true
+    }
+    return false
+}
+
+// is_std is the `pub fn` surface of std/ (every module plus std/runtime/), the
+// functions stage-0 resolves because pkg/semadump analyzes a program against
+// the Kova-written runtime. pkg/harness/sema_std_surface_test.go re-derives this
+// list from std/ and fails when the two disagree, so it cannot rot silently.
+fn is_std(n: &str) -> bool {
+    if same(n, "append_string") {
+        return true
+    }
+    if same(n, "append_string_legacy") {
+        return true
+    }
+    if same(n, "bytes_to_string") {
+        return true
+    }
+    if same(n, "bytes_to_string_legacy") {
+        return true
+    }
+    if same(n, "describe") {
+        return true
+    }
+    if same(n, "eof") {
+        return true
+    }
+    if same(n, "eprint") {
+        return true
+    }
+    if same(n, "eprintln") {
+        return true
+    }
+    if same(n, "exists") {
+        return true
+    }
+    if same(n, "file_size") {
+        return true
+    }
+    if same(n, "gc_alloc") {
+        return true
+    }
+    if same(n, "gc_alloc_owned") {
+        return true
+    }
+    if same(n, "gc_unlink") {
+        return true
+    }
+    if same(n, "is_ascii") {
+        return true
+    }
+    if same(n, "is_valid_utf8") {
+        return true
+    }
+    if same(n, "map_errno_to_io_err") {
+        return true
+    }
+    if same(n, "mkdir") {
+        return true
+    }
+    if same(n, "print") {
+        return true
+    }
+    if same(n, "println") {
+        return true
+    }
+    if same(n, "primitive_is_numeric") {
+        return true
+    }
+    if same(n, "primitive_name") {
+        return true
+    }
+    if same(n, "primitive_size") {
+        return true
+    }
+    if same(n, "read_all") {
+        return true
+    }
+    if same(n, "read_line") {
+        return true
+    }
+    if same(n, "read_line_result") {
+        return true
+    }
+    if same(n, "read_to_string") {
+        return true
+    }
+    if same(n, "read_to_string_legacy") {
+        return true
+    }
+    if same(n, "remove") {
+        return true
+    }
+    if same(n, "rename") {
+        return true
+    }
+    if same(n, "utf8_char_count") {
+        return true
+    }
+    if same(n, "write_bytes") {
+        return true
+    }
+    if same(n, "write_string") {
+        return true
+    }
+    if same(n, "write_string_legacy") {
+        return true
+    }
+    return false
+}
+
+// arity_of is the declared parameter count of a function in this file, or -1
+// when the name is not one of them (a builtin, a std function, or unknown).
+fn arity_of(fns: Vec[String], ars: Vec[i64], n: &str) -> i64 {
+    let mut i: i64 = 0
+    while i < fns.len() {
+        let cand = fns.get(i)
+        if same(cand[0..byte_len(cand)], n) {
+            return ars.get(i)
+        }
+        i = i + 1
+    }
+    return -1
+}
+
+// ---- the walk ----
+
+fn single_path(id: ast::Ident) -> bool {
+    if id.turbofish_type_args.len() > 0 {
+        return false
+    }
+    if id.turbofish_args.len() > 0 {
+        return false
+    }
+    if id.path.len() != 1 {
+        return false
+    }
+    return true
+}
+
+fn walk_expr(e: ast::Expr, names: Vec[String], fns: Vec[String], ars: Vec[i64]) {
+    match e {
+        ast::Expr::Ident(n) => {
+            if !single_path(n) {
+                refuse("a qualified name or a type-argument list")
+            }
+            let nm = n.path.get(0)
+            let s = nm[0..byte_len(nm)]
+            if has(names, s) {
+                return
+            }
+            if arity_of(fns, ars, s) >= 0 {
+                return
+            }
+            if is_builtin(s) || is_std(s) {
+                return
+            }
+            undef(s, n.base.s)
+        }
+        ast::Expr::IntLit(n) => {
+            if n.big {
+                refuse("an integer literal wider than i64")
+            }
+        }
+        ast::Expr::FloatLit(n) => {
+        }
+        ast::Expr::StringLit(n) => {
+        }
+        ast::Expr::BoolLit(n) => {
+        }
+        ast::Expr::CharLit(n) => {
+        }
+        ast::Expr::UnitLit(n) => {
+        }
+        ast::Expr::BinaryExpr(n) => {
+            if n.l.len() == 1 {
+                walk_expr(n.l.get(0), names, fns, ars)
+            }
+            if n.r.len() == 1 {
+                walk_expr(n.r.get(0), names, fns, ars)
+            }
+        }
+        ast::Expr::UnaryExpr(n) => {
+            if n.x.len() == 1 {
+                walk_expr(n.x.get(0), names, fns, ars)
+            }
+        }
+        ast::Expr::CallExpr(n) => {
+            walk_call(n, names, fns, ars)
+        }
+        _ => {
+            refuse("this expression")
+        }
+    }
+}
+
+fn walk_call(c: ast::CallExpr, names: Vec[String], fns: Vec[String], ars: Vec[i64]) {
+    if c.callee.len() != 1 {
+        refuse("a call without a callee")
+    }
+    let callee = c.callee.get(0)
+    match callee {
+        ast::Expr::Ident(id) => {
+            if !single_path(id) {
+                refuse("a call through a qualified name or a type-argument list")
+            }
+            let nm = id.path.get(0)
+            let s = nm[0..byte_len(nm)]
+            if has(names, s) {
+                refuse("a call through a local binding")
+            }
+            let ar = arity_of(fns, ars, s)
+            if ar < 0 {
+                if is_builtin(s) || is_std(s) {
+                    // The builtin and std surfaces are checked by their own
+                    // slices: their arity rules are not modelled here.
+                } else {
+                    unknown_fn(s, id.base.s)
+                }
+            } else if ar != c.args.len() {
+                refuse("a call whose argument count differs from the declaration")
+            }
+        }
+        _ => {
+            refuse("a call whose callee is not a bare name")
+        }
+    }
+    let mut i: i64 = 0
+    while i < c.args.len() {
+        walk_expr(c.args.get(i), names, fns, ars)
+        i = i + 1
+    }
+}
+
+fn bind_pattern(p: ast::Pattern, names: Vec[String]) -> Vec[String] {
+    match p {
+        ast::Pattern::IdentPattern(n) => {
+            if n.is_wild {
+                refuse("a wildcard binding")
+            }
+            return bind(names, n.name[0..byte_len(n.name)])
+        }
+        _ => {
+            refuse("this pattern")
+            return names
+        }
+    }
+}
+
+fn walk_block(b: ast::Block, names: Vec[String], fns: Vec[String], ars: Vec[i64]) {
+    let mut cur = names
+    let mut i: i64 = 0
+    while i < b.stmts.len() {
+        cur = walk_stmt(b.stmts.get(i), cur, fns, ars)
+        i = i + 1
+    }
+}
+
+fn walk_stmt(s: ast::Stmt, names: Vec[String], fns: Vec[String], ars: Vec[i64]) -> Vec[String] {
+    match s {
+        ast::Stmt::Block(n) => {
+            walk_block(n, names, fns, ars)
+            return names
+        }
+        ast::Stmt::LetStmt(n) => {
+            if n.is_comptime {
+                refuse("a comptime binding")
+            }
+            if n.type_.len() > 0 {
+                refuse("a type annotation")
+            }
+            if n.pattern.len() != 1 {
+                refuse("a binding without a pattern")
+            }
+            if n.init.len() == 1 {
+                walk_expr(n.init.get(0), names, fns, ars)
+            }
+            return bind_pattern(n.pattern.get(0), names)
+        }
+        ast::Stmt::ExprStmt(n) => {
+            if n.x.len() == 1 {
+                walk_expr(n.x.get(0), names, fns, ars)
+            }
+            return names
+        }
+        ast::Stmt::ReturnStmt(n) => {
+            if n.value.len() == 1 {
+                walk_expr(n.value.get(0), names, fns, ars)
+            }
+            return names
+        }
+        ast::Stmt::IfStmt(n) => {
+            if n.cond.len() == 1 {
+                walk_expr(n.cond.get(0), names, fns, ars)
+            }
+            if n.then.len() == 1 {
+                walk_block(n.then.get(0), names, fns, ars)
+            }
+            if n.else_.len() == 1 {
+                walk_stmt(n.else_.get(0), names, fns, ars)
+            }
+            return names
+        }
+        ast::Stmt::WhileStmt(n) => {
+            if n.cond.len() == 1 {
+                walk_expr(n.cond.get(0), names, fns, ars)
+            }
+            if n.body.len() == 1 {
+                walk_block(n.body.get(0), names, fns, ars)
+            }
+            return names
+        }
+        ast::Stmt::AssignStmt(n) => {
+            if n.target.len() != 1 {
+                refuse("an assignment without a target")
+            }
+            let t = n.target.get(0)
+            match t {
+                ast::Expr::Ident(id) => {
+                    if !single_path(id) {
+                        refuse("an assignment through a qualified name")
+                    }
+                    let nm = id.path.get(0)
+                    let s = nm[0..byte_len(nm)]
+                    if !has(names, s) {
+                        if arity_of(fns, ars, s) >= 0 || is_builtin(s) || is_std(s) {
+                            refuse("an assignment whose target is not a local")
+                        }
+                        undef(s, id.base.s)
+                    }
+                }
+                _ => {
+                    refuse("an assignment to a place other than a name")
+                }
+            }
+            if n.value.len() == 1 {
+                walk_expr(n.value.get(0), names, fns, ars)
+            }
+            return names
+        }
+        _ => {
+            refuse("this statement")
+            return names
+        }
+    }
+}
+
+fn walk_fn(f: ast::FnDecl, fns: Vec[String], ars: Vec[i64]) {
+    if f.is_extern {
+        refuse("an extern declaration")
+    }
+    if f.generics.len() > 0 {
+        refuse("a generic function")
+    }
+    if f.where_clauses.len() > 0 {
+        refuse("a where clause")
+    }
+    if f.body.len() != 1 {
+        refuse("a function without a body")
+    }
+    let mut scope: Vec[String] = Vec::new[String]()
+    let mut i: i64 = 0
+    while i < f.params.len() {
+        let p = f.params.get(i)
+        if p.is_self || p.is_ref_self || p.is_mut_self {
+            refuse("a self parameter")
+        }
+        if p.default.len() > 0 {
+            refuse("a default parameter")
+        }
+        if p.type_.len() > 0 {
+            refuse("a parameter type")
+        }
+        scope = bind(scope, p.name[0..byte_len(p.name)])
+        i = i + 1
+    }
+    walk_block(f.body.get(0), scope, fns, ars)
+}
+
+// analyze walks the file and appends its diagnostics to dumpio's buffer.
+//
+// It writes nothing to stdout itself: main.kova flushes the buffer only after
+// the AST dump, so a refusal here still leaves the block unwritten.
+pub fn analyze(f: ast::File) {
+    let mut fns: Vec[String] = Vec::new[String]()
+    let mut ars: Vec[i64] = Vec::new[i64]()
+    let mut i: i64 = 0
+    while i < f.items.len() {
+        let it = f.items.get(i)
+        match it {
+            ast::Item::FnDecl(n) => {
+                fns.push(n.name)
+                ars.push(n.params.len() as i64)
+            }
+            ast::Item::UseDecl(n) => {
+            }
+            _ => {
+                refuse("this item")
+            }
+        }
+        i = i + 1
+    }
+    i = 0
+    while i < f.items.len() {
+        let it = f.items.get(i)
+        match it {
+            ast::Item::FnDecl(n) => {
+                walk_fn(n, fns, ars)
+            }
+            ast::Item::UseDecl(n) => {
+            }
+            _ => {
+                refuse("this item")
+            }
+        }
+        i = i + 1
+    }
+}
