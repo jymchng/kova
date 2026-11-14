@@ -224,7 +224,24 @@ generic arguments writes them **after** the argument list:
 index followed by a call and is not a method turbofish.
 
 An associated function is called through the type: `Type::new(args)`,
-`Vec::new[i32]()`. It has no receiver.
+`Vec::new[i32]()`. It has no receiver, so a `.` after the type is neither a
+field access nor a method call (§6.1): a type name is not a value. An associated
+item MUST be reached with `::`, and the dot spelling is rejected with one
+`E-TYPE-046` reported at the type name, naming the member and the spelling to
+use — `` `Vec` is a type, not a value: `Vec.new` is not a field access - an
+associated item is reached with `::`, so write `Vec::new` ``. The called
+spelling (`Vec.len()`, `Vec.new()`) gets the parallel sentence — "is not a
+method call" — because a bracket-free call parses as a method call; the code,
+the position and the rule are the same, and exactly one finding is reported
+(the receiver is not checked again, so no `E-TYPE-035` or `E-CALL-109` follows
+it). Associated constants follow the same spelling (`i64::MAX`, `i32::MIN`,
+chapter 05 §7.2), as does an associated type named through its owner
+(`Self::Item`, chapter 05 §5).
+
+The rule is about the name being a *type*, not about the member, so it never
+outranks a value: a local, static, function or constant spelled like a type (a
+local `let Vec = S { n: 1 };` followed by `Vec.n`) makes the dot an ordinary
+field access on that value, exactly as it would for any other name.
 
 ### 5.3 Callable values
 
@@ -704,6 +721,7 @@ The principal expression diagnostics are:
 | `E-TYPE-012` | operands are not comparable |
 | `E-TYPE-021` | `if`/`while` condition is not `bool` |
 | `E-TYPE-023` | `if` branches have mismatched types |
+| `E-TYPE-046` | a type name is not a value: an associated item is reached with `::`, not `.` |
 | `E-MATCH-001` | match arm result type mismatch |
 | `E-MATCH-004` | match guard is not `bool` |
 | `E-EXPR-EMPTY` | `while`/`loop`/valueless `for` used as a value |

@@ -547,6 +547,11 @@ expression position the angle form is only recognized after `::`, which is why
 (`Ok::<>(1)` is an error), and two lists on one constructor (`Ok[i32]::<i32>`)
 are an error rather than a silent choice between them.
 
+A `.` after a type name is not a path continuation: the member there is an
+associated item, which is reached with `::`, so `Vec.new()` is not a call and
+`Vec.new` is not a field access (chapter 04 §5.2 reports both with
+`E-TYPE-046`).
+
 The parser commits a `[` to a turbofish only when the bracket contains
 type-like tokens and is followed by `(`, or when the path's last segment starts
 with an upper-case letter and the bracket is followed by a struct literal, a

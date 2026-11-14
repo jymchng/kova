@@ -4199,6 +4199,19 @@ struct and passes the value, for `&self` / `&mut self` it forwards the data
 pointer itself as the address. Each spelling therefore behaves the same whether
 the call is dispatched statically or through a `dyn Trait`.
 
+**An associated function has no receiver.** A function declared in an `impl`
+without a `self` parameter belongs to the type rather than to a value, so it is
+called through the type: `Stack::new()`, `Vec::new[i32]()`. The dot spelling is
+neither a call nor a field access — a type name is not a value — and is rejected
+with `E-TYPE-046`, which names the member and the spelling to use (*`Vec` is a
+type, not a value: `Vec.new` is not a field access - an associated item is
+reached with `::`, so write `Vec::new`*); `Vec.len()` gets the parallel "is not
+a method call" sentence. The associated constants of the primitive integer types
+already worked this way (`i64::MAX`, [Associated
+constants](#associated-constants-max--min)). A value whose name is spelled like a
+type still wins, so `Vec.n` on a local named `Vec` is an ordinary field access,
+not this diagnostic.
+
 **The diagnostic names the type the program wrote.** `p.missing()` on a
 `&Rect` reports ``unknown method missing on type &Rect`` (`E-CALL-116`) - the
 pointee the lookup used internally is an implementation detail and blaming it
