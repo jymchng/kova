@@ -127,12 +127,12 @@ The Kova side is `compiler/main.kova` in `MODE sema`, and
 the file, the line and the diagnostic.
 
 Measured by that test (`go test ./pkg/harness -run
-TestSemaParityWholeCorpus -v`), over all 872 fixtures:
+TestSemaParityWholeCorpus -v`), over all 872 fixtures at `a791c9d`:
 
 ```
-whole-corpus MODE sema: 36 of 872 fixtures byte-identical to stage-0,
-1 permitted to differ, 811 refused by the analyzer, 24 refused by the parser,
-43.448s; every listed name still diverges
+whole-corpus MODE sema: 61 of 872 fixtures byte-identical to stage-0,
+0 permitted to differ, 787 refused by the analyzer, 24 refused by the parser,
+46.082s; every listed name still diverges
 ```
 
 (The corpus was 870 files for every measurement before `fbd1f9c`; the two
@@ -143,9 +143,10 @@ analyzer.)
 So the analyzer covers name resolution, the literal and builtin shape rules, the
 string-operand operator rules (`E-TYPE-007/009/010/012`), the compound
 assignment rule (`E-TYPE-044`) and the declared-return-type boundary
-(`E-TYPE-001`, `E-TYPE-015`) - thirteen codes in all - for the slice those 37
-non-refused fixtures use, and refuses the rest rather than printing an empty
-`@DIAG` body it did not earn: 811 files hit a construct `compiler/sema.kova`
+(`E-TYPE-001`, `E-TYPE-015`) - sixteen codes in all, listed in the count
+section below - for the slice those 61 non-refused fixtures use, and refuses the
+rest rather than printing an empty `@DIAG` body it did not earn: 787 files hit a
+construct `compiler/sema.kova`
 does not model, and 24 are outside the Kova *parser* (`compiler/PARITY.md`) and
 never reach semantic analysis at all. Both refusals are exit 2 with no block on
 stdout, and the test fails if the message stops naming one of the two contract
@@ -229,40 +230,93 @@ wrong code (`E-CALL-114` for `E-CTOR-002`).
 
 ### How many diagnostic codes each side has
 
-Three counts, each with its own definition, because the numbers this goal was
-written against (157, 278, 2) do not reproduce and a count whose definition is
-unstated cannot be checked:
+Three counts, each stated with the definition it is counted under and a
+one-liner that reproduces it, because goals #131, #134 and #138 quote three
+different numbers for the same corpus and a count whose definition is unstated
+cannot be checked:
 
-* **stage-0 over the corpus: 160 distinct codes.** 401 diagnostic lines across
-  328 files (which is the 328 rejects exactly), and 160 distinct codes on them -
-  156 `E-` and 4 `W-` (`W-LET-EXHAUST`, `W-MATCH-001`, `W-MATCH-002`,
-  `W-WITH-UNUSED`). Read the code out of field 3 of a `d` line: five `note`
-  lines carry no code (the field is empty), so a naive `sort -u | wc -l` over
-  that field prints 161.
+* **stage-0 over the corpus: 160 distinct codes.** A *distinct code* is a
+  distinct token in field 3 of a `d` line, which is where a code sits in
+  `d <severity> <code> <span> "<message>"`. The corpus produces 401 such lines
+  (388 `error`, 8 `warning`, 5 `note`) across 328 files, which is the 328
+  rejects exactly, and 160 distinct codes on them - 156 `E-` and 4 `W-`
+  (`W-LET-EXHAUST`, `W-MATCH-001`, `W-MATCH-002`, `W-WITH-UNUSED`).
 * **the registry: 350 codes**, 343 error and 7 warning, which is the `Total`
   row `spec/09-diagnostics.md` prints and the length of
-  `pkg/diagnostics/registryEntries`; every one of the 160 is a registered code.
-* **the analyzer: 13 codes.** The table in "The diagnostics the analyzer can
-  emit" above, counted as the distinct `ast::E...` constants
-  `compiler/sema.kova` passes to `emit`.
+  `pkg/diagnostics/registryEntries`; every one of the 160 is a registered code,
+  checked as a set difference rather than by eye, so 190 registered codes are
+  never produced by this corpus.
+* **the analyzer: 16 codes**, the `ast::E...` constants `compiler/sema.kova`
+  names: `E-CALL-091/092/112/114`,
+  `E-TYPE-001/007/009/010/012/014/015/027/035/037/043/044`. Fifteen are
+  arguments to `emit`; `E-TYPE-001` is written by the hand-rolled
+  `emit_not_fit`, which is why "passes it to `emit`" is one short of the file's
+  real reach and "names" is the definition that counts.
 
 ```
 $ { printf 'MODE sema\n'; find tests/integration tests/acceptance -name '*.kova' -type f | sort; } \
     | semadump | awk '$1 == "d" && $3 ~ /^[EW]-/ {print $3}' | sort -u | wc -l
 160
+$ { printf 'MODE sema\n'; find tests/integration tests/acceptance -name '*.kova' -type f | sort; } \
+    | semadump | awk '$1 == "d" {print $3}' | sort -u | wc -l
+165
 $ grep -c '{Code: ' pkg/diagnostics/codes.go
 350
-$ grep -oE 'ast::E[A-Za-z0-9]+' compiler/sema.kova | grep -v '^ast::Expr$' | sort -u | wc -l
-13
+$ grep -oE 'ast::E[A-Za-z]+[0-9]{3}' compiler/sema.kova | sort -u | wc -l
+16
 ```
+
+The second line is the naive count, and it is 165 rather than 160: five `note`
+lines carry no code, so their field 3 is the span, and the five distinct spans
+add five tokens. The analyzer line needs `[0-9]{3}` in the pattern - the older
+spelling `ast::E[A-Za-z0-9]+` also matches `ast::EnumDecl` and prints one more
+than the file has codes (17 today and 13 at `16c68ce`, for 16 and 12 real
+codes).
 
 The `-type f` is load-bearing: `find ... -name '*.kova'` alone prints 873
 paths, because `tests/integration/test_module_read_error/child.kova` is a
 *directory*, and a batched driver reports "is a directory" for it while the
 corpus is 872 files - the same off-by-one a total hides.
 
-**What has moved since, item by item.** Diffing those 870 rows against today's
-872 gives 21 fixtures changing class, none of them backwards:
+#### Why the first count is 160 and not 100
+
+Goal #138 was written to correct "160" down to "100 distinct codes ... 98 `E-`
+codes plus 2 `W-MATCH`", measured at `83f5b8b`. That measurement does not
+reproduce, at `83f5b8b` or at `a791c9d`: with `cmd/semadump` built from each of
+the two commits and fed the same `MODE sema` batch, both give 401 `d` lines,
+328 files with at least one diagnostic and **160 distinct codes**, 156 `E-` and
+4 `W-`, prefix for prefix the same. Goal #134's 160 was the number that was
+right.
+
+The 100 is a truncated prefix histogram rather than a second measurement. The
+corpus has 31 `E-<area>`/`W-<area>` prefixes; #138 lists twelve, ten of whose
+counts match today's exactly (31 `E-CALL`, 30 `E-TYPE`, 7 `E-ENUM`, 6 `E-NAME`,
+6 `E-PARSE`, 4 `E-CTOR`, 4 `E-MATCH`, 4 `E-META`, 3 `E-CONV`, 2 `W-MATCH`),
+undercounts two (`E-CONST` 2 for 7, `E-MOD` 1 for 4) and drops nineteen - 52
+codes, 50 `E-` plus `W-LET` and `W-WITH`. That closes the gap instead of
+leaving it open: 98 + 50 + 5 + 3 = 156 `E-` and 2 + 2 = 4 `W-`, which is the
+measured total.
+
+The other two numbers in the two goals are stale in opposite directions, so each
+is stated with the commit it was taken at: the registry is 350 codes, not the
+278 `#134` quotes (`grep -c '{Code: ' pkg/diagnostics/codes.go`), and the
+analyzer's reach was 2 at `dc88ac0` (`E-TYPE-035`, `E-CALL-114`), 6 at
+`83f5b8b` (the six `#138` quotes: `E-CALL-091/092/114`,
+`E-TYPE-035/037/043`) and is 16 at `a791c9d`.
+
+The classification `#138` asks to confirm unchanged has moved too, in the
+direction the contract wants: 61 of 872 fixtures byte-identical to stage-0, 0
+permitted to differ, 787 refused by the analyzer and 24 by the parser, against
+the 26/17/803/24 it expected. `scripts/sema-corpus.py` splits the same run as
+positives `same=39 diverge=0 refused=505` and negatives `same=22 diverge=0
+refused=306` over a corpus of 544 accepted and 328 rejected fixtures. The
+542/328 split `#134` measured at `97285a3` is the stable part; the corpus has
+since grown by the two `fbd1f9c` fixtures and the internal split is what each
+slice moves.
+
+**What has moved since, item by item.** Diffing those 870 rows against the 872
+at `16c68ce` gives 21 fixtures changing class, none of them backwards (the type
+representation below moves the totals again, to 61/787):
 
 | movement | count | fixtures |
 | --- | --- | --- |
