@@ -930,6 +930,23 @@ filed symptom - three bindings report `undefined name v2`, five report `v2`,
 `v3`, `v4` - so a test over these programs fails on the filed symptom and passes
 on the tree. `pkg/harness/sema_scope_test.go` is that test.
 
+One cross-reference belongs here because no other file carries it: the scope list
+and the type lattice are built by a single call. `bind_pattern` (:2364 at
+`06f587e` and at `97a071e`, the statement walker's only caller of `bind` at
+:1070 - the other caller is the `fn` parameter loop at :2755) supplies both the
+copied name list and its type, and the type it is handed is `ty_of_expr`'s
+(:1163), so the correction goal #140 describes - passing `ty_of_expr(init,
+names)` into the binding instead of `ty_unknown` - is an edit to the same
+`bind_pattern` -> `bind` call the scope list is built by. A change to `bind`'s
+copy loop, to its parameters, or to the order it fills `names`/`tname`/`tcls`
+therefore moves the lattice along with the list, and
+`TestSemaScopeKeepsEveryBinding` and `TestSemaScopeReportsOnlyTheMissingName`
+are the only assertion either layer has: whichever edit lands first must re-run
+both. They landed apart here - the feed is `031d2dd`, five commits after
+`97285a3`, and it changed `bind_pattern`'s argument rather than `bind`'s loop -
+so that sequencing was luck rather than a rule, and the next commit that does
+touch the loop has to carry the lattice change with it.
+
 ## What parity will mean when the analyzer is complete
 
 The contract above is the whole criterion: when every fixture is either
@@ -969,7 +986,11 @@ asserted in the file rather than described in this one:
    (`frontend_parity_test.go:42`), and `runSemaDriver` (`:163-172`) feeds one
    path per process on stdin (`MODE sema\n<abs path>`, `:167`), which is why a
    refusal is attributed to its own file instead of to a stream that went wrong
-   earlier. 872 fixtures today, accounted for as `62 + 0 + 786 + 24`.
+   earlier. 872 fixtures, accounted for as `61 + 0 + 787 + 24` at `97a071e` - the
+   commit the floor below is measured at - as `62 + 0 + 786 + 24` once the
+   constructor rule of "The prelude constructors" is in the tree, and as
+   `79 + 0 + 769 + 24` with the `match` rules of "Measured: `match` arms, guards
+   and patterns"; the corpus is 872 in all three.
 3. **A divergence fails unless it is measured, and a measured name cannot
    silently become a refusal.** `:205-210` fails on the first differing `@DIAG`
    line, quoting the stage-0 line, the analyzer line and both body lengths
@@ -988,7 +1009,9 @@ The non-vacuity guard is the fifth property, and it is the one that had gone
 stale: `semaParityMinCompared` stood at `32` while 61 fixtures were agreeing, so
 29 fixtures could have dropped out of the comparison without the sweep saying
 anything, in a constant whose comment claimed four fixtures of headroom. It now
-trails the measured count by four again (`58` against `62`, `:80`), because the
+trails the measured count by four again (`57` against `61` at `97a071e`, `:80`;
+the constructor and `match` landings described below move it to `58` against
+`62` and `75` against `79` when their code lands), because the
 floor is the only guard against the one direction the rest of the file cannot
 see: a fixture that was compared and is now *refused* is not in the permit list,
 so nothing else notices the sweep getting smaller. The accounting check
@@ -996,10 +1019,15 @@ so nothing else notices the sweep getting smaller. The accounting check
 empty-comparison check (`:256-258`), the corpus-size check (`:113-115`) and the
 wall-clock ceiling (`:89`, `:285-288`) are unchanged. The sweep is green at the
 new floor: `go test ./pkg/harness -run TestSemaParityWholeCorpus -count=1 -v`
--> `whole-corpus MODE sema: 62 of 872 fixtures byte-identical to stage-0, 0
-permitted to differ, 786 refused by the analyzer, 24 refused by the parser,
-44.507s; every listed name still diverges`, `ok
-github.com/kova/kova-compiler/pkg/harness 50.493s`.
+-> `whole-corpus MODE sema: 61 of 872 fixtures byte-identical to stage-0, 0
+permitted to differ, 787 refused by the analyzer, 24 refused by the parser,
+46.649s; every listed name still diverges`, `ok
+github.com/kova/kova-compiler/pkg/harness 51.681s`. Setting it to `62` instead -
+the count the constructor landing below reaches - is what makes the floor
+load-bearing rather than decorative: the same sweep then FAILS with `only 61 of
+872 fixtures matched stage-0 byte for byte (0 permitted divergences, 787
+analyzer refusals, 24 parser refusals); 61 agreeing files is not parity over
+this slice`.
 
 ### Measured: `match` arms, guards and patterns
 

@@ -16,27 +16,27 @@
 //
 // Why one process per fixture: the driver calls exit(2) at the first construct
 // outside its slice, which is what makes a refusal print no partial block. With
-// 833 of 870 fixtures refusing today (809 analyzer, 24 parser), a batch run would
-// stop at the first one, and the front-end corpus test's "maximal run" loop would
-// degenerate into one
-// round per refusal - the same number of parses with more machinery. One
-// process per fixture also attributes a refusal to its own file instead of to a
-// stream that went wrong earlier.
+// 811 of 872 fixtures refusing today (787 analyzer, 24 parser), a batch run
+// would stop at the first one, and the front-end corpus test's "maximal run"
+// loop would degenerate into one round per refusal - the same number of parses
+// with more machinery. One process per fixture also attributes a refusal to its
+// own file instead of to a stream that went wrong earlier.
 //
 // The staged state is pinned in two directions, so the test is useful at the
 // slice it covers today without being rewritten as the analyzer grows:
 //
 //   - A fixture the driver claims must be byte-identical to stage-0, or named in
 //     testdata/sema_parity_divergences.txt. That list is a permit-list measured
-//     with the thirteen-diagnostic slice in compiler/sema.kova (36 agree, 1
-//     differs, 833 refuse - 809 analyzer, 24 parser - and 0 crash), not a
-//     wish-list: it may only shrink, a name on it that starts agreeing is
-//     reported as progress to prune, and a name on it that stops being analyzed
-//     fails as a regression rather than passing as "refused like everything
-//     else".
+//     with the sixteen-code slice in compiler/sema.kova (61 agree, 0 differ,
+//     811 refuse - 787 analyzer, 24 parser - and 0 crash), not a wish-list: it
+//     may only shrink, a name on it that starts agreeing is reported as progress
+//     to prune, and a name on it that stops being analyzed fails as a regression
+//     rather than passing as "refused like everything else".
 //   - A fixture the driver refuses must be refused cleanly: exit 2, a message
-//     naming compiler/PARITY-SEMA.md, and no block at all on stdout. That is the
-//     property goal #12's slice rests on - the analyzer must never print an
+//     naming compiler/PARITY-SEMA.md (a construct the analyzer does not model)
+//     or compiler/PARITY.md (grammar outside the Kova parser - such a fixture
+//     never reaches semantic analysis), and no block at all on stdout. That is
+//     the property goal #12's slice rests on - the analyzer must never print an
 //     empty @DIAG body for a program it cannot check, because an empty body is
 //     exactly how "stage-0 found nothing" is spelled, so a silent accept would
 //     diff clean against a probe it never performed.
@@ -67,12 +67,17 @@ import (
 
 const (
 	// semaParityMinCompared is the floor on fixtures actually compared
-	// byte-for-byte against stage-0. 36 agree today, so a floor of 32 fails when
+	// byte-for-byte against stage-0. 61 agree today, so a floor of 57 fails when
 	// the analyzer regresses into refusing the corpus it used to check, and
 	// leaves room for four fixtures to move without turning this into a lie.
-	// A higher floor would be a stronger assertion and a worse test: the honest
-	// count is a property of the commit, and the permit-list measures the rest.
-	semaParityMinCompared = 32
+	// It is the only guard against that direction: a fixture that was compared
+	// and is now refused is not in the permit list (that list only fails a name
+	// that was compared and now diverges, or stops being claimed), so without
+	// the floor a regression that turned compared fixtures back into refusals
+	// would shrink the sweep silently. A higher floor would be a stronger
+	// assertion and a worse test: the honest count is a property of the commit,
+	// and the permit-list measures the rest.
+	semaParityMinCompared = 57
 
 	// semaDivergenceList is the measured permit-list of fixtures the analyzer
 	// claims but reports differently from stage-0. See this file's header.
