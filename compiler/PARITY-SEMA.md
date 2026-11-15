@@ -1003,7 +1003,23 @@ asserted in the file rather than described in this one:
    `compiler/PARITY-SEMA.md` (a construct the analyzer does not model) nor
    `compiler/PARITY.md` (grammar outside the Kova parser). The property is
    "names one of the two contract documents", not "names PARITY-SEMA.md": both
-   refusals are honest, and the two counts are what keep them apart.
+   refusals are honest, and the two counts are what keep them apart - which is
+   why the parser's half now has a ceiling. `semaParityMaxParserRefused = 24`
+   (`:87-107`, asserted at `:290-293`) holds that count monotone: grammar lands,
+   so a parser refusal may only shrink, and the sweep fails naming the inflated
+   number when it does not. The disjunction alone could not catch the case that
+   matters - an *analyzer* refusal site edited to name `compiler/PARITY.md`
+   passes the "names one of the two documents" test, prints no block, leaves
+   `compared` untouched and touches no permit-list name, so it would simply
+   reclassify one fixture from the analyzer count to the parser count with a log
+   line as the only trace. Both directions are measured: the sweep is green at
+   the measured count (`24 refused by the parser` below), and with one `refuse`
+   site in `compiler/sema.kova` made to name `compiler/PARITY.md` for a
+   singleton refusal reason (`an integer literal wider than u64`, one fixture)
+   the same sweep FAILS with `25 of 874 fixtures were refused by the Kova parser
+   (exit 2 naming compiler/PARITY.md) against a ceiling of 24 ... which moves the
+   fixture out of the analyzer count without changing the 79 compared`, i.e. the
+   compared count did not move and only the ceiling noticed.
 
 The non-vacuity guard is the fifth property, and it is the one that had gone
 stale: `semaParityMinCompared` stood at `32` while 61 fixtures were agreeing, so

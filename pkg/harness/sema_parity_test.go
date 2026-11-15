@@ -39,7 +39,12 @@
 //     the property goal #12's slice rests on - the analyzer must never print an
 //     empty @DIAG body for a program it cannot check, because an empty body is
 //     exactly how "stage-0 found nothing" is spelled, so a silent accept would
-//     diff clean against a probe it never performed.
+//     diff clean against a probe it never performed. That direction is bounded
+//     from above as well: a refusal has to name one of the two contract
+//     documents, and the parser's half of the count has a ceiling
+//     (semaParityMaxParserRefused), because a *mis-labelled* analyzer refusal
+//     would otherwise move a fixture out of the analyzer count and into the
+//     parser's without changing anything else this file asserts.
 //
 // Two properties matter more than the counts, and both are asserted rather than
 // described: it can never pass vacuously (every fixture is accounted for, and
@@ -78,6 +83,28 @@ const (
 	// assertion and a worse test: the honest count is a property of the commit,
 	// and the permit-list measures the rest.
 	semaParityMinCompared = 57
+
+	// semaParityMaxParserRefused is the ceiling on fixtures the *Kova parser*
+	// refused: exit 2 naming compiler/PARITY.md, the honest "grammar outside
+	// compiler/parser.kova's slice" case, which never reaches semantic analysis
+	// at all. It is a ceiling rather than a floor because that count is monotone
+	// in one direction only - grammar lands, so a file the parser refused
+	// yesterday parses today and the number may only shrink.
+	//
+	// A rise means one of two things, and this constant is the only place either
+	// becomes visible. Either the parser regressed and now refuses a file it used
+	// to parse (the front-end sweeps in frontend_parity_*.go drive the same
+	// corpus and would see that too), or an analyzer refusal site started naming
+	// compiler/PARITY.md where it used to name compiler/PARITY-SEMA.md. The
+	// second is the dangerous one: the fixture still exits 2 and still prints no
+	// block, so `compared` does not move, no permit-list name is involved and the
+	// message itself is still one of the two honest spellings the assertion at
+	// :221-226 accepts - the fixture would just quietly leave the analyzer count
+	// and join the parser count, with a log line as the only trace. 24 fixtures
+	// are refused by the parser today, the same 24 the sweep printed at `97a071e`
+	// (the only commit whose counts this file's header quotes), which is why the
+	// ceiling sits at the measured count instead of above it.
+	semaParityMaxParserRefused = 24
 
 	// semaDivergenceList is the measured permit-list of fixtures the analyzer
 	// claims but reports differently from stage-0. See this file's header.
@@ -260,6 +287,10 @@ func classifySemaSweep(t *testing.T, root string, rels, abs []string, wants []st
 		t.Fatalf("only %d of %d fixtures matched stage-0 byte for byte (%d permitted divergences, %d analyzer refusals, %d parser refusals); %d agreeing files is not parity over this slice",
 			compared, len(rels), diverged, refused, parserRefused, compared)
 	}
+	if parserRefused > semaParityMaxParserRefused {
+		t.Fatalf("%d of %d fixtures were refused by the Kova parser (exit 2 naming compiler/PARITY.md) against a ceiling of %d: the parser only gains grammar, so that count may only shrink. Either a file the parser used to parse is refused now - a front-end regression the sweeps in frontend_parity_*.go would see on the same corpus - or an analyzer refusal is naming compiler/PARITY.md where it used to name compiler/PARITY-SEMA.md, which moves the fixture out of the analyzer count without changing the %d compared or any name in %s. The two documents are what keep the two refusals apart; a refusal may name either, but the parser's count may not grow",
+			parserRefused, len(rels), semaParityMaxParserRefused, compared, semaDivergenceList)
+	}
 
 	// A listed file that no longer diverges is progress, not a failure: name it
 	// so the list gets pruned instead of rotting. A listed name whose fixture is
@@ -287,7 +318,37 @@ func classifySemaSweep(t *testing.T, root string, rels, abs []string, wants []st
 			semaDivergenceList, elapsed.Round(time.Millisecond), semaParityBudget, compared, diverged, refused)
 	}
 	t.Logf("whole-corpus MODE sema: %d of %d fixtures byte-identical to stage-0, %d permitted to differ, %d refused by the analyzer, %d refused by the parser, %s; %s",
-		compared, len(rels), diverged, refused, parserRefused, elapsed.Round(time.Millisecond), semaPruneNote(prunable))
+		compared, len(rels), diverged, refused, parserRefused, elapsed.Round(time.Millisecond),
+		semaSweepNote(prunable, parserRefused))
+}
+
+// semaSweepNote collects the two progress notes - a permit-list entry that no
+// longer diverges and slack under the parser-refusal ceiling - so the sweep's
+// log line says what to lower as well as what to prune.
+func semaSweepNote(prunable []string, parserRefused int) string {
+	note := semaPruneNote(prunable)
+	if slack := semaParserRefusalNote(parserRefused); slack != "" {
+		note += "; " + slack
+	}
+	return note
+}
+
+// semaParserRefusalNote reports slack under semaParityMaxParserRefused for the
+// same reason semaPruneNote reports a prunable permit-list name: a ceiling the
+// count has dropped below is progress, and it is also a constant that has
+// stopped measuring anything until somebody lowers it.
+func semaParserRefusalNote(parserRefused int) string {
+	slack := semaParityMaxParserRefused - parserRefused
+	if slack <= 0 {
+		return ""
+	}
+	refusals := "refusals"
+	if slack == 1 {
+		refusals = "refusal"
+	}
+	return strconv.Itoa(slack) + " fewer parser " + refusals + " than the ceiling of " +
+		strconv.Itoa(semaParityMaxParserRefused) + " - progress, not a failure - lower semaParityMaxParserRefused to " +
+		strconv.Itoa(parserRefused)
 }
 
 // semaDiagBody takes the lines between @DIAG and @@END out of a block, or
