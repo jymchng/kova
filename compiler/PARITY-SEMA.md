@@ -72,8 +72,10 @@ d error E-TYPE-027 14:5-14:9@649-653 "recursive struct `Node` has infinite size 
 ## The diagnostics the analyzer can emit
 
 The slice in `compiler/sema.kova` is a slice, so the honest way to read the
-numbers below is to know exactly which rules it carries. Six, each copied from
-the stage-0 rule that produces it rather than invented:
+numbers below is to know exactly which rules it carries. Nine of the twenty-four
+codes the file names, each message copied from the stage-0 rule that produces it
+rather than invented - the other fifteen, the six `match` reports among them, are
+listed in the count section below:
 
 | code | stage-0 rule it reproduces | emitted at |
 | --- | --- | --- |
@@ -85,23 +87,35 @@ the stage-0 rule that produces it rather than invented:
 | `E-CALL-091` | the same place: `arg(i)`'s index must be an integer | the call |
 | `E-TYPE-001` | `checkIntLitFits` (`pkg/sema/checker_exprs.go`): an integer literal a declared type cannot represent - `integer literal 300 does not fit in u8` | the literal |
 | `E-TYPE-015` | `checkDeclaredReturn` (same file): a value a declared return type cannot accept - `cannot return &str from a function declared to return i32` | the `return` statement, or the trailing expression |
+| `E-CTOR-002` | `checkBuiltinCtor` (`pkg/sema/checker_ctors.go`): a prelude variant constructor called with no payload argument, so there is nothing to infer its generic parameters from - "cannot infer type arguments for `Ok()`: ..." | the call |
 
 One of the two boundaries is a rule now, and it was a silent accept before: a
 `use` declaration used to be skipped, so a program naming a module that is not
 there diffed clean against stage-0. The analyzer resolves the standard library
 the way `pkg/modloader` does - the longest prefix of the path whose `/`-joined
 segments name a module in the tree (`std::io` -> `io`, `std::net::tcp` ->
-`net/tcp`, `std::convert::From` -> `convert`) - against `std_module_exists` in
-the generated `compiler/sema_names.kova`, which `cmd/semagen` derives from the
-same std files (18 module paths today, one entry per file, so a directory that
-holds no `mod.kova` is not a module and `use std::net;` does not resolve).
-`pkg/harness/sema_use_tree_test.go` pins both halves of that rule.
+`net/tcp`) - against `std_module_exists` in the generated
+`compiler/sema_names.kova`, which `cmd/semagen` derives from the same std files
+(18 module paths today, one entry per file, so a directory that holds no
+`mod.kova` is not a module and `use std::net;` does not resolve). One segment
+past that module names an *item*, and the path is accepted only when the module
+declares it: `std::convert::From` resolves because `std/convert.kova` says `pub
+trait From`, and `std::io::Read` does not because `std::io` declares no `Read`.
+That second table is generated from the same walk of the tree
+(`std_module_has_item`, 165 module/item pairs across those 18 modules), and it
+exists because stopping at the module prefix was this rule's last silent accept.
+`pkg/harness/sema_use_tree_test.go` pins that rule, and
+`tests/integration/test_module_import_unknown_item.kova` pins it against stage-0's
+own `E-USE-UNRESOLVED`.
 
 What stays a refusal is every import the standard library alone cannot settle: a
 path not rooted at `std` (a sibling module, `crate`, `self`, `super`, `nova` need
 the project loader), an alias, a glob or a group (each binds a name this slice
-does not track), a bare `use std;`, and a `std` path with no module behind it.
-That last one is deliberately a refusal and *not* `E-MOD-NOTFOUND`: stage-0's
+does not track), a bare `use std;`, a `std` path with no module behind it, an
+item the module does not declare (a `pub use` re-export included: it is not in
+the table, so it stays a refusal), and a `std` path with two or more segments
+below its module. The missing-module case is deliberately a refusal and *not*
+`E-MOD-NOTFOUND`: stage-0's
 message embeds the searched-path list `cmd/kova` derives from the executable's own
 directory, so the analyzer cannot reproduce it byte for byte, and a hand-written
 approximation would be a divergence dressed as a rule.
@@ -127,13 +141,22 @@ The Kova side is `compiler/main.kova` in `MODE sema`, and
 the file, the line and the diagnostic.
 
 Measured by that test (`go test ./pkg/harness -run
-TestSemaParityWholeCorpus -v`), over all 872 fixtures at `a791c9d`:
+TestSemaParityWholeCorpus -v`), over all 872 fixtures, on top of `06f587e` with
+the constructor rule of "The prelude constructors" below:
 
 ```
-whole-corpus MODE sema: 61 of 872 fixtures byte-identical to stage-0,
-0 permitted to differ, 787 refused by the analyzer, 24 refused by the parser,
-46.082s; every listed name still diverges
+whole-corpus MODE sema: 62 of 872 fixtures byte-identical to stage-0,
+0 permitted to differ, 786 refused by the analyzer, 24 refused by the parser,
+44.507s; every listed name still diverges
 ```
+
+At `a791c9d` the same sweep printed `61 / 0 / 787 / 24` (`46.082s`) and at
+`06f587e`, a prose-only change to this document, the same four counts in
+`48.404s`, so the classification is a property of the slice and only the wall
+clock moved. The constructor rule is the first one since `a791c9d` to replace a
+*refusal* with an answer, and it does it on the negative side: one fixture
+(`test_generic_ctor_ambiguous`) stops being refused by the analyzer and starts
+agreeing, which is the `787 -> 786` and the `61 -> 62` in the two blocks.
 
 (The corpus was 870 files for every measurement before `fbd1f9c`; the two
 fixtures that commit added, `test_rc_element_read_copy.kova` and
@@ -142,10 +165,13 @@ analyzer.)
 
 So the analyzer covers name resolution, the literal and builtin shape rules, the
 string-operand operator rules (`E-TYPE-007/009/010/012`), the compound
-assignment rule (`E-TYPE-044`) and the declared-return-type boundary
-(`E-TYPE-001`, `E-TYPE-015`) - sixteen codes in all, listed in the count
-section below - for the slice those 61 non-refused fixtures use, and refuses the
-rest rather than printing an empty `@DIAG` body it did not earn: 787 files hit a
+assignment rule (`E-TYPE-044`), the constructor's ambiguity rule (`E-CTOR-002`)
+and the declared-return-type boundary
+(`E-TYPE-001`, `E-TYPE-015`) - seventeen of the twenty-four codes catalogued in
+the count section below, the other seven arriving with the `match` rules under
+"Measured: `match` arms, guards and patterns" - for the slice those 62
+non-refused fixtures use, and refuses the
+rest rather than printing an empty `@DIAG` body it did not earn: 786 files hit a
 construct `compiler/sema.kova`
 does not model, and 24 are outside the Kova *parser* (`compiler/PARITY.md`) and
 never reach semantic analysis at all. Both refusals are exit 2 with no block on
@@ -161,39 +187,176 @@ compared has a floor (`semaParityMinCompared`), so "the analyzer started
 refusing everything" fails instead of quietly shrinking the comparison to the
 one fixture that still agrees.
 
-### The baseline these numbers are measured against (97285a3)
+### The baseline these numbers are measured against (`97285a3`, `031d2dd`,
+`b309a50`)
 
-The counts above are today's. The baseline they move against is `97285a3`, the
-commit the whole-corpus sweep was first run against (`dc88ac0` added
-`pkg/harness/sema_parity_test.go` and changed no analyzer code, so the two trees
-are the same slice), and it reproduces exactly from that commit:
+The counts above are today's. Going back to the commits the first measurements
+were taken at is worth doing once, because it is what separates the two things a
+classification mixes: the *slice* and the rule that happened to land that week.
+At the first two commits below the totals are identical and every number inside
+them moved, which is what a baseline paragraph loses when it quotes only one
+half of its own sentence; the third is the landing that moved the totals
+themselves, and it is the one three goals were written against.
+
+`97285a3` is the commit the whole-corpus sweep was first run against (`dc88ac0`
+added `pkg/harness/sema_parity_test.go` and changed no analyzer code, so the two
+trees are the same slice), and `031d2dd` is the commit that wired the
+string-operand and compound-assignment rules into the walkers. Both reproduce
+from their own tree with the same three commands:
 
 ```
-$ git worktree add --detach /tmp/wt 97285a3     # 870 corpus files there
-$ cp scripts/sema-corpus.py /tmp/wt/scripts/    # the script landed in 83f5b8b
-$ cd /tmp/wt && scripts/sema-corpus.py --bindir /tmp/bin
-corpus=870 (stage-0 accepts 542, rejects 328)
-classification: diverge=22, refuse-analyzer=803, refuse-parser=24, same=21
-positives: same=20 diverge=1 refused=521
-negatives: same=1 diverge=21 refused=306
+$ git worktree add --detach /root/gotmp/base <commit>   # 870 corpus files at both
+$ cp scripts/sema-corpus.py /root/gotmp/base/scripts/   # the script landed in 83f5b8b
+$ cd /root/gotmp/base && scripts/sema-corpus.py --bindir /root/gotmp/bin
 ```
 
-That is 43 fixtures the analyzer does not refuse (21 agree, 22 diverge) and 827
-it refuses (803 by the analyzer, 24 by the parser), with no crash on either
-side. The 22 are the number worth keeping, because they are not 22 of one kind:
+```
+                                  97285a3                   031d2dd                   b309a50
+corpus                            870 (accepts 542,         870 (accepts 542,         870 (accepts 542,
+                                  rejects 328)              rejects 328)              rejects 328)
+classification                    diverge=22, same=21,      diverge=11, same=32,      diverge=1, same=36,
+                                  refuse-analyzer=803,      refuse-analyzer=803,      refuse-analyzer=809,
+                                  refuse-parser=24          refuse-parser=24          refuse-parser=24
+positives                         same=20 diverge=1         same=21 diverge=0         same=21 diverge=0
+                                  refused=521               refused=521               refused=521
+negatives                         same=1 diverge=21         same=11 diverge=11        same=15 diverge=1
+                                  refused=306               refused=306               refused=312
+```
 
-| class | count | fixtures |
+The third column is the commit that refused the import and added the return
+boundary (`b309a50`, "sema: refuse an import, and check the return boundary the
+slice can decide"); the goal that asked for this table calls it `e66b0ed`, a
+SHA that does not resolve in this repository (`git cat-file -t e66b0ed` fails),
+and `b309a50` is the commit whose diff produces the numbers it quotes - the same
+36 / 1 / 809 / 24, the same `21 / 0 / 521` and `15 / 1 / 312`, and the same
+13-code reach (`grep -oE 'ast::E[A-Za-z]+[0-9]{3}' compiler/sema.kova | sort -u
+| wc -l` -> 13 there, against 17 today).
+
+The totals are the same at the first two commits - 43 fixtures the analyzer does
+not refuse (21 + 22 at `97285a3`, 32 + 11 at `031d2dd`) and 827 it refuses (803
+by the analyzer, 24 by the parser, with no crash on either side) - so "43
+non-refused, of which 21 agree" describes a rule that has since moved, not the
+slice. The third column is where the totals themselves move, and they move in
+the direction the contract wants while reading as the opposite: 37 non-refused
+(36 + 1) and 833 refused (809 + 24), because six of the ten remaining silent
+accepts became clean refusals rather than answers. A count that treats
+"refused" as neutral scores that landing backwards; the class table below reads
+it as the removal of six wrong answers, which is what it is.
+
+Diffing the two `--json` row sets per file says it precisely: eleven
+fixtures change class, all eleven `diverge` -> `same`, and no fixture moves in
+any other direction on either half. They are the eleven a rule can close, and
+the commit that closed each was measured by probing the candidates one at a time
+(`kfront` against `cmd/semadump` on that fixture alone, at `b08640d`, `83f5b8b`,
+`ac8b4e4` and `031d2dd`):
+
+| commit | fixtures that stop diverging there | rule |
 | --- | --- | --- |
-| silent accept: an empty `@DIAG` body on a program stage-0 rejects | 18 | the two literal-suffix fixtures (`test_int_suffix_unknown`, `test_float_literal_suffix_f128`), the six string-operand and compound-assignment fixtures (`test_string_minus`, `test_string_plus_bool`, `test_string_plus_nonstring`, `test_mixed_width_arith_str`, `compound_assign_float_bitwise`, `compound_assign_str_ref`), the four declared-return-type fixtures (`test_return_type_mismatch`, `test_return_literal_out_of_range`, `test_trailing_return_mismatch`, `test_trailing_literal_out_of_range`) and the six module fixtures (`test_module_import_unknown_std`, `test_module_imports_neg`, `test_nested_std_unknown_module`, `test_walk_std_unknown/x`, `use_tree/facade`, `program5_use_tree/facade`) |
-| false positive: a diagnostic stage-0 does not print | 1 | `test_debug_assert`, twice `E-CALL-114 unknown function debug_assert`, because a prelude builtin was not in the hand-written name table |
-| wrong code or span | 3 | `test_argv_arity` and `test_argv_index_type`, which report `E-CALL-114` where stage-0 reports `E-CALL-092` and `E-CALL-091`, and `test_generic_ctor_ambiguous`, which reports `E-CALL-114` for `E-CTOR-002` |
+| `b08640d` | `test_int_suffix_unknown`, `test_float_literal_suffix_f128` | the literal suffixes (`E-TYPE-037`, `E-TYPE-043`) |
+| `b08640d` | `test_argv_arity`, `test_argv_index_type` | the argv builtin shapes (`E-CALL-092`, `E-CALL-091`) |
+| `b08640d` | `test_debug_assert` | `debug_assert` added to the name table, which removes a diagnostic stage-0 never prints |
+| `031d2dd` | `test_string_minus`, `test_string_plus_bool`, `test_string_plus_nonstring`, `test_mixed_width_arith_str` | the string-operand rules (`E-TYPE-007/009/010/012`) |
+| `031d2dd` | `compound_assign_float_bitwise`, `compound_assign_str_ref` | the compound-assignment rule (`E-TYPE-044`) |
 
-The positive/negative split of the same run is the part a total hides: stage-0
-accepts 542 fixtures and the analyzer agreed with 20 of them (1 diverged, 521
-refused), while stage-0 rejects 328 and the analyzer agreed with exactly 1
-(`test_bare_block_scope`; 21 diverged, 306 refused). Refusing is not a neutral
-outcome - it covers 521 acceptances and 306 rejections - which is why the column
-this contract is judged on is `same` and not `refused`.
+`83f5b8b` and `ac8b4e4` move none of the eleven, so that split is two rule
+landings rather than a drift. What is left at `031d2dd` is worth naming by class
+rather than as "11", because a class is what the next slice can aim at:
+
+| class | `97285a3` | `031d2dd` | at `031d2dd` |
+| --- | --- | --- | --- |
+| silent accept: an empty `@DIAG` body on a program stage-0 rejects | 18 | 10 | the six module fixtures and the four declared-return-type fixtures |
+| false positive: a diagnostic stage-0 does not print | 1 | 0 | - |
+| wrong code or span | 3 | 1 | `test_generic_ctor_ambiguous`: `E-CALL-114` for `E-CTOR-002` |
+
+The eighteen silent accepts at `97285a3` are the two literal-suffix fixtures
+(`test_int_suffix_unknown`, `test_float_literal_suffix_f128`), the six
+string-operand and compound-assignment fixtures (`test_string_minus`,
+`test_string_plus_bool`, `test_string_plus_nonstring`,
+`test_mixed_width_arith_str`, `compound_assign_float_bitwise`,
+`compound_assign_str_ref`), the four declared-return-type fixtures
+(`test_return_type_mismatch`, `test_return_literal_out_of_range`,
+`test_trailing_return_mismatch`, `test_trailing_literal_out_of_range`) and the
+six module fixtures (`test_module_import_unknown_std`, `test_module_imports_neg`,
+`test_nested_std_unknown_module`, `test_walk_std_unknown/x`, `use_tree/facade`,
+`program5_use_tree/facade`); the ten left at `031d2dd` are the last two groups,
+the ones no operator rule touches. The false positive is `test_debug_assert` -
+twice `E-CALL-114 unknown function debug_assert`, because a prelude builtin was
+not in the name table - and it is the only divergence on the *positive* side,
+which is why `positives` reads `diverge=1` at `97285a3` and `diverge=0` at
+`031d2dd`. The wrong-code class is `test_argv_arity` and `test_argv_index_type`,
+reporting `E-CALL-114` where stage-0 reports `E-CALL-092` and `E-CALL-091`, plus
+`test_generic_ctor_ambiguous`, reporting `E-CALL-114` for `E-CTOR-002`.
+
+**The `b309a50` landing, which is where three of those four classes end.** Two
+rules landed in one commit and between them they empty the column the
+`031d2dd` paragraph above is about: every `use` declaration refuses (the
+analyzer no longer skips an import), and the declared-return-type boundary is
+checked (`E-TYPE-001` for a literal the declared type cannot hold, `E-TYPE-015`
+for a value it cannot accept). The ten silent accepts at `031d2dd` become four
+fixtures that now agree byte for byte
+(`test_return_type_mismatch`, `test_return_literal_out_of_range`,
+`test_trailing_return_mismatch`, `test_trailing_literal_out_of_range`) and six
+that now refuse cleanly (`test_module_import_unknown_std`, `test_module_imports_neg`,
+`test_nested_std_unknown_module`, `test_walk_std_unknown/x`, `use_tree/facade`,
+`program5_use_tree/facade`). So the class table collapses: silent accepts
+10 -> 0, false positives 0 -> 0, wrong code 1 -> 1, and the one remaining
+divergence in the whole corpus is `test_generic_ctor_ambiguous` reporting
+`E-CALL-114` where stage-0 reports `E-CTOR-002`. The permit list says the same
+thing without a comment:
+
+```
+$ git show 031d2dd:pkg/harness/testdata/sema_parity_divergences.txt | grep -vc '^#'
+11
+$ git show b309a50:pkg/harness/testdata/sema_parity_divergences.txt | grep -vc '^#'
+1
+```
+
+That is also the commit whose refusal histogram carries the `a `use`
+declaration` row - 63 fixtures stage-0 accepts - because refusing every import
+is what puts those files there. It is the pre-landing shape of the block below,
+and it is worth keeping as a number rather than as history: 102 accepted
+`a parameter type`, 94 accepted `a `struct` declaration`, 63 accepted `a `use`
+declaration`, 52 accepted `a `mod` declaration`. Resolving the tree instead of
+refusing it (`c07337f`) removes the `use` row and moves its files to the arms
+behind the import, which is why the same four rows read 110 / 101 / - / 57
+today.
+
+The shape of the goal this replaces is the part worth restating, because it is
+the one readers keep quoting. What `b309a50` left for a later slice was *not*
+another refusal: an import that names a real `std` module had to be **resolved**
+- accepted, so `use std::io;` stops being a refusal and the body behind it
+becomes the next slice's problem - against a table generated the way
+`cmd/semagen` generates the name tables, and refused only where the loader
+cannot confirm it. That landed as `c07337f` and is described under "The
+diagnostics the analyzer can emit" above, including the half that deliberately
+stays a refusal: `E-MOD-NOTFOUND`'s message embeds the searched-path list
+`cmd/kova` derives from the executable's own directory, so an analyzer that
+cannot see that list cannot print it byte for byte.
+
+The positive/negative split of the same runs is the part a total hides:
+stage-0 accepts 542 fixtures and the analyzer agreed with 20 of them (1
+diverged, 521 refused), then 21 (0 diverged, 521 refused), then 21 again (0
+diverged, 521 refused), while stage-0 rejects 328 and the analyzer agreed with
+exactly 1 (`test_bare_block_scope`; 21 diverged, 306 refused), then 11 (11
+diverged, 306 refused), then 15 (1 diverged, 312 refused). The six extra
+negative refusals in the third column are the module fixtures, and the four
+return-type fixtures are four of its fifteen `same`. Refusing is not a neutral
+outcome - it covers 521 of the 542 acceptances at all three commits and 306 of
+the 328 rejections at the first two - which is why the column this contract is
+judged on is `same` and not `refused`.
+
+The totals move for two different reasons, and mixing them up is how a landing
+gets scored backwards. A refusal that becomes an *answer* moves `same` without
+touching the refusal counts - at `a791c9d` the same script prints `same=61,
+diverge=0, refuse-analyzer=787, refuse-parser=24`, and with the constructor rule
+on top of `06f587e` it prints `same=62, diverge=0, refuse-analyzer=786,
+refuse-parser=24`. A wrong *answer* that becomes a refusal moves both: that is
+the third column above, `803 + 6 -> 809` refused because six silent accepts
+stopped being accepts. So `43` and `827` are the stable part across the two
+baseline commits and the internal split is what a later slice moves first,
+which is the reading the movement table further down assumes; the third column
+is the case those two commits do not show, where the honest answer is a
+refusal.
 
 Reproducing that by hand has one trap worth writing down, because it cost a
 turn: the block header is `@@FILE `, seven characters, so a line split at
@@ -210,8 +373,10 @@ both halves.
 
 | stage-0 | fixtures | `same` | `diverge` | refused |
 | --- | --- | --- | --- | --- |
-| accepts (`@DIAG` empty) - `97285a3` | 542 | 20 | 1 | 521 |
-| rejects (a diagnostic) - `97285a3` | 328 | 1 | 21 | 306 |
+| accepts (`@DIAG` empty) - `97285a3` | 542 | 20 | 1 | 521 (508 analyzer, 13 parser) |
+| rejects (a diagnostic) - `97285a3` | 328 | 1 | 21 | 306 (295 analyzer, 11 parser) |
+| accepts - `031d2dd` | 542 | 21 | 0 | 521 (508 analyzer, 13 parser) |
+| rejects - `031d2dd` | 328 | 11 | 11 | 306 (295 analyzer, 11 parser) |
 | accepts - `2f27f23` | 544 | 21 | 0 | 523 (510 analyzer, 13 parser) |
 | rejects - `2f27f23` | 328 | 15 | 1 | 312 (301 analyzer, 11 parser) |
 
@@ -230,8 +395,8 @@ wrong code (`E-CALL-114` for `E-CTOR-002`).
 
 ### How many diagnostic codes each side has
 
-Three counts, each stated with the definition it is counted under and a
-one-liner that reproduces it, because goals #131, #134 and #138 quote three
+Three counts, each stated with the definition it is counted under and the
+commands that reproduce it, because goals #131, #134 and #138 quote three
 different numbers for the same corpus and a count whose definition is unstated
 cannot be checked:
 
@@ -246,12 +411,19 @@ cannot be checked:
   `pkg/diagnostics/registryEntries`; every one of the 160 is a registered code,
   checked as a set difference rather than by eye, so 190 registered codes are
   never produced by this corpus.
-* **the analyzer: 16 codes**, the `ast::E...` constants `compiler/sema.kova`
-  names: `E-CALL-091/092/112/114`,
-  `E-TYPE-001/007/009/010/012/014/015/027/035/037/043/044`. Fifteen are
-  arguments to `emit`; `E-TYPE-001` is written by the hand-rolled
-  `emit_not_fit`, which is why "passes it to `emit`" is one short of the file's
-  real reach and "names" is the definition that counts.
+* **the analyzer: 24 codes**, the `ast::E...`/`ast::W...` constants
+  `compiler/sema.kova` names: `E-CALL-091/092/112/114`,
+  `E-CTOR-002`,
+  `E-MATCH-001/002/003/004`,
+  `E-TYPE-001/007/009/010/012/014/015/027/035/037/043/044`,
+  `W-LET-EXHAUST`, `W-MATCH-001`, `W-MATCH-002`. Twenty are arguments to `emit`
+  and three to `emit_warn` (`W-LET-EXHAUST` is the third: a dead arm is dead
+  code, and rejecting the program would break a defensive trailing `_`, so the
+  severity word is what tells the two apart). The twenty-fourth, `E-TYPE-001`, is
+  written by the hand-rolled `emit_not_fit` through `dumpio::put`, which is why
+  "passes it to `emit`" is one short of the file's real reach and "names" is the
+  definition that counts; a pattern that stops at `E` is three short as well,
+  because it misses the warnings.
 
 ```
 $ { printf 'MODE sema\n'; find tests/integration tests/acceptance -name '*.kova' -type f | sort; } \
@@ -262,21 +434,70 @@ $ { printf 'MODE sema\n'; find tests/integration tests/acceptance -name '*.kova'
 165
 $ grep -c '{Code: ' pkg/diagnostics/codes.go
 350
-$ grep -oE 'ast::E[A-Za-z]+[0-9]{3}' compiler/sema.kova | sort -u | wc -l
-16
+$ grep -oE 'emit\(ast::[A-Za-z0-9]+' compiler/sema.kova | grep -oE 'ast::[A-Za-z0-9]+' | sort -u | wc -l
+20
+$ grep -oE 'emit_warn\(ast::[A-Za-z0-9]+' compiler/sema.kova | grep -oE 'ast::[A-Za-z0-9]+' | sort -u | wc -l
+3
+$ grep -c 'dumpio::put(ast::' compiler/sema.kova
+1
 ```
 
 The second line is the naive count, and it is 165 rather than 160: five `note`
-lines carry no code, so their field 3 is the span, and the five distinct spans
-add five tokens. The analyzer line needs `[0-9]{3}` in the pattern - the older
-spelling `ast::E[A-Za-z0-9]+` also matches `ast::EnumDecl` and prints one more
-than the file has codes (17 today and 13 at `16c68ce`, for 16 and 12 real
-codes).
+lines carry no code, so their field 3 is the *span*, and the five distinct spans
+(`7:28-7:29@217-218`, `12:5-13:5@352-372`, `22:1-28:1@672-783`,
+`23:6-23:10@833-837`, `24:1-28:1@800-869`) add five tokens - 160 + 5 = 165, not
+160 + 1.
 
-The `-type f` is load-bearing: `find ... -name '*.kova'` alone prints 873
-paths, because `tests/integration/test_module_read_error/child.kova` is a
-*directory*, and a batched driver reports "is a directory" for it while the
-corpus is 872 files - the same off-by-one a total hides.
+The analyzer is 20 + 3 + 1 = 24, and the naive spelling of that count is two
+over: `grep -oE 'ast::[EW][A-Za-z0-9]+' compiler/sema.kova | sort -u | wc -l`
+prints 26, because the pattern also matches `ast::EnumDecl` and `ast::Expr`, two
+names that are not codes. The set difference names exactly those two:
+
+```
+$ comm -13 <( { grep -oE 'emit\(ast::[A-Za-z0-9]+' compiler/sema.kova | grep -oE 'ast::[A-Za-z0-9]+'
+    grep -oE 'emit_warn\(ast::[A-Za-z0-9]+' compiler/sema.kova | grep -oE 'ast::[A-Za-z0-9]+'
+    grep -oE 'dumpio::put\(ast::[A-Za-z0-9]+' compiler/sema.kova | grep -oE 'ast::[A-Za-z0-9]+'; } | sort -u ) \
+  <(grep -oE 'ast::[EW][A-Za-z0-9]+' compiler/sema.kova | sort -u)
+ast::EnumDecl
+ast::Expr
+```
+
+so 26 - 2 = 24. The two spurious names are also why this count has to be measured
+at each commit instead of derived from the one before it: with the `E`-only
+spelling the section started from, `grep -oE 'ast::E[A-Za-z0-9]+' compiler/sema.kova
+| sort -u | wc -l` prints 18 at `06f587e`, where the file named 16 codes - the
+same two names, 18 - 2 = 16 - and 14 at `16c68ce`, where it named 13, because
+`ast::EnumDecl` does not appear in that revision and `ast::Expr` is the only
+spurious match there. Two commits, two offsets (+2 and +1), one for each way the
+overcount can come out: the commit message of `06f587e` says "17 for 16" and "13
+for 12", which is the same measurement with `ast::EnumDecl` alone counted as
+spurious and that single overcount then subtracted from both ends - one short at
+both ends, and the reason every figure in this section is re-measured rather than
+carried forward.
+
+The five string and compound-assignment codes are the case that went the other
+way. At `ac8b4e4` the file named 11 codes while six rules were reachable:
+`check_binary` and `check_compound` built every message of
+`E-TYPE-007/009/010/012/044` (`:444` and `:527` there) and no function called
+either one. `031d2dd` wired both to the walkers (`:840` and `:1145`), which is
+what moved the four string-operator and the two compound-assignment fixtures to
+`same`, and one call site per rule is what every one of the 24 above has today.
+
+The `-type f` is load-bearing: `find ... -name '*.kova'` alone prints one path
+more than the corpus holds, because
+`tests/integration/test_module_read_error/child.kova` is a *directory* - 875
+paths against 874 files on the tree this paragraph was measured on, whose corpus
+carries two fixtures the 872-file measurements above predate:
+`tests/integration/test_unwrap_or_transfer.kova`, which stage-0 accepts and which
+therefore moves none of the three counts, and
+`tests/integration/test_module_import_unknown_item.kova`, which stage-0 rejects
+with `E-USE-UNRESOLVED` and which therefore moves all three. Measured both ways
+with one batched `cmd/semadump` run each: over the 872 files the fence above was
+taken on, 401 `d` lines, 160 distinct codes and a naive 165; over the 874 the
+tree now holds, 402, 161 and 166, with the extra line the `use` path's
+`E-USE-UNRESOLVED` on the new fixture. Both triples are stated because both are
+true of a tree, and a reader re-running the fence on today's corpus would
+otherwise see three numbers one higher than the block.
 
 #### Why the first count is 160 and not 100
 
@@ -300,23 +521,34 @@ measured total.
 The other two numbers in the two goals are stale in opposite directions, so each
 is stated with the commit it was taken at: the registry is 350 codes, not the
 278 `#134` quotes (`grep -c '{Code: ' pkg/diagnostics/codes.go`), and the
-analyzer's reach was 2 at `dc88ac0` (`E-TYPE-035`, `E-CALL-114`), 6 at
-`83f5b8b` (the six `#138` quotes: `E-CALL-091/092/114`,
-`E-TYPE-035/037/043`) and is 16 at `a791c9d`.
+analyzer's reach is a progression rather than a number - 2 at `dc88ac0`
+(`E-TYPE-035`, `E-CALL-114`), 6 at `83f5b8b` (the six `#138` quotes:
+`E-CALL-091/092/114`, `E-TYPE-035/037/043`), 11 at `031d2dd` (the five
+string-operand and compound-assignment codes), **13 at `b309a50`** - the
+return boundary's `E-TYPE-001` and `E-TYPE-015`, which is the "thirteen codes"
+a later goal quotes -, 16 at `a791c9d` (the type representation's `E-TYPE-014`,
+`E-CALL-112`, `E-TYPE-027`), 17 with the constructor rule and 24 with the `match`
+rules (`E-MATCH-001/002/003/004`, `W-MATCH-001`, `W-MATCH-002`,
+`W-LET-EXHAUST`). `git show <commit>:compiler/sema.kova | grep -oE
+'emit(_warn)?\(ast::[A-Za-z0-9]+' | grep -oE 'ast::[A-Za-z0-9]+' | sort -u | wc -l`,
+plus the one `dumpio::put` site `b309a50` adds, reproduces every one of them,
+which is the reason the figure is written as a
+series: each goal quoted the reach of its own week and read it as the file's.
 
 The classification `#138` asks to confirm unchanged has moved too, in the
-direction the contract wants: 61 of 872 fixtures byte-identical to stage-0, 0
-permitted to differ, 787 refused by the analyzer and 24 by the parser, against
+direction the contract wants: 62 of 872 fixtures byte-identical to stage-0, 0
+permitted to differ, 786 refused by the analyzer and 24 by the parser, against
 the 26/17/803/24 it expected. `scripts/sema-corpus.py` splits the same run as
-positives `same=39 diverge=0 refused=505` and negatives `same=22 diverge=0
-refused=306` over a corpus of 544 accepted and 328 rejected fixtures. The
+positives `same=39 diverge=0 refused=505` and negatives `same=23 diverge=0
+refused=305` over a corpus of 544 accepted and 328 rejected fixtures. The
 542/328 split `#134` measured at `97285a3` is the stable part; the corpus has
 since grown by the two `fbd1f9c` fixtures and the internal split is what each
 slice moves.
 
 **What has moved since, item by item.** Diffing those 870 rows against the 872
 at `16c68ce` gives 21 fixtures changing class, none of them backwards (the type
-representation below moves the totals again, to 61/787):
+representation below moves the totals again, to 61/787, and the constructor rule
+after that to 62/786):
 
 | movement | count | fixtures |
 | --- | --- | --- |
@@ -328,24 +560,34 @@ representation below moves the totals again, to 61/787):
 The arithmetic closes, which is the check the sweep itself makes: 21 + 15 = 36
 agree, 22 - 15 - 6 = 1 diverges, 803 + 6 + 2 = 811 refused by the analyzer, and
 the parser's 24 do not move. The rules that closed the 15 are the ones the
-commits between the two measurements name - `b08640d` (literal suffixes and the
-argv shapes: `E-TYPE-037/043`, `E-CALL-091/092`), `031d2dd` (the string-operand
-and compound-assignment rules, `E-TYPE-007/009/010/012/044`), `99243b2` (the
-generated name tables, which is why a prelude `debug_assert` stopped being an
-unknown function) and `b309a50` (the import refusal and the return boundary,
-`E-TYPE-001/015`). This paragraph compares the two endpoints; the per-commit
-splits those messages quote are measured at their own commits, not re-derived
-here.
+commits between the two measurements name - `b08640d` (literal suffixes, the argv
+shapes and the builtin name table that a prelude `debug_assert` was missing:
+`E-TYPE-037/043`, `E-CALL-091/092`), `031d2dd` (the string-operand and
+compound-assignment rules, `E-TYPE-007/009/010/012/044`) and `b309a50` (the
+import refusal and the return boundary, `E-TYPE-001/015`: probing the four
+return-type fixtures and the six module fixtures at that commit finds four
+`same` and six refusals, where `031d2dd` had ten silent accepts). `99243b2` is
+deliberately not in that list: it generated `compiler/sema_names.kova`, and its
+own message records the classification unchanged either side of it
+(`same=32, diverge=11`). `test_debug_assert` already agrees at `b08640d` -
+measured by probing it at `b08640d`, `83f5b8b`, `ac8b4e4` and `031d2dd`, the
+first of which is the commit whose diff adds `if same(n, "debug_assert")` to the
+hand-written table - so the name that closed it was written by hand there and
+the generator preserved it afterwards. This paragraph compares the two
+endpoints; the per-commit splits those messages quote are measured at their own
+commits, not re-derived here.
 
 **The premise this replaces.** The refusal-arms goal recorded "21 of the 31
 fixtures the analyzer does not refuse still diverge, 18 of them silent accepts".
 Measured twice, the tree does not say that: the analyzer does not refuse 43
-fixtures, not 31, and 22 of them diverge, not 21. The `18` was right and the two
-totals it was divided out of were not, so the divergence rate being aimed at is
-22/43 (51%) rather than 21/31 (68%), and it is now 1/37 (2.7%). Both totals are
-re-measured from a fresh build of both sides at the commit above rather than
-read off a previous report - the frozen-binary trap `scripts/parity-corpus.py`
-had to fix is the reason that rule is stated instead of assumed.
+fixtures, not 31, and at `97285a3` 22 of them diverge, not 21. The `18` was
+right and the two totals it was divided out of were not, so the divergence rate
+being aimed at is 22/43 (51%) rather than 21/31 (68%), and by `2f27f23` it is
+1/37 (2.7%) - both readings of the same 43 that the section above shows splitting
+21/22 at `97285a3` and 32/11 at `031d2dd`. Both totals are re-measured from a
+fresh build of both sides at the commit named rather than read off a previous
+report - the frozen-binary trap `scripts/parity-corpus.py` had to fix is the
+reason that rule is stated instead of assumed.
 
 ### Which constructs to write next
 
@@ -375,10 +617,22 @@ refusal reasons (count, whether stage-0 accepts the fixture):
 ```
 
 The `a `use` declaration` row an earlier measurement of this block carried (63
-accepted fixtures) is gone: resolving the standard library moved those files to
-the arms behind the import, which is why `a parameter type` reads 110 here where
-that earlier measurement read 102, `a `struct` declaration` reads 101 where it
-read 94 and `a `mod` declaration` reads 57 where it read 52. The classification
+accepted fixtures) is gone, and it is worth naming whose histogram that was,
+because the four rows the pre-landing report quotes are not wrong - they are
+`b309a50`'s. Built from that commit's own worktree
+(`git worktree add --detach <tmp> b309a50 && cd <tmp> && scripts/sema-corpus.py
+--bindir <bin> --json <file>`), the same block reads 102 accepted
+`a parameter type`, 94 accepted `a `struct` declaration`, 63 accepted `a `use`
+declaration`, 52 accepted `a `mod` declaration` over the same corpus and the
+same 36 / 1 / 809 / 24 classification, and that is the shape refusing every
+import leaves: those 63 files stop at the declaration instead of a line later.
+Resolving the standard library (`c07337f`) moves them to the arms behind the
+import, which is why `a parameter type` reads 110 here where that commit read
+102, `a `struct` declaration` reads 101 where it read 94, `a `mod`
+declaration` reads 57 where it read 52, and there is no `use` row at all. So
+the histogram is a measurement of the tree it was taken on, not a running
+total, and a report that quotes it without the commit behind it is off by
+whichever landing came last. The classification
 itself did not move (`same=36`, `diverge=1`, `refuse-analyzer=811`,
 `refuse-parser=24` before and after), because a newly analysed import still meets
 a construct the slice refuses a line or two later - the three unknown-module
@@ -432,8 +686,36 @@ accepted fixtures), a `struct` declaration (101 accepted, 44 rejected), a type
 annotation (33 accepted, 46 rejected), an `enum` declaration, a `type` alias, a
 `const` and a `static` - and each replacement landed with the rule that enables
 it: E-TYPE-014 for a parameter, E-TYPE-015/E-TYPE-001 for the declared type of a
-binding and of a return, E-CALL-112 for an argument, and the duplicate-field and
-recursive-size rules for the two declaration forms.
+binding and of a return, E-CALL-112 for an argument, and E-TYPE-027, the
+recursive-size rule, for a `struct` declaration.
+
+The recursive-size rule is the only declaration-form rule this slice carries, and
+an earlier revision of this paragraph claimed a duplicate-field rule beside it.
+Stage-0 has no duplicate-field rule at declaration level at all - a struct that
+declares one field name twice is accepted, and so is the analyzer, so that pair
+is `same` rather than a matched rule:
+
+```
+$ printf 'MODE sema\n.../dupdecl.kova\n' | semadump   # struct S { a: i32, a: i32 }
+@@FILE .../dupdecl.kova
+@DIAG
+@@END
+```
+
+The duplicate-field rule stage-0 does carry is on a *construction literal*, and
+the slice does not model a struct literal yet, so that program is refused by name
+(`a struct literal`, exit 2 naming this file) instead of being checked:
+
+```
+$ printf 'MODE sema\n.../duplit.kova\n' | semadump    # let s = S { a: 1, a: 2 };
+d error E-ARCH-FIELD 3:23-3:24@54-55 "field `a` is given more than once in this `S` construction: a literal sets each field exactly once"
+```
+
+A duplicate variant - `enum E { A, A }`, which stage-0 also accepts - is refused
+the same way, with ``an `enum` with two variants of one name``. Neither refusal is
+a silent accept: until the literal and the duplicate-variant declaration are
+modelled, refusing is the answer that cannot diff clean, and the recursive-size
+rule stays the one declaration rule measured byte-identical against stage-0.
 
 Measured with both sides rebuilt from the tree, before and after:
 
@@ -472,6 +754,59 @@ The permit-list is empty for the first time.
 `tests/integration/test_generic_ctor_ambiguous.kova`, its only name, now
 refuses as `a call to a type or variant constructor` instead of printing
 `E-CALL-114 unknown function` where stage-0 prints `E-CTOR-002`.
+
+### The prelude constructors: one rule modelled, the rest refused
+
+That refusal was the honest answer for a rule the slice did not have, not a
+solution to it: stage-0 checks `Ok`, `Err`, `Some` and `None` in their own path
+(`pkg/sema/checker_ctors.go`'s `checkBuiltinCtor`, before ordinary call
+resolution), so a constructor can never be reported as an unknown function. One
+rule of that path is now modelled in `walk_call`, copied from the rule that
+prints it:
+
+| shape | stage-0 | analyzer |
+| --- | --- | --- |
+| `Ok()` / `Some()`, no payload argument and no turbofish | `E-CTOR-002` at the call | `E-CTOR-002`, same code, span and text |
+| `Ok(1, 2)`, a payload arity mismatch | `E-CTOR-001` | refused: `a call to a type or variant constructor` |
+| `Some(1)`, a payload to infer from | nothing | refused, the same arm |
+| `None()`, which takes no payload by design | nothing | refused, the same arm |
+| `Ok[i32, String](42)`, an explicit type-argument list | nothing | refused: `a call through a qualified name or a type-argument list` |
+| `Ok()` beside a declared type (`let a: i32 = Ok()`) | `E-CTOR-002` | refused: `an annotated binding whose initialiser type the slice cannot see` |
+
+The modelled rule is the only one whose message the slice can produce byte for
+byte, and the guard is the last four rows of the table: a constructor shape
+needs E-CTOR-001/003/004/005 to be answered, so those refuse rather than fall
+through to `E-CALL-114`. That is the invariant worth keeping -
+`E-CALL-114 unknown function Ok` is a diagnostic stage-0 cannot print for a name
+it resolves as a constructor, so the wrong code was worse than no answer.
+
+The rule is deliberately in `walk_call` rather than in the generated builtin
+table `compiler/sema_names.kova`: `is_builtin` and `is_std` answer "does this
+name exist", and the constructor rule is about a *call's shape*, so teaching the
+table the constructor names would have made `Ok` resolve as an ordinary call
+instead of checking it. Measured before and after, with both sides rebuilt:
+
+```
+before   classification: refuse-analyzer=787, refuse-parser=24, same=61
+         positives: same=39 diverge=0 refused=505
+         negatives: same=22 diverge=0 refused=306
+after    classification: refuse-analyzer=786, refuse-parser=24, same=62
+         positives: same=39 diverge=0 refused=505
+         negatives: same=23 diverge=0 refused=305
+```
+
+One negative fixture moves and nothing else does: positives stay
+`39 / 0 / 505`, and no fixture that was compared becomes refused. The fixture's
+`MODE sema` block is now stage-0's byte for byte -
+
+```
+d error E-CTOR-002 5:15-6:1@255-258 "cannot infer type arguments for `Ok()`: the constructor has no payload argument to infer from; write the turbofish form `Ok[T, E](value)`"
+```
+
+- including the span, which starts at the call's `(` rather than at the callee
+name the old `E-CALL-114` used. The sweep prints `62 of 872 ... 786 refused by
+the analyzer, 24 refused by the parser` in `44.507s` (`ok ... 50.493s`), which is
+the same run the block above quotes.
 
 ### Measured: which half of the contract each arm is gating
 
@@ -533,6 +868,68 @@ across 20 fixtures cannot appear until the `match` statement is modelled.
 Making a rule fire without its arm, or an arm pass without its rule, is what
 these numbers are here to prevent.
 
+### The scope-list defect goal #127 filed: true at `d5ca9d3`, fixed at `97285a3`
+
+That goal was concrete enough to settle by measurement: a scope holding three or
+more bindings loses names, so `let v1 = 1; let v2 = 2; let v3 = 3; println(v1)`
+reports `E-TYPE-035: undefined name v1`, five bindings lose `v1`, `v2` and `v4`,
+and the loss is either in `bind`'s element-by-element copy
+(`out.push(names.get(i))`) or in `Vec::push`'s growth. The symptom is real, but
+it existed for exactly one commit - the one where the analyzer first became
+reachable, `d5ca9d3` - and the layer the goal blames is not the layer at fault.
+
+One `kfront` per commit, built from that commit, is enough to see it:
+
+```
+git worktree add /root/gotmp/pre <commit>
+cd /root/gotmp/pre && go build -o kova ./cmd/kova \
+  && KOVA_STD=$PWD/std ./kova build compiler/main.kova -o kfront
+printf 'MODE sema\n<fixture>\n' | ./kfront     # reference: cmd/semadump, same protocol
+```
+
+| program (every bound name is read) | `d5ca9d3` | `97285a3` and every commit to `06f587e` |
+| --- | --- | --- |
+| three bindings, only `v1` read | `E-TYPE-035 5:13-5:15@72-74 "undefined name v1"` | empty `@DIAG` |
+| three bindings | `"undefined name v1"` | empty `@DIAG` |
+| five bindings | `v1`, `v2`, `v4` | empty `@DIAG` |
+| eight bindings | `v1`, `v2`, `v4`, `v5`, `v6`, `v7` | empty `@DIAG` |
+
+`cmd/semadump` prints an empty body for all four, and the driver's stderr is
+empty with exit 0 on both sides of the fix: nothing is refusing here, so the
+analyzer answers wrongly without saying so. The five-binding row is the filed
+`v1`, `v2`, `v4` pattern verbatim, which is what identifies `d5ca9d3` as the
+tree the goal was measured on.
+
+The copy loop and `Vec::push` both work, at `d5ca9d3` as at `HEAD`: what was
+missing is one instruction in the *store*. `@kova_sema_bind` in the IR the
+driver was compiled from has one `@kova_vec_get` and two `@kova_retain` calls at
+`d5ca9d3`, and the `vec_get` result reaches `@kova_vec_push` with no retain in
+between; at `97285a3` the same function has three, the extra one immediately
+after the `vec_get`. So the element read handed back a descriptor the scope
+still owned, the copy stored it without retaining, the scope's own release freed
+the string the copy named, and the name stayed *in* the list with its bytes
+gone. `97285a3`'s message names the cause (`isFreshHandleRef` listed the source
+spellings `get`/`pop`/`first`/... while the HIR carries `vec_get`/`vec_pop`/...,
+so no element read was classified as a copy) and
+`tests/integration/test_vec_string_copy_retain.kova` pins the behaviour.
+
+The correction that matters is where the fix lands: `97285a3` repaired every
+element read in the language, not the scope list. A probe run at `83f5b8b` -
+the last commit before `Scope` grew its type list, and the tree whose `bind` the
+goal quotes verbatim - already prints the empty body, so re-running the probe
+there or at `HEAD` closes the premise as "not reproducible", which is half
+right: the symptom is gone, it was not invented, and the scope needs a
+regression test rather than another fix.
+
+That the empty body means "names found" and not "statements skipped" is
+measured twice. At `83f5b8b`, five bindings plus one genuinely undefined name
+report exactly one diagnostic, byte-identical to `cmd/semadump`:
+`d error E-TYPE-035 9:13-9:20@138-145 "undefined name missing"`. And a `bind`
+that drops one copied element (skip index 1 of the copy loop) reproduces the
+filed symptom - three bindings report `undefined name v2`, five report `v2`,
+`v3`, `v4` - so a test over these programs fails on the filed symptom and passes
+on the tree. `pkg/harness/sema_scope_test.go` is that test.
+
 ## What parity will mean when the analyzer is complete
 
 The contract above is the whole criterion: when every fixture is either
@@ -546,3 +943,168 @@ does not track, is refused rather than silently accepted). The other two - the
 type rules whose codes the analyzer cannot yet emit, and
 pattern/exhaustiveness - are tracked separately; this document fixes the format
 they will be judged in.
+
+### What the sweep itself asserts
+
+"The harness will run both sides over `tests/integration` and
+`tests/acceptance`" is no longer a promise: `dc88ac0` added
+`pkg/harness/sema_parity_test.go` and its permit list, both tracked, and the
+sweep is the measurement every count in this document comes from. Four
+properties make those counts a measurement instead of a claim, and each is
+asserted in the file rather than described in this one:
+
+1. **Both sides are built from the tree the test is run in.**
+   `sema_parity_test.go:111` calls `frontendDriver`
+   (`pkg/harness/frontend_parity_test.go:82-102`), which runs `go build` on
+   `cmd/kova` and then `./kova build compiler/main.kova -o <tmp>/kfront`; the
+   reference body comes from `pkg/semadump.Block` in the same process (`:151`),
+   the library `cmd/semadump` wraps. The log is the receipt: the run quoted
+   above printed `go build -o .../001/kova -ldflags -X
+   main.buildRootDir=<tree> ./cmd/kova` and then `.../001/kova build
+   <tree>/compiler/main.kova -o .../002/kfront`, both `err=<nil>`, so a sweep
+   cannot score the analyzer against a driver binary left over from an earlier
+   commit.
+2. **The corpus is the two directories the contract names, in `MODE sema`.**
+   `parityCorpus` walks `tests/integration` and `tests/acceptance`
+   (`frontend_parity_test.go:42`), and `runSemaDriver` (`:163-172`) feeds one
+   path per process on stdin (`MODE sema\n<abs path>`, `:167`), which is why a
+   refusal is attributed to its own file instead of to a stream that went wrong
+   earlier. 872 fixtures today, accounted for as `62 + 0 + 786 + 24`.
+3. **A divergence fails unless it is measured, and a measured name cannot
+   silently become a refusal.** `:205-210` fails on the first differing `@DIAG`
+   line, quoting the stage-0 line, the analyzer line and both body lengths
+   (`failSemaDivergence`, `:330`); `:227-229` fails a permitted name that a
+   refusal now replaces, because a refusal where a comparison used to exist is a
+   regression rather than residue.
+4. **A refusal must stay tellable apart from a crash and from a silent accept.**
+   `:213-216` fails an exit-2 refusal that still printed a block, and
+   `:221-226` fails an exit-2 refusal whose stderr names neither
+   `compiler/PARITY-SEMA.md` (a construct the analyzer does not model) nor
+   `compiler/PARITY.md` (grammar outside the Kova parser). The property is
+   "names one of the two contract documents", not "names PARITY-SEMA.md": both
+   refusals are honest, and the two counts are what keep them apart.
+
+The non-vacuity guard is the fifth property, and it is the one that had gone
+stale: `semaParityMinCompared` stood at `32` while 61 fixtures were agreeing, so
+29 fixtures could have dropped out of the comparison without the sweep saying
+anything, in a constant whose comment claimed four fixtures of headroom. It now
+trails the measured count by four again (`58` against `62`, `:80`), because the
+floor is the only guard against the one direction the rest of the file cannot
+see: a fixture that was compared and is now *refused* is not in the permit list,
+so nothing else notices the sweep getting smaller. The accounting check
+(`:252-255`, every fixture in exactly one of the four outcomes), the
+empty-comparison check (`:256-258`), the corpus-size check (`:113-115`) and the
+wall-clock ceiling (`:89`, `:285-288`) are unchanged. The sweep is green at the
+new floor: `go test ./pkg/harness -run TestSemaParityWholeCorpus -count=1 -v`
+-> `whole-corpus MODE sema: 62 of 872 fixtures byte-identical to stage-0, 0
+permitted to differ, 786 refused by the analyzer, 24 refused by the parser,
+44.507s; every listed name still diverges`, `ok
+github.com/kova/kova-compiler/pkg/harness 50.493s`.
+
+### Measured: `match` arms, guards and patterns
+
+`match` was the largest single construct the analyzer refused, and the refusal was
+honest but coarse: one `refuse` at the `match` meant no arm, guard, pattern or
+scrutinee in the corpus was ever compared, including the rules that had nothing
+to do with exhaustiveness. The slice now models the form - it walks the
+scrutinee once, walks each arm's guard and body in that arm's own pattern scope,
+and extends `bind_pattern` past `IdentPattern` to the wildcard, literal, tuple,
+enum, struct, or-pattern and rest patterns - and ports stage-0's rules verbatim:
+the missing-variant report (`E-MATCH-001..004`, `E-MATCH-001`/`002` for the arm
+type, `E-MATCH-004` for a non-bool guard) and the unreachable-arm warnings
+(`W-MATCH-001` after an irrefutable arm, `W-MATCH-002` for a duplicate variant),
+each at the arm and scrutinee spans stage-0 uses (`checker_match_arms.go:400`,
+`:450`, `:461`). Measured before and after, both sides rebuilt:
+
+```
+before   classification: refuse-analyzer=786, refuse-parser=24, same=62
+         positives: same=39 diverge=0 refused=505
+         negatives: same=23 diverge=0 refused=305
+after    classification: refuse-analyzer=769, refuse-parser=24, same=79
+         positives: same=42 diverge=0 refused=502
+         negatives: same=37 diverge=0 refused=291
+```
+
+Seventeen fixtures move, all in one direction: 3 positives
+(`tests/acceptance/program3_missing_option.kova`, `..._missing_result.kova`,
+`..._missing_variant.kova`) and 14 negatives (the `test_exhaustive_*`,
+`test_if_let_*`, `test_match_*` and `test_exhaustive_duplicate_variant` set).
+`diverge` stays at 0: nothing that was compared got *worse*, which is the
+direction the permit list cannot see. Two of the seventeen needed the arm
+model rather than the exhaustiveness rule and cost a second pass:
+`test_if_let_else_unreachable.kova` reports `W-LET-EXHAUST`, not `W-MATCH-001`,
+because the `else` belongs to a `let` and stage-0 tells the two apart by arm
+origin (`ArmLetElse`), and `test_if_let_guard_not_bool.kova` only reaches
+`E-MATCH-004` with "got i32" because the pattern-bound name's type is not
+knowable here, so the guard is reported the way stage-0 reports an unknown type.
+
+The full sweep, at the raised floor: `go test ./pkg/harness -run
+TestSemaParityWholeCorpus -count=1 -v` -> `whole-corpus MODE sema: 79 of 872
+fixtures byte-identical to stage-0, 0 permitted to differ, 769 refused by the
+analyzer, 24 refused by the parser, 50.103s; every listed name still diverges`,
+`ok github.com/kova/kova-compiler/pkg/harness 55.809s`. The non-vacuity floor
+moved with it (`75` against `79`, `:80`), since the paragraph above described the
+previous commit's `58` against `62`; the permit list needed no pruning, because
+no fixture that was permitted now agrees - the seventeen new agreements were all
+refusals before, and a refusal is not a permission.
+
+### The item half of a `use` path
+
+`resolve_use_path` accepted a path as soon as the longest prefix that names a
+standard-library module was found, and never looked at what came after it. So
+`use std::io::Read;` resolved: the module `std::io` exists. stage-0 resolves that
+trailing segment as an *item* of the module (`pkg/sema/use_tree.go:561`) and
+rejects the path with `E-USE-UNRESOLVED`: "module `std::io` declares no item
+`Read` and does not re-export one". Four spellings were silently accepted this
+way, and all four exited 0 with an empty `@DIAG` against a program stage-0
+rejects: `std::io::Read`, `std::io::Nonexistent`, `std::collections::HashMap`
+and `std::collections::Nope`. The other twelve shapes of the probe - the module
+paths the rule already decided, `std::io::print`, `std::convert::From`,
+`std::runtime::gc::gc_alloc`, `std::io::print::x`, the non-`std` roots, the
+aliases, the globs - did not move.
+
+The fix is a second generated table, because "does this module declare this
+item" is answered by the same walk `std_module_exists` comes from: `cmd/semagen`
+now records each module's top-level `pub` items as well - the name
+`publicItemName` gives each of `pkg/ast`'s seven item kinds - and emits
+`std_module_has_item`, 165 module/item pairs across those 18 modules, as nested
+per-module `same(...)` branches rather than one `||`, since the generated dialect
+has neither `||` nor a name that may shadow the `module` keyword.
+`resolve_use_path` then reads a path in three cases: the whole path is a module
+(accept), one segment past it (accept only if the module declares the item), two
+or more (refuse - that segment names a module this slice has not found, not an
+item, so the path is not settled here). `cmd/semagen/items_test.go` asserts the
+table holds `(io, print)`, `(convert, From)`, `(collections, sum)` and does not
+hold `(io, Read)`, `(collections, HashMap)`, so a std tree that grows or loses an
+item is caught at generation time rather than in a fixture.
+
+Measured on the corpus, both sides rebuilt:
+
+```
+before   corpus=874  classification: diverge=1, refuse-analyzer=770, refuse-parser=24, same=79
+after    corpus=874  classification: refuse-analyzer=771, refuse-parser=24, same=79
+         positives: same=42 diverge=0 refused=503
+         negatives: same=37 diverge=0 refused=292
+```
+
+The one fixture that moves is `tests/integration/test_module_import_unknown_item.kova`,
+and it was added here for a reason worth writing down: measured first against the
+873 fixtures that already existed, this change moved *nothing* - both runs printed
+`refuse-analyzer=770, refuse-parser=24, same=79` - because the only item-level
+`use` in the corpus is `std::convert::From`, which resolves. The corpus could not
+see the bug the probe found, so a corpus report alone would have called the fix a
+no-op. With the fixture in place the same measurement has a direction:
+`diverge=1` before, `0` after, and the refusal histogram gains one row, the
+refusal this rule now prints - `a `use` of an item the standard-library module
+does not declare` - counted against a negative fixture. The
+fixture is a negative test against stage-0's own message
+(`tests/run_integration.sh test_module_import_unknown_item` -> PASS), so the rule
+is pinned on both sides: stage-0 prints `E-USE-UNRESOLVED`, the analyzer refuses
+instead of accepting, and `pkg/harness/sema_use_tree_test.go` pins both
+directions of the driver-level rule (`std::io::print` and `std::collections::sum`
+accept; `std::io::Read`, `std::collections::HashMap` and `std::nope::x` refuse).
+
+The refusal is a refusal and not a reproduction of `E-USE-UNRESOLVED`: the
+message names the module and the item, which this arm knows, but stage-0 reports
+it at the use path's own span, and reproducing a diagnostic the slice does not
+model is exactly what the contract tells it not to do.
