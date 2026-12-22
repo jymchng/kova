@@ -5753,73 +5753,46 @@ fn parse_path_expr() -> ast::Expr {
 // and held to stage-0 byte for byte by pkg/harness/litdec_test.go. This file used
 // to carry a second copy that resolved only the named escapes and refused `\xNN`,
 // `\u{...}` and `\0`, so a literal the reference decoded fine made the driver
-// refuse the whole file; that copy is gone. What is left here is the question the
-// AST mirror forces: a StringLit's value is a String, and a String in this language
-// is UTF-8.
-
-// refuse_not_utf8 is the one refusal this file still owes the mirror. raw is the
-// token's own source text, so the message names the literal the reader wrote -
-// its spelling, cut to one short line - instead of only the class of problem: a
-// file holding two such literals has two different answers to give, and stage-0's
-// diagnostics name the position of the literal, not of the file.
+// refuse the whole file; that copy is gone.
 //
-// The clip is 40 bytes and stops at a tab, CR or LF, because a raw string may
-// span lines and a refusal is one line of stderr. `"\xff"`, `"\x80"` and a lone
-// continuation byte are the shapes that land here; a replacement character or a
-// silent truncation would be a value stage-0 never wrote (a Go string is a byte
-// string, so stage-0's StringLit can hold those bytes and this mirror's cannot).
-fn refuse_not_utf8(raw: &str) {
-    let mut stop = byte_len(raw)
-    if stop > 40 {
-        stop = 40
-    }
-    let mut i: i64 = 0
-    while i < stop {
-        let b = byte_at(raw, i) as i64
-        if b == 9 || b == 10 || b == 13 {
-            stop = i
-        }
-        i = i + 1
-    }
-    let mut m: String = "the string literal "
-    m = m + raw[0..stop]
-    m = m + ", whose decoded value is not valid UTF-8"
-    refuse(m[0..byte_len(m)])
-}
+// A StringLit's value is a String, and a String in this language is UTF-8, but a
+// Go string is a byte string: stage-0 accepts `"\xff"` and dumps its bytes, so
+// this front end has to hold them too. litdec::to_string_raw copies the decoded
+// bytes into a String one byte at a time, which is the only way a String here can
+// hold a byte that is not part of a code point.
 
 // decode_text is the value of raw[from..to) as a String.
 //
-// litdec resolves the escapes; if the decoded bytes are not valid UTF-8 the
-// literal is refused by name, because there is no StringLit shape for it - a
-// replacement character or a silent truncation would be a value stage-0 never
-// wrote. `"\xff"` and a lone continuation byte are the shapes that land here.
+// A literal whose escapes changed nothing - every plain `"hello"` - has its
+// value already: the source slice. litdec::verbatim says so, and that slice is
+// copied instead of the decoded buffer being rebuilt.
 //
-// A literal whose escapes changed nothing - every plain `"hello"`, and any
-// `r"..."` - has its value already: the source slice. litdec::verbatim says so,
-// and that slice is copied instead of the decoded buffer being rebuilt code
-// point by code point.
+// The decoded bytes are rebuilt as code points when they are valid UTF-8 (the
+// only case to_string handles), and byte for byte when they are not: a value
+// like `"\xff"` or a lone continuation byte is what stage-0 wrote, and a
+// replacement character or a truncation would be a value it never wrote.
 fn decode_text(raw: &str, from: i64, to: i64) -> String {
     litdec::reset()
     litdec::text(raw, from, to)
-    if !litdec::utf8_ok() {
-        refuse_not_utf8(raw)
-    }
     if litdec::verbatim(raw, from, to) {
         return raw[from..to]
+    }
+    if !litdec::utf8_ok() {
+        return litdec::to_string_raw()
     }
     return litdec::to_string()
 }
 
 // decode_raw_text is decode_text for `r"..."`, which resolves no escapes at all,
-// so its decoded bytes are always the source slice and the rebuild never runs.
+// so its decoded bytes are always the source slice.
 fn decode_raw_text(raw: &str, from: i64, to: i64) -> String {
     litdec::reset()
     litdec::raw_text(raw, from, to)
-    if !litdec::utf8_ok() {
-        refuse_not_utf8(raw)
-    }
     if litdec::verbatim(raw, from, to) {
         return raw[from..to]
+    }
+    if !litdec::utf8_ok() {
+        return litdec::to_string_raw()
     }
     return litdec::to_string()
 }
