@@ -159,22 +159,39 @@ func TestFrontendParityLiterals(t *testing.T) {
 	}
 }
 
-// TestFrontendRefusesNonUTF8LiteralByName pins the one refusal this half still
-// owes the mirror. A StringLit's value is a String and a String in this language
-// is UTF-8, while stage-0's Go string holds any bytes, so `"\xff"` has no value
-// to agree on. The honest answer is a refusal - not U+FFFD, not a truncation -
-// and it has to name the literal: two such literals in one file are two
-// different answers, and a message that only named the class would leave the
-// reader hunting.
-func TestFrontendRefusesNonUTF8LiteralByName(t *testing.T) {
-	driver := frontendDriver(t)
+// TestFrontendParityNonUTF8StringLiterals pins the byte-string half of the
+// mirror. A StringLit's value is a String and a String in this language is
+// UTF-8, while stage-0's Go string holds any bytes, so `"\xff"` used to be
+// refused by name. Stage-0 accepts it and dumps its bytes, so the front end
+// does too: litdec::to_string_raw copies the decoded bytes into the String one
+// byte at a time. The assertion is the same byte-for-byte comparison as every
+// other parity test plus the escaped value lines, because a dump that
+// substituted U+FFFD or truncated at the bad byte would still parse and still
+// exit 0 - only the bytes say which value was built.
+func TestFrontendParityNonUTF8StringLiterals(t *testing.T) {
 	root := repoRoot(t)
+	driver := frontendDriver(t)
 
 	dir := t.TempDir()
-	src := filepath.Join(dir, "not_utf8.kova")
-	const program = "fn main() {\n    let s = \"\\xff\"\n    let t = \"ok\"\n}\n"
+	src := filepath.Join(dir, "non_utf8.kova")
+	// A lone continuation byte, a truncated lead, a surrogate spelled in bytes,
+	// invalid bytes around the table separator 0x7C, and a valid pair as the
+	// control: "\xc2\x80" is U+0080 and must still take the code-point path.
+	const program = `fn main() {
+    let lone: String = "\xff"
+    let truncated: String = "\xc2"
+    let surrogate: String = "\xed\xa0\x80"
+    let mixed: String = "a\xff\x7c\x80z"
+    let valid: String = "\xc2\x80"
+}
+`
 	if err := os.WriteFile(src, []byte(program), 0o644); err != nil {
-		t.Fatalf("writing the invalid-UTF-8 fixture failed: %v", err)
+		t.Fatalf("writing the non-UTF-8 fixture failed: %v", err)
+	}
+
+	want, err := frontdump.Block("both", src)
+	if err != nil {
+		t.Fatalf("the reference front end cannot render the non-UTF-8 fixture: %v", err)
 	}
 
 	cmd := exec.Command(driver)
@@ -183,35 +200,23 @@ func TestFrontendRefusesNonUTF8LiteralByName(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
-	err := cmd.Run()
-	if err == nil {
-		t.Fatalf("the driver accepted a literal whose value is not valid UTF-8:\n%s", stdout.String())
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("the driver refused a literal whose decoded value is not valid UTF-8, which stage-0 accepts (%v)\nstderr:\n%s",
+			err, stderr.String())
 	}
-	exitErr, ok := err.(*exec.ExitError)
-	if !ok || exitErr.ExitCode() != 2 {
-		t.Fatalf("a refusal must exit 2, got %v", err)
-	}
-	if stdout.Len() != 0 {
-		t.Fatalf("a refused file must print no block, printed:\n%s", stdout.String())
-	}
-	said := stderr.String()
-	// The literal's own spelling, so the message points at the one that is bad
-	// instead of at the file.
-	if !strings.Contains(said, `"\xff"`) {
-		t.Errorf("the refusal does not name the literal it rejected:\n%s", said)
-	}
-	if !strings.Contains(said, "not valid UTF-8") {
-		t.Errorf("the refusal does not say what is wrong with it:\n%s", said)
-	}
-	if !strings.Contains(said, "PARITY.md") {
-		t.Errorf("the refusal does not point at compiler/PARITY.md:\n%s", said)
-	}
-	if strings.Count(strings.TrimRight(said, "\n"), "\n") != 0 {
-		t.Errorf("the refusal spilled over more than one line:\n%s", said)
-	}
-	// The valid literal next to it must not be blamed.
-	if strings.Contains(said, `"ok"`) {
-		t.Errorf("the refusal named a literal that decodes fine:\n%s", said)
+	got := stdout.String()
+	compareParity(t, paritySplitLines(want), paritySplitLines(got), 1)
+
+	for _, value := range []string{
+		`Value: "\xff"`,         // "\xff", a byte that starts no sequence
+		`Value: "\xc2"`,         // "\xc2", a lead byte with nothing after it
+		`Value: "\xed\xa0\x80"`, // "\xed\xa0\x80", a surrogate in bytes
+		`Value: "a\xff|\x80z"`,  // "\x7c" is the table separator and prints as '|'
+		`Value: "\xc2\x80"`,     // the valid control, still U+0080
+	} {
+		if !strings.Contains(got, value) {
+			t.Errorf("the dump has no %s, so that literal did not decode to the reference's bytes:\n%s", value, got)
+		}
 	}
 }
 

@@ -1495,3 +1495,129 @@ ones stop one step later at `a `use` path that is not rooted at `std``.
 Resolved imports also let more files walk past a qualified call: on the branch
 that row fell from 70 to 48 while the arms behind it gained the difference,
 which is the histogram moving one layer deeper, not a change in parity.
+
+### A `trait` declaration
+
+`trait` was the largest refusal arm left after `mod`: 43 fixtures on this tree
+(21 that stage-0 accepts, 22 that it rejects). It was refused wholesale, so no
+trait in the corpus was ever compared, and a file that declares nothing but a
+trait could not be analyzed at all.
+
+The slice now records a trait the way stage-0's resolver does, in the terms it
+already has for the other type declarations:
+
+* the trait **name** joins the declaration table (`Decls.trnames`), so it is a
+  known type name; a second declaration of the same short name in one module is
+  refused as `a duplicate type declaration` (stage-0's `E-NAME-003`), and a
+  trait used in ordinary type position refuses as `a trait name as a type`
+  rather than resolving to a named type stage-0 would reject - a trait is only
+  a type behind `dyn`, an `impl` or a bound, none of which this slice models;
+* each **member signature** is recorded and its types resolved by
+  `check_decl_types`, once the whole file's declarations are known: every
+  non-self parameter and the return type. A `self` receiver is expected and is
+  not a type to resolve, but a typed or defaulted self is refused.
+
+Any part the slice cannot decide refuses by name rather than being accepted
+unchecked: a generic trait, a supertrait, a `where` clause, an attribute, an
+associated type, a `const` member, a generic method, a method with a `where`
+clause, an `async`/`comptime`/`extern` method, a default body, a default
+parameter and a typed self. Each carries rules of its own (`E-ASSOC-*`,
+`E-TRAIT-DEFAULT`, `E-CONST-*`, generic instantiation) that this slice does not
+implement.
+
+Measured with `scripts/sema-corpus.py`, both sides rebuilt:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=784, refuse-parser=24, same=64
+         positives: same=42 diverge=0 refused=502
+         negatives: same=22 diverge=0 refused=306
+         arm `a `trait` declaration`: 21 pos, 22 neg
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=783, refuse-parser=24, same=65
+         positives: same=43 diverge=0 refused=501
+         negatives: same=22 diverge=0 refused=306
+         arm `a `trait` declaration`: 0
+```
+
+The 43 fixtures are accounted for, one per outcome:
+
+| after | count | |
+| --- | --- | --- |
+| same | 1 | `tests/integration/test_sibling_module_import/a.kova`, `pub trait T { fn f(self) -> i32; }` |
+| refuse: a generic `trait` declaration | 16 | `trait From[T]`, `trait Iterator`, ... |
+| refuse: an `impl` block | 14 | the trait was the first unmodeled item; the impl behind it is next |
+| refuse: an associated type in a trait | 5 | `type Item;` in the trait body |
+| refuse: a `use` path that is not rooted at `std` | 2 | the trait was reached through a loaded module |
+| refuse: a supertrait | 2 | `trait A: B` |
+| refuse: a `dyn` type | 1 | |
+| refuse: a trait method with a default body | 1 | |
+| refuse: a generic trait method | 1 | |
+
+Exactly one fixture changes class, and it changes it in the direction the
+contract wants: `refuse-analyzer -> same`, nothing moves to `diverge`, and no
+compared fixture becomes refused. The full sweep:
+
+```
+whole-corpus MODE sema: 65 of 872 fixtures byte-identical to stage-0, 0
+permitted to differ, 783 refused by the analyzer, 24 refused by the parser,
+2m49.877s; every listed name still diverges
+ok  github.com/kova/kova-compiler/pkg/harness 177.905s
+```
+
+The 42 that still refuse are the honest limit of the same slice: a generic
+trait needs generic instantiation, an associated type its `E-ASSOC-*` rules, a
+supertrait the trait lattice, and the `impl` behind most of them is its own
+arm. None of them is answered wrongly, which is the property this section
+exists to keep.
+
+`pkg/harness/sema_trait_test.go` pins both directions at the driver level: a
+trait whose members are plain signatures produces stage-0's empty body, and the
+same trait with a generic parameter refuses naming `a generic `trait`
+declaration`.
+
+### An `impl` block: methods walked, undecidable parts refused (measured)
+
+`impl` was one refusal arm, so no method body in the corpus was ever analyzed
+through it. `walk_impl` now models the declaration in the slice's terms: the
+target type is resolved once, and every method is walked as an ordinary function
+whose receiver binds `self` to that type (`walk_fn` takes the owner as an
+optional `Vec[Ty]`, so a `self` parameter on a free function is still a
+refusal). What the slice cannot decide by name refuses at its own arm rather
+than being skipped: a trait impl (stage-0 resolves the trait and can report
+`E-NAME-005` for one that is not declared), generic parameters, a where clause,
+an attribute, and an associated type.
+
+Measured on the 872-fixture corpus, both sides rebuilt (`scripts/sema-corpus.py`):
+
+```
+before   classification: refuse-analyzer=784, refuse-parser=24, same=64
+         positives: same=42 diverge=0 refused=502
+         negatives: same=22 diverge=0 refused=306
+         arm `an impl block`: 13 pos + 5 neg = 18
+after    classification: refuse-analyzer=784, refuse-parser=24, same=64
+         positives: same=42 diverge=0 refused=502
+         negatives: same=22 diverge=0 refused=306
+         arm `an impl block`: 0
+```
+
+The arm is gone and `diverge` stays 0, but `same` does not move, and that is
+worth recording rather than rounding up: every one of the 18 fixtures has a
+second construct outside the slice, so none can become byte-identical by
+modelling `impl` alone. The 18 now stop at these arms: 10 at "an `impl` block
+for a trait", 3 at a field access, 2 at a struct literal, 1 at a default
+parameter, 1 at an index expression and 1 at a tuple-field access. Closing any of
+those is a separate landing.
+
+The sweep:
+
+```
+whole-corpus MODE sema: 64 of 872 fixtures byte-identical to stage-0, 0
+permitted to differ, 784 refused by the analyzer, 24 refused by the parser,
+2m52.176s; every listed name still diverges
+ok  github.com/kova/kova-compiler/pkg/harness 179.492s
+```
+
+`pkg/harness/sema_impl_test.go` pins both directions: an inherent impl whose
+method the slice checks end to end prints stage-0's empty body, and a trait impl
+refuses with the arm named and no block on stdout.
