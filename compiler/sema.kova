@@ -2189,6 +2189,211 @@ fn resolve_std_path(parts: Vec[String]) -> String {
 
 // ---- the walk ----
 
+// ---- a comprehension ----
+//
+// `[e for x in xs if p]` is a `for` loop that collects, so it is checked like
+// one (pkg/sema/checker_calls.go checkComprehension): each clause's iterable is
+// resolved in the scope of the clauses before it, the binding is added for that
+// clause, its filters are checked as conditions (E-TYPE-021 when they are not
+// `bool`), and the element expression - and a map literal's key - is checked in
+// the innermost scope. A non-iterable domain is E-CALL-079 at the iterable.
+//
+// The element type of the iterable is read out of the rendered type name
+// (`Vec<T>`, `[T; N]`, `[T]`, and `char` for a string); a shape this slice
+// cannot read refuses rather than binding a placeholder that a later rule would
+// type wrongly.
+
+fn ty_from_name(n: &str) -> Ty {
+    if same(n, "bool") {
+        return ty_make(ty_bool, "bool")
+    }
+    if same(n, "char") {
+        return ty_make(ty_char, "char")
+    }
+    if same(n, "String") {
+        return ty_make(ty_string, "String")
+    }
+    if same(n, "&str") {
+        return ty_make(ty_str, "&str")
+    }
+    if same(n, "f32") || same(n, "f64") {
+        return ty_make(ty_float, n)
+    }
+    if int_bits(n) > 0 {
+        return ty_make(ty_int, n)
+    }
+    return ty_make(ty_named, n)
+}
+
+// simple_inner is the type name between two offsets, accepted only when it
+// holds no nested bracket: a `Vec<Vec<i32>>` element is a shape this slice does
+// not read.
+fn simple_inner(n: &str, from: i64, to: i64) -> Ty {
+    let mut i: i64 = from
+    while i < to {
+        let c = byte_at(n, i) as i64
+        if c == 60 || c == 91 || c == 44 {
+            refuse("a comprehension over an iterable whose element type this slice cannot read")
+        }
+        i = i + 1
+    }
+    return ty_from_name(n[from..to])
+}
+
+// comp_elem_ty is forElemType over a rendered type name.
+fn comp_elem_ty(t: Ty) -> Ty {
+    if t.cls == ty_str || t.cls == ty_string {
+        return ty_make(ty_char, "char")
+    }
+    let tn = ty_name(t)
+    let n = tn[0..byte_len(tn)]
+    if byte_len(n) > 4 && has_prefix(n, "Vec<") {
+        if byte_at(n, byte_len(n) - 1) as i64 == 62 {
+            return simple_inner(n, 4, byte_len(n) - 1)
+        }
+    }
+    if byte_len(n) > 1 && byte_at(n, 0) as i64 == 91 {
+        let mut i: i64 = 1
+        while i < byte_len(n) {
+            let c = byte_at(n, i) as i64
+            if c == 59 {
+                return simple_inner(n, 1, i)
+            }
+            if c == 93 {
+                return simple_inner(n, 1, i)
+            }
+            i = i + 1
+        }
+    }
+    refuse("a comprehension over an iterable whose element type this slice cannot read")
+    return ty_none()
+}
+
+// is_iterable_ty is isForIterable: a sequence or a string.
+fn is_iterable_ty(t: Ty) -> bool {
+    if t.cls == ty_str || t.cls == ty_string {
+        return true
+    }
+    let tn = ty_name(t)
+    let n = tn[0..byte_len(tn)]
+    if has_prefix(n, "Vec<") {
+        return true
+    }
+    if byte_len(n) > 0 && byte_at(n, 0) as i64 == 91 {
+        return true
+    }
+    return false
+}
+
+// array_len_of is an array type's length, or -1 when the type is not a readable
+// array (`[T; N]` is the only spelling that carries one).
+fn array_len_of(t: Ty) -> i64 {
+    let tn = ty_name(t)
+    let n = tn[0..byte_len(tn)]
+    if byte_len(n) < 2 || byte_at(n, 0) as i64 != 91 {
+        return -1
+    }
+    let mut i: i64 = 1
+    while i < byte_len(n) {
+        if byte_at(n, i) as i64 == 59 {
+            i = i + 1
+            let mut v: i64 = 0
+            let mut digits: i64 = 0
+            while i < byte_len(n) {
+                let c = byte_at(n, i) as i64
+                if c < 48 || c > 57 {
+                    break
+                }
+                v = v * 10 + (c - 48)
+                digits = digits + 1
+                i = i + 1
+            }
+            if digits == 0 {
+                return -1
+            }
+            return v
+        }
+        if byte_at(n, i) as i64 == 93 {
+            return -1
+        }
+        i = i + 1
+    }
+    return -1
+}
+
+fn walk_comprehension(n: ast::ComprehensionExpr, names: Scope, fns: Fns) {
+    if n.clauses.len() == 0 {
+        refuse("a comprehension without a `for` clause")
+    }
+    let mut sc = names
+    let mut i: i64 = 0
+    while i < n.clauses.len() {
+        let ac = n.clauses.get(i)
+        if ac.iter.len() != 1 {
+            refuse("a comprehension clause without an iterable")
+        }
+        let it = ac.iter.get(0)
+        walk_expr(it, sc, fns)
+        let itt = ty_of_expr(it, sc, fns)
+        if itt.cls == ty_unknown {
+            refuse("a comprehension over an iterable this slice cannot type")
+        }
+        if !is_iterable_ty(itt) {
+            let mut m: String = "a comprehension needs an iterable type (an array, a slice, a `Vec` or a string), but this is "
+            m = m + ty_name(itt)
+            emit(ast::ECall079, span_of_expr(it), m)
+            return
+        }
+        let elem = comp_elem_ty(itt)
+        if ac.pattern.len() != 1 {
+            refuse("a comprehension whose binding is not a name")
+        }
+        sc = bind_pattern(ac.pattern.get(0), sc, elem)
+        let mut fi: i64 = 0
+        while fi < ac.filters.len() {
+            let f = ac.filters.get(fi)
+            walk_expr(f, sc, fns)
+            let ft = ty_of_expr(f, sc, fns)
+            if ft.cls == ty_unknown {
+                refuse("a comprehension filter this slice cannot type")
+            }
+            if ft.cls != ty_bool {
+                let mut m: String = "comprehension filter must be bool, got "
+                m = m + ty_name(ft)
+                emit(ast::EType021, span_of_expr(f), m)
+            }
+            fi = fi + 1
+        }
+        i = i + 1
+    }
+    if n.kind == ast::CompMap {
+        if n.key.len() != 1 {
+            refuse("a map comprehension without a key")
+        }
+        walk_expr(n.key.get(0), sc, fns)
+    }
+    if n.expr.len() != 1 {
+        refuse("a comprehension without a value expression")
+    }
+    walk_expr(n.expr.get(0), sc, fns)
+    if n.kind == ast::CompTuple {
+        // A tuple comprehension's arity is part of its type, so stage-0 accepts
+        // it only for one unfiltered clause over a fixed-length array. That
+        // length is in the type name, so the accept case is decidable; the
+        // rejecting cases carry messages this slice has not measured.
+        if n.clauses.len() != 1 {
+            refuse("a tuple comprehension with more than one `for` clause")
+        }
+        if n.clauses.get(0).filters.len() > 0 {
+            refuse("a filtered tuple comprehension")
+        }
+        let src = ty_of_expr(n.clauses.get(0).iter.get(0), names, fns)
+        if array_len_of(src) <= 0 {
+            refuse("a tuple comprehension whose source length the slice cannot read")
+        }
+    }
+}
+
 fn single_path(id: ast::Ident) -> bool {
     if id.turbofish_type_args.len() > 0 {
         return false
@@ -2375,7 +2580,7 @@ fn walk_expr(e: ast::Expr, names: Scope, fns: Fns) {
             refuse("a comprehension of the lazy form")
         }
         ast::Expr::ComprehensionExpr(n) => {
-            refuse("a comprehension")
+            walk_comprehension(n, names, fns)
         }
         ast::Expr::ClosureExpr(n) => {
             refuse("a closure")
