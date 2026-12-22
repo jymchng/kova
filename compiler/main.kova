@@ -116,10 +116,7 @@ fn emit_parsed(mode: i64, path: String, src: String) {
     dumpio::stash()
     lexer::put("@AST\n")
     lexer::flush()
-    // A diagnostic recorded while the tree was built belongs in the @DIAG
-    // section, after the dump, so its text is parked before the dumper reuses
-    // the buffer and put back once @DIAG is on the wire.
-    dumpio::stash()
+    dumpio::reset()
     dump::dump_file(f)
     dumpio::flush()
     lexer::put("@DIAG\n")
