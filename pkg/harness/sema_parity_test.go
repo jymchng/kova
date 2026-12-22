@@ -72,7 +72,11 @@ import (
 
 const (
 	// semaParityMinCompared is the floor on fixtures actually compared
+<<<<<<< HEAD
 	// byte-for-byte against stage-0. 74 agree today, so a floor of 70 fails when
+=======
+	// byte-for-byte against stage-0. 69 agree today, so a floor of 65 fails when
+>>>>>>> origin/card-35-sema-match
 	// the analyzer regresses into refusing the corpus it used to check, and
 	// leaves room for four fixtures to move without turning this into a lie.
 	// It is the only guard against that direction: a fixture that was compared
@@ -82,7 +86,11 @@ const (
 	// would shrink the sweep silently. A higher floor would be a stronger
 	// assertion and a worse test: the honest count is a property of the commit,
 	// and the permit-list measures the rest.
+<<<<<<< HEAD
 	semaParityMinCompared = 70
+=======
+	semaParityMinCompared = 65
+>>>>>>> origin/card-35-sema-match
 
 	// semaParityMaxParserRefused is the ceiling on fixtures the *Kova parser*
 	// refused: exit 2 naming compiler/PARITY.md, the honest "grammar outside

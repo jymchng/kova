@@ -401,6 +401,10 @@ const ty_other: i64 = 10
 // The two classes stay apart because only a module may qualify a path.
 const ty_module: i64 = 11
 const ty_import: i64 = 12
+// The type of an expression that never produces a value (`return`, `break`,
+// `continue`, `panic`). A match arm of this type does not constrain the other
+// arms' result type, which is stage-0's `armResult.diverges`.
+const ty_never: i64 = 13
 
 struct Ty {
     cls: i64,
@@ -1329,6 +1333,9 @@ fn ty_of_expr(e: ast::Expr, sc: Scope, fns: Fns) -> Ty {
         ast::Expr::CallExpr(n) => {
             return call_ty(n, sc, fns)
         }
+        ast::Expr::MatchExpr(n) => {
+            return match_ty(n, sc, fns)
+        }
         _ => {
             return ty_none()
         }
@@ -2245,7 +2252,7 @@ fn qualified_member(id: ast::Ident, names: Scope) -> bool {
     return false
 }
 
-fn walk_expr(e: ast::Expr, names: Scope, fns: Fns) {
+fn walk_expr(e: ast::Expr, names: Scope, fns: Fns, d: Decls, ret: i64) {
     match e {
         ast::Expr::Ident(n) => {
             if qualified_member(n, names) {
@@ -2302,10 +2309,10 @@ fn walk_expr(e: ast::Expr, names: Scope, fns: Fns) {
         }
         ast::Expr::BinaryExpr(n) => {
             if n.l.len() == 1 {
-                walk_expr(n.l.get(0), names, fns)
+                walk_expr(n.l.get(0), names, fns, d, ret)
             }
             if n.r.len() == 1 {
-                walk_expr(n.r.get(0), names, fns)
+                walk_expr(n.r.get(0), names, fns, d, ret)
             }
             // The operator rule reads the operand types, so it runs after both
             // operands have been walked (pkg/sema/checker_exprs.go
@@ -2314,11 +2321,14 @@ fn walk_expr(e: ast::Expr, names: Scope, fns: Fns) {
         }
         ast::Expr::UnaryExpr(n) => {
             if n.x.len() == 1 {
-                walk_expr(n.x.get(0), names, fns)
+                walk_expr(n.x.get(0), names, fns, d, ret)
             }
         }
         ast::Expr::CallExpr(n) => {
-            walk_call(n, names, fns)
+            walk_call(n, names, fns, d, ret)
+        }
+        ast::Expr::MatchExpr(n) => {
+            walk_match(n.scrutinee, n.arms, names, fns, d, ret)
         }
         // Every remaining expression kind names itself in the refusal, so
         // `scripts/sema-corpus.py`'s histogram says which production to write
@@ -2364,9 +2374,6 @@ fn walk_expr(e: ast::Expr, names: Scope, fns: Fns) {
         }
         ast::Expr::IfExpr(n) => {
             refuse("an `if` expression")
-        }
-        ast::Expr::MatchExpr(n) => {
-            refuse("a `match` expression")
         }
         ast::Expr::BlockExpr(n) => {
             refuse("a block expression")
@@ -2453,7 +2460,7 @@ fn lenient_arg(from: Ty, to: Ty) -> i64 {
     return assign_verdict(from, to)
 }
 
-fn walk_call(c: ast::CallExpr, names: Scope, fns: Fns) {
+fn walk_call(c: ast::CallExpr, names: Scope, fns: Fns, d: Decls, ret: i64) {
     if c.callee.len() != 1 {
         refuse("a call without a callee")
     }
@@ -2530,7 +2537,7 @@ fn walk_call(c: ast::CallExpr, names: Scope, fns: Fns) {
                         emit(ast::ECall092, c.base.s, m)
                         return
                     }
-                    walk_expr(c.args.get(0), names, fns)
+                    walk_expr(c.args.get(0), names, fns, d, ret)
                     argv_index_type(c.args.get(0), c.base.s)
                     return
                 }
@@ -2563,7 +2570,7 @@ fn walk_call(c: ast::CallExpr, names: Scope, fns: Fns) {
     // a diagnostic inside an argument precedes that argument's own mismatch.
     let mut i: i64 = 0
     while i < c.args.len() {
-        walk_expr(c.args.get(i), names, fns)
+        walk_expr(c.args.get(i), names, fns, d, ret)
         if fi >= 0 {
             let at = ty_of_expr(c.args.get(i), names, fns)
             let pt = fn_param(fns, fi, i)
@@ -2587,6 +2594,268 @@ fn walk_call(c: ast::CallExpr, names: Scope, fns: Fns) {
     }
 }
 
+// ---- `match` expressions ----
+//
+// stage-0 lowers a match's arms in pkg/sema/checker_match_arms.go (pattern,
+// guard, body, and the join of the arms' result types) and decides
+// exhaustiveness and unreachable arms in checker_exhaustive.go. This slice
+// carries the part it can decide without a type system: the subject is walked
+// once, each arm's pattern binds into its own scope, and the arm's guard and
+// body are walked there. What it cannot decide is refused by name rather than
+// accepted, because an empty @DIAG body is exactly how stage-0 spells "no
+// problem found".
+//
+// The exhaustiveness rules are the boundary this slice does not cross yet: a
+// subject that may be an enum (a declared type, Option, Result) is refused, so
+// no match here is ever subject to the missing-variant error or the two
+// unreachable-arm warnings. For the subjects that remain - integers, floats,
+// bools, strings - stage-0 never forces exhaustiveness and never warns about a
+// repeated arm, so walking the arms is the whole answer.
+
+fn name_has_prefix(s: &str, pre: &str) -> bool {
+    let n = byte_len(pre)
+    if byte_len(s) < n {
+        return false
+    }
+    return lexer::span_eq_text(s, 0, n, pre)
+}
+
+// match_subject_ty is the scrutinee's type as far as this slice can see it,
+// refusing the subjects whose match stage-0 checks for exhaustiveness.
+fn match_subject_ty(e: ast::Expr, names: Scope, fns: Fns, d: Decls) -> Ty {
+    let t = ty_of_expr(e, names, fns)
+    if t.cls == ty_unknown {
+        refuse("a match subject whose type the slice cannot see")
+    }
+    if t.cls == ty_named {
+        let tn = t.name
+        if decl_kind(d, tn[0..byte_len(tn)]) != dk_struct {
+            refuse("a match on a declared type that may be an `enum`")
+        }
+    }
+    if t.cls == ty_other {
+        let tn = t.name
+        if name_has_prefix(tn, "Option<") || name_has_prefix(tn, "Result<") {
+            refuse("a match on an `Option` or `Result` subject")
+        }
+    }
+    return t
+}
+
+// block_value_ty is the type of a block used as a value: its trailing
+// expression when the last statement is an expression without `;`, unit
+// otherwise, and `never` when the block cannot fall through. It is the input to
+// stage-0's arm-result join.
+fn block_value_ty(b: ast::Block, names: Scope, fns: Fns) -> Ty {
+    if b.stmts.len() == 0 {
+        return ty_make(ty_unit, "()")
+    }
+    match b.stmts.get(b.stmts.len() - 1) {
+        ast::Stmt::ExprStmt(n) => {
+            if n.semi || n.x.len() != 1 {
+                return ty_make(ty_unit, "()")
+            }
+            return ty_of_expr(n.x.get(0), names, fns)
+        }
+        ast::Stmt::ReturnStmt(_) => {
+            return ty_make(ty_never, "!")
+        }
+        ast::Stmt::BreakStmt(_) => {
+            return ty_make(ty_never, "!")
+        }
+        ast::Stmt::ContinueStmt(_) => {
+            return ty_make(ty_never, "!")
+        }
+        _ => {
+            return ty_make(ty_unit, "()")
+        }
+    }
+}
+
+fn lit_is_negative(e: ast::Expr) -> bool {
+    match e {
+        ast::Expr::UnaryExpr(n) => {
+            if n.x.len() != 1 {
+                return false
+            }
+            let op = n.op[0..byte_len(n.op)]
+            return same(op, "-")
+        }
+        _ => {
+            return false
+        }
+    }
+}
+
+// check_match_lit compares a literal pattern with the subject's type the way
+// checkPattern would, and refuses the pair when this slice cannot decide that
+// stage-0 reports nothing: a pattern of another type, or an integer the
+// subject's width cannot hold, is a diagnostic here, not an accept.
+fn check_match_lit(e: ast::Expr, ty: Ty, names: Scope, fns: Fns) {
+    let lt = ty_of_expr(e, names, fns)
+    if lt.cls == ty_unknown || ty.cls == ty_unknown {
+        refuse("a literal pattern whose type the slice cannot see")
+    }
+    if is_string_ty(lt) && is_string_ty(ty) {
+        return
+    }
+    if is_int_ty(lt) && is_int_ty(ty) {
+        let mag = lit_mag(e)
+        if mag < 0 {
+            refuse("an integer pattern this slice cannot measure")
+        }
+        let tn = ty.name
+        if !integer_fits_name(mag, lit_is_negative(e), tn[0..byte_len(tn)]) {
+            refuse("an integer pattern the subject's type cannot hold")
+        }
+        return
+    }
+    if lt.cls != ty.cls {
+        refuse("a literal pattern of a different type than the match subject")
+    }
+}
+
+// bind_match_pattern collects an arm pattern's bindings into the arm's scope.
+// Only the forms whose bindings this slice can name are carried; every other
+// pattern keeps its own refusal.
+fn bind_match_pattern(p: ast::Pattern, names: Scope, ty: Ty, fns: Fns) -> Scope {
+    match p {
+        ast::Pattern::WildPattern(_) => {
+            return names
+        }
+        ast::Pattern::IdentPattern(n) => {
+            if n.is_wild {
+                return names
+            }
+            if n.is_ref {
+                refuse("a `ref` binding")
+            }
+            return bind(names, n.name[0..byte_len(n.name)], ty)
+        }
+        ast::Pattern::LitPattern(n) => {
+            if n.value.len() != 1 {
+                refuse("an empty literal pattern")
+            }
+            check_match_lit(n.value.get(0), ty, names, fns)
+            return names
+        }
+        ast::Pattern::OrPattern(n) => {
+            let mut out = names
+            let mut i: i64 = 0
+            while i < n.alts.len() {
+                out = bind_match_pattern(n.alts.get(i), out, ty, fns)
+                i = i + 1
+            }
+            // stage-0 requires every alternative to bind the same names; the
+            // scope is a flat list here, so an or-pattern that binds anything
+            // is refused rather than guessed at.
+            if out.names.len() != names.names.len() {
+                refuse("an or-pattern that binds a name")
+            }
+            return out
+        }
+        _ => {
+            refuse("this pattern")
+            return names
+        }
+    }
+}
+
+// walk_guard walks an arm's guard and reports a non-bool one. stage-0 reports
+// E-MATCH-004 at the guard's own span and then keeps checking the arm, which is
+// what happens here too.
+fn walk_guard(g: ast::Expr, names: Scope, fns: Fns, d: Decls, ret: i64) {
+    walk_expr(g, names, fns, d, ret)
+    let gt = ty_of_expr(g, names, fns)
+    if gt.cls == ty_unknown {
+        refuse("a guard whose type the slice cannot see")
+    }
+    if gt.cls != ty_bool {
+        let mut m: String = "match guard must be bool, got "
+        m = m + ty_name(gt)
+        emit(ast::EMatch004, span_of_expr(g), m)
+    }
+}
+
+// join_arm_ty is the part of stage-0's joinMatchArmType this slice can decide: two
+// arms of the same type, two integer widths of the same signedness (the code
+// generator widens at the phi), or `&str` beside `String` (the owned form is
+// preferred). Every other pair - including unit beside a value, which is
+// E-MATCH-002 in expression position - answers unknown, and the caller refuses.
+fn join_arm_ty(a: Ty, b: Ty) -> Ty {
+    if same_ty(a, b) {
+        return a
+    }
+    if is_int_ty(a) && is_int_ty(b) {
+        let an = a.name
+        let bn = b.name
+        if int_signed(an[0..byte_len(an)]) == int_signed(bn[0..byte_len(bn)]) {
+            if int_bits(an[0..byte_len(an)]) >= int_bits(bn[0..byte_len(bn)]) {
+                return a
+            }
+            return b
+        }
+        return ty_none()
+    }
+    if is_string_ty(a) && is_string_ty(b) {
+        if a.cls == ty_string {
+            return a
+        }
+        return b
+    }
+    return ty_none()
+}
+
+// walk_match walks a match expression: subject, then each arm in its own scope.
+// The arms' result types are joined by join_arm_ty, and a pair it cannot join is
+// refused - that is the join rule (E-MATCH-001/E-MATCH-002) this slice does not
+// model, so the file gets no answer rather than one of the two.
+fn walk_match(scrutinee: Vec[ast::Expr], arms: Vec[ast::MatchArm], names: Scope, fns: Fns, d: Decls, ret: i64) {
+    if scrutinee.len() != 1 {
+        refuse("a match without one subject")
+    }
+    let subj = scrutinee.get(0)
+    walk_expr(subj, names, fns, d, ret)
+    let sty = match_subject_ty(subj, names, fns, d)
+    if arms.len() == 0 {
+        refuse("a match with no arms")
+    }
+    let mut arm_ty = ty_make(ty_never, "!")
+    let mut saw_arm_ty = false
+    let mut i: i64 = 0
+    while i < arms.len() {
+        let a = arms.get(i)
+        if a.pattern.len() != 1 {
+            refuse("a match arm without one pattern")
+        }
+        let ascope = bind_match_pattern(a.pattern.get(0), names, sty, fns)
+        if a.guard.len() > 0 {
+            walk_guard(a.guard.get(0), ascope, fns, d, ret)
+        }
+        if a.body.len() != 1 {
+            refuse("a match arm without one body")
+        }
+        walk_block(a.body.get(0), ascope, fns, d, ret)
+        let t = block_value_ty(a.body.get(0), ascope, fns)
+        if t.cls == ty_unknown {
+            refuse("a match arm whose result type the slice cannot see")
+        }
+        if t.cls != ty_never {
+            if saw_arm_ty {
+                let j = join_arm_ty(arm_ty, t)
+                if j.cls == ty_unknown {
+                    refuse("match arms whose result types differ")
+                }
+                arm_ty = j
+            } else {
+                arm_ty = t
+                saw_arm_ty = true
+            }
+        }
+        i = i + 1
+    }
+}
+
 fn bind_pattern(p: ast::Pattern, names: Scope, ty: Ty) -> Scope {
     match p {
         ast::Pattern::IdentPattern(n) => {
@@ -2600,6 +2869,61 @@ fn bind_pattern(p: ast::Pattern, names: Scope, ty: Ty) -> Scope {
             return names
         }
     }
+}
+
+// match_ty is a match expression's type for the value rules that read one (a
+// return boundary, a `let` initialiser, a call argument): the join of its arms'
+// value types when every arm is one this slice can see. It answers unknown -
+// never a diagnostic - for a match whose subject or arms it cannot decide, so
+// the caller refuses the value rather than the match being re-checked here.
+fn match_ty(n: ast::MatchExpr, sc: Scope, fns: Fns) -> Ty {
+    if n.scrutinee.len() != 1 {
+        return ty_none()
+    }
+    let sty = ty_of_expr(n.scrutinee.get(0), sc, fns)
+    if sty.cls == ty_unknown {
+        return ty_none()
+    }
+    if sty.cls == ty_named {
+        return ty_none()
+    }
+    if sty.cls == ty_other {
+        let sn = sty.name
+        if name_has_prefix(sn, "Option<") || name_has_prefix(sn, "Result<") {
+            return ty_none()
+        }
+    }
+    let mut out = ty_make(ty_never, "!")
+    let mut seen = false
+    let mut i: i64 = 0
+    while i < n.arms.len() {
+        let a = n.arms.get(i)
+        if a.pattern.len() != 1 || a.body.len() != 1 {
+            return ty_none()
+        }
+        let ascope = bind_match_pattern(a.pattern.get(0), sc, sty, fns)
+        let t = block_value_ty(a.body.get(0), ascope, fns)
+        if t.cls == ty_unknown {
+            return ty_none()
+        }
+        if t.cls != ty_never {
+            if seen {
+                let j = join_arm_ty(out, t)
+                if j.cls == ty_unknown {
+                    return ty_none()
+                }
+                out = j
+            } else {
+                out = t
+                seen = true
+            }
+        }
+        i = i + 1
+    }
+    if !seen {
+        return ty_make(ty_unit, "()")
+    }
+    return out
 }
 
 // is_literal_init is the initialiser shape the annotated-binding fit rule and
@@ -2803,7 +3127,7 @@ fn walk_stmt(s: ast::Stmt, names: Scope, fns: Fns, d: Decls, ret: i64) -> Scope 
                 refuse("a binding without a pattern")
             }
             if n.init.len() == 1 {
-                walk_expr(n.init.get(0), names, fns)
+                walk_expr(n.init.get(0), names, fns, d, ret)
             }
             if n.type_.len() > 0 {
                 // A declared type is resolved instead of refused: that is the
@@ -2823,13 +3147,13 @@ fn walk_stmt(s: ast::Stmt, names: Scope, fns: Fns, d: Decls, ret: i64) -> Scope 
         }
         ast::Stmt::ExprStmt(n) => {
             if n.x.len() == 1 {
-                walk_expr(n.x.get(0), names, fns)
+                walk_expr(n.x.get(0), names, fns, d, ret)
             }
             return names
         }
         ast::Stmt::ReturnStmt(n) => {
             if n.value.len() == 1 {
-                walk_expr(n.value.get(0), names, fns)
+                walk_expr(n.value.get(0), names, fns, d, ret)
                 if ret != sn_ret_none {
                     check_return_value(n.value.get(0), n.base.s, names, fns, ret)
                 }
@@ -2838,7 +3162,7 @@ fn walk_stmt(s: ast::Stmt, names: Scope, fns: Fns, d: Decls, ret: i64) -> Scope 
         }
         ast::Stmt::IfStmt(n) => {
             if n.cond.len() == 1 {
-                walk_expr(n.cond.get(0), names, fns)
+                walk_expr(n.cond.get(0), names, fns, d, ret)
             }
             if n.then.len() == 1 {
                 walk_block(n.then.get(0), names, fns, d, ret)
@@ -2850,7 +3174,7 @@ fn walk_stmt(s: ast::Stmt, names: Scope, fns: Fns, d: Decls, ret: i64) -> Scope 
         }
         ast::Stmt::WhileStmt(n) => {
             if n.cond.len() == 1 {
-                walk_expr(n.cond.get(0), names, fns)
+                walk_expr(n.cond.get(0), names, fns, d, ret)
             }
             if n.body.len() == 1 {
                 walk_block(n.body.get(0), names, fns, d, ret)
@@ -2903,7 +3227,7 @@ fn walk_stmt(s: ast::Stmt, names: Scope, fns: Fns, d: Decls, ret: i64) -> Scope 
                 }
             }
             if n.value.len() == 1 {
-                walk_expr(n.value.get(0), names, fns)
+                walk_expr(n.value.get(0), names, fns, d, ret)
             }
             // `x op= v` means `x = x op v`, so the operator is applied to two
             // values of the target's own type and the pair is decidable from
