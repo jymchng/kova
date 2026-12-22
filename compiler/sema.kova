@@ -1962,7 +1962,6 @@ fn check_compound(n: ast::AssignStmt, sc: Scope, fns: Fns) {
     if !same(op[len - 1..len], "=") {
         return
     }
-    let bare = op[0..len - 1]
     if n.target.len() != 1 {
         return
     }
@@ -1970,6 +1969,22 @@ fn check_compound(n: ast::AssignStmt, sc: Scope, fns: Fns) {
     if t.cls == ty_unknown {
         return
     }
+    check_compound_op(op, t, n.base.s)
+}
+
+// check_compound_op applies the compound-assignment rule to one operator and
+// the place's own type. It is separate from check_compound so a target that is
+// a place (a field, an element, a dereference) can be checked with the type the
+// place walker resolved, instead of the type ty_of_expr cannot see for it.
+fn check_compound_op(op: &str, t: Ty, sp: ast::Span) {
+    let len = byte_len(op)
+    if len < 2 {
+        return
+    }
+    if !same(op[len - 1..len], "=") {
+        return
+    }
+    let bare = op[0..len - 1]
     if t.cls == ty_char || is_int_ty(t) {
         return
     }
@@ -1986,7 +2001,7 @@ fn check_compound(n: ast::AssignStmt, sc: Scope, fns: Fns) {
         m = m + "' is defined for integers only, and `"
         m = m + ty_name(t)
         m = m + "` is a float; write the arithmetic form explicitly"
-        emit(ast::EType044, n.base.s, m)
+        emit(ast::EType044, sp, m)
         return
     }
     if t.cls == ty_string {
@@ -2000,7 +2015,7 @@ fn check_compound(n: ast::AssignStmt, sc: Scope, fns: Fns) {
         m = m + ": a String supports '+=' (appending) only, and '"
         m = m + bare
         m = m + "' is defined for numbers"
-        emit(ast::EType044, n.base.s, m)
+        emit(ast::EType044, sp, m)
         return
     }
     if t.cls == ty_str {
@@ -2009,7 +2024,7 @@ fn check_compound(n: ast::AssignStmt, sc: Scope, fns: Fns) {
         m = m + "' to "
         m = m + ty_name(t)
         m = m + ": the concatenation allocates a buffer, and a borrowed `&str` cannot own it; declare the binding as `String` to append"
-        emit(ast::EType044, n.base.s, m)
+        emit(ast::EType044, sp, m)
         return
     }
     // Any other type is one whose compound-assignment message this slice has
@@ -2587,6 +2602,205 @@ fn walk_call(c: ast::CallExpr, names: Scope, fns: Fns) {
     }
 }
 
+// ---- assignment places ----
+//
+// stage-0 checks an assignment target as an expression (pkg/sema/
+// checker_exprs.go's AssignStmt case), so a field, an element and a
+// dereference are all places a store may write through, and the value is then
+// checked against the target's own type. This slice resolves that chain from
+// the declarations it already carries: a struct field from the file's field
+// table, an element from the receiver's sequence type, and a dereference from
+// the pointer or reference type. A link it cannot name refuses.
+
+// strip_place_refs removes the reference and pointer layers a place is reached
+// through, so a field of `&mut P` is looked up in `P`.
+fn strip_place_refs(nm: &str) -> &str {
+    let mut out = nm
+    while true {
+        let n = byte_len(out)
+        if has_prefix(out, "&mut ") {
+            out = out[5..n]
+        } else if has_prefix(out, "&") {
+            out = out[1..n]
+        } else if has_prefix(out, "*") {
+            out = out[1..n]
+        } else {
+            return out
+        }
+    }
+    return out
+}
+
+// place_elem_name is the element type of a sequence type name, after any
+// reference layers are stripped: "[i32; 3]" and "[i32]" both give "i32",
+// "Vec<i32>" gives "i32". Empty when the name is not a sequence.
+fn place_elem_name(nm: &str) -> &str {
+    let seq = strip_place_refs(nm)
+    if has_prefix(seq, "[") {
+        let sn = byte_len(seq)
+        if sn < 3 {
+            return ""
+        }
+        let mut depth: i64 = 0
+        let mut i: i64 = 1
+        while i < sn - 1 {
+            let c = byte_at(seq, i) as i64
+            if c == 91 {
+                depth = depth + 1
+            }
+            if c == 93 {
+                depth = depth - 1
+            }
+            if c == 59 && depth == 0 {
+                return seq[1..i]
+            }
+            i = i + 1
+        }
+        return seq[1..sn - 1]
+    }
+    if has_prefix(seq, "Vec<") {
+        let sn = byte_len(seq)
+        if sn < 6 {
+            return ""
+        }
+        return seq[4..sn - 1]
+    }
+    return ""
+}
+
+// place_field_type finds a struct field's declared type in the file's
+// declaration table. Empty when the field is not declared there.
+fn place_field_type(d: Decls, owner: &str, field: &str) -> Vec[ast::Type] {
+    // The table stores one label per field, "Owner.field" (decl_add_struct), so
+    // the lookup key is built the same way.
+    let mut want: String = owner
+    want = want + "."
+    want = want + field
+    let mut out: Vec[ast::Type] = Vec::new[ast::Type]()
+    let mut i: i64 = 0
+    while i < d.flabel.len() {
+        let l = d.flabel.get(i)
+        if same(l[0..byte_len(l)], want[0..byte_len(want)]) {
+            out.push(d.ftype.get(i))
+            return out
+        }
+        i = i + 1
+    }
+    return out
+}
+
+// ty_read turns a rendered type name into the Ty the assignment rules use. A
+// name it does not know stays an opaque `ty_other` rather than a placeholder
+// scalar, so a comparison against it answers "not measured" instead of a
+// mismatch.
+fn ty_read(t: &str, d: Decls) -> Ty {
+    if same(t, "()") {
+        return ty_make(ty_unit, "()")
+    }
+    if same(t, "bool") {
+        return ty_make(ty_bool, "bool")
+    }
+    if same(t, "char") {
+        return ty_make(ty_char, "char")
+    }
+    if same(t, "String") {
+        return ty_make(ty_string, "String")
+    }
+    if same(t, "&str") {
+        return ty_make(ty_str, "&str")
+    }
+    if same(t, "f32") || same(t, "f64") {
+        return ty_make(ty_float, t)
+    }
+    if int_bits(t) > 0 {
+        return ty_make(ty_int, t)
+    }
+    if decl_kind(d, t) != 0 {
+        return ty_make(ty_named, t)
+    }
+    return ty_make(ty_other, t)
+}
+
+// place_ty resolves an assignment target that is not a plain name: the base
+// binding (recursively), then each field, element or dereference. The index of
+// an element is walked here because this is the one place that sees it, and a
+// target that is not a place at all refuses.
+fn place_ty(e: ast::Expr, sc: Scope, fns: Fns, d: Decls) -> Ty {
+    match e {
+        ast::Expr::Ident(id) => {
+            if !single_path(id) {
+                refuse("an assignment through a qualified name")
+            }
+            let nm = id.path.get(0)
+            let s = nm[0..byte_len(nm)]
+            if !has(sc, s) {
+                if fn_index(fns, s) >= 0 || is_builtin(s) || is_std(s) {
+                    refuse("an assignment whose target is not a local")
+                }
+                undef(s, id.base.s)
+            }
+            return ty_of_name(sc, s)
+        }
+        ast::Expr::FieldExpr(n) => {
+            if n.recv.len() != 1 {
+                refuse("a field assignment without a receiver")
+            }
+            let rt = place_ty(n.recv.get(0), sc, fns, d)
+            let rn = rt.name
+            let owner = strip_place_refs(rn[0..byte_len(rn)])
+            let fld = n.field[0..byte_len(n.field)]
+            let ft = place_field_type(d, owner, fld)
+            if ft.len() != 1 {
+                refuse("an assignment to a field this slice cannot resolve")
+            }
+            return resolve_type(ft.get(0), new_generics(), d, 1)
+        }
+        ast::Expr::IndexExpr(n) => {
+            if n.recv.len() != 1 || n.idx.len() != 1 {
+                refuse("an element assignment without its receiver or index")
+            }
+            walk_expr(n.idx.get(0), sc, fns)
+            let it = ty_of_expr(n.idx.get(0), sc, fns)
+            if it.cls == ty_unknown {
+                refuse("an element assignment whose index type the slice cannot see")
+            }
+            if !is_int_ty(it) {
+                refuse("an element assignment whose index is not an integer")
+            }
+            let rt = place_ty(n.recv.get(0), sc, fns, d)
+            let rn = rt.name
+            let el = place_elem_name(rn[0..byte_len(rn)])
+            if byte_len(el) == 0 {
+                refuse("an element assignment on a type this slice cannot index")
+            }
+            return ty_read(el, d)
+        }
+        ast::Expr::DerefExpr(n) => {
+            if n.inner.len() != 1 {
+                refuse("a dereference assignment without its operand")
+            }
+            let it = place_ty(n.inner.get(0), sc, fns, d)
+            let tn = it.name
+            let text = tn[0..byte_len(tn)]
+            if has_prefix(text, "*") {
+                return ty_read(text[1..byte_len(text)], d)
+            }
+            if has_prefix(text, "&mut ") {
+                return ty_read(text[5..byte_len(text)], d)
+            }
+            if has_prefix(text, "&") {
+                return ty_read(text[1..byte_len(text)], d)
+            }
+            refuse("a dereference of a type this slice cannot see")
+            return ty_none()
+        }
+        _ => {
+            refuse("an assignment to a place this slice cannot resolve")
+            return ty_none()
+        }
+    }
+}
+
 fn bind_pattern(p: ast::Pattern, names: Scope, ty: Ty) -> Scope {
     match p {
         ast::Pattern::IdentPattern(n) => {
@@ -2899,7 +3113,27 @@ fn walk_stmt(s: ast::Stmt, names: Scope, fns: Fns, d: Decls, ret: i64) -> Scope 
                     }
                 }
                 _ => {
-                    refuse("an assignment to a place other than a name")
+                    // A field, an element or a dereference is a place too: the
+                    // chain is resolved to the type it denotes, the value is
+                    // checked against that type, and a chain this slice cannot
+                    // follow refuses by name.
+                    let pt = place_ty(t, names, fns, d)
+                    if n.value.len() == 1 {
+                        walk_expr(n.value.get(0), names, fns)
+                        let vt = ty_of_expr(n.value.get(0), names, fns)
+                        if vt.cls == ty_unknown {
+                            refuse("an assignment whose value type the slice cannot see")
+                        }
+                        let v = assign_verdict(vt, pt)
+                        if v < 0 {
+                            refuse("an assignment this slice has not measured")
+                        }
+                        if v == 0 {
+                            refuse("an assignment of a value the place's type does not accept")
+                        }
+                    }
+                    check_compound_op(n.op[0..byte_len(n.op)], pt, n.base.s)
+                    return names
                 }
             }
             if n.value.len() == 1 {

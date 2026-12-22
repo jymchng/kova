@@ -1113,6 +1113,29 @@ previous commit's `58` against `62`; the permit list needed no pruning, because
 no fixture that was permitted now agrees - the seventeen new agreements were all
 refusals before, and a refusal is not a permission.
 
+### Measured: an assignment to a place
+
+An assignment whose target was not a plain name was one refusal, so a field, an element or a dereference store was never checked at all - not the target's type, not the value's. The target is now resolved as a place: the base binding first (the same rules the plain-name target already had), then each link - a struct field through the file's field table (`p.x` on `&mut P` reads through the reference to `P`), an element through the receiver's sequence type with its index walked and required to be an integer (`xs[i]`, `[i32; 3]` and `Vec<i32>` alike), and a dereference through the pointer or reference type (`*p`, `(*c).calls`). The value is then walked and checked against the place's type with the ordinary assignability verdict, and a compound operator is checked against that same type by the rule the plain-name target uses.
+
+There is no immutability rule to reproduce: Kova accepts `let x = 1; x = 2`, a store through `&T` and a store through `*T` - measured against stage-0, all three print an empty `@DIAG` - so a target is not refused for being immutable. What a place chain cannot decide refuses by name instead: an unknown base, a field the table does not hold, a receiver that is not a sequence, an index whose type is unknown or not an integer, a dereference of a non-pointer, a value whose type the slice cannot see, and a pair whose assignability is not measured.
+
+Measured on the corpus, both sides rebuilt from the tree:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=781, refuse-parser=17, same=74
+         positives: same=45 diverge=0 refused=499
+         negatives: same=29 diverge=0 refused=299
+         arm `an assignment to a place other than a name`: 4 (3 accepted + 1 rejected)
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=781, refuse-parser=17, same=74
+         positives: same=45 diverge=0 refused=499
+         negatives: same=29 diverge=0 refused=299
+         arm `an assignment to a place other than a name`: 0
+```
+
+`same` does not rise, and the measurement says why: the three accepted fixtures go on to a `struct literal` or a `field access` used as a value (`p.x + 1`, `a.x` in an f-string), which are other arms, and the rejected one reaches a tuple target this slice cannot resolve instead of stage-0's E-TYPE-001. `diverge` stays 0. `pkg/harness/sema_assign_place_test.go` pins a field store through `&mut`, an element store through a mutable slice and a raw-pointer store, plus the by-name refusal of a field store on a scalar.
+
 ### The item half of a `use` path
 
 `resolve_use_path` accepted a path as soon as the longest prefix that names a
