@@ -109,6 +109,13 @@ fn refuse(what: &str) {
 // could have made the analyzer's answer differ from stage-0's.
 static q_depth: i64 = 0
 
+// in_closure_ret says whether the return boundary being checked belongs to a
+// closure rather than a function: stage-0 words the E-TYPE-015 message with
+// the owner ("cannot return ... from a closure declared to return ..."), and a
+// closure body is walked with the closure's own return type, so the flag travels
+// with that walk instead of with the diagnostic's callers.
+static in_closure_ret: bool = false
+
 fn emit(code: ast::Code, sp: ast::Span, msg: String) {
     if q_depth > 0 {
         refuse("a diagnostic in a module this slice loaded")
@@ -447,6 +454,187 @@ fn is_numeric_ty(t: Ty) -> bool {
     }
     return false
 }
+
+// is_fn_ty reports a local binding of function type. resolve_type renders a
+// `fn(..) -> ..` type as its own signature text, so the name is the signature:
+// "fn(i32, &str) -> bool". Nothing else in the slice starts with "fn(".
+fn is_fn_ty(t: Ty) -> bool {
+    if t.cls != ty_other {
+        return false
+    }
+    let nm = t.name
+    return has_prefix(nm, "fn(")
+}
+
+// fn_ty_close is the index of the `)` that closes the parameter list of a
+// rendered function type, or -1. Nested function types ("fn(fn(i32) -> i32)")
+// are why it counts parentheses instead of taking the first `)`.
+fn fn_ty_close(sig: &str) -> i64 {
+    let n = byte_len(sig)
+    let mut depth: i64 = 0
+    let mut i: i64 = 2
+    while i < n {
+        let c = byte_at(sig, i) as i64
+        if c == 40 {
+            depth = depth + 1
+        }
+        if c == 41 {
+            depth = depth - 1
+            if depth == 0 {
+                return i
+            }
+        }
+        i = i + 1
+    }
+    return -1
+}
+
+// fn_ty_arity is the number of parameters in a rendered function type.
+fn fn_ty_arity(sig: &str) -> i64 {
+    let close = fn_ty_close(sig)
+    if close < 0 {
+        return -1
+    }
+    if close == 3 {
+        return 0
+    }
+    let mut depth: i64 = 0
+    let mut n: i64 = 1
+    let mut i: i64 = 3
+    while i < close {
+        let c = byte_at(sig, i) as i64
+        if c == 40 {
+            depth = depth + 1
+        }
+        if c == 41 {
+            depth = depth - 1
+        }
+        if c == 44 && depth == 0 {
+            n = n + 1
+        }
+        i = i + 1
+    }
+    return n
+}
+
+// fn_ty_param is the rendered type of parameter idx. The separator is the one
+// join_types writes: ", ".
+fn fn_ty_param(sig: &str, idx: i64) -> &str {
+    let close = fn_ty_close(sig)
+    if close < 0 {
+        return ""
+    }
+    let mut depth: i64 = 0
+    let mut start: i64 = 3
+    let mut k: i64 = 0
+    let mut i: i64 = 3
+    while i <= close {
+        let c = byte_at(sig, i) as i64
+        if c == 40 {
+            depth = depth + 1
+        }
+        if c == 41 {
+            depth = depth - 1
+        }
+        if (c == 44 && depth == 0) || i == close {
+            if k == idx {
+                return sig[start..i]
+            }
+            k = k + 1
+            start = i + 2
+        }
+        i = i + 1
+    }
+    return ""
+}
+
+// fn_ty_ret_text is the return type of a rendered function type, or "" when it
+// returns unit (resolve_type omits `-> ()`).
+fn fn_ty_ret_text(sig: &str) -> &str {
+    let close = fn_ty_close(sig)
+    if close < 0 {
+        return ""
+    }
+    if byte_len(sig) <= close + 1 {
+        return ""
+    }
+    return sig[close + 5..byte_len(sig)]
+}
+
+// ty_of_text reads a rendered type name back into the Ty the argument rules use.
+// Only the names this slice knows are read; anything else is unknown, and a
+// caller refuses rather than comparing against a placeholder.
+fn ty_of_text(t: &str) -> Ty {
+    if byte_len(t) == 0 || same(t, "()") {
+        return ty_make(ty_unit, "()")
+    }
+    if same(t, "bool") {
+        return ty_make(ty_bool, "bool")
+    }
+    if same(t, "char") {
+        return ty_make(ty_char, "char")
+    }
+    if same(t, "String") {
+        return ty_make(ty_string, "String")
+    }
+    if same(t, "&str") {
+        return ty_make(ty_str, "&str")
+    }
+    if same(t, "f32") || same(t, "f64") {
+        return ty_make(ty_float, t)
+    }
+    if int_bits(t) > 0 {
+        return ty_make(ty_int, t)
+    }
+    if has_prefix(t, "fn(") {
+        return ty_make(ty_other, t)
+    }
+    return ty_none()
+}
+
+// ret_id_of_ty is the declared-return-type id a closure's own `-> T` stands
+// for, so a `return` inside its body is checked against the closure, not
+// against the enclosing function (which is the bug a fixture pins).
+fn ret_id_of_ty(t: Ty) -> i64 {
+    if t.cls == ty_unit {
+        return sn_ret_unit
+    }
+    if is_int_ty(t) {
+        let nm = t.name
+        if same(nm[0..byte_len(nm)], "i8") { return sn_ret_i8 }
+        if same(nm[0..byte_len(nm)], "i16") { return sn_ret_i16 }
+        if same(nm[0..byte_len(nm)], "i32") { return sn_ret_i32 }
+        if same(nm[0..byte_len(nm)], "i64") { return sn_ret_i64 }
+        if same(nm[0..byte_len(nm)], "u8") { return sn_ret_u8 }
+        if same(nm[0..byte_len(nm)], "u16") { return sn_ret_u16 }
+        if same(nm[0..byte_len(nm)], "u32") { return sn_ret_u32 }
+        if same(nm[0..byte_len(nm)], "u64") { return sn_ret_u64 }
+        if same(nm[0..byte_len(nm)], "usize") { return sn_ret_usize }
+        if same(nm[0..byte_len(nm)], "isize") { return sn_ret_isize }
+        return sn_ret_unknown
+    }
+    if is_string_ty(t) {
+        if t.cls == ty_string {
+            return sn_ret_string
+        }
+        return sn_ret_str
+    }
+    if t.cls == ty_bool {
+        return sn_ret_bool
+    }
+    if t.cls == ty_char {
+        return sn_ret_char
+    }
+    if t.cls == ty_float {
+        let nm = t.name
+        if same(nm[0..byte_len(nm)], "f32") {
+            return sn_ret_f32
+        }
+        return sn_ret_f64
+    }
+    return sn_ret_unknown
+}
+
 
 // int_bits and int_signed read the width and the sign out of the type's own
 // name, which is the spelling both sides already agree on (`u32`, `isize`).
@@ -1229,6 +1417,11 @@ fn call_ty(c: ast::CallExpr, sc: Scope, fns: Fns) -> Ty {
                 return ty_none()
             }
             let nm = id.path.get(0)
+            let bt = ty_of_name(sc, nm[0..byte_len(nm)])
+            if is_fn_ty(bt) {
+                let bn = bt.name
+                return ty_of_text(fn_ty_ret_text(bn[0..byte_len(bn)]))
+            }
             let fi = fn_index(fns, nm[0..byte_len(nm)])
             if fi < 0 {
                 return ty_none()
@@ -1725,7 +1918,11 @@ fn emit_not_fit(sp: ast::Span, mag: i64, neg: bool, tname: &str) {
 fn cannot_return(sp: ast::Span, vname: &str, dname: &str) {
     let mut m: String = "cannot return "
     m = m + vname
-    m = m + " from a function declared to return "
+    if in_closure_ret {
+        m = m + " from a closure declared to return "
+    } else {
+        m = m + " from a function declared to return "
+    }
     m = m + dname
     emit(ast::EType015, sp, m)
 }
@@ -2489,7 +2686,15 @@ fn walk_call(c: ast::CallExpr, names: Scope, fns: Fns) {
                     }
                     return
                 }
-                refuse("a call through a local binding")
+                let bt = ty_of_name(names, s)
+                if is_fn_ty(bt) {
+                    walk_indirect_call(c, bt, names, fns)
+                    return
+                }
+                if names.tcls.get(bi) == ty_unknown {
+                    refuse("a call through a local binding whose type the slice cannot see")
+                }
+                refuse("a call to a local binding that is not a function")
             }
             fi = fn_index(fns, s)
             let cn: String = s
@@ -2565,6 +2770,147 @@ fn walk_call(c: ast::CallExpr, names: Scope, fns: Fns) {
                 m = m + ty_name(pt)
                 emit(ast::ECall112, span_of_expr(c.args.get(i)), m)
             }
+        }
+        i = i + 1
+    }
+}
+
+// ---- closures and calls through a local binding ----
+//
+// A `let`-bound function value is a callable local: stage-0 types the closure,
+// binds it, and `checkIndirectCallArgs` (pkg/sema/checker_calls.go) compares a
+// call through it with its signature. This slice carries the part it can read
+// exactly: a closure whose parameter and return types are all written, and a
+// call through a local whose type is a rendered `fn(..) -> ..` signature. An
+// unannotated closure (whose parameter types come from context) is refused by
+// name, and an argument the signature comparison cannot decide refuses too -
+// never a mismatch report, because stage-0's indirect-call rules are not this
+// slice's direct-call rules.
+
+// closure_sig is a closure's type as the signature text resolve_type renders:
+// "fn(<params>)" plus " -> <ret>" when the return type is not unit. Every
+// parameter and the return type must be written; the inference forms refuse.
+fn closure_sig(n: ast::ClosureExpr, d: Decls) -> Ty {
+    if n.is_move {
+        refuse("a `move` closure")
+    }
+    if n.is_async {
+        refuse("an `async` closure")
+    }
+    let mut parts: Vec[String] = Vec::new[String]()
+    let mut i: i64 = 0
+    while i < n.params.len() {
+        let p = n.params.get(i)
+        if p.is_self || p.is_ref_self || p.is_mut_self {
+            refuse("a `self` parameter of a closure")
+        }
+        if p.default.len() > 0 {
+            refuse("a closure parameter with a default")
+        }
+        if p.type_.len() != 1 {
+            refuse("a closure whose parameter type is not written")
+        }
+        let pt = resolve_type(p.type_.get(0), new_generics(), d, 1)
+        parts.push(ty_name(pt))
+        i = i + 1
+    }
+    if n.ret.len() != 1 {
+        refuse("a closure without a return type")
+    }
+    let rt = resolve_type(n.ret.get(0), new_generics(), d, 1)
+    let mut sig: String = "fn("
+    sig = sig + join_types(parts)
+    sig = sig + ")"
+    if rt.cls != ty_unit {
+        sig = sig + " -> "
+        sig = sig + ty_name(rt)
+    }
+    return ty_make(ty_other, sig)
+}
+
+// walk_closure types an annotated closure, walks its body in a scope holding
+// the parameters, and checks its `return`s against the closure's own return
+// type - not the enclosing function's, which is the bug the fixture pins.
+fn walk_closure(n: ast::ClosureExpr, names: Scope, fns: Fns, d: Decls) -> Ty {
+    let sig = closure_sig(n, d)
+    let sn = sig.name
+    let rid = ret_id_of_ty(ty_of_text(fn_ty_ret_text(sn[0..byte_len(sn)])))
+    if rid == sn_ret_unknown {
+        refuse("a closure return type the slice cannot check")
+    }
+    let mut sc = names
+    let mut i: i64 = 0
+    while i < n.params.len() {
+        let p = n.params.get(i)
+        let pt = resolve_type(p.type_.get(0), new_generics(), d, 1)
+        sc = bind(sc, p.name[0..byte_len(p.name)], pt)
+        i = i + 1
+    }
+    if n.body.len() != 1 {
+        refuse("a closure without one body")
+    }
+    let body = n.body.get(0)
+    let outer = in_closure_ret
+    in_closure_ret = true
+    match body {
+        ast::Expr::BlockExpr(b) => {
+            if b.block.len() == 1 {
+                // The block's own span, not the trailing value's: stage-0
+                // checks the block value at the closure boundary and reports
+                // it with spanFrom(block), the span of the whole block.
+                let blk = b.block.get(0)
+                walk_block(blk, sc, fns, d, rid)
+                if rid != sn_ret_none && blk.stmts.len() > 0 {
+                    match blk.stmts.get(blk.stmts.len() - 1) {
+                        ast::Stmt::ExprStmt(nn) => {
+                            if !nn.semi && nn.x.len() == 1 {
+                                check_return_value(nn.x.get(0), blk.base.s, sc, fns, rid)
+                            }
+                        }
+                        _ => {
+                        }
+                    }
+                }
+            }
+        }
+        _ => {
+            walk_expr(body, sc, fns)
+            check_return_value(body, span_of_expr(body), sc, fns, rid)
+        }
+    }
+    in_closure_ret = outer
+    return sig
+}
+
+// walk_indirect_call checks a call through a local of function type against the
+// signature its binding carries. Only pairs whose answer is certain are
+// accepted; an arity or type the signature comparison cannot decide refuses.
+fn walk_indirect_call(c: ast::CallExpr, ft: Ty, names: Scope, fns: Fns) {
+    let sig = ft.name
+    let arity = fn_ty_arity(sig)
+    if arity < 0 {
+        refuse("a call through a local binding whose signature cannot be read")
+    }
+    if c.args.len() != arity {
+        refuse("an indirect call whose argument count differs from the signature")
+    }
+    let mut i: i64 = 0
+    while i < c.args.len() {
+        walk_expr(c.args.get(i), names, fns)
+        let at = ty_of_expr(c.args.get(i), names, fns)
+        if at.cls == ty_unknown {
+            refuse("an indirect call argument whose type the slice cannot see")
+        }
+        let pt = ty_of_text(fn_ty_param(sig, i))
+        if pt.cls == ty_unknown {
+            refuse("an indirect call parameter this slice cannot read")
+        }
+        let v = assign_verdict(at, pt)
+        if v < 0 {
+            refuse("an indirect call argument this slice has not measured")
+        }
+        if v == 0 {
+            refuse("an indirect call argument the signature does not take")
         }
         i = i + 1
     }
@@ -2786,6 +3132,14 @@ fn walk_stmt(s: ast::Stmt, names: Scope, fns: Fns, d: Decls, ret: i64) -> Scope 
                 refuse("a binding without a pattern")
             }
             if n.init.len() == 1 {
+                match n.init.get(0) {
+                    ast::Expr::ClosureExpr(cn) => {
+                        let ct = walk_closure(cn, names, fns, d)
+                        return bind_pattern(n.pattern.get(0), names, ct)
+                    }
+                    _ => {
+                    }
+                }
                 walk_expr(n.init.get(0), names, fns)
             }
             if n.type_.len() > 0 {

@@ -1113,6 +1113,68 @@ previous commit's `58` against `62`; the permit list needed no pruning, because
 no fixture that was permitted now agrees - the seventeen new agreements were all
 refusals before, and a refusal is not a permission.
 
+### Measured: a call through a local binding
+
+Calling a `let`-bound function value was one refusal, so nothing about the
+binding, the call or the closure behind it was compared. Two arms move here.
+
+A closure whose every parameter type and whose return type are written is now
+typed as the signature `resolve_type` renders for the same type
+(`fn(i32) -> i32`), bound under its name, and its body walked in a scope holding
+the parameters. Its `return`s are checked against the *closure's* return type
+rather than the enclosing function's - stage-0's own wording is reproduced
+(`cannot return &str from a closure declared to return i32`) and a block-bodied
+closure's trailing value is reported at the block's span, which is what
+`spanFrom(block)` gives stage-0. A call through a local whose binding carries
+such a signature is compared with it: the arity must match and each argument is
+read with the ordinary assignability verdict against the parameter's rendered
+type. An uncertain pair refuses rather than reporting a mismatch, because
+stage-0's indirect-call rules (`checkIndirectCallArgs`) are not the direct-call
+ones.
+
+A call through a local that is *not* a function refuses by name - `a call to a
+local binding that is not a function` - and one whose binding type the slice
+cannot see refuses as `a call through a local binding whose type the slice
+cannot see`. Both are refusals, not reports: the diagnostic stage-0 prints for
+them is not modelled.
+
+What stays refused is every closure this slice cannot type exactly: one with a
+parameter type or return type left to inference, an inline closure (as an
+argument or a value), `move`/`async`, `self` or defaulted parameters, a return
+type whose id this file cannot map, an annotated `let` whose initialiser is a
+closure (the annotation rule reads `ty_of_expr`, which does not know a closure),
+and a closure held in a struct field.
+
+Measured on the corpus, both sides rebuilt from the tree:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=776, refuse-parser=23, same=73
+         positives: same=44 diverge=0 refused=500
+         negatives: same=29 diverge=0 refused=299
+         arm `a call through a local binding`: 9 (8 accepted + 1 rejected)
+         arm `a closure`: 15 (10 accepted + 5 rejected)
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=770, refuse-parser=23, same=79
+         positives: same=47 diverge=0 refused=497
+         negatives: same=32 diverge=0 refused=296
+         arm `a call through a local binding`: 0
+         arm `a closure`: 4 (3 accepted + 1 rejected)
+```
+
+Six fixtures now agree with stage-0 byte for byte
+(`test_closure_annotation_literal_range`, `test_closure_annotation_mismatch`,
+`test_closure_annotation_string_coercion`, `test_closure_block_return`,
+`test_closure_return_annotation_in_unit_fn`, `test_closure_return_mismatch`),
+and `diverge` stays 0. Two of them are the negative fixtures a first cut got
+wrong in exactly the ways the corpus is for: the E-TYPE-015 message said
+`function` where stage-0 says `closure`, and the trailing value of a
+block-bodied closure was reported at the literal instead of the block. The
+non-vacuity floor moved with the count (`75` against `79`), and
+`pkg/harness/sema_local_call_test.go` pins an accepting program (a closure
+local called directly and passed to a `fn`-typed parameter) and the by-name
+refusal of a call through an integer binding.
+
 ### The item half of a `use` path
 
 `resolve_use_path` accepted a path as soon as the longest prefix that names a
