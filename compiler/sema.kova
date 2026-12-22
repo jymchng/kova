@@ -2926,9 +2926,6 @@ fn walk_stmt(s: ast::Stmt, names: Scope, fns: Fns, d: Decls, ret: i64) -> Scope 
 }
 
 fn walk_fn(f: ast::FnDecl, fns: Fns, d: Decls, uses: Scope) {
-    if f.is_extern {
-        refuse("an extern declaration")
-    }
     if f.attrs.len() > 0 {
         // An attribute on a function is a decorator, and stage-0 decides it
         // with E-DEC-UNKNOWN (no such function, builtin, `@annotation` type or
@@ -2943,6 +2940,21 @@ fn walk_fn(f: ast::FnDecl, fns: Fns, d: Decls, uses: Scope) {
     }
     if f.where_clauses.len() > 0 {
         refuse("a where clause")
+    }
+    if f.is_extern {
+        // stage-0 registers an extern declaration like any other function and
+        // never checks a body for it: checkFunction returns as soon as
+        // Decl.Body is nil (pkg/sema/checker.go). Its signature - parameter
+        // types and return type - is resolved by the same pass a normal
+        // function's is, and collect_fns already does that here (refusing by
+        // name the parameter shapes and types it cannot resolve), so a
+        // bodyless declaration has nothing left to check. A call to it is an
+        // ordinary call: the name is in Fns and its arguments are compared with
+        // the declared parameters.
+        if f.body.len() != 0 {
+            refuse("an extern declaration with a body")
+        }
+        return
     }
     if f.body.len() != 1 {
         refuse("a function without a body")

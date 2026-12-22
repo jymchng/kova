@@ -1495,3 +1495,54 @@ ones stop one step later at `a `use` path that is not rooted at `std``.
 Resolved imports also let more files walk past a qualified call: on the branch
 that row fell from 70 to 48 while the arms behind it gained the difference,
 which is the histogram moving one layer deeper, not a change in parity.
+
+### An `extern` declaration: the signature is modelled (measured)
+
+`walk_fn` refused every `extern "C" fn ...;` with `an extern declaration`. stage-0
+does not: the resolver registers the declaration like any other function, and
+`checkFunction` returns as soon as `Decl.Body` is nil, so nothing is checked
+beyond the signature it resolved (`pkg/sema/checker.go`).
+
+A bodyless `extern` is now accepted. Its parameters and return type are the ones
+`collect_fns` already resolved for every `FnDecl` (refusing by name the shapes it
+cannot), a call to it is an ordinary call compared against those parameters, and
+an `extern` declaration *with* a body refuses as `an extern declaration with a
+body` - stage-0 checks that body as an ordinary function body, and the slice does
+not model the pair yet. An attributed, generic or where-claused function refuses
+as before.
+
+Measured with `scripts/sema-corpus.py`, both sides rebuilt from the tree:
+
+```
+before  classification: refuse-analyzer=776, refuse-parser=23, same=73
+        positives: same=44 diverge=0 refused=500
+        negatives: same=29 diverge=0 refused=299
+after   classification: refuse-analyzer=776, refuse-parser=23, same=73
+        positives: same=44 diverge=0 refused=500
+        negatives: same=29 diverge=0 refused=299
+```
+
+The `an extern declaration` row goes from six fixtures to none, and `same` does
+**not** move: each of the six stops at its next construct instead, which is the
+honest reading of this landing rather than a rise. The six and where they stop:
+
+| fixture | now refuses at |
+| --- | --- |
+| `test_assign_target_not_place.kova` | an annotated binding whose initialiser type the slice cannot see |
+| `test_char_cast_width.kova` | a cast |
+| `test_extern_libc.kova` | a cast |
+| `test_private_module_helpers.kova` | an assignment to a place other than a name |
+| `test_raw_ptr_memory.kova` | a cast |
+| `test_runtime_bytes_in_kova.kova` | a cast |
+
+Self-sema over `compiler/` does not advance either, and for a reason outside this
+arm: `analyze_items` runs `collect_decls` and `check_decl_types` over every
+declaration before the first `FnDecl` is walked, and `compiler/sema.kova` stops
+there at `a `struct` field whose type stores a declared type inline`. A minimal
+program holding one `extern "C" fn f(x: i32) -> i32;` is the direct measurement
+of this arm: it refused before and is accepted now, so the `extern` row is gone
+from the path as soon as the declaration pass ahead of it is modelled.
+
+`pkg/harness/sema_extern_test.go` pins both shapes: a bodyless declaration with
+a call to it (byte-identical to stage-0, an empty body) and the refusal for a
+declaration with a body.
