@@ -1267,7 +1267,7 @@ and the 84 fixtures are accounted for, one per outcome (the count is what
 | same | 1 | `tests/integration/user_nested_mod/utils/mod.kova`, a clean tree |
 | refuse: module import cycle | 24 | `a module import cycle` |
 | refuse: qualified name | 24 | `a call through a qualified name or a type-argument list` |
-| refuse: other construct | 19 | the next arm the slice does not model (struct literal, field access, trait, f-string, array literal, enum payload, generic struct, extern, static mut, bare `str`, default parameter, macro) |
+| refuse: other construct | 19 | the next arm the slice does not model (struct literal, field access, trait, f-string, array literal, enum payload, generic struct, extern, static mut, bare `str`, macro; a default parameter is modelled now) |
 | refuse: module graph | 10 | 4 `a `mod` declaration whose file is not found`, 4 `a diagnostic in a module this slice loaded`, 1 `a duplicate module name`, 1 `a module file that cannot be read` |
 | refuse: type path or use | 6 | 2 `use` group, 1 `use` alias, 1 `use` path not rooted at `std`, 1 `use` glob, 1 qualified type path |
 
@@ -1495,3 +1495,60 @@ ones stop one step later at `a `use` path that is not rooted at `std``.
 Resolved imports also let more files walk past a qualified call: on the branch
 that row fell from 70 to 48 while the arms behind it gained the difference,
 which is the histogram moving one layer deeper, not a change in parity.
+### A default parameter: validated at the call site (measured)
+
+`fn f(x: i32 = 1)` refused as `a default parameter` (15 fixtures at
+`56f13d6`). The two rules stage-0 applies are `validateParamDefaults`
+(`pkg/sema/args.go`): a required parameter after a defaulted one is
+`E-CALL-098` at the parameter, and a default whose type the parameter's
+declared type cannot accept is `E-CALL-120` at the default. The default is
+probed in a scope holding the parameters before it, because a default may name
+an earlier one (`fn configure(base: i32, doubled: i32 = base * 2)`).
+
+Where the check runs matters, and the slice now runs it where stage-0 does:
+from the **call rule**, not from resolution (`pkg/sema/checker_calls.go` calls
+`validateParamDefaults` when it resolves a call). A function nobody calls
+reports nothing, so `fn f(x: i32 = "not an int")` alone is accepted - a
+declaration-time check would look right on every corpus fixture that calls the
+function and be wrong here. `pkg/harness/sema_default_param_test.go` pins that
+case, the two diagnostics and the accepting shapes.
+
+A call may also omit an argument whose parameter has a default; one that omits
+a required parameter is stage-0's `E-CALL-094`, which this slice still refuses
+(`a call whose argument count differs from the declaration`). A default this
+slice cannot type - one naming a `const`, for instance - refuses by name
+(`a default parameter value this slice cannot type`) rather than answer
+nothing.
+
+Measured on the corpus, both sides rebuilt from the tree:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=776, refuse-parser=23, same=73
+         positives: same=44 diverge=0 refused=500
+         negatives: same=29 diverge=0 refused=299
+         arm `a default parameter`: 9 pos + 6 neg = 15
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=771, refuse-parser=23, same=78
+         positives: same=47 diverge=0 refused=497
+         negatives: same=31 diverge=0 refused=297
+         arm `a default parameter`: 0
+```
+
+Five fixtures now agree byte for byte:
+`tests/acceptance/ergonomics_keyword_args/server.kova`,
+`tests/integration/keyword_args/config.kova`,
+`keyword_args_bad_default.kova` (`E-CALL-120`),
+`keyword_args_required_after_default.kova` (`E-CALL-098`) and
+`keyword_args_zero_defaults/cfg.kova`. The other ten stop at another
+unmodelled arm: named arguments (3), f-strings (3), a qualified call (1), an
+`impl` block (1), a missing required argument at a call (1) and one default
+value this slice cannot type (1). `diverge` stays 0.
+
+The sweep:
+
+```
+whole-corpus MODE sema: 78 of 872 fixtures byte-identical to stage-0, 0
+permitted to differ, 771 refused by the analyzer, 23 refused by the parser
+ok  github.com/kova/kova-compiler/pkg/harness
+```
