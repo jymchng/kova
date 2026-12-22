@@ -108,12 +108,21 @@ fn emit_parsed(mode: i64, path: String, src: String) {
     }
     parser::reset(src)
     let f = parser::parse_file(path)
+    // The parser's diagnostics are written into dumpio's buffer while it
+    // parses (a successful parse can still report one: E-EXPR-EMPTY for a loop
+    // in value position, E-WHERE-PARSE for a `where` that states no constraint,
+    // E-PARSE-022 for a literal no integer type can hold). Park them so the AST
+    // dump can use the buffer, and put them back after the @DIAG header.
+    dumpio::stash()
     lexer::put("@AST\n")
     lexer::flush()
     dumpio::reset()
     dump::dump_file(f)
     dumpio::flush()
     lexer::put("@DIAG\n")
+    lexer::flush()
+    dumpio::unstash()
+    dumpio::flush()
     lexer::put("@@END\n")
     lexer::flush()
 }

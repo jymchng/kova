@@ -1184,6 +1184,42 @@ imports are private or cyclic still refuses at the module graph.
 
 Measured on the 872-fixture corpus, both sides rebuilt (`scripts/sema-corpus.py`):
 
+
+### `enum` payloads: the declaration is modelled (measured)
+
+`decl_add_enum` used to refuse any variant with fields (`an `enum` variant with
+a payload`), so an enum with a payload was opaque: nothing behind its
+declaration was ever analyzed. That arm was the corpus's top refusal (51
+fixtures, 34 stage-0 accepts and 17 rejects at `adbf3f2`), and it was also the
+first construct `MODE sema` refused on its own sources.
+
+The declaration is now modelled the way a struct's is. Each variant's
+constructor name and every payload field (label, type, span) are flattened into
+`Decls` (`vowner`/`vname`/`vlabel`/`vftype`/`vfspan`), so a variant's constructor
+name and payload types are in the declaration table beside the struct fields.
+Payload types are resolved eagerly with the struct field types, and one the
+slice cannot resolve refuses (`an `enum` payload type this slice cannot
+resolve`). The inline-size rule walked only struct fields; it now walks enum
+payloads too, and reports stage-0's enum wording - `recursive enum `Expr` has
+infinite size (cycle: Expr -> Expr::Neg -> Expr): the payload of `Expr::Neg`
+stores `Expr` inline; ...` - with the payload span, which is the `E-TYPE-027` no
+corpus fixture pins because those fixtures construct the enum and refuse at the
+constructor first. `pkg/harness/sema_enum_payload_test.go` pins the three
+outcomes: a payload declaration both sides accept, the recursive enum both
+sides reject with the same line, and a `Vec`-indirected payload both accept.
+
+Construction and patterns are still outside the slice, and each refuses at its
+own named arm rather than being guessed at: `E::V(args)` is `a call through a
+qualified name or a type-argument list` (or `a call to a type or variant
+constructor` for the bare `V(args)` form), a variant pattern is reached through
+`a `match` statement` (or `this pattern`), a struct variant literal is `a struct
+literal`. Generic enums, discriminants and variant fields with defaults or
+attributes keep their own refusal arms. On the self-sema run over
+`compiler/*.kova`, the first refusal after this construct is `a module-qualified
+type`.
+
+Measured on the corpus, both sides rebuilt from the tree:
+
 ```
 before   corpus=872 (stage-0 accepts 544, rejects 328)
          classification: refuse-analyzer=787, refuse-parser=24, same=61
@@ -1269,6 +1305,8 @@ before   corpus=872 (stage-0 accepts 544, rejects 328)
          classification: refuse-analyzer=787, refuse-parser=24, same=61
          positives: same=39 diverge=0 refused=505
          negatives: same=22 diverge=0 refused=306
+
+
          arm `an enum variant with a payload`: 34 pos + 17 neg = 51
 after    corpus=872 (stage-0 accepts 544, rejects 328)
          classification: refuse-analyzer=785, refuse-parser=24, same=63
@@ -1358,3 +1396,5 @@ permitted to differ, 784 refused by the analyzer, 24 refused by the parser,
 51.532s; every listed name still diverges
 ok  github.com/kova/kova-compiler/pkg/harness 53.485s
 ```
+
+
