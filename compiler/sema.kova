@@ -4076,7 +4076,13 @@ fn analyze_items(items: Vec[ast::Item], path: String, ctx: ModCtx) {
                 refuse("a top-level `let`")
             }
             ast::Item::MacroDef(n) => {
-                refuse("a macro definition")
+                // A declarative macro definition is registered in pkg/meta's
+                // macro table before sema runs, and stage-0's analyzer never
+                // looks at it: its body is a token tree, not typed expressions,
+                // so there is nothing here for a semantic rule to check. The
+                // *call* is the half this slice still refuses (`a macro call`),
+                // because expansion happens before stage-0's analyzer sees the
+                // program while this driver reads the unexpanded AST.
             }
         }
         i = i + 1

@@ -1621,3 +1621,37 @@ ok  github.com/kova/kova-compiler/pkg/harness 179.492s
 `pkg/harness/sema_impl_test.go` pins both directions: an inherent impl whose
 method the slice checks end to end prints stage-0's empty body, and a trait impl
 refuses with the arm named and no block on stdout.
+
+### A macro definition: accepted, because sema never sees it (measured)
+
+`ast::Item::MacroDef` was a blanket refusal - eight fixtures at this tree, all
+accepted by stage-0. stage-0 registers a declarative macro in `pkg/meta`'s macro
+table before its analyzer runs, and the analyzer never looks at the definition:
+the body is a token tree, not typed expressions, so there is no semantic rule to
+check and nothing to refuse.
+
+The definition is accepted now. The **call** stays refused (`a macro call`),
+because expansion happens before stage-0's analyzer sees the program while this
+driver reads the unexpanded AST, where `name!(..)` is a `MacroCallExpr`.
+
+Measured with `scripts/sema-corpus.py`, both sides rebuilt from the tree:
+
+```
+before  classification: refuse-analyzer=781, refuse-parser=17, same=74
+        positives: same=45 diverge=0 refused=499
+        negatives: same=29 diverge=0 refused=299
+after   classification: refuse-analyzer=780, refuse-parser=17, same=75
+        positives: same=46 diverge=0 refused=498
+        negatives: same=29 diverge=0 refused=299
+```
+
+The `a macro definition` row goes from eight fixtures to none, and one of the
+eight becomes **byte-identical**: `tests/integration/user_macro_xmod/macros.kova`
+is a macro-definition file with no call. The other seven
+(`test_macro_arithmetic`, `test_macro_basic`, `test_macro_hygiene`,
+`test_macro_hygiene_shadow`, `test_macro_repetition`,
+`test_macro_repetition_array` and `user_macro_xmod/main.kova`) now stop at
+`a macro call`, which is the next arm rather than a statement about this one.
+
+`pkg/harness/sema_macro_test.go` pins both halves: a definition with no call is
+byte-identical to stage-0, and a definition with a call is refused at the call.
