@@ -100,11 +100,13 @@ const (
 	// block, so `compared` does not move, no permit-list name is involved and the
 	// message itself is still one of the two honest spellings the assertion at
 	// :221-226 accepts - the fixture would just quietly leave the analyzer count
-	// and join the parser count, with a log line as the only trace. 24 fixtures
-	// are refused by the parser today, the same 24 the sweep printed at `97a071e`
-	// (the only commit whose counts this file's header quotes), which is why the
-	// ceiling sits at the measured count instead of above it.
-	semaParityMaxParserRefused = 24
+	// and join the parser count, with a log line as the only trace. The count
+	// was 24 at `97a071e` (the only commit whose counts this file's header
+	// quotes), and 23 after the parse-diagnostic path landed in `MODE sema`:
+	// tests/integration/test_const_item_local.kova now parses, so its refusal
+	// is gone (compiler/PARITY-SEMA.md records the sweep). The ceiling sits at
+	// the measured count instead of above it.
+	semaParityMaxParserRefused = 23
 
 	// semaDivergenceList is the measured permit-list of fixtures the analyzer
 	// claims but reports differently from stage-0. See this file's header.
