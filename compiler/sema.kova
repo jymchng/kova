@@ -3052,12 +3052,28 @@ fn walk_impl(n: ast::ImplDecl, fns: Fns, d: Decls, uses: Scope) {
 // rules (E-META-*, E-ARCH-DEFAULT, ...) that the slice does not implement, and
 // accepting such a declaration silently would be the one outcome the contract
 // forbids.
+//
+// One attribute is modelled: `@annotation`, which marks the struct as an
+// annotation schema. It generates no code and has no diagnostic of its own at
+// the declaration - its schema is the struct's own field list, which is
+// recorded below like any struct's - so accepting it ignores nothing. The
+// attribute's *uses* (`@Deprecated(since: 2025)` on a function) are checked by
+// stage-0 against that schema (E-META-001) and are not modelled: an attributed
+// item still refuses at its own arm. A `@derive` generates impls, and a
+// decorator wraps the declaration; neither can be decided here, so both refuse
+// by name rather than being dropped.
 fn decl_add_struct(d: Decls, n: ast::StructDecl) -> Decls {
-    if n.is_attribute {
-        refuse("an attribute `struct`")
-    }
-    if n.attrs.len() > 0 {
-        refuse("an attributed `struct` declaration")
+    let mut ai: i64 = 0
+    while ai < n.attrs.len() {
+        let a = n.attrs.get(ai)
+        let an = a.name[0..byte_len(a.name)]
+        if !same(an, "annotation") {
+            if same(an, "derive") {
+                refuse("a `@derive` attribute")
+            }
+            refuse("a struct attribute other than `@annotation`")
+        }
+        ai = ai + 1
     }
     if n.generics.len() > 0 {
         refuse("a generic `struct` declaration")
