@@ -2491,7 +2491,7 @@ fn walk_call(c: ast::CallExpr, names: Scope, fns: Fns, d: Decls, ret: i64) {
                 // for a bare std name below.
                 let mut k: i64 = 0
                 while k < c.args.len() {
-                    walk_expr(c.args.get(k), names, fns)
+                    walk_expr(c.args.get(k), names, fns, d, ret)
                     k = k + 1
                 }
                 return
@@ -2508,7 +2508,7 @@ fn walk_call(c: ast::CallExpr, names: Scope, fns: Fns, d: Decls, ret: i64) {
                     // checks the call, as for a bare std name below.
                     let mut k: i64 = 0
                     while k < c.args.len() {
-                        walk_expr(c.args.get(k), names, fns)
+                        walk_expr(c.args.get(k), names, fns, d, ret)
                         k = k + 1
                     }
                     return
