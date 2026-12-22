@@ -1155,6 +1155,25 @@ which one it speaks:
   than assume.
 
 
+The statement-position `const` refusal is closed. stage-0 does not stop at one:
+`parseConstStmt` records E-PARSE-003 at the `const` token, parses the name, an
+optional annotation, an optional initialiser and an optional `;` for recovery,
+and returns nil, so the block keeps only the statements around it.
+compiler/parser.kova's block loop now calls `const_stmt_recover`, which does the
+same and writes the diagnostic through the @DIAG sink (`diag` into dumpio's
+buffer, stashed by main.kova across the AST dump), and `tests/integration/
+test_const_item_local.kova` is `same` instead of refused. Measured with both
+sides built from this tree: `scripts/parity-corpus.py --why
+tests/integration/test_const_item_local.kova` reads `refused` before - the
+driver's message named the `const` declaration in statement position - and
+`same` after, and the whole-corpus sweep reads `842 of 872 fixtures
+byte-identical to stage-0, 7 permitted to differ (0 of them unstable, goal #69),
+23 refused cleanly` (one fewer refusal, same agreements).
+pkg/harness/frontend_parity_const_stmt_test.go pins six spellings - typed,
+untyped, no initialiser, no trailing `;`, between two statements and in a nested
+block - each byte for byte against stage-0, with the E-PARSE-003 line at the
+`const` token and no `ConstDecl` node in the dump.
+
 ### Reference-side requirements the corpus exposed
 
 Two defects in the reference side had to be fixed before a corpus-wide diff

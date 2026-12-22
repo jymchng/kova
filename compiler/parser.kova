@@ -11,13 +11,17 @@
 // The grammar is pkg/parser's, production for production, because what the dump
 // prints is the AST and every node's shape and span is decided here. Where the
 // reference implementation recovers from malformed input by reporting a
-// diagnostic and rebuilding a node, this file refuses instead: a diagnostic is
-// the @DIAG half of the protocol, which is a separate piece of work, and a
-// driver that printed a *rebuilt* node without printing the diagnostic would
-// diff clean against nothing. So a construct that only appears in erroneous
-// input (an item with no name, a `const` inside a block, an `else` that is
-// neither a block nor an `if`) makes the driver exit 2 rather than produce an
-// AST the reference would have reported.
+// diagnostic and rebuilding a node, this file refuses instead - a driver that
+// printed a *rebuilt* node without printing the diagnostic would diff clean
+// against nothing. So a construct that only appears in erroneous input (an item
+// with no name, an `else` that is neither a block nor an `if`) makes the driver
+// exit 2 rather than produce an AST the reference would have reported.
+//
+// The exception is a diagnostic the reference records without keeping the node
+// it built: a statement-position `const` is reported E-PARSE-003 and dropped,
+// so the tree stage-0 returns is the one around it. Those diagnostics are
+// written into the @DIAG section (see `diag` below), and the recovery that
+// consumes the construct is reproduced rather than refused.
 //
 // The span rules are pkg/parser's, and they are not the obvious ones:
 //
@@ -45,6 +49,7 @@
 mod lexer;
 mod ast;
 mod litdec;
+mod dumpio;
 
 use std::io;
 
@@ -88,6 +93,26 @@ fn refuse(what: &str) {
     m = m + "; see compiler/PARITY.md"
     io::eprintln(m)
     exit(2)
+}
+
+// ---- diagnostics ----
+
+// diag records one parse diagnostic in the protocol's @DIAG form (PARITY.md):
+// `d <CODE> <span> "<escaped message>"`. It writes into dumpio's buffer, which
+// main.kova stashes across the AST dump and prints after the `@DIAG` header, so
+// the text reaches stdout after the tree it belongs to and in parse order.
+//
+// Only diagnostics the reference *records and keeps parsing through* are
+// written here; everything else stays a refusal, because a driver that printed
+// a rebuilt node without its diagnostic would diff clean against nothing.
+fn diag(code: ast::Code, sp: ast::Span, msg: &str) {
+    dumpio::put("d ")
+    dumpio::put(code)
+    dumpio::put(" ")
+    dumpio::span(sp)
+    dumpio::put(" ")
+    dumpio::desc(msg)
+    dumpio::put("\n")
 }
 
 // ---- nesting depth ----
@@ -2113,12 +2138,11 @@ fn parse_stmt_body() -> ast::Stmt {
     if at("{") {
         return ast::Stmt::Block(parse_block())
     }
-    if at("const") {
-        // Stage-0 reports E-PARSE-003 here and then consumes the declaration for
-        // recovery. Without a diagnostic sink this file cannot reproduce that, so
-        // the construct stays refused rather than silently dropping the item.
-        refuse("a `const` declaration in statement position")
-    }
+    // `const` is not a statement: stage-0 reports E-PARSE-003 and drops the
+    // declaration, so parse_block_body consumes it before calling this
+    // production (see const_stmt_recover).  Reaching here with one would fall
+    // through to parse_expr_stmt and refuse on "this expression", which is the
+    // honest answer for a context stage-0 does not accept it in either.
     if at("async") {
         refuse("an `async` statement")
     }
@@ -2156,10 +2180,53 @@ fn parse_block_body() -> ast::Block {
     expect("{")
     let mut stmts: Vec<ast::Stmt> = new_stmts()
     while !at("}") && !at("EOF") {
-        stmts.push(parse_stmt())
+        if at("const") {
+            const_stmt_recover()
+        } else {
+            stmts.push(parse_stmt())
+        }
     }
     expect("}")
     return ast::Block { base: ast::Base { s: span_from(start) }, stmts: stmts }
+}
+
+// const_stmt_recover is stage-0's parseConstStmt: a `const` written in statement
+// position is reported and consumed, and it builds no statement at all.
+//
+// A `const` is an item - it is registered in the module's symbol table before any
+// body is lowered - so a declaration inside a block has no item list to be
+// registered in, and accepting it would produce a name no use can resolve.
+// stage-0 therefore records E-PARSE-003 at the `const` token and parses the rest
+// of the declaration for recovery: the name (if it is an identifier), an
+// optional type annotation, an optional initialiser, and the `;`. The node it
+// builds is thrown away, which is why the fixture's block holds only the
+// statement after it.
+//
+// A declaration whose name is not an identifier takes stage-0's expectName
+// failure path (a second diagnostic, E-PARSE-006, and no consumption of the
+// rest). This file refuses there instead of reproducing two diagnostics: the
+// grammar that reaches it is outside what the sink carries, and a refusal is a
+// smaller answer than a guessed recovery.
+fn const_stmt_recover() {
+    let k = ps_pos
+    bump()
+    diag(ast::EParse003, tok_span(k),
+         "`const` declarations are only allowed at item level; use `let` for a local binding")
+    if !at("IDENT") {
+        refuse("a `const` declaration whose name is not an identifier")
+    }
+    bump()
+    if at(":") {
+        bump()
+        let _ = parse_type()
+    }
+    if at("=") {
+        bump()
+        let _ = parse_expr()
+    }
+    if at(";") {
+        bump()
+    }
 }
 
 // let_value is parseLet's optional initialiser. It is a function rather than a
