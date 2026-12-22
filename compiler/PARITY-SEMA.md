@@ -171,6 +171,7 @@ clock moved. The constructor rule is the first one since `a791c9d` to replace a
 (`test_generic_ctor_ambiguous`) stops being refused by the analyzer and starts
 agreeing, which is the `787 -> 786` and the `61 -> 62` in the two blocks.
 
+<<<<<<< HEAD
 The `use`-tree landing (a group and an alias resolved, see "The group and alias
 half of a `use` tree") moves the sweep again: the branch alone measured
 `61 -> 63`, and on the tree merged with main's module tree, module-qualified
@@ -178,6 +179,16 @@ types and enum payloads it prints `73 / 0 / 776 / 23`. The branch's two were
 `tests/integration/use_tree_std/main.kova` (the grouped `std` import) and
 `tests/integration/test_module_imports_duplicate.kova` (a qualified path
 through an import), with no new divergence.
+=======
+Later landings move those counts again, and the current one is quoted where it
+was measured rather than carried forward: at the method-call landing below the
+same sweep prints `70 / 0 / 778 / 24` (`3m21.794s` on a shared machine), and
+`scripts/sema-corpus.py` on the tree it landed on reads `same=70,
+refuse-analyzer=778, refuse-parser=24`, with the pre-landing run on the same
+tree at `same=64, refuse-analyzer=784`. The 62 here and the 64 there are the
+same kind of number at two trees, not a contradiction: the doc's blocks are
+measurements, and other arms landed between them.
+>>>>>>> origin/card-36-sema-method-call
 
 (The corpus was 870 files for every measurement before `fbd1f9c`; the two
 fixtures that commit added, `test_rc_element_read_copy.kova` and
@@ -828,6 +839,34 @@ d error E-CTOR-002 5:15-6:1@255-258 "cannot infer type arguments for `Ok()`: the
 name the old `E-CALL-114` used. The sweep prints `62 of 872 ... 786 refused by
 the analyzer, 24 refused by the parser` in `44.507s` (`ok ... 50.493s`), which is
 the same run the block above quotes.
+
+### The method-call landing: the String/&str method set (measured)
+
+`checkMethodCall` (`pkg/sema/checker_calls.go`) resolves a method against the receiver's type: a declared type's impl methods, then the builtin sets of String/&str, Option, Result, Vec, HashMap and Set, then the type-independent `to_string`/`len`/`push`/`pop`/`insert`/`remove`, and finally E-CALL-116. The slice refused every method call, which was a 12-fixture arm (all 12 accepted by stage-0).
+
+What it resolves now is the one method set it can answer exactly: the String/&str switch, transcribed case for case (26 methods, with their result types so a chain like `text.as_bytes().len_bytes()` or an annotated `let n: usize = parts.len()` keeps a type), plus the two fallbacks whose result is the same for every receiver (`to_string` is `String`, `len` is `usize`). Everything else refuses by name: `a method call on a receiver type the slice cannot see` when the receiver is `ty_unknown`, `a method call this slice does not model` when the type is known but the method is not in the table, and `a method call with a named argument` / `a method call with a type-argument list` for the two shapes whose rules are elsewhere. Guessing a result type instead would let a later rule print a diagnostic stage-0 never prints, which is the outcome this contract forbids.
+
+Of the 12: six become `same`, four stay refused under the two new arms, and two now refuse a line later at another named construct (an interpolated f-string, a `for` loop) because the method in front of it resolves. Measured with `scripts/sema-corpus.py`, both sides rebuilt from the tree:
+
+| | before | after |
+| --- | --- | --- |
+| `same` | 64 | 70 |
+| positives `same` | 42 | 48 |
+| negatives `same` | 22 | 22 |
+| `diverge` | 0 | 0 |
+| `refuse-analyzer` | 784 | 778 |
+| `refuse-parser` | 24 | 24 |
+
+```
+before  classification: refuse-analyzer=784, refuse-parser=24, same=64
+        positives: same=42 diverge=0 refused=502
+        negatives: same=22 diverge=0 refused=306
+after   classification: refuse-analyzer=778, refuse-parser=24, same=70
+        positives: same=48 diverge=0 refused=496
+        negatives: same=22 diverge=0 refused=306
+```
+
+The six are `test_rc_call_arg_temp`, `test_rc_expr_temp`, `test_runtime_str_order_in_kova`, `test_std_bytes`, `test_std_string_edge` and `test_std_string_methods`. The two still in an arm are `test_hashmap_string_insert_param` and `test_set_string_insert_param` (container methods, beside the `HashMap::new()` associated call they also use), and `test_argv_builtins` / `test_std_app` are the unknown-receiver pair: the first calls a method on `arg(...)` whose builtin result type the slice does not carry, the second on `str_split(...)`'s. Neither is a method-resolution question, so neither is guessed at here.
 
 ### Measured: which half of the contract each arm is gating
 
