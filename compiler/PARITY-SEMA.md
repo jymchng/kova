@@ -1575,3 +1575,49 @@ exists to keep.
 trait whose members are plain signatures produces stage-0's empty body, and the
 same trait with a generic parameter refuses naming `a generic `trait`
 declaration`.
+
+### An `impl` block: methods walked, undecidable parts refused (measured)
+
+`impl` was one refusal arm, so no method body in the corpus was ever analyzed
+through it. `walk_impl` now models the declaration in the slice's terms: the
+target type is resolved once, and every method is walked as an ordinary function
+whose receiver binds `self` to that type (`walk_fn` takes the owner as an
+optional `Vec[Ty]`, so a `self` parameter on a free function is still a
+refusal). What the slice cannot decide by name refuses at its own arm rather
+than being skipped: a trait impl (stage-0 resolves the trait and can report
+`E-NAME-005` for one that is not declared), generic parameters, a where clause,
+an attribute, and an associated type.
+
+Measured on the 872-fixture corpus, both sides rebuilt (`scripts/sema-corpus.py`):
+
+```
+before   classification: refuse-analyzer=784, refuse-parser=24, same=64
+         positives: same=42 diverge=0 refused=502
+         negatives: same=22 diverge=0 refused=306
+         arm `an impl block`: 13 pos + 5 neg = 18
+after    classification: refuse-analyzer=784, refuse-parser=24, same=64
+         positives: same=42 diverge=0 refused=502
+         negatives: same=22 diverge=0 refused=306
+         arm `an impl block`: 0
+```
+
+The arm is gone and `diverge` stays 0, but `same` does not move, and that is
+worth recording rather than rounding up: every one of the 18 fixtures has a
+second construct outside the slice, so none can become byte-identical by
+modelling `impl` alone. The 18 now stop at these arms: 10 at "an `impl` block
+for a trait", 3 at a field access, 2 at a struct literal, 1 at a default
+parameter, 1 at an index expression and 1 at a tuple-field access. Closing any of
+those is a separate landing.
+
+The sweep:
+
+```
+whole-corpus MODE sema: 64 of 872 fixtures byte-identical to stage-0, 0
+permitted to differ, 784 refused by the analyzer, 24 refused by the parser,
+2m52.176s; every listed name still diverges
+ok  github.com/kova/kova-compiler/pkg/harness 179.492s
+```
+
+`pkg/harness/sema_impl_test.go` pins both directions: an inherent impl whose
+method the slice checks end to end prints stage-0's empty body, and a trait impl
+refuses with the arm named and no block on stdout.
