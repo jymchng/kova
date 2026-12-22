@@ -293,7 +293,26 @@ which one it speaks:
   corpus fixtures land there (the UTF-8 validation programs, which exist to hold
   exactly those bytes); stage-0 accepts them because a Go string is a byte
   string, so this is a mirror limitation recorded as a refusal, not a decode
-  difference. The decoding itself is held to stage-0 twice over: byte for byte
+  difference.
+
+  That refusal is gone. `litdec::to_string_raw` copies the decoded buffer into
+  the mirror's `String` one byte at a time, and the only way to get a lone
+  continuation byte back as text is a 256-byte table split on `|`: splitting is
+  the operation that does not stop at a code point boundary, unlike slicing
+  (measured: slicing one byte out of a `"\x00...\xff"` table panics). Measured
+  at `24de7aa` with both sides built from the tree: `same=848 diverge=0
+  refused=24 crash=0` before, `same=854 diverge=0 refused=18 crash=0` after, and
+  no fixture moved the other way. The six that moved are
+  `tests/integration/e2e_utf8_validation.kova`,
+  `test_module_imports.kova`, `test_runtime_strings_in_kova.kova`,
+  `test_runtime_utf8_in_kova.kova`, `test_string_is_ascii.kova` and
+  `test_utf8_validation.kova`, all byte-identical now. The node half is pinned
+  by `pkg/harness/frontend_parity_literals_test.go`'s
+  `TestFrontendParityNonUTF8StringLiterals`, which compares a file holding a
+  lone continuation byte, a truncated lead, a surrogate spelled in bytes, the
+  separator byte among invalid ones and a valid pair as the control.
+
+  The decoding itself is held to stage-0 twice over: byte for byte
   per literal token by `pkg/harness/litdec_test.go` through
   `compiler/litmap.kova`, and node for node — including `ByteStringLit`'s bytes
   and the escapes' decoded values — by `pkg/harness/frontend_parity_literals_test.go`,
