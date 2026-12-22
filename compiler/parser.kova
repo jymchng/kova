@@ -72,6 +72,15 @@ static ps_n: i64 = 0
 static ps_vgt: i64 = 0
 static ps_vgt_i: i64 = 0
 
+// ps_diags counts the diagnostics recorded for the current file, and ps_sema
+// selects how they are rendered: the front-end protocol prints `d <CODE> ...`
+// (PARITY.md) while the semantic one prints `d <severity> <CODE> ...`
+// (PARITY-SEMA.md). The driver reads the count in MODE sema to reproduce
+// stage-0's early return: pkg/sema.AnalyzeModules does nothing when the bag
+// already holds errors, so a file the parser reported on is never analyzed.
+static ps_diags: i64 = 0
+static ps_sema: bool = false
+
 // reset prepares the parser for one file: the source text and the token count of
 // the stream compiler/lexer.kova just recorded.
 pub fn reset(s: &str) {
@@ -80,6 +89,20 @@ pub fn reset(s: &str) {
     ps_n = lexer::tk_count()
     ps_vgt = 0
     ps_vgt_i = 0
+    ps_diags = 0
+    ps_sema = false
+}
+
+// sema_diags switches the @DIAG rendering to the semantic protocol's
+// severity-bearing form. MODE sema calls it after reset; the front-end modes
+// leave it off.
+pub fn sema_diags() {
+    ps_sema = true
+}
+
+// diag_count is how many diagnostics the last parse recorded.
+pub fn diag_count() -> i64 {
+    return ps_diags
 }
 
 // ---- refusal ----
@@ -110,12 +133,16 @@ fn refuse(what: &str) {
 // without the tree that goes with it.
 fn diag(code: ast::Code, sp: ast::Span, msg: &str) {
     dumpio::put("d ")
+    if ps_sema {
+        dumpio::put("error ")
+    }
     dumpio::put(code)
     dumpio::put(" ")
     dumpio::span(sp)
     dumpio::put(" ")
     dumpio::desc(msg)
     dumpio::put("\n")
+    ps_diags = ps_diags + 1
 }
 
 // ---- nesting depth ----

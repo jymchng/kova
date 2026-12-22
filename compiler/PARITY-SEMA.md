@@ -1228,3 +1228,28 @@ whole-corpus MODE sema: 62 of 872 fixtures byte-identical to stage-0,
 0 permitted to differ, 786 refused by the analyzer, 24 refused by the parser,
 1m4.612s; every listed name still diverges
 ```
+
+### Parse diagnostics in `MODE sema`
+
+The parser's own diagnostics are part of stage-0's bag before the analyzer
+runs, and `pkg/sema.AnalyzeModules` returns as soon as `bag.HasErrors()` - so
+for a fixture the parser reports on, stage-0 prints the parse diagnostic(s) and
+nothing else. `MODE sema` reproduces that: `parser::sema_diags` renders the
+recorded lines with the severity this protocol carries
+(`d error E-PARSE-003 ...`), and the driver skips `sema::analyze` when
+`parser::diag_count()` is non-zero instead of letting the analyzer answer a
+question stage-0 never asked. Before this, a fixture whose parse carried a
+diagnostic was printed with the analyzer's answer alone - `test_const_item_local.kova`
+had stage-0's `E-PARSE-003` and the driver's `undefined name N`.
+
+Measured with both sides built from the tree:
+
+```
+whole-corpus MODE sema: 64 of 872 fixtures byte-identical to stage-0,
+0 permitted to differ, 785 refused by the analyzer, 23 refused by the parser,
+2m11.265s
+```
+
+`test_const_item_local.kova` and `test_for_expr_loop_position.kova` are the two
+that moved: the first was refused by the parser before, the second by the
+analyzer. `semaParityMaxParserRefused` is lowered to the measured 23.

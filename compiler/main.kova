@@ -150,7 +150,25 @@ fn emit_sema(path: String, src: String) {
     // is the same order MODE ast uses.
     lexer::lex(src)
     parser::reset(src)
+    parser::sema_diags()
     let f = parser::parse_file(path)
+    // stage-0 does not analyze a program whose bag already holds errors:
+    // pkg/sema.AnalyzeModules returns as soon as bag.HasErrors(), and the
+    // parser's diagnostics are in that bag before it is called. The parser's
+    // lines are already in dumpio's buffer, so they are all the body holds.
+    if parser::diag_count() > 0 {
+        dumpio::stash()
+        lexer::reset()
+        lexer::put("@@FILE ")
+        lexer::put(path)
+        lexer::put("\n@DIAG\n")
+        lexer::flush()
+        dumpio::unstash()
+        dumpio::flush()
+        lexer::put("@@END\n")
+        lexer::flush()
+        return
+    }
     dumpio::reset()
     sema::analyze(f)
     dumpio::stash()
