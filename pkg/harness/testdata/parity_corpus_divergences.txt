@@ -66,6 +66,14 @@
 # tests/integration/test_vec_algorithms.kova left this file that way, by prune
 # and not by hand, once the zeroing fix in std/runtime/gc.kova cleared the one
 # root cause behind both (compiler/PARITY.md records the measurement).
+# One more name has left since that measurement, so the list holds 6: at this
+# commit tests/integration/test_try_catch_no_handler.kova agrees with stage-0
+# and is pruned here. Its only divergence was the @DIAG line - stage-0 records
+# E-PARSE-006 for a `try` with neither `catch` nor `finally` and keeps the
+# TryCatch node - and compiler/parser.kova now records that same diagnostic at
+# the body block's span (compiler/main.kova prints it after the AST dump)
+# instead of leaving @DIAG empty. pkg/harness/frontend_parity_try_test.go pins
+# both directions: the unhandled forms carry the line, the handled ones do not.
 #
 # tests/integration/test_for_expr_loop_position.kova was pruned the same way,
 # after parser.kova learned to reproduce stage-0's E-EXPR-EMPTY diagnostic for
@@ -91,6 +99,5 @@
 # KwSelf/KwSelfType arm builds the node with tok.Span -- the `Self` token alone.
 # The head now takes its own token's span (a non-keyword head keeps the whole
 # path), and pkg/harness/frontend_parity_self_assoc_test.go pins both spellings.
-tests/integration/test_try_catch_no_handler.kova
 tests/integration/test_with_no_binding.kova
 tests/integration/use_nova_prefix_rejected/main.kova

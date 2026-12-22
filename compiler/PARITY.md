@@ -654,6 +654,8 @@ which one it speaks:
   the whole block for both shapes, a malformed second clause of a list, and the
   two well-formed spellings that must stay silent.
 
+  records no such diagnostic, so the file differs on the diagnostic half.
+
   The function-type production also carried the language defect the generics
   goal tracks: `let mut ret: Vec<ast::Type> = one_type(unit_type())` followed by
   `if at("->") { ret = one_type(parse_type()) }` is the conditionally reassigned
@@ -887,7 +889,7 @@ which one it speaks:
   quotes: neither figure is wrong, but neither reproduces without the other. The
   10 are guards and other gaps, not the f-string: 4 are `a backslash in an
   interpolation body`, 1 is a `}` that closes no interpolation (stage-0 makes
-  that E-FMT-BRACE, which is the @DIAG half this parser does not carry), 3 are
+  that E-FMT-BRACE, which is a @DIAG the parser does not carry), 3 are
   an escape sequence inside a literal run, and 2 are unrelated (an
   angle-bracket `>` and an `async` statement). None of the 231 crashes.
 
@@ -1193,6 +1195,28 @@ which one it speaks:
   be byte-identical now, which the next full corpus pass should confirm rather
   than assume.
 
+
+The @DIAG sink's first entry closed `test_try_catch_no_handler.kova`, one of
+the permitted divergences. stage-0 does not refuse a `try` that has neither a
+`catch` nor a `finally`: it builds the ordinary `TryCatch` and records
+E-PARSE-006 at the body block's span. This parser built the same node and
+printed an empty @DIAG, so the fixture differed on exactly that one line. `diag`
+in compiler/parser.kova now writes the protocol's
+`d <CODE> <span> "<message>"` line into dumpio's buffer, main.kova stashes it
+across the AST dump and prints it after the @DIAG header (the stash the sema
+mode already uses), and the try production records E-PARSE-006 when both its
+`catches` and its `finally_` are empty. Measured with both sides built from this
+tree: `scripts/parity-corpus.py --why
+tests/integration/test_try_catch_no_handler.kova` reports `same` (it reported
+`diverge` before), and the whole-corpus sweep reports `842 of 872 fixtures
+byte-identical to stage-0, 6 permitted to differ (0 of them unstable, goal #69),
+24 refused cleanly`. The name is pruned from
+pkg/harness/testdata/parity_corpus_divergences.txt, and
+pkg/harness/frontend_parity_try_test.go pins both directions - the unhandled
+forms in statement and expression position and a nested one inside a handler
+carry the line, the handled ones carry none - because a sink that emitted it
+unconditionally would pass a one-sided test. This is one diagnostic, not the
+@DIAG half: the other permitted divergences are unchanged.
 
 ### Reference-side requirements the corpus exposed
 
