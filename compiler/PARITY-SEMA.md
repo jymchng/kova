@@ -1423,3 +1423,51 @@ ok  github.com/kova/kova-compiler/pkg/harness 53.485s
 ```
 
 
+
+### A field access: resolved against the receiver's declared type (measured)
+
+`FieldExpr` was one refusal arm, so no field access in the corpus was ever
+compared and no type rule could see through one. `field_expr_ty` now resolves
+it: the receiver's type comes from `ty_of_expr`, the reference layers stage-0
+auto-derefs are stripped (`&T`, `&mut T`), the owner is looked up in the
+declaration table, and the field's declared type is resolved and returned.
+Anything the slice cannot decide refuses by name: an owner that is not a
+declared struct, a field the struct does not declare (stage-0's E-CALL-096 is
+not reproduced), and a receiver whose type is unknown.
+
+Threading the declaration table through `ty_of_expr` (and the rules that call
+it: `binary_ty`, `check_binary`, `check_return_value`, `check_compound`,
+`check_let_type`, `walk_call`, `walk_expr`) is what makes the resolved type
+useful: without it a `return p.x + p.y` would still be an unknown at the
+return boundary.
+
+Measured on the 872-fixture corpus, both sides rebuilt (`scripts/sema-corpus.py`):
+
+```
+before   classification: refuse-analyzer=778, refuse-parser=23, same=71
+         positives: same=42 diverge=0 refused=502
+         negatives: same=29 diverge=0 refused=299
+         arm `a field access`: 4 pos + 1 neg = 5
+after    classification: refuse-analyzer=777, refuse-parser=23, same=72
+         positives: same=43 diverge=0 refused=501
+         negatives: same=29 diverge=0 refused=299
+         arm `a field access`: 0
+```
+
+The arm is gone, one fixture agrees (`tests/integration/test_shared_module_diamond/shared.kova`,
+whose `p.x + p.y` now reaches the return boundary as an `i32`), and `diverge`
+stays 0. The other four stop at these arms: 3 at "a `use` path that is not
+rooted at `std`" (the diamond's importers) and 1 at a struct literal.
+
+The sweep:
+
+```
+whole-corpus MODE sema: 72 of 872 fixtures byte-identical to stage-0, 0
+permitted to differ, 777 refused by the analyzer, 23 refused by the parser,
+2m27.72s; every listed name still diverges
+--- PASS: TestSemaParityWholeCorpus (153.92s)
+```
+
+`pkg/harness/sema_field_test.go` pins both directions: a struct field read by
+value and through a reference analyzes clean on both sides, and a field the
+struct does not declare refuses with the arm named and no block on stdout.

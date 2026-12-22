@@ -58,9 +58,10 @@
 // cannot resolve, `use`/`mod`-qualified paths, generics, type annotations (a
 // type reference is its own resolution problem), struct/enum/trait/impl/const/
 // static/type items, patterns other than a plain identifier binding, `match`,
-// `for`, `loop`, closures, field and index accesses, turbofish lists, and any
-// call whose arity or callee shape a later slice will have to check. The
-// boundaries above are refusals rather than rules because an empty `@DIAG` body
+// `for`, `loop`, closures, index accesses, tuple-field accesses, turbofish
+// lists, and any call whose arity or callee shape a later slice will have to
+// check. The boundaries above are refusals rather than rules because an empty
+// `@DIAG` body
 // for an import the analyzer never resolved, or for a return value it never
 // checked, reads exactly like a program stage-0 accepted.
 //
@@ -1169,7 +1170,7 @@ fn is_comparison(op: &str) -> bool {
     return false
 }
 
-fn binary_ty(n: ast::BinaryExpr, sc: Scope, fns: Fns) -> Ty {
+fn binary_ty(n: ast::BinaryExpr, sc: Scope, fns: Fns, d: Decls) -> Ty {
     if n.l.len() != 1 || n.r.len() != 1 {
         return ty_none()
     }
@@ -1180,8 +1181,8 @@ fn binary_ty(n: ast::BinaryExpr, sc: Scope, fns: Fns) -> Ty {
     if same(op, "&&") || same(op, "||") {
         return ty_make(ty_bool, "bool")
     }
-    let lt = ty_of_expr(n.l.get(0), sc, fns)
-    let rt = ty_of_expr(n.r.get(0), sc, fns)
+    let lt = ty_of_expr(n.l.get(0), sc, fns, d)
+    let rt = ty_of_expr(n.r.get(0), sc, fns, d)
     if lt.cls == ty_unknown || rt.cls == ty_unknown {
         return ty_none()
     }
@@ -1226,7 +1227,7 @@ fn call_ty(c: ast::CallExpr, sc: Scope, fns: Fns) -> Ty {
 // unary operator, a binary expression and a call to a function of this file.
 // Everything else is `ty_none`, and each rule that reads a type refuses on an
 // unknown rather than printing a message with a placeholder in it.
-fn ty_of_expr(e: ast::Expr, sc: Scope, fns: Fns) -> Ty {
+fn ty_of_expr(e: ast::Expr, sc: Scope, fns: Fns, d: Decls) -> Ty {
     match e {
         ast::Expr::Ident(n) => {
             if !single_path(n) {
@@ -1284,18 +1285,87 @@ fn ty_of_expr(e: ast::Expr, sc: Scope, fns: Fns) -> Ty {
             if same(op, "!") {
                 return ty_make(ty_bool, "bool")
             }
-            return ty_of_expr(n.x.get(0), sc, fns)
+            return ty_of_expr(n.x.get(0), sc, fns, d)
         }
         ast::Expr::BinaryExpr(n) => {
-            return binary_ty(n, sc, fns)
+            return binary_ty(n, sc, fns, d)
         }
         ast::Expr::CallExpr(n) => {
             return call_ty(n, sc, fns)
+        }
+        ast::Expr::FieldExpr(n) => {
+            return field_expr_ty(n, sc, fns, d)
         }
         _ => {
             return ty_none()
         }
     }
+}
+
+// ---- a field access ----
+
+// field_owner strips the reference layers stage-0 auto-derefs before it looks
+// a field up (`&T` and `&mut T` are looked through), so the name that reaches
+// the declaration table is the underlying type's.
+fn field_owner(t: Ty) -> String {
+    let nm = ty_name(t)
+    if has_prefix(nm[0..byte_len(nm)], "&mut ") {
+        return nm[6..byte_len(nm)]
+    }
+    if has_prefix(nm[0..byte_len(nm)], "&") {
+        return nm[1..byte_len(nm)]
+    }
+    return nm
+}
+
+// field_type finds a struct field's declared type in the declaration table.
+// The empty Vec means the type declares no field with that label - the caller
+// distinguishes "no such field" from "not a struct" with decl_kind.
+fn field_type(d: Decls, owner: String, field: &str) -> Vec[ast::Type] {
+    let mut out: Vec[ast::Type] = Vec::new[ast::Type]()
+    // A field's label in the table is the qualified `Owner.field` spelling,
+    // which is what the recursive-size message needs; the access names only
+    // the field, so the owner is put back in front.
+    let mut want: String = owner
+    want = want + "."
+    want = want + field
+    let mut i: i64 = 0
+    while i < d.fowner.len() {
+        let o = d.fowner.get(i)
+        if same(o[0..byte_len(o)], owner[0..byte_len(owner)]) {
+            let l = d.flabel.get(i)
+            if same(l[0..byte_len(l)], want[0..byte_len(want)]) {
+                out.push(d.ftype.get(i))
+                return out
+            }
+        }
+        i = i + 1
+    }
+    return out
+}
+
+// field_expr_ty resolves `recv.field`: the receiver's type decides the owner,
+// the declaration table answers whether that owner declares the field, and the
+// field's declared type is what the access has. Anything the slice cannot
+// decide refuses by name rather than returning a placeholder type - a rule
+// reading one would invent a diagnostic stage-0 never prints.
+fn field_expr_ty(n: ast::FieldExpr, sc: Scope, fns: Fns, d: Decls) -> Ty {
+    if n.recv.len() != 1 {
+        refuse("a field access without a receiver")
+    }
+    let rt = ty_of_expr(n.recv.get(0), sc, fns, d)
+    if rt.cls == ty_unknown {
+        refuse("a field access on a type this slice cannot resolve")
+    }
+    let owner = field_owner(rt)
+    if decl_kind(d, owner[0..byte_len(owner)]) != dk_struct {
+        refuse("a field access on a type this slice does not model")
+    }
+    let ft = field_type(d, owner, n.field[0..byte_len(n.field)])
+    if ft.len() != 1 {
+        refuse("a field the type does not declare")
+    }
+    return resolve_type(ft.get(0), new_generics(), d, 1)
 }
 
 // ---- a declared return type ----
@@ -1713,8 +1783,8 @@ fn cannot_return(sp: ast::Span, vname: &str, dname: &str) {
 // check_return_value decides one value at a declared return boundary. The
 // accept list is the measured one; anything else either reports the code
 // stage-0 reports or refuses.
-fn check_return_value(e: ast::Expr, sp: ast::Span, names: Scope, fns: Fns, ret: i64) {
-    let vt = ty_of_expr(e, names, fns)
+fn check_return_value(e: ast::Expr, sp: ast::Span, names: Scope, fns: Fns, ret: i64, d: Decls) {
+    let vt = ty_of_expr(e, names, fns, d)
     if vt.cls == ty_unit {
         // stage-0 returns early on a unit value: () is the absence of a value.
         return
@@ -1822,12 +1892,12 @@ fn sibling_literal(e: ast::Expr, t: Ty) {
     }
 }
 
-fn check_binary(n: ast::BinaryExpr, sc: Scope, fns: Fns) {
+fn check_binary(n: ast::BinaryExpr, sc: Scope, fns: Fns, d: Decls) {
     if n.l.len() != 1 || n.r.len() != 1 {
         return
     }
-    let lt = ty_of_expr(n.l.get(0), sc, fns)
-    let rt = ty_of_expr(n.r.get(0), sc, fns)
+    let lt = ty_of_expr(n.l.get(0), sc, fns, d)
+    let rt = ty_of_expr(n.r.get(0), sc, fns, d)
     if lt.cls == ty_unknown || rt.cls == ty_unknown {
         return
     }
@@ -1916,7 +1986,7 @@ fn compare_error(n: ast::BinaryExpr, lt: Ty, rt: Ty) {
 // operator for an integer or `char`, `+ - * /` for a float, `+` for an owned
 // `String`, and nothing for a `&str`, because the concatenation allocates and a
 // borrowed view cannot own the buffer.
-fn check_compound(n: ast::AssignStmt, sc: Scope, fns: Fns) {
+fn check_compound(n: ast::AssignStmt, sc: Scope, fns: Fns, d: Decls) {
     let op = n.op[0..byte_len(n.op)]
     let len = byte_len(op)
     if len < 2 {
@@ -1929,7 +1999,7 @@ fn check_compound(n: ast::AssignStmt, sc: Scope, fns: Fns) {
     if n.target.len() != 1 {
         return
     }
-    let t = ty_of_expr(n.target.get(0), sc, fns)
+    let t = ty_of_expr(n.target.get(0), sc, fns, d)
     if t.cls == ty_unknown {
         return
     }
@@ -2117,7 +2187,7 @@ fn single_path(id: ast::Ident) -> bool {
     return true
 }
 
-fn walk_expr(e: ast::Expr, names: Scope, fns: Fns) {
+fn walk_expr(e: ast::Expr, names: Scope, fns: Fns, d: Decls) {
     match e {
         ast::Expr::Ident(n) => {
             if !single_path(n) {
@@ -2168,29 +2238,56 @@ fn walk_expr(e: ast::Expr, names: Scope, fns: Fns) {
         }
         ast::Expr::BinaryExpr(n) => {
             if n.l.len() == 1 {
-                walk_expr(n.l.get(0), names, fns)
+                walk_expr(n.l.get(0), names, fns, d)
             }
             if n.r.len() == 1 {
-                walk_expr(n.r.get(0), names, fns)
+                walk_expr(n.r.get(0), names, fns, d)
             }
             // The operator rule reads the operand types, so it runs after both
             // operands have been walked (pkg/sema/checker_exprs.go
             // checkStringBinary).
-            check_binary(n, names, fns)
+            check_binary(n, names, fns, d)
         }
         ast::Expr::UnaryExpr(n) => {
             if n.x.len() == 1 {
-                walk_expr(n.x.get(0), names, fns)
+                walk_expr(n.x.get(0), names, fns, d)
             }
         }
         ast::Expr::CallExpr(n) => {
-            walk_call(n, names, fns)
+            walk_call(n, names, fns, d)
         }
         // Every remaining expression kind names itself in the refusal, so
         // `scripts/sema-corpus.py`'s histogram says which production to write
         // next instead of collapsing 100 fixtures into "this expression".
         ast::Expr::FieldExpr(n) => {
-            refuse("a field access")
+            if n.recv.len() != 1 {
+                refuse("a field access without a receiver")
+            }
+            let recv = n.recv.get(0)
+            // `Type.member` is not a field access in stage-0: it reports
+            // E-TYPE-046 (a type name is not a value) before checking the
+            // receiver.  Walking an unknown capitalised name first would emit
+            // E-TYPE-035 instead, so that shape refuses here and the receiver
+            // of every other access is walked for its own diagnostics.
+            match recv {
+                ast::Expr::Ident(id) => {
+                    if single_path(id) {
+                        let nm = id.path.get(0)
+                        let s = nm[0..byte_len(nm)]
+                        if !has(names, s) && fn_index(fns, s) < 0 &&
+                            !is_builtin(s) && !is_std(s) && upper_start(s) {
+                            refuse("a type name in value position")
+                        }
+                    }
+                }
+                _ => {
+                }
+            }
+            walk_expr(recv, names, fns, d)
+            // Resolving the field is the rest of the check: an unknown field
+            // or an owner this slice cannot see refuses by name.
+            field_expr_ty(n, names, fns, d)
+            return
         }
         ast::Expr::MethodCallExpr(n) => {
             refuse("a method call")
@@ -2319,7 +2416,7 @@ fn lenient_arg(from: Ty, to: Ty) -> i64 {
     return assign_verdict(from, to)
 }
 
-fn walk_call(c: ast::CallExpr, names: Scope, fns: Fns) {
+fn walk_call(c: ast::CallExpr, names: Scope, fns: Fns, d: Decls) {
     if c.callee.len() != 1 {
         refuse("a call without a callee")
     }
@@ -2373,7 +2470,7 @@ fn walk_call(c: ast::CallExpr, names: Scope, fns: Fns) {
                         emit(ast::ECall092, c.base.s, m)
                         return
                     }
-                    walk_expr(c.args.get(0), names, fns)
+                    walk_expr(c.args.get(0), names, fns, d)
                     argv_index_type(c.args.get(0), c.base.s)
                     return
                 }
@@ -2406,9 +2503,9 @@ fn walk_call(c: ast::CallExpr, names: Scope, fns: Fns) {
     // a diagnostic inside an argument precedes that argument's own mismatch.
     let mut i: i64 = 0
     while i < c.args.len() {
-        walk_expr(c.args.get(i), names, fns)
+        walk_expr(c.args.get(i), names, fns, d)
         if fi >= 0 {
-            let at = ty_of_expr(c.args.get(i), names, fns)
+            let at = ty_of_expr(c.args.get(i), names, fns, d)
             let pt = fn_param(fns, fi, i)
             let v = lenient_arg(at, pt)
             if v < 0 {
@@ -2559,7 +2656,7 @@ fn folds_to_const(e: ast::Expr) -> bool {
 // expression and reports the folded value at the expression - a rule this slice
 // does not model, so `let u: u8 = 200 + 100` refuses instead of being reported as
 // a type mismatch it is not.
-fn check_let_type(n: ast::LetStmt, names: Scope, fns: Fns, declared: Ty) {
+fn check_let_type(n: ast::LetStmt, names: Scope, fns: Fns, declared: Ty, d: Decls) {
     if n.init.len() != 1 {
         return
     }
@@ -2582,7 +2679,7 @@ fn check_let_type(n: ast::LetStmt, names: Scope, fns: Fns, declared: Ty) {
             return
         }
     }
-    let vt = ty_of_expr(e, names, fns)
+    let vt = ty_of_expr(e, names, fns, d)
     if vt.cls == ty_unknown {
         refuse("an annotated binding whose initialiser type the slice cannot see")
     }
@@ -2622,7 +2719,7 @@ fn walk_body(b: ast::Block, names: Scope, fns: Fns, d: Decls, ret: i64) {
         match b.stmts.get(b.stmts.len() - 1) {
             ast::Stmt::ExprStmt(n) => {
                 if !n.semi && n.x.len() == 1 {
-                    check_return_value(n.x.get(0), span_of_expr(n.x.get(0)), names, fns, ret)
+                    check_return_value(n.x.get(0), span_of_expr(n.x.get(0)), names, fns, ret, d)
                 }
             }
             _ => {
@@ -2646,13 +2743,13 @@ fn walk_stmt(s: ast::Stmt, names: Scope, fns: Fns, d: Decls, ret: i64) -> Scope 
                 refuse("a binding without a pattern")
             }
             if n.init.len() == 1 {
-                walk_expr(n.init.get(0), names, fns)
+                walk_expr(n.init.get(0), names, fns, d)
             }
             if n.type_.len() > 0 {
                 // A declared type is resolved instead of refused: that is the
                 // arm this slice used to answer with "a type annotation".
                 let declared = resolve_type(n.type_.get(0), new_generics(), d, 1)
-                check_let_type(n, names, fns, declared)
+                check_let_type(n, names, fns, declared, d)
                 return bind_pattern(n.pattern.get(0), names, declared)
             }
             if n.init.len() == 1 {
@@ -2660,28 +2757,28 @@ fn walk_stmt(s: ast::Stmt, names: Scope, fns: Fns, d: Decls, ret: i64) -> Scope 
                 // initialises it, so a rule that reads the name later sees the
                 // literal's type instead of `ty_unknown` - `let a = "x"` binds
                 // `&str`, which is what makes `a - b` reportable at all.
-                return bind_pattern(n.pattern.get(0), names, ty_of_expr(n.init.get(0), names, fns))
+                return bind_pattern(n.pattern.get(0), names, ty_of_expr(n.init.get(0), names, fns, d))
             }
             return bind_pattern(n.pattern.get(0), names, ty_none())
         }
         ast::Stmt::ExprStmt(n) => {
             if n.x.len() == 1 {
-                walk_expr(n.x.get(0), names, fns)
+                walk_expr(n.x.get(0), names, fns, d)
             }
             return names
         }
         ast::Stmt::ReturnStmt(n) => {
             if n.value.len() == 1 {
-                walk_expr(n.value.get(0), names, fns)
+                walk_expr(n.value.get(0), names, fns, d)
                 if ret != sn_ret_none {
-                    check_return_value(n.value.get(0), n.base.s, names, fns, ret)
+                    check_return_value(n.value.get(0), n.base.s, names, fns, ret, d)
                 }
             }
             return names
         }
         ast::Stmt::IfStmt(n) => {
             if n.cond.len() == 1 {
-                walk_expr(n.cond.get(0), names, fns)
+                walk_expr(n.cond.get(0), names, fns, d)
             }
             if n.then.len() == 1 {
                 walk_block(n.then.get(0), names, fns, d, ret)
@@ -2693,7 +2790,7 @@ fn walk_stmt(s: ast::Stmt, names: Scope, fns: Fns, d: Decls, ret: i64) -> Scope 
         }
         ast::Stmt::WhileStmt(n) => {
             if n.cond.len() == 1 {
-                walk_expr(n.cond.get(0), names, fns)
+                walk_expr(n.cond.get(0), names, fns, d)
             }
             if n.body.len() == 1 {
                 walk_block(n.body.get(0), names, fns, d, ret)
@@ -2746,13 +2843,13 @@ fn walk_stmt(s: ast::Stmt, names: Scope, fns: Fns, d: Decls, ret: i64) -> Scope 
                 }
             }
             if n.value.len() == 1 {
-                walk_expr(n.value.get(0), names, fns)
+                walk_expr(n.value.get(0), names, fns, d)
             }
             // `x op= v` means `x = x op v`, so the operator is applied to two
             // values of the target's own type and the pair is decidable from
             // the target type alone (pkg/sema/checker_unpack.go
             // checkCompoundAssign).
-            check_compound(n, names, fns)
+            check_compound(n, names, fns, d)
             return names
         }
         ast::Stmt::MatchStmt(n) => {
