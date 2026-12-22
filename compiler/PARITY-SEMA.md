@@ -1092,6 +1092,64 @@ previous commit's `58` against `62`; the permit list needed no pruning, because
 no fixture that was permitted now agrees - the seventeen new agreements were all
 refusals before, and a refusal is not a permission.
 
+### Measured: `match` expressions
+
+A `match` used as a value was refused at one arm (`a `match` expression`), so the
+subject, every arm's pattern, guard and body, and the arms' result-type join went
+unchecked even when the match itself was ordinary. The slice now walks it: the
+subject once, each arm in a scope of its own (the pattern binds into it, the
+guard and the body are walked there), and it carries pkg/sema's one arm-level
+report it can decide exactly - E-MATCH-004, a guard that is not a bool, at the
+guard's own span with stage-0's message (`checker_match_arms.go:400`). A match
+read as a value (a `return`, a `let` initialiser, an argument) is also typed now
+when its arms agree, by the same join the walk uses, so the return-boundary rule
+can decide it instead of refusing the value.
+
+The patterns the arm walker binds are the wildcard, a plain identifier binding,
+a literal (compared with the subject's type and width, refusing a pair stage-0
+would report), and an or-pattern whose alternatives bind nothing. The arms'
+result types are joined only where stage-0's `joinMatchArmType` is the identity
+for this slice: equal types, two integer widths of one signedness, and `&str`
+beside `String`.
+
+Everything else keeps a named refusal rather than a guessed answer:
+
+* a subject that may be an enum - a declared type, `Option`, `Result` - because
+  the missing-variant error (E-MATCH-003) and the two unreachable-arm warnings
+  (W-MATCH-001/002) are not modelled;
+* payload, struct, tuple, array and range patterns, a `ref` binding, and an
+  or-pattern that binds;
+* a guard whose type the slice cannot see;
+* arms whose result types do not join - which is also where E-MATCH-001 and
+  E-MATCH-002 live, so those fixtures refuse instead of being accepted silently;
+* the `match` *statement* form, which has its own arm.
+
+Measured on the corpus, both sides rebuilt from the tree:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=784, refuse-parser=24, same=64
+         positives: same=42 diverge=0 refused=502
+         negatives: same=22 diverge=0 refused=306
+         arm `a match expression`: 23 (17 accepted + 6 rejected by stage-0)
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=779, refuse-parser=24, same=69
+         positives: same=45 diverge=0 refused=499
+         negatives: same=24 diverge=0 refused=304
+         arm `a match expression`: 0
+```
+
+Five fixtures now agree with stage-0 byte for byte
+(`test_exhaustive_nonenum`, `test_match_arm_widen`, `test_match_guard_not_bool`,
+`test_match_guard_not_bool_string`, `test_match_guards_unmatched`), and
+`diverge` stays 0: the other eighteen stop at a finer arm - 5 at a declared-type
+subject, 5 at an `Option`/`Result` subject, 4 at arms whose result types differ,
+2 at a pattern, 1 at an arm whose result type the slice cannot see, 1 at a
+constructor call - which is the histogram's whole purpose. The non-vacuity floor
+moved with it (`65` against `69`). `pkg/harness/sema_match_expr_test.go` pins the
+three outcomes: an accepted match, the two E-MATCH-004 lines byte for byte, and
+the refusal of arms stage-0 rejects with E-MATCH-001.
+
 ### The item half of a `use` path
 
 `resolve_use_path` accepted a path as soon as the longest prefix that names a
