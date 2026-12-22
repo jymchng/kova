@@ -1602,6 +1602,157 @@ fn ty_of_expr(e: ast::Expr, sc: Scope, fns: Fns) -> Ty {
     }
 }
 
+// ---- closures ----
+//
+// A closure is an expression with its own parameter list and its own return
+// boundary, so walking one means binding its parameters in a scope that still
+// sees the enclosing one (a closure captures), walking its body, and checking
+// any value that crosses a declared `-> T` against that T - with stage-0's
+// "closure" wording, not the enclosing function's.
+//
+// What this slice decides: expression bodies and block bodies, annotated or
+// not, parameters with an annotated type it can resolve. What it refuses by
+// name: `move`/`async`, a `self` parameter, a parameter default, an
+// unannotated block body (stage-0 *infers* its return type from every `return`
+// value, and this slice does not infer), and a declared return type it cannot
+// resolve once a value crosses it.
+
+// closure_ret is the return-type id of a closure's `-> T`, if it has one.
+fn closure_ret(c: ast::ClosureExpr) -> i64 {
+    if c.ret.len() == 0 {
+        return sn_ret_none
+    }
+    if c.ret.len() != 1 {
+        refuse("a closure with more than one return type")
+    }
+    let r = ret_id(c.ret.get(0))
+    if r == sn_ret_none {
+        return sn_ret_unknown
+    }
+    return r
+}
+
+fn walk_closure(c: ast::ClosureExpr, names: Scope, fns: Fns, d: Decls) {
+    if c.is_move {
+        refuse("a `move` closure")
+    }
+    if c.is_async {
+        refuse("an `async` closure")
+    }
+    let mut inner = names
+    let mut i: i64 = 0
+    while i < c.params.len() {
+        let p = c.params.get(i)
+        if p.is_self || p.is_ref_self || p.is_mut_self {
+            refuse("a `self` closure parameter")
+        }
+        if p.default.len() > 0 {
+            refuse("a closure parameter with a default value")
+        }
+        let mut pt = ty_none()
+        if p.type_.len() == 1 {
+            pt = resolve_type(p.type_.get(0), new_generics(), d, 1)
+        }
+        let pn = p.name[0..byte_len(p.name)]
+        inner = bind(inner, pn, pt)
+        i = i + 1
+    }
+    let ret = closure_ret(c)
+    if c.body.len() != 1 {
+        refuse("a closure without a body")
+    }
+    let b = c.body.get(0)
+    match b {
+        ast::Expr::BlockExpr(be) => {
+            if ret == sn_ret_none {
+                refuse("an unannotated closure with a block body")
+            }
+            if be.block.len() != 1 {
+                refuse("a closure block body without a block")
+            }
+            let blk = be.block.get(0)
+            q_closure = q_closure + 1
+            // The boundary is the closure body's own span: stage-0 hands
+            // checkDeclaredReturn the body expression (the BlockExpr), not the
+            // trailing expression inside it - measured on
+            // test_closure_annotation_mismatch.kova, where the E-TYPE-015
+            // underlines `{ "hi" }` and not the literal.
+            if ret != sn_ret_none && blk.stmts.len() > 0 {
+                match blk.stmts.get(blk.stmts.len() - 1) {
+                    ast::Stmt::ExprStmt(es) => {
+                        if !es.semi && es.x.len() == 1 {
+                            check_return_value(es.x.get(0), be.base.s,
+                                               inner, fns, ret)
+                        }
+                    }
+                    _ => {
+                    }
+                }
+            }
+            walk_block(blk, inner, fns, d, ret)
+            q_closure = q_closure - 1
+        }
+        _ => {
+            if ret != sn_ret_none {
+                q_closure = q_closure + 1
+                check_return_value(b, span_of_expr(b), inner, fns, ret)
+                q_closure = q_closure - 1
+            }
+            walk_expr(b, inner, fns, d, ret)
+        }
+    }
+}
+
+// bind_closure records a closure bound by `let`: the binding's own type is the
+// function type the closure has, and its parameter list is recorded beside it
+// under names no source identifier can spell (`name#n` for the count,
+// `name#i` for parameter i), which is what a call through the binding checks
+// against. A pattern other than a plain identifier gets only the type.
+fn bind_closure(c: ast::ClosureExpr, names: Scope, target: ast::Pattern, d: Decls) -> Scope {
+    let mut parts: Vec[String] = Vec::new[String]()
+    let mut tys: Vec[Ty] = Vec::new[Ty]()
+    let mut i: i64 = 0
+    while i < c.params.len() {
+        let p = c.params.get(i)
+        let mut pt = ty_none()
+        if p.type_.len() == 1 {
+            pt = resolve_type(p.type_.get(0), new_generics(), d, 1)
+        }
+        tys.push(pt)
+        parts.push(ty_name(pt))
+        i = i + 1
+    }
+    let mut s: String = "fn("
+    s = s + join_types(parts)
+    s = s + ")"
+    let rt = closure_ret(c)
+    if rt != sn_ret_none && rt != sn_ret_unknown {
+        s = s + " -> "
+        s = s + ret_name(rt)
+    }
+    let mut sc = bind_pattern(target, names, ty_make(ty_other, s[0..byte_len(s)]))
+    match target {
+        ast::Pattern::IdentPattern(id) => {
+            let nm = id.name[0..byte_len(id.name)]
+            let mut kn: String = nm
+            kn = kn + "#n"
+            sc = bind(sc, kn[0..byte_len(kn)],
+                      ty_make(ty_int, itoa_len(c.params.len())))
+            let mut j: i64 = 0
+            while j < tys.len() {
+                let mut kj: String = nm
+                kj = kj + "#"
+                kj = kj + itoa_len(j)
+                sc = bind(sc, kj[0..byte_len(kj)], tys.get(j))
+                j = j + 1
+            }
+        }
+        _ => {
+        }
+    }
+    return sc
+}
+
 // ---- a declared return type ----
 //
 // A function body is an expression, so `return <v>` and a trailing expression
@@ -2006,10 +2157,24 @@ fn emit_not_fit(sp: ast::Span, mag: i64, neg: bool, tname: &str) {
     dumpio::put("\"\n")
 }
 
+// what_returns names the construct a return value belongs to: stage-0's message
+// says "function" or "closure", and q_closure is non-zero while a closure body
+// is being walked (the walker is single-threaded, so a counter is enough).
+static q_closure: i64 = 0
+
+fn what_returns() -> &str {
+    if q_closure > 0 {
+        return "closure"
+    }
+    return "function"
+}
+
 fn cannot_return(sp: ast::Span, vname: &str, dname: &str) {
     let mut m: String = "cannot return "
     m = m + vname
-    m = m + " from a function declared to return "
+    m = m + " from a "
+    m = m + what_returns()
+    m = m + " declared to return "
     m = m + dname
     emit(ast::EType015, sp, m)
 }
@@ -2716,7 +2881,7 @@ fn walk_expr(e: ast::Expr, names: Scope, fns: Fns, d: Decls, ret: i64) {
             refuse("a comprehension")
         }
         ast::Expr::ClosureExpr(n) => {
-            refuse("a closure")
+            walk_closure(n, names, fns, d)
         }
         ast::Expr::AwaitExpr(n) => {
             refuse("`await`")
@@ -2789,6 +2954,58 @@ fn lenient_arg(from: Ty, to: Ty) -> i64 {
         return 1
     }
     return assign_verdict(from, to)
+}
+
+// local_call checks a call through a local binding of a closure. The binding's
+// parameter list was recorded by bind_closure under `name#n` / `name#i`; a
+// binding without it (a `let` of a non-closure, or a declared `fn(..)` type) is
+// still refused, because this slice knows nothing about what it is callable
+// with.
+//
+// The argument comparison is the declared-function one - the same lenient
+// matrix, the same E-CALL-112 message and at the argument's own span - so the
+// two call shapes cannot disagree about a pair of types.
+fn local_call(c: ast::CallExpr, s: &str, names: Scope, fns: Fns, d: Decls, ret: i64) {
+    let mut kn: String = s
+    kn = kn + "#n"
+    if !has(names, kn) {
+        refuse("a call through a local binding")
+    }
+    let ar = ty_of_name(names, kn)
+    let an = ar.name
+    let want = itoa_len(c.args.len())
+    if !same(an[0..byte_len(an)], want[0..byte_len(want)]) {
+        refuse("a call whose argument count differs from the binding's")
+    }
+    let mut k: i64 = 0
+    while k < c.args.len() {
+        let arg = c.args.get(k)
+        walk_expr(arg, names, fns, d, ret)
+        let mut kp: String = s
+        kp = kp + "#"
+        kp = kp + itoa_len(k)
+        let pt = ty_of_name(names, kp)
+        let at = ty_of_expr(arg, names, fns)
+        if at.cls == ty_unknown || pt.cls == ty_unknown {
+            refuse("a call argument this slice has not measured")
+        }
+        let v = lenient_arg(at, pt)
+        if v < 0 {
+            refuse("a call argument this slice has not measured")
+        }
+        if v == 0 {
+            let mut m: String = "type mismatch in call to `"
+            m = m + s
+            m = m + "`: argument "
+            m = m + arg_word(k + 1)
+            m = m + " has type "
+            m = m + ty_name(at)
+            m = m + ", but the parameter has type "
+            m = m + ty_name(pt)
+            emit(ast::ECall112, span_of_expr(arg), m)
+        }
+        k = k + 1
+    }
 }
 
 // walk_call_args walks every value argument of a call. It is the tail shared by
@@ -2896,7 +3113,8 @@ fn walk_call(c: ast::CallExpr, names: Scope, fns: Fns, d: Decls, ret: i64) {
                     }
                     return
                 }
-                refuse("a call through a local binding")
+                local_call(c, s, names, fns, d, ret)
+                return
             }
             fi = fn_index(fns, s)
             let cn: String = s
@@ -3536,6 +3754,13 @@ fn walk_stmt(s: ast::Stmt, names: Scope, fns: Fns, d: Decls, ret: i64) -> Scope 
                 // initialises it, so a rule that reads the name later sees the
                 // literal's type instead of `ty_unknown` - `let a = "x"` binds
                 // `&str`, which is what makes `a - b` reportable at all.
+                match n.init.get(0) {
+                    ast::Expr::ClosureExpr(cl) => {
+                        return bind_closure(cl, names, n.pattern.get(0), d)
+                    }
+                    _ => {
+                    }
+                }
                 return bind_pattern(n.pattern.get(0), names, ty_of_expr(n.init.get(0), names, fns))
             }
             return bind_pattern(n.pattern.get(0), names, ty_none())

@@ -1539,6 +1539,59 @@ ok  github.com/kova/kova-compiler/pkg/harness 53.485s
 
 
 
+### A closure expression (measured)
+
+A closure was a flat refusal (`a closure`), so the arm hid everything about the
+construct behind one line. `walk_closure` now binds the parameters (an annotated
+type through `resolve_type`, an unannotated one as an unknown), walks the body
+with the enclosing scope still visible (a closure captures), and checks a value
+crossing a declared `-> T` against T with stage-0's own "closure" wording -
+`cannot_return` names the construct from `q_closure` instead of always saying
+"function". A `let` binding of a closure records the function type and the
+parameter list beside it (`name#n`, `name#i`, a spelling no source identifier
+can collide with), so a call through the binding gets the declared-function
+treatment: the same lenient matrix, the same `E-CALL-112` message at the
+argument's own span.
+
+Refused by name: `move`/`async`, a `self` parameter, a parameter default, an
+unannotated block body (stage-0 *infers* its return type from every `return`
+value, and this slice does not infer), and a call to a binding whose type it
+cannot see.
+
+Measured with `scripts/sema-corpus.py`, both sides built from the tree:
+
+```
+before  corpus=872 (stage-0 accepts 544, rejects 328)
+        classification: refuse-analyzer=778, refuse-parser=23, same=71
+        the `a closure` arm holds 15 fixtures (10 accepted by stage-0,
+        5 rejected)
+after   classification: refuse-analyzer=774, refuse-parser=23, same=75
+        the `a closure` arm holds 0
+```
+
+Four fixtures became byte-identical - `test_closure_annotation_literal_range`,
+`test_closure_annotation_mismatch`, `test_closure_annotation_string_coercion`
+and `test_closure_return_mismatch` - and no fixture diverges. The other eleven
+now refuse on the next construct instead: seven on an interpolated f-string,
+two on an unannotated block body, and two on a return value the slice cannot
+see. The whole-corpus sweep prints:
+
+```
+whole-corpus MODE sema: 75 of 872 fixtures byte-identical to stage-0,
+0 permitted to differ, 774 refused by the analyzer, 23 refused by the parser,
+2m51.186s; every listed name still diverges
+```
+
+Merged with origin/main (which brought the `use` group-alias slice) the sweep
+reads `same=77, diverge=0, refuse-analyzer=772, refuse-parser=23`; the two extra
+agreements are that landing's, not this one's.
+
+`pkg/harness/sema_closure_test.go` pins the shapes: an expression body with a
+typed parameter and a matching call, an annotated block body returning `&str`
+where `String` is declared, the `E-TYPE-015` mismatch (with "closure" in the
+message and the body block's span), the `E-CALL-112` argument mismatch, and the
+two refusals above held to exit 2 naming this document with no block printed.
+
 ### The group and alias half of a `use` tree
 
 `resolve_use_path` accepted one leaf: a plain path it could walk down to a
