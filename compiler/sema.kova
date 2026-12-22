@@ -518,6 +518,12 @@ struct Decls {
     // exists.
     path: String,
     modnames: Vec[String],
+    // a trait's name (short-name collisions with the types above are
+    // stage-0's duplicate-type error), and the types its member signatures
+    // name - every non-self parameter and every return - resolved by
+    // check_decl_types once the whole file's declarations are known.
+    trnames: Vec[String],
+    tftype: Vec[ast::Type],
 }
 
 fn new_decls() -> Decls {
@@ -538,6 +544,8 @@ fn new_decls() -> Decls {
         vfspan: Vec::new[ast::Span](),
         path: "",
         modnames: Vec::new[String](),
+        trnames: Vec::new[String](),
+        tftype: Vec::new[ast::Type](),
     }
 }
 
@@ -761,6 +769,13 @@ fn resolve_type(t: ast::Type, generics: Vec[String], d: Decls, depth: i64) -> Ty
             let k = decl_kind(d, hn)
             if k == dk_struct || k == dk_enum {
                 return ty_make(ty_named, hn)
+            }
+            if str_in(d.trnames, hn) {
+                // A trait is not a type: stage-0 reaches it only through
+                // `dyn Trait`, an `impl` or a bound, none of which this slice
+                // models, so a bare trait name refuses instead of resolving to
+                // a named type stage-0 would reject.
+                refuse("a trait name as a type")
             }
             if k == dk_alias {
                 let at = alias_target(d, hn)
@@ -3086,6 +3101,114 @@ fn decl_add_enum(d: Decls, n: ast::EnumDecl) -> Decls {
     return d
 }
 
+// decl_add_trait records one `trait`: its name, and the types its member
+// signatures name. The trait name is a declared type to stage-0's resolver
+// (resolveTrait registers it beside the structs and enums), so a second
+// declaration of the same short name in one module is the duplicate-type error,
+// and a trait name in ordinary type position is refused by resolve_type rather
+// than resolved to something stage-0 would not accept.
+//
+// A member signature is modeled only where the slice can decide it: a plain
+// `fn` with no generics, no where-clause, no attributes and no body. A `const`
+// member and an associated `type` carry their own rules (E-CONST-*,
+// E-ASSOC-DUP/BOUND/OOBJECT), and a default body is checked by the impl rules,
+// so each of those refuses instead of being accepted unchecked.
+fn decl_add_trait(d: Decls, n: ast::TraitDecl) -> Decls {
+    if n.attrs.len() > 0 {
+        refuse("an attributed `trait` declaration")
+    }
+    if n.generics.len() > 0 {
+        refuse("a generic `trait` declaration")
+    }
+    if n.supertraits.len() > 0 {
+        refuse("a supertrait")
+    }
+    if n.where_clauses.len() > 0 {
+        refuse("a `trait` with a where clause")
+    }
+    if n.assoc_types.len() > 0 {
+        refuse("an associated type in a trait")
+    }
+    if decl_kind(d, n.name[0..byte_len(n.name)]) != 0 || str_in(d.trnames, n.name[0..byte_len(n.name)]) {
+        refuse("a duplicate type declaration")
+    }
+    d.trnames.push(n.name)
+    let mut i: i64 = 0
+    while i < n.members.len() {
+        let m = n.members.get(i)
+        if m.node.len() != 1 {
+            refuse("a trait member")
+        }
+        match m.node.get(0) {
+            ast::Node::FnDecl(f) => {
+                d = trait_add_method(d, f)
+            }
+            ast::Node::ConstDecl(c) => {
+                refuse("a `const` in a trait")
+            }
+            _ => {
+                refuse("a trait member")
+            }
+        }
+        i = i + 1
+    }
+    return d
+}
+
+// trait_add_method records the types of one trait method signature. A self
+// parameter is the trait's receiver and is expected, so it is not a type to
+// resolve - but a typed or defaulted self, a variadic or defaulted parameter, a
+// generic method, and a method with a body all carry rules this slice does not
+// model.
+fn trait_add_method(d: Decls, f: ast::FnDecl) -> Decls {
+    if f.attrs.len() > 0 {
+        refuse("an attributed trait method")
+    }
+    if f.generics.len() > 0 {
+        refuse("a generic trait method")
+    }
+    if f.where_clauses.len() > 0 {
+        refuse("a trait method with a where clause")
+    }
+    if f.is_async {
+        refuse("an `async` trait method")
+    }
+    if f.is_comptime {
+        refuse("a comptime trait method")
+    }
+    if f.is_extern {
+        refuse("an `extern` trait method")
+    }
+    if f.body.len() > 0 {
+        refuse("a trait method with a default body")
+    }
+    let mut k: i64 = 0
+    while k < f.params.len() {
+        let p = f.params.get(k)
+        if p.default.len() > 0 {
+            refuse("a default parameter")
+        }
+        if p.is_self || p.is_ref_self || p.is_mut_self {
+            if p.type_.len() > 0 {
+                refuse("a typed self parameter")
+            }
+        } else {
+            if p.type_.len() != 1 {
+                refuse("a parameter without a declared type")
+            }
+            d.tftype.push(p.type_.get(0))
+        }
+        k = k + 1
+    }
+    if f.ret_type.len() > 1 {
+        refuse("a trait method with more than one return type")
+    }
+    if f.ret_type.len() == 1 {
+        d.tftype.push(f.ret_type.get(0))
+    }
+    return d
+}
+
 fn decl_add_alias(d: Decls, n: ast::TypeAliasDecl) -> Decls {
     if n.attrs.len() > 0 {
         refuse("an attributed `type` alias")
@@ -3117,6 +3240,9 @@ fn collect_decls(items: Vec[ast::Item]) -> Decls {
             }
             ast::Item::TypeAliasDecl(n) => {
                 d = decl_add_alias(d, n)
+            }
+            ast::Item::TraitDecl(n) => {
+                d = decl_add_trait(d, n)
             }
             _ => {
             }
@@ -3443,6 +3569,14 @@ fn check_decl_types(d: Decls) {
         let rt = resolve_type(d.vftype.get(i), new_generics(), d, 1)
         if rt.cls == ty_unknown {
             refuse("an `enum` payload type this slice cannot resolve")
+        }
+        i = i + 1
+    }
+    i = 0
+    while i < d.tftype.len() {
+        let rt = resolve_type(d.tftype.get(i), new_generics(), d, 1)
+        if rt.cls == ty_unknown {
+            refuse("a trait member signature this slice cannot resolve")
         }
         i = i + 1
     }
@@ -3861,7 +3995,8 @@ fn analyze_items(items: Vec[ast::Item], path: String, ctx: ModCtx) {
                 check_static(n, d)
             }
             ast::Item::TraitDecl(n) => {
-                refuse("a `trait` declaration")
+                // Recorded and signature-checked by collect_decls and
+                // check_decl_types, which run before this walk.
             }
             ast::Item::ImplDecl(n) => {
                 refuse("an `impl` block")
