@@ -2649,6 +2649,301 @@ fn resolve_std_path(parts: Vec[String]) -> String {
 
 // ---- the walk ----
 
+// ---- struct literals ----
+//
+// `Point { x: 3, y: 4 }` is checked field by field against the struct's
+// declaration (pkg/sema/checker_calls.go's checkStructLit): each named field
+// must exist (E-CALL-095), may be given once (E-ARCH-FIELD), its value is lowered
+// and compared with the declared field type (E-TYPE-001 for a literal that does
+// not fit, E-CALL-110 for a value of another type), and a field the literal
+// omits is E-ARCH-MISSING unless the declaration gives it a default.
+//
+// The slice covers the declaration it can see: a struct declared in this file,
+// named by a single path segment, with no type arguments. A literal for a module
+// -qualified type, `Self`, an enum or struct variant, or a generic struct
+// refuses by name instead of resolving to a plausible type, because each of
+// those carries rules (E-CALL-118 in another module, E-CALL-067 for `Self`,
+// E-ENUM-014/015/016 for a variant, inference for a generic) this slice does not
+// model.
+
+// struct_field_at is the index of `owner`'s field `name` in Decls' flattened
+// field vectors, or -1. The label is stored as `Owner.field`.
+fn struct_field_at(d: Decls, owner: &str, name: &str) -> i64 {
+    let mut i: i64 = 0
+    while i < d.flabel.len() {
+        let fo = d.fowner.get(i)
+        if same(fo[0..byte_len(fo)], owner) {
+            let label = d.flabel.get(i)
+            let off = byte_len(fo) + 1
+            if byte_len(label) == off + byte_len(name) {
+                if same(label[off..byte_len(label)], name) {
+                    return i
+                }
+            }
+        }
+        i = i + 1
+    }
+    return -1
+}
+
+fn emit_no_field(fname: &str, sname: &str, sp: ast::Span) {
+    let mut m: String = "no field "
+    m = m + fname
+    m = m + " on "
+    m = m + sname
+    emit(ast::ECall095, sp, m)
+}
+
+fn emit_dup_field(fname: &str, sname: &str, sp: ast::Span) {
+    let mut m: String = "field `"
+    m = m + fname
+    m = m + "` is given more than once in this `"
+    m = m + sname
+    m = m + "` construction: a literal sets each field exactly once"
+    emit(ast::EArchField, sp, m)
+}
+
+fn emit_missing_field(sname: &str, fname: &str, ftype: &str, sp: ast::Span) {
+    let mut m: String = "`"
+    m = m + sname
+    m = m + "` construction is missing required field `"
+    m = m + fname
+    m = m + "`: give it a value, or declare a default on the field (`"
+    m = m + fname
+    m = m + ": "
+    m = m + ftype
+    m = m + " = <value>`) so omitting it means something"
+    emit(ast::EArchMissing, sp, m)
+}
+
+fn emit_field_mismatch(sname: &str, fname: &str, ftype: &str, vtype: &str, sp: ast::Span) {
+    let mut m: String = "type mismatch in `"
+    m = m + sname
+    m = m + "`: field `"
+    m = m + fname
+    m = m + "` has type "
+    m = m + ftype
+    m = m + ", but the value has type "
+    m = m + vtype
+    emit(ast::ECall110, sp, m)
+}
+
+// check_struct_field_value is checkStructFieldValue for one initialiser: the
+// literal-fit rule of the annotated position, then the assignment verdict.
+fn check_struct_field_value(sname: &str, fs: ast::Span, fname: &str, fty: Ty, val: ast::Expr, names: Scope, fns: Fns) {
+    let fnam = ty_name(fty)
+    if is_int_ty(fty) && int_lit_no_suffix(val) {
+        let mag = lit_mag(val)
+        if mag >= 0 {
+            let neg = lit_neg(val)
+            if !integer_fits_name(mag, neg, fnam[0..byte_len(fnam)]) {
+                if neg {
+                    // stage-0 reports the fit failure at the literal; a
+                    // negated one has two spans to choose from, so this slice
+                    // refuses rather than guess.
+                    refuse("a negated struct field literal that does not fit")
+                }
+                emit_not_fit(span_of_expr(val), mag, false, fnam[0..byte_len(fnam)])
+                return
+            }
+        }
+    }
+    let vt = ty_of_expr(val, names, fns)
+    let verdict = assign_verdict(vt, fty)
+    if verdict == -1 {
+        refuse("a struct field value this slice cannot type")
+    }
+    if verdict == 0 {
+        let vn = ty_name(vt)
+        emit_field_mismatch(sname, fname, fnam[0..byte_len(fnam)], vn[0..byte_len(vn)], fs)
+    }
+}
+
+// variant_field_at is the index of `ename::vname`'s field `fname` in Decls'
+// flattened variant vectors, or -1.
+fn variant_field_at(d: Decls, ename: &str, vname: &str, fname: &str) -> i64 {
+    let mut i: i64 = 0
+    while i < d.vname.len() {
+        let vo = d.vowner.get(i)
+        let vn = d.vname.get(i)
+        if same(vo[0..byte_len(vo)], ename) && same(vn[0..byte_len(vn)], vname) {
+            let fl = d.vlabel.get(i)
+            if same(fl[0..byte_len(fl)], fname) {
+                return i
+            }
+        }
+        i = i + 1
+    }
+    return -1
+}
+
+// variant_field_count is how many payload fields Decls records for a variant.
+// A unit variant has none, and Decls has no row for it at all, so a count of 0
+// cannot tell a unit variant from a name that is no variant - the caller
+// refuses both.
+fn variant_field_count(d: Decls, ename: &str, vname: &str) -> i64 {
+    let mut k: i64 = 0
+    let mut i: i64 = 0
+    while i < d.vname.len() {
+        let vo = d.vowner.get(i)
+        let vn = d.vname.get(i)
+        if same(vo[0..byte_len(vo)], ename) && same(vn[0..byte_len(vn)], vname) {
+            k = k + 1
+        }
+        i = i + 1
+    }
+    return k
+}
+
+// walk_struct_variant_lit checks `Enum::Variant { field: value }`, which the
+// parser produces as a struct literal and stage-0 lowers through
+// checkStructVariantLit: an unknown field is E-ENUM-014, a repeated one
+// E-ENUM-015, an omitted one E-ENUM-016, and each value is checked against the
+// declared payload field exactly as a struct's is.
+fn walk_struct_variant_lit(n: ast::StructLit, names: Scope, fns: Fns, d: Decls, ret: i64) {
+    let en = n.path.get(0)
+    let vn = n.path.get(1)
+    let sname = en[0..byte_len(en)]
+    let vname = vn[0..byte_len(vn)]
+    if decl_kind(d, sname) != dk_enum {
+        refuse("a struct literal for a module-qualified type")
+    }
+    if variant_field_count(d, sname, vname) == 0 {
+        refuse("a struct literal for a variant this slice cannot see")
+    }
+    if n.turbofish_type_args.len() > 0 || n.turbofish_args.len() > 0 {
+        refuse("a type-argument list on a struct literal")
+    }
+    let mut name: String = sname
+    name = name + "::"
+    name = name + vname
+    let mut seen: Vec[String] = Vec::new[String]()
+    let mut i: i64 = 0
+    while i < n.fields.len() {
+        let f = n.fields.get(i)
+        let fi = variant_field_at(d, sname, vname, f.name)
+        if fi < 0 {
+            let mut m: String = "enum variant `"
+            m = m + name
+            m = m + "` has no field `"
+            m = m + f.name
+            m = m + "`"
+            emit(ast::EEnum014, f.span_, m)
+            i = i + 1
+            continue
+        }
+        if str_in(seen, f.name) {
+            let mut m: String = "field `"
+            m = m + f.name
+            m = m + "` is initialized more than once in `"
+            m = m + name
+            m = m + "`"
+            emit(ast::EEnum015, f.span_, m)
+            i = i + 1
+            continue
+        }
+        seen.push(f.name)
+        if f.value.len() != 1 {
+            refuse("a struct field without a value")
+        }
+        let val = f.value.get(0)
+        walk_expr(val, names, fns, d, ret)
+        let fty = resolve_type(d.vftype.get(fi), new_generics(), d, 1)
+        check_struct_field_value(name[0..byte_len(name)], f.span_, f.name, fty, val, names, fns)
+        i = i + 1
+    }
+    // Every payload field must be initialised, in declaration order.
+    i = 0
+    while i < d.vname.len() {
+        let vo = d.vowner.get(i)
+        let vn2 = d.vname.get(i)
+        if same(vo[0..byte_len(vo)], sname) && same(vn2[0..byte_len(vn2)], vname) {
+            let fl = d.vlabel.get(i)
+            if !str_in(seen, fl) {
+                let mut m: String = "missing field `"
+                m = m + fl
+                m = m + "` in `"
+                m = m + name
+                m = m + "`; a struct-variant literal must initialize every field"
+                emit(ast::EEnum016, n.base.s, m)
+            }
+        }
+        i = i + 1
+    }
+}
+
+// walk_struct_lit checks one struct literal and walks its field values.
+fn walk_struct_lit(n: ast::StructLit, names: Scope, fns: Fns, d: Decls, ret: i64) {
+    if n.path.len() == 2 {
+        walk_struct_variant_lit(n, names, fns, d, ret)
+        return
+    }
+    if n.path.len() != 1 {
+        refuse("a struct literal for a module-qualified type or a variant")
+    }
+    let nm = n.path.get(0)
+    let sname = nm[0..byte_len(nm)]
+    if same(sname, "Self") {
+        refuse("a `Self` struct literal")
+    }
+    if n.turbofish_type_args.len() > 0 || n.turbofish_args.len() > 0 {
+        refuse("a type-argument list on a struct literal")
+    }
+    if decl_kind(d, sname) != dk_struct {
+        refuse("a struct literal whose type is not a struct this file declared")
+    }
+    let mut seen: Vec[String] = Vec::new[String]()
+    let mut malformed: bool = false
+    let mut i: i64 = 0
+    while i < n.fields.len() {
+        let f = n.fields.get(i)
+        if str_in(seen, f.name) {
+            emit_dup_field(f.name, sname, f.span_)
+            malformed = true
+            i = i + 1
+            continue
+        }
+        seen.push(f.name)
+        let fi = struct_field_at(d, sname, f.name)
+        if fi < 0 {
+            emit_no_field(f.name, sname, f.span_)
+            malformed = true
+            i = i + 1
+            continue
+        }
+        if f.value.len() != 1 {
+            refuse("a struct field without a value")
+        }
+        let val = f.value.get(0)
+        walk_expr(val, names, fns, d, ret)
+        let fty = resolve_type(d.ftype.get(fi), new_generics(), d, 1)
+        check_struct_field_value(sname, f.span_, f.name, fty, val, names, fns)
+        i = i + 1
+    }
+    if malformed {
+        // stage-0 stops filling defaults once a literal has reported a field
+        // it cannot bind: one mistake, one diagnostic.
+        return
+    }
+    // Every field the literal left out must have a default. This slice refuses
+    // a declaration with a default, so every omitted field here is required.
+    i = 0
+    while i < d.flabel.len() {
+        let fo = d.fowner.get(i)
+        if same(fo[0..byte_len(fo)], sname) {
+            let label = d.flabel.get(i)
+            let off = byte_len(fo) + 1
+            let fname = label[off..byte_len(label)]
+            if !str_in(seen, fname) {
+                let fty = resolve_type(d.ftype.get(i), new_generics(), d, 1)
+                let ftn = ty_name(fty)
+                emit_missing_field(sname, fname, ftn[0..byte_len(ftn)], n.base.s)
+            }
+        }
+        i = i + 1
+    }
+}
+
 fn single_path(id: ast::Ident) -> bool {
     if id.turbofish_type_args.len() > 0 {
         return false
@@ -2870,7 +3165,7 @@ fn walk_expr(e: ast::Expr, names: Scope, fns: Fns, d: Decls, ret: i64) {
             refuse("a slice expression")
         }
         ast::Expr::StructLit(n) => {
-            refuse("a struct literal")
+            walk_struct_lit(n, names, fns, d, ret)
         }
         ast::Expr::TupleLit(n) => {
             let mut i: i64 = 0
