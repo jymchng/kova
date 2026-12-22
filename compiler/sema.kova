@@ -1221,6 +1221,112 @@ fn call_ty(c: ast::CallExpr, sc: Scope, fns: Fns) -> Ty {
     }
 }
 
+// ---- method calls ----
+//
+// stage-0 resolves a method call against the receiver's type
+// (pkg/sema/checker_calls.go checkMethodCall): the methods a declared type's
+// impls register, then the builtin method sets of String/&str, Option, Result,
+// Vec, HashMap and Set, then the type-independent to_string/len/push/pop/
+// insert/remove, and finally E-CALL-116 "unknown method". This slice can see the
+// receiver's type for the expressions ty_of_expr knows, so it resolves the one
+// method set it can answer exactly - the String/&str switch, transcribed case
+// for case - plus the two fallbacks whose result type is the same for every
+// receiver (to_string is String, len is usize).
+//
+// Everything else refuses by name rather than answering: a method it cannot
+// resolve might be one stage-0 rejects (E-CALL-116) or one whose result type
+// feeds a later rule, and a guessed type there would turn a refusal into a
+// wrong diagnostic. The two arms below are what the histogram reports.
+fn string_method(rt: Ty, m: &str) -> Ty {
+    // String/&str builtin methods, from checkMethodCall's String switch.
+    if same(m, "push_str") {
+        return ty_make(ty_unit, "()")
+    }
+    if same(m, "len") {
+        return ty_make(ty_int, "usize")
+    }
+    if same(m, "is_empty") {
+        return ty_make(ty_bool, "bool")
+    }
+    if same(m, "startswith") || same(m, "endswith") || same(m, "contains") {
+        return ty_make(ty_bool, "bool")
+    }
+    if same(m, "find") {
+        return ty_make(ty_int64, "i64")
+    }
+    if same(m, "trim") || same(m, "trim_start") || same(m, "trim_end") {
+        return ty_make(ty_string, "String")
+    }
+    if same(m, "to_lower") || same(m, "to_upper") {
+        return ty_make(ty_string, "String")
+    }
+    if same(m, "replace") || same(m, "repeat") || same(m, "concat") {
+        return ty_make(ty_string, "String")
+    }
+    if same(m, "strip_prefix") || same(m, "strip_suffix") {
+        return ty_make(ty_string, "String")
+    }
+    if same(m, "split") {
+        return ty_make(ty_other, "Vec<&str>")
+    }
+    if same(m, "eq") {
+        return ty_make(ty_bool, "bool")
+    }
+    if same(m, "byte_at") {
+        return ty_make(ty_int, "u8")
+    }
+    if same(m, "len_bytes") {
+        return ty_make(ty_int64, "i64")
+    }
+    if same(m, "as_bytes") {
+        return ty_make(ty_str, "&str")
+    }
+    if same(m, "is_ascii") || same(m, "bytes_eq") {
+        return ty_make(ty_bool, "bool")
+    }
+    if same(m, "find_byte") || same(m, "count_byte") {
+        return ty_make(ty_int64, "i64")
+    }
+    if same(m, "is_valid_utf8") {
+        return ty_make(ty_bool, "bool")
+    }
+    if same(m, "chars") {
+        // an identity view: the receiver's own type
+        return rt
+    }
+    return ty_none()
+}
+
+// method_result is the type a method call's result has, or ty_none when this
+// slice cannot resolve the method exactly. `rt` is the receiver's type.
+fn method_result(rt: Ty, m: &str) -> Ty {
+    if is_string_ty(rt) {
+        return string_method(rt, m)
+    }
+    // The type-independent fallbacks. A declared struct is left out on purpose:
+    // stage-0 looks its impl methods up first, and this slice refuses an impl
+    // block, so a method name on one is not decidable here.
+    if rt.cls != ty_named && rt.cls != ty_unknown {
+        if same(m, "to_string") {
+            return ty_make(ty_string, "String")
+        }
+        if same(m, "len") {
+            return ty_make(ty_int, "usize")
+        }
+    }
+    return ty_none()
+}
+
+// method_call_ty is ty_of_expr's MethodCallExpr case: the receiver's type run
+// through method_result.
+fn method_call_ty(n: ast::MethodCallExpr, sc: Scope, fns: Fns) -> Ty {
+    if n.recv.len() != 1 {
+        return ty_none()
+    }
+    let rt = ty_of_expr(n.recv.get(0), sc, fns)
+    return method_result(rt, n.method[0..byte_len(n.method)])
+}
+
 // ty_of_expr is the type of an expression, as far as this slice can see it: a
 // bound name, a literal (with its suffix, which is the type it declares), a
 // unary operator, a binary expression and a call to a function of this file.
@@ -1291,6 +1397,9 @@ fn ty_of_expr(e: ast::Expr, sc: Scope, fns: Fns) -> Ty {
         }
         ast::Expr::CallExpr(n) => {
             return call_ty(n, sc, fns)
+        }
+        ast::Expr::MethodCallExpr(n) => {
+            return method_call_ty(n, sc, fns)
         }
         _ => {
             return ty_none()
@@ -2117,6 +2226,49 @@ fn single_path(id: ast::Ident) -> bool {
     return true
 }
 
+// walk_method_call resolves `recv.method(args)` against the receiver's type.
+//
+// The receiver and every argument are walked first, so a diagnostic inside them
+// is reported exactly where stage-0 reports it. What is left after that is the
+// method itself: this slice resolves the String/&str method set and the two
+// type-independent fallbacks (see method_result) and refuses everything else by
+// name. A method it cannot resolve might be one stage-0 rejects (E-CALL-116) or
+// one whose result type feeds a later rule, so an answer invented here would be
+// a divergence - the one outcome the contract forbids - while a refusal is
+// always a smaller answer.
+fn walk_method_call(n: ast::MethodCallExpr, names: Scope, fns: Fns) {
+    if n.recv.len() != 1 {
+        refuse("a method call without a receiver")
+    }
+    if n.generic_args.len() > 0 {
+        refuse("a method call with a type-argument list")
+    }
+    // A named argument binds against the method's declaration (E-CALL-069/094/
+    // 099/117 in pkg/sema/args.go), which this slice does not model.
+    let mut ai: i64 = 0
+    while ai < n.raw_args.len() {
+        let nm = n.raw_args.get(ai).name
+        if byte_len(nm[0..byte_len(nm)]) > 0 {
+            refuse("a method call with a named argument")
+        }
+        ai = ai + 1
+    }
+    walk_expr(n.recv.get(0), names, fns)
+    let mut i: i64 = 0
+    while i < n.args.len() {
+        walk_expr(n.args.get(i), names, fns)
+        i = i + 1
+    }
+    let rt = ty_of_expr(n.recv.get(0), names, fns)
+    if rt.cls == ty_unknown {
+        refuse("a method call on a receiver whose type the slice cannot see")
+    }
+    let res = method_result(rt, n.method[0..byte_len(n.method)])
+    if res.cls == ty_unknown {
+        refuse("a method call this slice does not model")
+    }
+}
+
 fn walk_expr(e: ast::Expr, names: Scope, fns: Fns) {
     match e {
         ast::Expr::Ident(n) => {
@@ -2193,7 +2345,7 @@ fn walk_expr(e: ast::Expr, names: Scope, fns: Fns) {
             refuse("a field access")
         }
         ast::Expr::MethodCallExpr(n) => {
-            refuse("a method call")
+            walk_method_call(n, names, fns)
         }
         ast::Expr::IndexExpr(n) => {
             refuse("an index expression")
