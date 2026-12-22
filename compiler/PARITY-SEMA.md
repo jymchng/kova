@@ -1621,3 +1621,60 @@ ok  github.com/kova/kova-compiler/pkg/harness 179.492s
 `pkg/harness/sema_impl_test.go` pins both directions: an inherent impl whose
 method the slice checks end to end prints stage-0's empty body, and a trait impl
 refuses with the arm named and no block on stdout.
+
+### A trait `impl` block: validated against the trait's declaration (measured)
+
+`walk_impl` refused every `impl Trait for T` with `an `impl` block for a trait` -
+24 fixtures at this tree. stage-0 resolves the trait by its last path segment,
+resolves the owner type, and validates the block against the trait: a declared
+method the impl omits is E-TRAIT-METHOD, an impl method whose signature differs
+is E-TRAIT-IMPL, and a second impl of one trait for one type is E-NAME-002
+(`pkg/sema/checker_traitimpl.go`, `pkg/sema/resolver.go`).
+
+The slice now resolves a trait the file declares (`Decls.trnames`), walks the
+methods with `self` bound to the owner exactly as for an inherent impl, and
+checks each one against the trait's recorded declaration (`tmowner`/`tmname`/
+`tmpstart`/`tmpcount`/`tmret` beside `tftype`): every declared method is
+implemented, and its non-self parameter count, parameter types and return type
+match. Anything it cannot answer exactly refuses by name instead of printing an
+approximation:
+
+* `an `impl` that does not implement every method the trait declares`
+  (stage-0: E-TRAIT-METHOD),
+* `an impl method whose parameter type differs from the trait's` /
+  `... whose return type differs from the trait's` /
+  `... with more/fewer parameters than the trait declares` (E-TRAIT-IMPL),
+* `a duplicate `impl` block` (E-NAME-002), detected by short name of the trait
+  and of the owner type; two impls in *different module files* are not compared,
+  which is the one gap this rule leaves,
+* `an `impl` block for a trait this file does not declare` and
+  `an `impl` block for a generic trait` for an imported, standard-library or
+  parameterised trait, whose methods the slice cannot resolve against a
+  declaration it does not hold.
+
+An extra method is accepted, exactly as stage-0 accepts it: it is an
+inherent-style method of the owner and never a vtable slot.
+
+Measured with `scripts/sema-corpus.py`, both sides rebuilt from the tree:
+
+```
+before  classification: refuse-analyzer=781, refuse-parser=17, same=74
+        positives: same=45 diverge=0 refused=499
+        negatives: same=29 diverge=0 refused=299
+after   classification: refuse-analyzer=781, refuse-parser=17, same=74
+        positives: same=45 diverge=0 refused=499
+        negatives: same=29 diverge=0 refused=299
+```
+
+The `an `impl` block for a trait` row goes from 24 fixtures to none, and `same`
+does **not** move: of the 24, 11 stop next at `a field access`, 6 at the
+undeclared-trait arm above, 3 at the generic-trait one, and one each at a
+duplicate impl, an interpolated f-string, a return-type mismatch and a missing
+method. Every one of those is a later construct, so this landing removes an arm
+without turning a fixture into agreement - recorded here rather than claimed as
+a rise.
+
+`pkg/harness/sema_trait_impl_test.go` pins the accepting program (a trait with a
+value and a reference receiver, implemented with matching signatures) and four
+refusals whose stage-0 blocks carry the diagnostic behind them: a missing method,
+a wrong return type, a duplicate impl and an undeclared trait.

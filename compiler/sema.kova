@@ -526,6 +526,15 @@ struct Decls {
     // check_decl_types once the whole file's declarations are known.
     trnames: Vec[String],
     tftype: Vec[ast::Type],
+    // one entry per trait method, parallel to the signature types above: the
+    // trait that declares it, its name, where its non-self parameters start in
+    // tftype and how many there are, and where its return type sits (-1 when it
+    // declares none). An `impl Trait for T` is checked against these.
+    tmowner: Vec[String],
+    tmname: Vec[String],
+    tmpstart: Vec[i64],
+    tmpcount: Vec[i64],
+    tmret: Vec[i64],
 }
 
 fn new_decls() -> Decls {
@@ -548,6 +557,11 @@ fn new_decls() -> Decls {
         modnames: Vec::new[String](),
         trnames: Vec::new[String](),
         tftype: Vec::new[ast::Type](),
+        tmowner: Vec::new[String](),
+        tmname: Vec::new[String](),
+        tmpstart: Vec::new[i64](),
+        tmpcount: Vec::new[i64](),
+        tmret: Vec::new[i64](),
     }
 }
 
@@ -3015,12 +3029,197 @@ fn walk_fn(f: ast::FnDecl, fns: Fns, d: Decls, uses: Scope, self_ty: Vec[Ty]) {
 // that is not declared), generic parameters and where clauses (method
 // signatures would need them in scope), attributes (the decorator rules) and
 // associated types (trait bindings).
+// ---- trait impls ----
+
+// impl_trait_name resolves the trait an `impl` block names to one this file
+// declares. stage-0 looks a trait up by its last path segment, program-wide, so
+// an imported or standard-library trait is a legitimate impl too - but this
+// slice only knows the traits of the file it is analyzing, and checking an impl
+// against the wrong declaration would be worse than refusing. A trait argument
+// list (`impl From[IoErr] for AppErr`) is refused for the same reason: its
+// methods' types mention a parameter the slice would have to substitute.
+fn impl_trait_name(t: ast::Type, d: Decls) -> String {
+    match t {
+        ast::Type::NamedType(n) => {
+            if n.path.len() == 0 {
+                refuse("an `impl` block for a trait with an empty path")
+            }
+            if n.args.len() > 0 {
+                refuse("an `impl` block for a generic trait")
+            }
+            let last = n.path.get(n.path.len() - 1)
+            if !str_in(d.trnames, last[0..byte_len(last)]) {
+                refuse("an `impl` block for a trait this file does not declare")
+            }
+            return last
+        }
+        _ => {
+            refuse("an `impl` block for a trait that is not a named type")
+        }
+    }
+}
+
+// impl_method_index finds a method of an `impl` block by name, or -1.
+fn impl_method_index(n: ast::ImplDecl, name: &str) -> i64 {
+    let mut i: i64 = 0
+    while i < n.methods.len() {
+        let m = n.methods.get(i)
+        if same(m.name[0..byte_len(m.name)], name) {
+            return i
+        }
+        i = i + 1
+    }
+    return -1
+}
+
+// check_trait_method_sig compares one impl method with the trait's declaration
+// of it: the same non-self parameter count, the same parameter types in order,
+// and the same return type (a missing return type is `()`). stage-0 reports a
+// mismatch as E-TRAIT-IMPL; this slice refuses instead, because the message
+// names the two resolved types and the receiver is resolved through `Self`
+// there, which the slice does not model.
+fn check_trait_method_sig(m: ast::FnDecl, d: Decls, ti: i64) {
+    let pstart = d.tmpstart.get(ti)
+    let pcount = d.tmpcount.get(ti)
+    let mut k: i64 = 0
+    let mut pos: i64 = 0
+    while k < m.params.len() {
+        let p = m.params.get(k)
+        if !(p.is_self || p.is_ref_self || p.is_mut_self) {
+            if pos >= pcount {
+                refuse("an impl method with more parameters than the trait declares")
+            }
+            if p.type_.len() != 1 {
+                refuse("a parameter without a declared type")
+            }
+            let want = resolve_type(d.tftype.get(pstart + pos), new_generics(), d, 1)
+            let have = resolve_type(p.type_.get(0), new_generics(), d, 1)
+            if !same_ty(want, have) {
+                refuse("an impl method whose parameter type differs from the trait's")
+            }
+            pos = pos + 1
+        }
+        k = k + 1
+    }
+    if pos != pcount {
+        refuse("an impl method with fewer parameters than the trait declares")
+    }
+    let mut want_ret: Ty = ty_make(ty_unit, "()")
+    let ri = d.tmret.get(ti)
+    if ri >= 0 {
+        want_ret = resolve_type(d.tftype.get(ri), new_generics(), d, 1)
+    }
+    if m.ret_type.len() > 1 {
+        refuse("a method with more than one return type")
+    }
+    let mut have_ret: Ty = ty_make(ty_unit, "()")
+    if m.ret_type.len() == 1 {
+        have_ret = resolve_type(m.ret_type.get(0), new_generics(), d, 1)
+    }
+    if !same_ty(want_ret, have_ret) {
+        refuse("an impl method whose return type differs from the trait's")
+    }
+}
+
+// check_trait_impl holds an `impl Trait for T` block to the trait's declared
+// methods. Every method the trait declares has to be implemented (stage-0
+// reports E-TRAIT-METHOD for a missing one, which would leave a null vtable
+// slot) and each one has to keep the declared signature (E-TRAIT-IMPL). An
+// extra method is allowed, exactly as stage-0 allows it: it is an
+// inherent-style method of the owner and never a vtable slot.
+fn check_trait_impl(n: ast::ImplDecl, trname: String, d: Decls) {
+    let mut i: i64 = 0
+    while i < d.tmowner.len() {
+        let o = d.tmowner.get(i)
+        if same(o[0..byte_len(o)], trname[0..byte_len(trname)]) {
+            let mn = d.tmname.get(i)
+            let mi = impl_method_index(n, mn[0..byte_len(mn)])
+            if mi < 0 {
+                refuse("an `impl` that does not implement every method the trait declares")
+            }
+            check_trait_method_sig(n.methods.get(mi), d, i)
+        }
+        i = i + 1
+    }
+}
+
+// impl_trait_key and impl_owner_key name the two halves of "this impl is for
+// that trait and that type", using the last path segment for each - the segment
+// stage-0 itself looks a trait up by. A type spelled outside these two forms
+// gives an empty key and is not compared.
+fn impl_trait_key(t: ast::Type) -> String {
+    match t {
+        ast::Type::NamedType(n) => {
+            if n.path.len() == 0 {
+                return ""
+            }
+            return n.path.get(n.path.len() - 1)
+        }
+        _ => {
+            return ""
+        }
+    }
+}
+
+fn impl_owner_key(t: ast::Type) -> String {
+    match t {
+        ast::Type::NamedType(n) => {
+            if n.path.len() == 0 {
+                return ""
+            }
+            return n.path.get(n.path.len() - 1)
+        }
+        ast::Type::PrimitiveType(n) => {
+            return n.name
+        }
+        _ => {
+            return ""
+        }
+    }
+}
+
+// check_impl_dups refuses a second `impl Trait for T` in this module. stage-0
+// rejects it with E-NAME-002 (and a note at the first one) because the second
+// registration overwrites the first; this slice refuses instead of printing
+// the pair. The comparison is by short name on both halves, so two distinct
+// types sharing a name across modules would refuse too - a refusal, never a
+// silent accept. Impls in different module files are not compared here, which
+// is recorded in compiler/PARITY-SEMA.md.
+fn check_impl_dups(items: Vec[ast::Item]) {
+    let mut traits: Vec[String] = Vec::new[String]()
+    let mut owners: Vec[String] = Vec::new[String]()
+    let mut i: i64 = 0
+    while i < items.len() {
+        match items.get(i) {
+            ast::Item::ImplDecl(n) => {
+                if n.trait_.len() > 0 && n.type_.len() == 1 {
+                    let tk = impl_trait_key(n.trait_.get(0))
+                    let ok = impl_owner_key(n.type_.get(0))
+                    if byte_len(tk) > 0 && byte_len(ok) > 0 {
+                        let mut j: i64 = 0
+                        while j < traits.len() {
+                            let pt = traits.get(j)
+                            let po = owners.get(j)
+                            if same(pt[0..byte_len(pt)], tk[0..byte_len(tk)]) && same(po[0..byte_len(po)], ok[0..byte_len(ok)]) {
+                                refuse("a duplicate `impl` block")
+                            }
+                            j = j + 1
+                        }
+                        traits.push(tk)
+                        owners.push(ok)
+                    }
+                }
+            }
+            _ => {
+            }
+        }
+        i = i + 1
+    }
+}
+
 fn walk_impl(n: ast::ImplDecl, fns: Fns, d: Decls, uses: Scope) {
     if n.attrs.len() > 0 {
         refuse("an attributed `impl` block")
-    }
-    if n.trait_.len() > 0 {
-        refuse("an `impl` block for a trait")
     }
     if n.generics.len() > 0 {
         refuse("a generic `impl` block")
@@ -3035,6 +3234,10 @@ fn walk_impl(n: ast::ImplDecl, fns: Fns, d: Decls, uses: Scope) {
         refuse("an `impl` block without a target type")
     }
     let owner = resolve_type(n.type_.get(0), new_generics(), d, 1)
+    if n.trait_.len() > 0 {
+        let trname = impl_trait_name(n.trait_.get(0), d)
+        check_trait_impl(n, trname, d)
+    }
     let mut self_ty: Vec[Ty] = Vec::new[Ty]()
     self_ty.push(owner)
     let mut i: i64 = 0
@@ -3189,7 +3392,7 @@ fn decl_add_trait(d: Decls, n: ast::TraitDecl) -> Decls {
         }
         match m.node.get(0) {
             ast::Node::FnDecl(f) => {
-                d = trait_add_method(d, f)
+                d = trait_add_method(d, f, n.name)
             }
             ast::Node::ConstDecl(c) => {
                 refuse("a `const` in a trait")
@@ -3208,7 +3411,13 @@ fn decl_add_trait(d: Decls, n: ast::TraitDecl) -> Decls {
 // resolve - but a typed or defaulted self, a variadic or defaulted parameter, a
 // generic method, and a method with a body all carry rules this slice does not
 // model.
-fn trait_add_method(d: Decls, f: ast::FnDecl) -> Decls {
+//
+// Beside the types (tftype) it records the method itself: which trait declares
+// it, its name, where its non-self parameters start, how many there are, and
+// where its return type sits. `impl Trait for T` is checked against those
+// records (check_trait_impl), so the trait's declaration has to keep them
+// per method rather than as one flat list of types.
+fn trait_add_method(d: Decls, f: ast::FnDecl, owner: &str) -> Decls {
     if f.attrs.len() > 0 {
         refuse("an attributed trait method")
     }
@@ -3230,6 +3439,8 @@ fn trait_add_method(d: Decls, f: ast::FnDecl) -> Decls {
     if f.body.len() > 0 {
         refuse("a trait method with a default body")
     }
+    let pstart: i64 = d.tftype.len() as i64
+    let mut pcount: i64 = 0
     let mut k: i64 = 0
     while k < f.params.len() {
         let p = f.params.get(k)
@@ -3245,15 +3456,24 @@ fn trait_add_method(d: Decls, f: ast::FnDecl) -> Decls {
                 refuse("a parameter without a declared type")
             }
             d.tftype.push(p.type_.get(0))
+            pcount = pcount + 1
         }
         k = k + 1
     }
     if f.ret_type.len() > 1 {
         refuse("a trait method with more than one return type")
     }
+    let mut ret: i64 = -1
     if f.ret_type.len() == 1 {
+        ret = d.tftype.len() as i64
         d.tftype.push(f.ret_type.get(0))
     }
+    let tr: String = owner
+    d.tmowner.push(tr)
+    d.tmname.push(f.name)
+    d.tmpstart.push(pstart)
+    d.tmpcount.push(pcount)
+    d.tmret.push(ret)
     return d
 }
 
@@ -3997,6 +4217,7 @@ fn analyze_items(items: Vec[ast::Item], path: String, ctx: ModCtx) {
     d.modnames = ctx.modnames
     check_decl_types(d)
     let fns = collect_fns(items, d)
+    check_impl_dups(items)
     // Module names declared by this body, for the E-MOD-DUP case: a name may be
     // declared only once per module (inline or file, it is the same dotted
     // path). The diagnostic itself is not printed - its message and span are
