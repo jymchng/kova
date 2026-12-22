@@ -81,7 +81,7 @@ func TestCIMakeTargetRunsWorkflowSteps(t *testing.T) {
 				m[1], ciWorkflowPath)
 		}
 	}
-	if strings.Contains(recipe, "spec/check.sh") && !containsString(want, "spec/check.sh") {
+	if strings.Contains(recipe, "spec/check.sh") && !hasCommandPrefix(want, "spec/check.sh") {
 		t.Errorf("`make ci` runs spec/check.sh, but %s does not", ciWorkflowPath)
 	}
 }
@@ -206,6 +206,17 @@ func ciCommandRE(cmd string) *regexp.Regexp {
 func containsString(list []string, want string) bool {
 	for _, item := range list {
 		if item == want {
+			return true
+		}
+	}
+	return false
+}
+
+// hasCommandPrefix reports whether list holds a command starting with prefix,
+// so `spec/check.sh --spec` still answers for `spec/check.sh`.
+func hasCommandPrefix(list []string, prefix string) bool {
+	for _, item := range list {
+		if strings.HasPrefix(item, prefix) {
 			return true
 		}
 	}

@@ -124,5 +124,7 @@ jobs:
       - name: Acceptance tests
         run: make test-acceptance
 
-      - name: Specification examples and suites
-        run: spec/check.sh
+      # The suites ran as their own steps above; without --spec, check.sh runs
+      # them all a second time. This step is only for the marked examples.
+      - name: Specification examples
+        run: spec/check.sh --spec

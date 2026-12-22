@@ -61,8 +61,9 @@ test-acceptance:
 
 # spec: check the specification's marked programs and conformance suites.
 # With no flags spec/check.sh runs all four checks -- the marked examples and
-# the unit, integration and acceptance suites -- which is exactly what the
-# workflow's last step runs.
+# the unit, integration and acceptance suites. `make ci` runs only the marked
+# examples (`spec/check.sh --spec`), because the workflow has already run the
+# three suites as their own steps by then.
 spec:
 	./spec/check.sh
 
@@ -72,8 +73,8 @@ spec:
 # The workflow is the authority on what CI runs, but it is only readable as
 # YAML, so reproducing a red run meant reading the workflow and remembering its
 # environment. This target is that sequence: build, vet, unit tests, integration,
-# acceptance and the specification check. It stops at the first failing step,
-# names it, and ends with a one-line summary either way.
+# acceptance and the specification's marked examples. It stops at the first
+# failing step, names it, and ends with a one-line summary either way.
 #
 # pkg/harness/ci_make_target_test.go keeps the two in lockstep: every `run:`
 # command of the workflow's check steps must appear here, in the same order, and
@@ -95,7 +96,7 @@ ci:
 	run test $(MAKE) --no-print-directory test; \
 	run test-integration $(MAKE) --no-print-directory test-integration; \
 	run test-acceptance $(MAKE) --no-print-directory test-acceptance; \
-	run spec ./spec/check.sh; \
+	run spec ./spec/check.sh --spec; \
 	printf 'ci: PASSED (build, vet, test, test-integration, test-acceptance, spec)\n'
 
 # parity: classify the front-end parity corpus (compiler/PARITY.md) with both

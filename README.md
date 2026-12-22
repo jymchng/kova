@@ -180,8 +180,9 @@ what to run to reproduce a red workflow without reading the YAML;
 
 `make spec` runs `spec/check.sh`, which compiles and runs every program marked
 `<!-- kova:program -->` in `spec/` and also drives the three test suites
-(`spec/check.sh --spec` runs only the marked examples). CI runs it as its own
-step.
+(`spec/check.sh --spec` runs only the marked examples). CI's last step is
+`spec/check.sh --spec`, since the suites have their own steps; `make ci` runs
+the same command.
 
 A plain `go build -o kova ./cmd/kova` also works if you don't have
 `make` available.
