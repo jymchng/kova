@@ -71,5 +71,4 @@ tests/integration/test_int_lit_u64_overflow.kova
 tests/integration/test_self_assoc_path.kova
 tests/integration/test_try_catch_no_handler.kova
 tests/integration/test_where_malformed.kova
-tests/integration/test_with_no_binding.kova
 tests/integration/use_nova_prefix_rejected/main.kova

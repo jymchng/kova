@@ -108,12 +108,19 @@ fn emit_parsed(mode: i64, path: String, src: String) {
     }
     parser::reset(src)
     let f = parser::parse_file(path)
+    // The parser writes the `d` lines of the diagnostics it reproduced into
+    // dumpio's buffer (with_diag); they belong after @DIAG, so they are parked
+    // while the AST is dumped, exactly as emit_sema parks the analyzer's.
+    dumpio::stash()
     lexer::put("@AST\n")
     lexer::flush()
     dumpio::reset()
     dump::dump_file(f)
     dumpio::flush()
     lexer::put("@DIAG\n")
+    lexer::flush()
+    dumpio::unstash()
+    dumpio::flush()
     lexer::put("@@END\n")
     lexer::flush()
 }
