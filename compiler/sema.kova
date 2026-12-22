@@ -8,7 +8,7 @@
 // (exit 2, naming the contract) the moment it meets a construct it does not,
 // so a partial analyzer can never diff clean against stage-0.
 //
-// What the slice models, and the thirteen diagnostics it can therefore produce
+// What the slice models, and the fourteen diagnostics it can therefore produce
 // (the first six predate the operator, return-boundary and module rules):
 //
 //	E-TYPE-035  undefined name <n>      a name read in value position that no
@@ -23,8 +23,11 @@
 //	            literal suffix          `f32`/`f64`
 //	E-CALL-092  arg_count() takes no    a call to one of the argv builtins with
 //	            arguments               the wrong argument count
-//	E-CALL-091  arg() index must be an  a call to `arg` whose index is a literal
-//	            integer, but got &str   of a type that is not an integer
+//	E-CALL-091  index must be an       a subscript, or `arg(i)`, whose index is
+//	            integer, but got &str   not an integer
+//	E-CALL-077  cannot index type i32  a subscript whose receiver, after one
+//	                                    dereference per reference level, is not
+//	                                    an array, a slice or a string
 //	E-TYPE-007  cannot apply '-' to     a string operand in a binary expression
 //	            &str and &str           whose operator is not `+`, a comparison
 //	                                    or another string
@@ -45,8 +48,9 @@
 // The last seven are not name resolution: they are the first type rules the
 // analyzer carries, and each one is reported exactly where stage-0 reports it
 // (the literal itself for E-TYPE-001/037/043, the binary expression's own span
-// for 007/009/010/012, the assignment's for 044, the call's for the two E-CALL
-// codes), because a code with the wrong span is a divergence too.
+// for 007/009/010/012, the assignment's for 044, the index expression's for
+// E-CALL-077/091 and the call's for 092/114), because a code with the wrong
+// span is a divergence too.
 //
 // Everything else is outside the slice and refuses: a `use` declaration whose
 // path the standard library alone cannot settle - one not rooted at `std` (a
@@ -58,7 +62,8 @@
 // cannot resolve, `use`/`mod`-qualified paths, generics, type annotations (a
 // type reference is its own resolution problem), struct/enum/trait/impl/const/
 // static/type items, patterns other than a plain identifier binding, `match`,
-// `for`, `loop`, closures, field and index accesses, turbofish lists, and any
+// `for`, `loop`, closures, field accesses, an index expression whose operand
+// types the slice cannot see, turbofish lists, and any
 // call whose arity or callee shape a later slice will have to check. The
 // boundaries above are refusals rather than rules because an empty `@DIAG` body
 // for an import the analyzer never resolved, or for a return value it never
@@ -475,6 +480,59 @@ fn int_signed(nm: &str) -> bool {
         return true
     }
     return false
+}
+
+// ty_indexable reports whether a dereferenced type name is one stage-0 lets
+// `[i]` read: an array `[T; N]`, a slice `&[T]`, `&str` or `String`
+// (pkg/sema/checker_calls.go checkIndex's switch on the receiver's kind).
+fn ty_indexable(nm: &str) -> bool {
+    if same(nm, "&str") || same(nm, "String") {
+        return true
+    }
+    if has_prefix(nm, "&[") || has_prefix(nm, "[") {
+        return true
+    }
+    return false
+}
+
+// ty_deref follows the reference levels stage-0's derefReceiver removes before
+// that switch: a `&T` is followed to `T`, one level at a time, while `&str`
+// (TypeStrRef) and a slice `&[T]` (TypeSlice) are indexed as they are.
+fn ty_deref(nm: &str) -> &str {
+    let mut s = nm
+    while has_prefix(s, "&") {
+        if same(s, "&str") || has_prefix(s, "&[") {
+            return s
+        }
+        s = s[1..byte_len(s)]
+        if has_prefix(s, "mut ") {
+            s = s[4..byte_len(s)]
+        }
+    }
+    return s
+}
+
+// index_ty is the type stage-0 gives `recv[idx]`: `char` for a string, `()`
+// once the expression has been reported (a non-integer index, or a receiver
+// that cannot be indexed), and unknown otherwise - an array or slice element
+// type is not parsed out of the rendered name, so indexing that result again
+// refuses by name instead of guessing.
+fn index_ty(recv: Ty, idx: Ty) -> Ty {
+    if recv.cls == ty_unknown || idx.cls == ty_unknown {
+        return ty_none()
+    }
+    if !is_int_ty(idx) {
+        return ty_make(ty_unit, "()")
+    }
+    let rn = ty_name(recv)
+    let base = ty_deref(rn[0..byte_len(rn)])
+    if !ty_indexable(base) {
+        return ty_make(ty_unit, "()")
+    }
+    if same(base, "&str") || same(base, "String") {
+        return ty_make(ty_char, "char")
+    }
+    return ty_none()
 }
 
 // ---- what a written type resolves to ----
@@ -1292,6 +1350,12 @@ fn ty_of_expr(e: ast::Expr, sc: Scope, fns: Fns) -> Ty {
         ast::Expr::CallExpr(n) => {
             return call_ty(n, sc, fns)
         }
+        ast::Expr::IndexExpr(n) => {
+            if n.recv.len() != 1 || n.idx.len() != 1 {
+                return ty_none()
+            }
+            return index_ty(ty_of_expr(n.recv.get(0), sc, fns), ty_of_expr(n.idx.get(0), sc, fns))
+        }
         _ => {
             return ty_none()
         }
@@ -1907,6 +1971,39 @@ fn compare_error(n: ast::BinaryExpr, lt: Ty, rt: Ty) {
     emit(ast::EType012, n.base.s, m)
 }
 
+// check_index applies pkg/sema/checker_calls.go checkIndex's rules to the part
+// this slice can decide: the index operand must be an integer (E-CALL-091) and
+// the receiver, after one dereference per reference level, must be an array, a
+// slice or a string (E-CALL-077). Both messages are stage-0's own, and both are
+// reported at the index expression's span, as stage-0 reports them (v.S).
+//
+// An operand type the slice cannot see is refused rather than guessed at: an
+// index expression it cannot type could be either a legal program or one
+// stage-0 rejects, and silence would read as the first.
+fn check_index(n: ast::IndexExpr, sc: Scope, fns: Fns) {
+    if n.recv.len() != 1 || n.idx.len() != 1 {
+        refuse("an index expression without a receiver or an index")
+    }
+    let rt = ty_of_expr(n.recv.get(0), sc, fns)
+    let it = ty_of_expr(n.idx.get(0), sc, fns)
+    if rt.cls == ty_unknown || it.cls == ty_unknown {
+        refuse("an index expression whose operand types the slice cannot see")
+    }
+    if !is_int_ty(it) {
+        let mut m: String = "index must be an integer, but got "
+        m = m + ty_name(it)
+        emit(ast::ECall091, n.base.s, m)
+        return
+    }
+    let rn = ty_name(rt)
+    let base = ty_deref(rn[0..byte_len(rn)])
+    if !ty_indexable(base) {
+        let mut m: String = "cannot index type "
+        m = m + base
+        emit(ast::ECall077, n.base.s, m)
+    }
+}
+
 // check_compound reports a compound assignment whose operator has no meaning
 // for the type of the place it writes (pkg/sema/checker_unpack.go
 // checkCompoundAssign). `x op= v` means `x = x op v`, so the operator is
@@ -2195,8 +2292,17 @@ fn walk_expr(e: ast::Expr, names: Scope, fns: Fns) {
         ast::Expr::MethodCallExpr(n) => {
             refuse("a method call")
         }
+        // The receiver and the index are walked first, in that order, because
+        // stage-0 checks them in that order before it decides anything about
+        // the subscript itself.
         ast::Expr::IndexExpr(n) => {
-            refuse("an index expression")
+            if n.recv.len() == 1 {
+                walk_expr(n.recv.get(0), names, fns)
+            }
+            if n.idx.len() == 1 {
+                walk_expr(n.idx.get(0), names, fns)
+            }
+            check_index(n, names, fns)
         }
         ast::Expr::SliceExpr(n) => {
             refuse("a slice expression")

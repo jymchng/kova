@@ -72,7 +72,7 @@ d error E-TYPE-027 14:5-14:9@649-653 "recursive struct `Node` has infinite size 
 ## The diagnostics the analyzer can emit
 
 The slice in `compiler/sema.kova` is a slice, so the honest way to read the
-numbers below is to know exactly which rules it carries. Nine of the twenty-four
+numbers below is to know exactly which rules it carries. Ten of the twenty-five
 codes the file names, each message copied from the stage-0 rule that produces it
 rather than invented - the other fifteen, the six `match` reports among them, are
 listed in the count section below:
@@ -84,7 +84,8 @@ listed in the count section below:
 | `E-TYPE-037` | `pkg/sema/checker_helpers.go`'s `intSuffix`/`suffixType`: a literal whose suffix is not an integer (or `f32`/`f64`) type | the literal |
 | `E-TYPE-043` | the same file's `floatSuffix`: a float literal whose suffix is not `f32`/`f64` | the literal |
 | `E-CALL-092` | `pkg/sema/checker_calls.go`: `arg_count()` takes none, `arg(i)` takes exactly one | the call |
-| `E-CALL-091` | the same place: `arg(i)`'s index must be an integer | the call |
+| `E-CALL-091` | the same place: a subscript's index, or `arg(i)`'s, must be an integer | the index expression, or the call |
+| `E-CALL-077` | `checkIndex` (`pkg/sema/checker_calls.go`): a receiver that is not an array, a slice or a string after one dereference per reference level - `cannot index type i32` | the index expression |
 | `E-TYPE-001` | `checkIntLitFits` (`pkg/sema/checker_exprs.go`): an integer literal a declared type cannot represent - `integer literal 300 does not fit in u8` | the literal |
 | `E-TYPE-015` | `checkDeclaredReturn` (same file): a value a declared return type cannot accept - `cannot return &str from a function declared to return i32` | the `return` statement, or the trailing expression |
 | `E-CTOR-002` | `checkBuiltinCtor` (`pkg/sema/checker_ctors.go`): a prelude variant constructor called with no payload argument, so there is nothing to infer its generic parameters from - "cannot infer type arguments for `Ok()`: ..." | the call |
@@ -158,6 +159,32 @@ clock moved. The constructor rule is the first one since `a791c9d` to replace a
 (`test_generic_ctor_ambiguous`) stops being refused by the analyzer and starts
 agreeing, which is the `787 -> 786` and the `61 -> 62` in the two blocks.
 
+The index subscript is the next landing, measured at `8041734` with
+`scripts/sema-corpus.py` before and after:
+
+```
+same=71 diverge=0 refuse-analyzer=778 refuse-parser=23
+same=73 diverge=0 refuse-analyzer=776 refuse-parser=23
+```
+
+`checkIndex` is modelled for the part this slice can decide: the index operand
+must be an integer (`E-CALL-091`), and the receiver - after one dereference per
+reference level - must be an array, a slice or a string (`E-CALL-077`). The `an
+index expression` arm held 12 fixtures; it now holds one, whose new reason is
+`an index expression whose operand types the slice cannot see`. The two that
+became byte-identical are `test_string_index_negative.kova` and
+`test_string_index_literal_out_of_range.kova`; the one left refuses because its
+index is `byte_len(s)`, a builtin call whose return type this slice does not
+model. Nine of the twelve now refuse behind another arm (a byte-string literal,
+a slice expression, a field access, a return value the slice cannot see, ...),
+and none diverges. The whole-corpus test prints:
+
+```
+whole-corpus MODE sema: 73 of 872 fixtures byte-identical to stage-0,
+0 permitted to differ, 776 refused by the analyzer, 23 refused by the parser,
+2m15.805s; every listed name still diverges
+```
+
 (The corpus was 870 files for every measurement before `fbd1f9c`; the two
 fixtures that commit added, `test_rc_element_read_copy.kova` and
 `test_rc_vec_pop_transfer.kova`, are the difference, and both are refused by the
@@ -165,15 +192,16 @@ analyzer.)
 
 So the analyzer covers name resolution, the literal and builtin shape rules, the
 string-operand operator rules (`E-TYPE-007/009/010/012`), the compound
-assignment rule (`E-TYPE-044`), the constructor's ambiguity rule (`E-CTOR-002`)
+assignment rule (`E-TYPE-044`), the constructor's ambiguity rule (`E-CTOR-002`),
+the index subscript's operand rules (`E-CALL-077`, `E-CALL-091`)
 and the declared-return-type boundary
-(`E-TYPE-001`, `E-TYPE-015`) - seventeen of the twenty-four codes catalogued in
+(`E-TYPE-001`, `E-TYPE-015`) - eighteen of the twenty-five codes catalogued in
 the count section below, the other seven arriving with the `match` rules under
-"Measured: `match` arms, guards and patterns" - for the slice those 62
+"Measured: `match` arms, guards and patterns" - for the slice those 73
 non-refused fixtures use, and refuses the
-rest rather than printing an empty `@DIAG` body it did not earn: 786 files hit a
+rest rather than printing an empty `@DIAG` body it did not earn: 776 files hit a
 construct `compiler/sema.kova`
-does not model, and 24 are outside the Kova *parser* (`compiler/PARITY.md`) and
+does not model, and 23 are outside the Kova *parser* (`compiler/PARITY.md`) and
 never reach semantic analysis at all. Both refusals are exit 2 with no block on
 stdout, and the test fails if the message stops naming one of the two contract
 documents.
@@ -411,15 +439,15 @@ cannot be checked:
   `pkg/diagnostics/registryEntries`; every one of the 160 is a registered code,
   checked as a set difference rather than by eye, so 190 registered codes are
   never produced by this corpus.
-* **the analyzer: 24 codes**, the `ast::E...`/`ast::W...` constants
-  `compiler/sema.kova` names: `E-CALL-091/092/112/114`,
+* **the analyzer: 25 codes**, the `ast::E...`/`ast::W...` constants
+  `compiler/sema.kova` names: `E-CALL-077/091/092/112/114`,
   `E-CTOR-002`,
   `E-MATCH-001/002/003/004`,
   `E-TYPE-001/007/009/010/012/014/015/027/035/037/043/044`,
-  `W-LET-EXHAUST`, `W-MATCH-001`, `W-MATCH-002`. Twenty are arguments to `emit`
-  and three to `emit_warn` (`W-LET-EXHAUST` is the third: a dead arm is dead
-  code, and rejecting the program would break a defensive trailing `_`, so the
-  severity word is what tells the two apart). The twenty-fourth, `E-TYPE-001`, is
+  `W-LET-EXHAUST`, `W-MATCH-001`, `W-MATCH-002`. Twenty-one are arguments to
+  `emit` and three to `emit_warn` (`W-LET-EXHAUST` is the third: a dead arm is
+  dead code, and rejecting the program would break a defensive trailing `_`, so
+  the severity word is what tells the two apart). The last one, `E-TYPE-001`, is
   written by the hand-rolled `emit_not_fit` through `dumpio::put`, which is why
   "passes it to `emit`" is one short of the file's real reach and "names" is the
   definition that counts; a pattern that stops at `E` is three short as well,

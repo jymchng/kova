@@ -72,9 +72,11 @@ import (
 
 const (
 	// semaParityMinCompared is the floor on fixtures actually compared
-	// byte-for-byte against stage-0. 62 agree today, so a floor of 58 fails when
-	// the analyzer regresses into refusing the corpus it used to check, and
-	// leaves room for four fixtures to move without turning this into a lie.
+	// byte-for-byte against stage-0. 73 agree today; the floor stays at 58
+	// because it is a regression guard, not a restatement of the count: it
+	// fails when the analyzer regresses into refusing the corpus it used to
+	// check, and leaves room for the count to move without turning this into a
+	// lie.
 	// It is the only guard against that direction: a fixture that was compared
 	// and is now refused is not in the permit list (that list only fails a name
 	// that was compared and now diverges, or stops being claimed), so without
