@@ -8,7 +8,7 @@
 // (exit 2, naming the contract) the moment it meets a construct it does not,
 // so a partial analyzer can never diff clean against stage-0.
 //
-// What the slice models, and the thirteen diagnostics it can therefore produce
+// What the slice models, and the fourteen diagnostics it can therefore produce
 // (the first six predate the operator, return-boundary and module rules):
 //
 //	E-TYPE-035  undefined name <n>      a name read in value position that no
@@ -41,12 +41,15 @@
 //	E-TYPE-015  cannot return i32 from  a return value whose type is not the
 //	            a function declared     declared return type
 //	            to return &str
+//	E-TYPE-045  cannot cast &str to     a cast pair the backend has no
+//	            char                    conversion for, at the `as`
 //
-// The last seven are not name resolution: they are the first type rules the
+// The last eight are not name resolution: they are the first type rules the
 // analyzer carries, and each one is reported exactly where stage-0 reports it
 // (the literal itself for E-TYPE-001/037/043, the binary expression's own span
 // for 007/009/010/012, the assignment's for 044, the call's for the two E-CALL
-// codes), because a code with the wrong span is a divergence too.
+// codes and the `as` for 045), because a code with the wrong span is a
+// divergence too.
 //
 // Everything else is outside the slice and refuses: a `use` declaration whose
 // path the standard library alone cannot settle - one not rooted at `std` (a
@@ -1312,6 +1315,12 @@ fn ty_of_expr(e: ast::Expr, sc: Scope, fns: Fns) -> Ty {
         ast::Expr::CallExpr(n) => {
             return call_ty(n, sc, fns)
         }
+        ast::Expr::CastExpr(n) => {
+            if n.type_.len() != 1 {
+                return ty_none()
+            }
+            return cast_ty(n.type_.get(0))
+        }
         _ => {
             return ty_none()
         }
@@ -2228,7 +2237,179 @@ fn qualified_member(id: ast::Ident, names: Scope) -> bool {
     return false
 }
 
-fn walk_expr(e: ast::Expr, names: Scope, fns: Fns) {
+// ---- casts ----
+//
+// pkg/sema/checker_cast.go states the `as` rule once: a cast is accepted
+// exactly when the backend implements the conversion. This slice reproduces
+// the classes it can name from a resolved type - numbers (every integer width,
+// `char`, f16/f32/f64) and addresses (`&T`/`*T`, recognised by the rendered
+// name stage-0 prints) - and refuses a pair whose message it could not spell
+// byte for byte.
+
+// cast_ty is the type of `x as T` when T is a primitive type or `()`, which is
+// every target this slice's cast matrix decides. Any other target keeps no
+// type here, so a later rule refuses by name instead of reading a placeholder.
+fn cast_ty(t: ast::Type) -> Ty {
+    match t {
+        ast::Type::PrimitiveType(n) => {
+            let nm = n.name[0..byte_len(n.name)]
+            if int_bits(nm) > 0 {
+                return ty_make(ty_int, nm)
+            }
+            if same(nm, "f16") || same(nm, "f32") || same(nm, "f64") {
+                return ty_make(ty_float, nm)
+            }
+            if same(nm, "char") {
+                return ty_make(ty_char, "char")
+            }
+            if same(nm, "bool") {
+                return ty_make(ty_bool, "bool")
+            }
+            if same(nm, "String") {
+                return ty_make(ty_string, "String")
+            }
+            return ty_none()
+        }
+        ast::Type::UnitType(n) => {
+            return ty_make(ty_unit, "()")
+        }
+        _ => {
+            return ty_none()
+        }
+    }
+}
+
+fn cast_is_number(t: Ty) -> bool {
+    if is_numeric_ty(t) {
+        return true
+    }
+    return t.cls == ty_char
+}
+
+fn cast_is_address(t: Ty) -> bool {
+    if t.cls != ty_other {
+        return false
+    }
+    let nm = t.name
+    if byte_len(nm) == 0 {
+        return false
+    }
+    let c0 = byte_at(nm, 0) as i64
+    return c0 == 38 || c0 == 42
+}
+
+// cast_set is castAcceptedSet: what a cast to `to` accepts, or "" when the
+// target itself is the unusable side.
+fn cast_set(to: Ty) -> &str {
+    if to.cls == ty_char {
+        return "an integer of any width, a `char` or a float (f16, f32 or f64)"
+    }
+    if is_numeric_ty(to) {
+        return "a number (an integer of any width, a `char` or f16/f32/f64) or an address (`&T` or `*T`)"
+    }
+    if cast_is_address(to) {
+        return "an integer of any width, a `&T` or a `*T`"
+    }
+    return ""
+}
+
+// cast_kind is castKindPhrase for the classes this slice names. "" means the
+// type is one the phrase cannot describe, and the cast is refused instead of
+// printing an incomplete message.
+fn cast_kind(t: Ty) -> &str {
+    if cast_is_number(t) {
+        return "a number"
+    }
+    if cast_is_address(t) {
+        return "an address"
+    }
+    if t.cls == ty_unit {
+        return "the unit value"
+    }
+    if t.cls == ty_bool {
+        return "a boolean"
+    }
+    if t.cls == ty_str || t.cls == ty_string {
+        return "a string"
+    }
+    if t.cls == ty_named {
+        return "an aggregate value"
+    }
+    return ""
+}
+
+// cast_verdict mirrors castIsDefined: 1 the backend converts the pair, 0
+// stage-0 reports E-TYPE-045, -1 the slice cannot decide and refuses.
+fn cast_verdict(src: Ty, to: Ty) -> i64 {
+    if src.cls == ty_unknown || to.cls == ty_unknown {
+        return -1
+    }
+    if same_ty(src, to) {
+        return 1
+    }
+    let nf = cast_is_number(src)
+    let nt = cast_is_number(to)
+    let af = cast_is_address(src)
+    let at = cast_is_address(to)
+    if nf && nt {
+        return 1
+    }
+    if af && at {
+        return 1
+    }
+    if af && nt {
+        if is_int_ty(to) {
+            return 1
+        }
+        return 0
+    }
+    if nf && at {
+        if is_int_ty(src) {
+            return 1
+        }
+        return 0
+    }
+    // E-TYPE-045 is only reported when its message can be spelled exactly.
+    if nt || at {
+        if byte_len(cast_kind(src)) > 0 {
+            return 0
+        }
+        return -1
+    }
+    if byte_len(cast_kind(to)) > 0 && byte_len(cast_kind(src)) > 0 {
+        return 0
+    }
+    return -1
+}
+
+fn cast_error(src: Ty, to: Ty, sp: ast::Span) {
+    let set = cast_set(to)
+    let mut m: String = ""
+    if byte_len(set) == 0 {
+        m = "cannot cast to "
+        m = m + ty_name(to)
+        m = m + ": a cast target must be a number (an integer of any width, a `char` or f16/f32/f64) or an address (`&T` or `*T`), and "
+        m = m + ty_name(to)
+        m = m + " is "
+        m = m + cast_kind(to)
+    } else {
+        m = "cannot cast "
+        m = m + ty_name(src)
+        m = m + " to "
+        m = m + ty_name(to)
+        m = m + ": `as` to "
+        m = m + ty_name(to)
+        m = m + " takes "
+        m = m + set
+        m = m + ", but "
+        m = m + ty_name(src)
+        m = m + " is "
+        m = m + cast_kind(src)
+    }
+    emit(ast::EType045, sp, m)
+}
+
+fn walk_expr(e: ast::Expr, names: Scope, fns: Fns, d: Decls) {
     match e {
         ast::Expr::Ident(n) => {
             if qualified_member(n, names) {
@@ -2285,10 +2466,10 @@ fn walk_expr(e: ast::Expr, names: Scope, fns: Fns) {
         }
         ast::Expr::BinaryExpr(n) => {
             if n.l.len() == 1 {
-                walk_expr(n.l.get(0), names, fns)
+                walk_expr(n.l.get(0), names, fns, d)
             }
             if n.r.len() == 1 {
-                walk_expr(n.r.get(0), names, fns)
+                walk_expr(n.r.get(0), names, fns, d)
             }
             // The operator rule reads the operand types, so it runs after both
             // operands have been walked (pkg/sema/checker_exprs.go
@@ -2297,11 +2478,11 @@ fn walk_expr(e: ast::Expr, names: Scope, fns: Fns) {
         }
         ast::Expr::UnaryExpr(n) => {
             if n.x.len() == 1 {
-                walk_expr(n.x.get(0), names, fns)
+                walk_expr(n.x.get(0), names, fns, d)
             }
         }
         ast::Expr::CallExpr(n) => {
-            walk_call(n, names, fns)
+            walk_call(n, names, fns, d)
         }
         // Every remaining expression kind names itself in the refusal, so
         // `scripts/sema-corpus.py`'s histogram says which production to write
@@ -2334,7 +2515,25 @@ fn walk_expr(e: ast::Expr, names: Scope, fns: Fns) {
             refuse("a dereference")
         }
         ast::Expr::CastExpr(n) => {
-            refuse("a cast")
+            if n.x.len() != 1 {
+                refuse("a cast without an operand")
+            }
+            if n.type_.len() != 1 {
+                refuse("a cast without a target type")
+            }
+            walk_expr(n.x.get(0), names, fns, d)
+            let src = ty_of_expr(n.x.get(0), names, fns)
+            if src.cls == ty_unknown {
+                refuse("a cast whose source type the slice cannot see")
+            }
+            let to = resolve_type(n.type_.get(0), new_generics(), d, 1)
+            let v = cast_verdict(src, to)
+            if v < 0 {
+                refuse("a cast between types this slice has not measured")
+            }
+            if v == 0 {
+                cast_error(src, to, n.base.s)
+            }
         }
         ast::Expr::AssignExpr(n) => {
             refuse("an assignment in expression position")
@@ -2436,7 +2635,7 @@ fn lenient_arg(from: Ty, to: Ty) -> i64 {
     return assign_verdict(from, to)
 }
 
-fn walk_call(c: ast::CallExpr, names: Scope, fns: Fns) {
+fn walk_call(c: ast::CallExpr, names: Scope, fns: Fns, d: Decls) {
     if c.callee.len() != 1 {
         refuse("a call without a callee")
     }
@@ -2467,7 +2666,7 @@ fn walk_call(c: ast::CallExpr, names: Scope, fns: Fns) {
                 // for a bare std name below.
                 let mut k: i64 = 0
                 while k < c.args.len() {
-                    walk_expr(c.args.get(k), names, fns)
+                    walk_expr(c.args.get(k), names, fns, d)
                     k = k + 1
                 }
                 return
@@ -2484,7 +2683,7 @@ fn walk_call(c: ast::CallExpr, names: Scope, fns: Fns) {
                     // checks the call, as for a bare std name below.
                     let mut k: i64 = 0
                     while k < c.args.len() {
-                        walk_expr(c.args.get(k), names, fns)
+                        walk_expr(c.args.get(k), names, fns, d)
                         k = k + 1
                     }
                     return
@@ -2513,7 +2712,7 @@ fn walk_call(c: ast::CallExpr, names: Scope, fns: Fns) {
                         emit(ast::ECall092, c.base.s, m)
                         return
                     }
-                    walk_expr(c.args.get(0), names, fns)
+                    walk_expr(c.args.get(0), names, fns, d)
                     argv_index_type(c.args.get(0), c.base.s)
                     return
                 }
@@ -2546,7 +2745,7 @@ fn walk_call(c: ast::CallExpr, names: Scope, fns: Fns) {
     // a diagnostic inside an argument precedes that argument's own mismatch.
     let mut i: i64 = 0
     while i < c.args.len() {
-        walk_expr(c.args.get(i), names, fns)
+        walk_expr(c.args.get(i), names, fns, d)
         if fi >= 0 {
             let at = ty_of_expr(c.args.get(i), names, fns)
             let pt = fn_param(fns, fi, i)
@@ -2786,7 +2985,7 @@ fn walk_stmt(s: ast::Stmt, names: Scope, fns: Fns, d: Decls, ret: i64) -> Scope 
                 refuse("a binding without a pattern")
             }
             if n.init.len() == 1 {
-                walk_expr(n.init.get(0), names, fns)
+                walk_expr(n.init.get(0), names, fns, d)
             }
             if n.type_.len() > 0 {
                 // A declared type is resolved instead of refused: that is the
@@ -2806,13 +3005,13 @@ fn walk_stmt(s: ast::Stmt, names: Scope, fns: Fns, d: Decls, ret: i64) -> Scope 
         }
         ast::Stmt::ExprStmt(n) => {
             if n.x.len() == 1 {
-                walk_expr(n.x.get(0), names, fns)
+                walk_expr(n.x.get(0), names, fns, d)
             }
             return names
         }
         ast::Stmt::ReturnStmt(n) => {
             if n.value.len() == 1 {
-                walk_expr(n.value.get(0), names, fns)
+                walk_expr(n.value.get(0), names, fns, d)
                 if ret != sn_ret_none {
                     check_return_value(n.value.get(0), n.base.s, names, fns, ret)
                 }
@@ -2821,7 +3020,7 @@ fn walk_stmt(s: ast::Stmt, names: Scope, fns: Fns, d: Decls, ret: i64) -> Scope 
         }
         ast::Stmt::IfStmt(n) => {
             if n.cond.len() == 1 {
-                walk_expr(n.cond.get(0), names, fns)
+                walk_expr(n.cond.get(0), names, fns, d)
             }
             if n.then.len() == 1 {
                 walk_block(n.then.get(0), names, fns, d, ret)
@@ -2833,7 +3032,7 @@ fn walk_stmt(s: ast::Stmt, names: Scope, fns: Fns, d: Decls, ret: i64) -> Scope 
         }
         ast::Stmt::WhileStmt(n) => {
             if n.cond.len() == 1 {
-                walk_expr(n.cond.get(0), names, fns)
+                walk_expr(n.cond.get(0), names, fns, d)
             }
             if n.body.len() == 1 {
                 walk_block(n.body.get(0), names, fns, d, ret)
@@ -2886,7 +3085,7 @@ fn walk_stmt(s: ast::Stmt, names: Scope, fns: Fns, d: Decls, ret: i64) -> Scope 
                 }
             }
             if n.value.len() == 1 {
-                walk_expr(n.value.get(0), names, fns)
+                walk_expr(n.value.get(0), names, fns, d)
             }
             // `x op= v` means `x = x op v`, so the operator is applied to two
             // values of the target's own type and the pair is decidable from

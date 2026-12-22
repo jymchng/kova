@@ -179,6 +179,11 @@ types and enum payloads it prints `73 / 0 / 776 / 23`. The branch's two were
 `tests/integration/test_module_imports_duplicate.kova` (a qualified path
 through an import), with no new divergence.
 
+The cast landing ("Casts: the `as` matrix") moves it once more:
+`73 / 0 / 776 / 23` -> `75 / 0 / 774 / 23`. Two fixtures become byte-identical
+(`test_char_cast_bad_source`, `test_char_cast_float_truncates`) and no new
+divergence appears.
+
 (The corpus was 870 files for every measurement before `fbd1f9c`; the two
 fixtures that commit added, `test_rc_element_read_copy.kova` and
 `test_rc_vec_pop_transfer.kova`, are the difference, and both are refused by the
@@ -775,6 +780,39 @@ The permit-list is empty for the first time.
 `tests/integration/test_generic_ctor_ambiguous.kova`, its only name, now
 refuses as `a call to a type or variant constructor` instead of printing
 `E-CALL-114 unknown function` where stage-0 prints `E-CTOR-002`.
+
+### Casts: the `as` matrix (measured)
+
+`walk_expr` refused `ast::Expr::CastExpr` outright (`a cast`). It now walks the
+operand, resolves the target type through `resolve_type`, reads the operand's
+type, and applies `cast_verdict`, the port of `pkg/sema/checker_cast.go`'s
+`castIsDefined`: number to number (every integer width, `char`, f16/f32/f64),
+address to address, address to integer and integer to address. `char` is a
+number here, not an address, so `p as char` is rejected exactly as stage-0
+rejects it. A rejected pair is reported as `E-TYPE-045` with stage-0's message,
+built from the same pieces (`cast_set` is `castAcceptedSet`, `cast_kind` is
+`castKindPhrase`); a pair whose message the slice could not spell byte for byte
+is refused by name (`a cast between types this slice has not measured`).
+
+`ty_of_expr` now gives `x as T` the target type when `T` is a primitive type (or
+`()`), so a cast is a value of a known type for the rules downstream. Any other
+target keeps no type there, and a rule that needs one refuses by name.
+
+Measured with both sides rebuilt from the tree:
+
+| | before | after |
+| --- | --- | --- |
+| the `a cast` refusal arm | 8 (7 pos, 1 neg) | 0 |
+| `same` | 73 | 75 |
+| `diverge` | 0 | 0 |
+| `refuse-analyzer` | 776 | 774 |
+| `refuse-parser` | 23 | 23 |
+
+Two fixtures become byte-identical: `test_char_cast_bad_source` (both
+`E-TYPE-045` lines, spans included) and `test_char_cast_float_truncates` (every
+numeric pair, no diagnostics). The other six move to named arms:
+`a cast whose source type the slice cannot see` (3), `an integer literal wider
+than i64` (1) and `an index expression` (2).
 
 ### The prelude constructors: one rule modelled, the rest refused
 
