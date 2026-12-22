@@ -78,9 +78,11 @@
 mod ast;
 mod dumpio;
 mod lexer;
+mod parser;
 mod sema_names;
 
 use std::io;
+use std::fs;
 
 extern "C" fn exit(code: i32);
 
@@ -98,7 +100,19 @@ fn refuse(what: &str) {
 
 // ---- the diagnostics sink (compiler/PARITY-SEMA.md's `d` line) ----
 
+// q_depth counts the module bodies being analyzed on borrowed context: a file
+// reached by a `mod` declaration, or an inline module body, is a module of its
+// own, and this slice does not model the cross-module scope that decides
+// whether a name inside it is bound or a diagnostic stage-0 prints. Rather than
+// answer on a scope it cannot see, it refuses as soon as one of those bodies
+// would emit: a diagnostic there is exactly the case where a borrowed scope
+// could have made the analyzer's answer differ from stage-0's.
+static q_depth: i64 = 0
+
 fn emit(code: ast::Code, sp: ast::Span, msg: String) {
+    if q_depth > 0 {
+        refuse("a diagnostic in a module this slice loaded")
+    }
     dumpio::put("d error ")
     dumpio::put(code)
     dumpio::put(" ")
@@ -489,6 +503,15 @@ struct Decls {
     flabel: Vec[String],
     ftype: Vec[ast::Type],
     fspan: Vec[ast::Span],
+    // an enum's variants, flattened like the struct fields above: which enum
+    // declares the variant, its name, and each payload field's label, type and
+    // span (a tuple field has an empty label, a struct variant's field has its
+    // written name).
+    vowner: Vec[String],
+    vname: Vec[String],
+    vlabel: Vec[String],
+    vftype: Vec[ast::Type],
+    vfspan: Vec[ast::Span],
 }
 
 fn new_decls() -> Decls {
@@ -502,6 +525,11 @@ fn new_decls() -> Decls {
         flabel: Vec::new[String](),
         ftype: Vec::new[ast::Type](),
         fspan: Vec::new[ast::Span](),
+        vowner: Vec::new[String](),
+        vname: Vec::new[String](),
+        vlabel: Vec::new[String](),
+        vftype: Vec::new[ast::Type](),
+        vfspan: Vec::new[ast::Span](),
     }
 }
 
@@ -1638,6 +1666,9 @@ fn span_of_expr(e: ast::Expr) -> ast::Span {
 // declared type cannot represent. The number goes through dnum because stage-0
 // prints the magnitude in decimal, whatever base the source spelled it in.
 fn emit_not_fit(sp: ast::Span, mag: i64, neg: bool, tname: &str) {
+    if q_depth > 0 {
+        refuse("a diagnostic in a module this slice loaded")
+    }
     dumpio::put("d error ")
     dumpio::put(ast::EType001)
     dumpio::put(" ")
@@ -2960,10 +2991,11 @@ fn decl_add_struct(d: Decls, n: ast::StructDecl) -> Decls {
     return d
 }
 
-// decl_add_enum records one `enum`. Only a unit-variant enum is modelled: a
-// payload is a value stored inline, which carries the enum layout rules
-// (E-ENUM-*, and the recursive-size rule for an inline payload) that this slice
-// does not implement, so a payload refuses.
+// decl_add_enum records one `enum`, unit or payload-carrying. A payload is a
+// value stored inline, so each variant's fields are flattened into Decls the
+// way a struct's are (see vowner/vname/vlabel/vftype/vfspan): the recursive-
+// size walk reads them from there, and so will the constructor/pattern rules
+// that model a variant's payload typing.
 fn decl_add_enum(d: Decls, n: ast::EnumDecl) -> Decls {
     if n.attrs.len() > 0 {
         refuse("an attributed `enum` declaration")
@@ -2977,9 +3009,6 @@ fn decl_add_enum(d: Decls, n: ast::EnumDecl) -> Decls {
     let mut i: i64 = 0
     while i < n.variants.len() {
         let v = n.variants.get(i)
-        if v.fields.len() > 0 {
-            refuse("an `enum` variant with a payload")
-        }
         if v.discrim.len() > 0 {
             refuse("an `enum` variant with a discriminant")
         }
@@ -2992,6 +3021,25 @@ fn decl_add_enum(d: Decls, n: ast::EnumDecl) -> Decls {
                 refuse("an `enum` with two variants of one name")
             }
             k = k + 1
+        }
+        let mut fi: i64 = 0
+        while fi < v.fields.len() {
+            let f = v.fields.get(fi)
+            if f.default.len() > 0 {
+                refuse("an `enum` variant field with a default value")
+            }
+            if f.attrs.len() > 0 {
+                refuse("an attributed `enum` variant field")
+            }
+            if f.type_.len() != 1 {
+                refuse("an `enum` variant field without a declared type")
+            }
+            d.vowner.push(n.name)
+            d.vname.push(v.name)
+            d.vlabel.push(f.name)
+            d.vftype.push(f.type_.get(0))
+            d.vfspan.push(f.span_)
+            fi = fi + 1
         }
         i = i + 1
     }
@@ -3017,11 +3065,11 @@ fn decl_add_alias(d: Decls, n: ast::TypeAliasDecl) -> Decls {
     return d
 }
 
-fn collect_decls(f: ast::File) -> Decls {
+fn collect_decls(items: Vec[ast::Item]) -> Decls {
     let mut d = new_decls()
     let mut i: i64 = 0
-    while i < f.items.len() {
-        let it = f.items.get(i)
+    while i < items.len() {
+        let it = items.get(i)
         match it {
             ast::Item::StructDecl(n) => {
                 d = decl_add_struct(d, n)
@@ -3096,6 +3144,36 @@ fn nm_contains(hay: &str, needle: &str) -> bool {
     return false
 }
 
+// has_prefix reports whether `s` begins with `p`.
+fn has_prefix(s: &str, p: &str) -> bool {
+    let sn = byte_len(s)
+    let pn = byte_len(p)
+    if pn > sn {
+        return false
+    }
+    return same(s[0..pn], p)
+}
+
+// indirect_name reports whether a rendered type name is pointer-sized at its
+// head - a reference, a pointer, a slice, `String` or a heap container - so an
+// inline cycle cannot pass through it. `Option<...>` and `Result<...>` are
+// deliberately not here: stage-0 follows their inline layouts.
+fn indirect_name(nm: &str) -> bool {
+    if same(nm, "String") {
+        return true
+    }
+    if has_prefix(nm, "Vec<") || has_prefix(nm, "HashMap<") || has_prefix(nm, "Set<") {
+        return true
+    }
+    if byte_len(nm) > 0 {
+        let c = byte_at(nm, 0) as i64
+        if c == 38 || c == 42 || c == 91 {
+            return true
+        }
+    }
+    return false
+}
+
 fn ident_byte(c: i64) -> bool {
     if letter(c) {
         return true
@@ -3110,13 +3188,19 @@ fn ident_byte(c: i64) -> bool {
 }
 
 // report_rectype writes stage-0's E-TYPE-027 for a cycle that closes at `label`
-// (a field of the struct at the end of the path) and marks the declarations it
-// names, so the same cycle is not reported twice.
-fn report_rectype(path: Vec[String], edges: Vec[String], label: String, back: String, field_ty: ast::Type, sp: ast::Span, at: i64, d: Decls, st: Vec[String]) -> Vec[String] {
+// (a field of the struct, or the payload of the variant, at the end of the
+// path) and marks the declarations it names, so the same cycle is not reported
+// twice. `variant` says which of the two edges closed the cycle, because
+// stage-0's message spells the two differently ("field `Node.next`" against
+// "the payload of `Expr::Neg`").
+fn report_rectype(path: Vec[String], edges: Vec[String], label: String, back: String, field_ty: ast::Type, sp: ast::Span, at: i64, d: Decls, st: Vec[String], variant: bool) -> Vec[String] {
     if been_reported(st, back[0..byte_len(back)]) {
         return st
     }
-    let kind = "struct"
+    let mut kind = "struct"
+    if decl_kind(d, back[0..byte_len(back)]) == dk_enum {
+        kind = "enum"
+    }
     let mut chain: String = path.get(at)
     let mut i: i64 = at + 1
     while i < path.len() {
@@ -3136,9 +3220,17 @@ fn report_rectype(path: Vec[String], edges: Vec[String], label: String, back: St
     m = m + back
     m = m + "` has infinite size (cycle: "
     m = m + chain
-    m = m + "): field `"
-    m = m + label
-    m = m + "` stores `"
+    m = m + "): "
+    if variant {
+        m = m + "the payload of `"
+        m = m + label
+        m = m + "`"
+    } else {
+        m = m + "field `"
+        m = m + label
+        m = m + "`"
+    }
+    m = m + " stores `"
     m = m + back
     m = m + "` inline; indirect it through a reference/pointer (`&"
     m = m + back
@@ -3161,11 +3253,12 @@ fn report_rectype(path: Vec[String], edges: Vec[String], label: String, back: St
     return out
 }
 
-// rectype_walk follows the inline containment edges of one struct, exactly as
-// pkg/sema/checker_rectypes.go does: a field whose resolved type is a struct of
-// this file stores that struct inline, while `&T`, `*T`, `[T]` and the heap
-// containers stop the walk (a pointer-sized slot cannot grow). A cycle reports
-// E-TYPE-027 at the field that closes it.
+// rectype_walk follows the inline containment edges of one declaration,
+// exactly as pkg/sema/checker_rectypes.go does: a struct field or an enum
+// variant payload whose resolved type is a struct/enum of this file stores that
+// declaration inline, while `&T`, `*T`, `[T]` and the heap containers stop the
+// walk (a pointer-sized slot cannot grow). A cycle reports E-TYPE-027 at the
+// field or payload that closes it.
 fn rectype_walk(cur: String, path: Vec[String], edges: Vec[String], d: Decls, depth: i64, st: Vec[String]) -> Vec[String] {
     if depth > 32 {
         refuse("a struct field graph this slice cannot walk")
@@ -3179,11 +3272,12 @@ fn rectype_walk(cur: String, path: Vec[String], edges: Vec[String], d: Decls, de
             let rt = resolve_type(ft, new_generics(), d, 1)
             if rt.cls == ty_named {
                 let tgt = ty_name(rt)
-                if decl_kind(d, tgt[0..byte_len(tgt)]) == dk_struct {
+                let tk = decl_kind(d, tgt[0..byte_len(tgt)])
+                if tk == dk_struct || tk == dk_enum {
                     let at = path_index(path, tgt[0..byte_len(tgt)])
                     let label = d.flabel.get(i)
                     if at >= 0 {
-                        out = report_rectype(path, edges, label, tgt, ft, d.fspan.get(i), at, d, out)
+                        out = report_rectype(path, edges, label, tgt, ft, d.fspan.get(i), at, d, out, false)
                     } else {
                         let mut p2: Vec[String] = Vec::new[String]()
                         let mut e2: Vec[String] = Vec::new[String]()
@@ -3207,6 +3301,49 @@ fn rectype_walk(cur: String, path: Vec[String], edges: Vec[String], d: Decls, de
         }
         i = i + 1
     }
+    // the same walk over enum payloads: a variant payload that stores a
+    // declaration by value is an inline edge too (pkg/sema/checker_rectypes.go
+    // indexes an enum's variant fields as `Enum::Variant` steps)
+    i = 0
+    while i < d.vftype.len() {
+        let owner = d.vowner.get(i)
+        if same(owner[0..byte_len(owner)], cur[0..byte_len(cur)]) {
+            let ft = d.vftype.get(i)
+            let rt = resolve_type(ft, new_generics(), d, 1)
+            if rt.cls == ty_named {
+                let tgt = ty_name(rt)
+                let tk = decl_kind(d, tgt[0..byte_len(tgt)])
+                if tk == dk_struct || tk == dk_enum {
+                    let at = path_index(path, tgt[0..byte_len(tgt)])
+                    let vn = d.vname.get(i)
+                    let mut label: String = owner
+                    label = label + "::"
+                    label = label + vn
+                    if at >= 0 {
+                        out = report_rectype(path, edges, label, tgt, ft, d.vfspan.get(i), at, d, out, true)
+                    } else {
+                        let mut p2: Vec[String] = Vec::new[String]()
+                        let mut e2: Vec[String] = Vec::new[String]()
+                        let mut k: i64 = 0
+                        while k < path.len() {
+                            p2.push(path.get(k))
+                            e2.push(edges.get(k))
+                            k = k + 1
+                        }
+                        p2.push(tgt)
+                        e2.push(label)
+                        out = rectype_walk(tgt, p2, e2, d, depth + 1, out)
+                    }
+                }
+            } else if rt.cls == ty_other {
+                let nm = ty_name(rt)
+                if mentions_decl(nm[0..byte_len(nm)], d) && !indirect_name(nm[0..byte_len(nm)]) {
+                    refuse("an `enum` payload whose type stores a declared type inline")
+                }
+            }
+        }
+        i = i + 1
+    }
     return out
 }
 
@@ -3221,6 +3358,22 @@ fn rectype_check(d: Decls) {
             path.push(st)
             edges.push("")
             reported = rectype_walk(st, path, edges, d, 0, reported)
+        }
+        i = i + 1
+    }
+    // an enum is a root too: `enum Expr { Neg(Expr) }` must be walked even when
+    // no struct mentions it
+    i = 0
+    while i < d.names.len() {
+        if d.kinds.get(i) == dk_enum {
+            let st = d.names.get(i)
+            if !been_reported(reported, st[0..byte_len(st)]) {
+                let mut path: Vec[String] = Vec::new[String]()
+                let mut edges: Vec[String] = Vec::new[String]()
+                path.push(st)
+                edges.push("")
+                reported = rectype_walk(st, path, edges, d, 0, reported)
+            }
         }
         i = i + 1
     }
@@ -3247,17 +3400,25 @@ fn check_decl_types(d: Decls) {
         }
         i = i + 1
     }
+    i = 0
+    while i < d.vftype.len() {
+        let rt = resolve_type(d.vftype.get(i), new_generics(), d, 1)
+        if rt.cls == ty_unknown {
+            refuse("an `enum` payload type this slice cannot resolve")
+        }
+        i = i + 1
+    }
     rectype_check(d)
 }
 
 // collect_fns resolves every function's parameter types and records its declared
 // return type, so a call can be checked against its declaration and a call's
 // value can be typed.
-fn collect_fns(f: ast::File, d: Decls) -> Fns {
+fn collect_fns(items: Vec[ast::Item], d: Decls) -> Fns {
     let mut out = new_fns()
     let mut i: i64 = 0
-    while i < f.items.len() {
-        let it = f.items.get(i)
+    while i < items.len() {
+        let it = items.get(i)
         match it {
             ast::Item::FnDecl(n) => {
                 out.names.push(n.name)
@@ -3359,14 +3520,131 @@ fn check_static(n: ast::StaticDecl, d: Decls) {
     }
 }
 
-// analyze walks the file and appends its diagnostics to dumpio's buffer.
+// ---- the module tree (a `mod` declaration) ----
+//
+// A `mod` declaration is not a construct to refuse: it is how the rest of a
+// program becomes reachable, and pkg/modloader resolves it before stage-0's
+// sema ever runs (compiler/PARITY-SEMA.md, "What each side runs"). The analyzer
+// therefore resolves it the same way the loader does - a file module is read
+// from the declaring file's directory (`name.kova` first, then `name/mod.kova`)
+// and an inline module body is analyzed in place - and analyzes each module it
+// reaches.
+//
+// The scope of a module is not the scope of its importer, and this slice has no
+// cross-module resolver, so the analysis of a module reached this way runs with
+// q_depth set: the moment one of its bodies would emit, the analyzer refuses
+// instead of answering on a scope it cannot see. A module that analyzes clean
+// adds no diagnostic, which is exactly what stage-0 has for it, so a clean tree
+// is accepted and anything else stays a refusal.
+//
+// seen is every file whose load has started and done every file that finished;
+// they are Vec handles, so pushing through one copy is visible to all of them.
+// A path in seen but not done is being loaded, i.e. an import cycle - refused
+// rather than followed, because E-MOD-CYCLE is reported by the loader with the
+// whole chain in its message and this slice does not print it.
+struct ModCtx {
+    seen: Vec[String],
+    done: Vec[String],
+}
+
+fn new_modctx() -> ModCtx {
+    return ModCtx {
+        seen: Vec::new[String](),
+        done: Vec::new[String](),
+    }
+}
+
+fn str_in(v: Vec[String], s: &str) -> bool {
+    let mut i: i64 = 0
+    while i < v.len() {
+        let cand = v.get(i)
+        if same(cand[0..byte_len(cand)], s) {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+// dir_of is filepath.Dir for the paths the driver is handed: everything before
+// the last '/', and "" when there is none.
+fn dir_of(p: String) -> String {
+    let mut i: i64 = byte_len(p) - 1
+    while i >= 0 {
+        if (byte_at(p, i) as i64) == 47 {
+            return p[0..i]
+        }
+        i = i - 1
+    }
+    return ""
+}
+
+fn join_path(dir: String, name: String) -> String {
+    if byte_len(dir) == 0 {
+        return name
+    }
+    return dir + "/" + name
+}
+
+// module_file applies the loader's search order (spec/06-modules.md §3.1): the
+// declaring file's directory, `name.kova` before `name/mod.kova`.
+fn module_file(dir: String, name: String) -> String {
+    let a = join_path(dir, name + ".kova")
+    if fs::exists(a) {
+        return a
+    }
+    let b = join_path(join_path(dir, name), "mod.kova")
+    if fs::exists(b) {
+        return b
+    }
+    refuse("a `mod` declaration whose file is not found")
+    return b
+}
+
+fn parse_module(path: String) -> ast::File {
+    let res = fs::read_to_string(path)
+    if res.is_err() {
+        refuse("a module file that cannot be read")
+    }
+    let src = res.unwrap()
+    lexer::lex(src)
+    parser::reset(src)
+    return parser::parse_file(path)
+}
+
+// visit_module loads and analyzes one file module. A file already loaded is
+// reused (a shared dependency is not an error); a file still loading is a
+// cycle.
+fn visit_module(path: String, ctx: ModCtx) {
+    if str_in(ctx.done, path[0..byte_len(path)]) {
+        return
+    }
+    if str_in(ctx.seen, path[0..byte_len(path)]) {
+        refuse("a module import cycle")
+    }
+    ctx.seen.push(path)
+    let mf = parse_module(path)
+    q_depth = q_depth + 1
+    analyze_items(mf.items, mf.path, ctx)
+    q_depth = q_depth - 1
+    ctx.done.push(path)
+}
+
+// analyze_items walks one module's items and appends its diagnostics to
+// dumpio's buffer.
 //
 // It writes nothing to stdout itself: main.kova flushes the buffer only after
 // the AST dump, so a refusal here still leaves the block unwritten.
-pub fn analyze(f: ast::File) {
-    let d = collect_decls(f)
+fn analyze_items(items: Vec[ast::Item], path: String, ctx: ModCtx) {
+    let d = collect_decls(items)
     check_decl_types(d)
-    let fns = collect_fns(f, d)
+    let fns = collect_fns(items, d)
+    // Module names declared by this body, for the E-MOD-DUP case: a name may be
+    // declared only once per module (inline or file, it is the same dotted
+    // path). The diagnostic itself is not printed - its message and span are
+    // modelled, but the loader's identity rules are not - so the duplicate is a
+    // refusal.
+    let mut modnames: Vec[String] = Vec::new[String]()
     // The imports resolved so far, in item order: a body sees the ones written
     // above it, which is where a program writes them. Resolving them where they
     // are walked (rather than in a pre-pass) keeps the refusal order of the
@@ -3374,8 +3652,8 @@ pub fn analyze(f: ast::File) {
     // construct a file stops at.
     let mut uses = new_scope()
     let mut i: i64 = 0
-    while i < f.items.len() {
-        let it = f.items.get(i)
+    while i < items.len() {
+        let it = items.get(i)
         match it {
             ast::Item::FnDecl(n) => {
                 walk_fn(n, fns, d, uses)
@@ -3413,7 +3691,22 @@ pub fn analyze(f: ast::File) {
                 refuse("an `impl` block")
             }
             ast::Item::ModDecl(n) => {
-                refuse("a `mod` declaration")
+                if str_in(modnames, n.name[0..byte_len(n.name)]) {
+                    refuse("a duplicate module name")
+                }
+                modnames.push(n.name)
+                if n.inline {
+                    // An inline module is a module of its own, expanded to a
+                    // synthetic file by pkg/sema before stage-0's resolver runs
+                    // (expandInlineModules). Its items are analyzed under the
+                    // same quiet scope as a loaded file, and its `mod`
+                    // declarations resolve relative to this same file.
+                    q_depth = q_depth + 1
+                    analyze_items(n.items, path, ctx)
+                    q_depth = q_depth - 1
+                } else {
+                    visit_module(module_file(dir_of(path), n.name), ctx)
+                }
             }
             ast::Item::LetStmt(n) => {
                 refuse("a top-level `let`")
@@ -3424,4 +3717,13 @@ pub fn analyze(f: ast::File) {
         }
         i = i + 1
     }
+}
+
+// analyze is the driver's entry: it walks the file the parser produced and
+// appends its diagnostics to dumpio's buffer.
+pub fn analyze(f: ast::File) {
+    let ctx = new_modctx()
+    ctx.seen.push(f.path)
+    analyze_items(f.items, f.path, ctx)
+    ctx.done.push(f.path)
 }

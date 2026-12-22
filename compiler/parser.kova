@@ -11,13 +11,23 @@
 // The grammar is pkg/parser's, production for production, because what the dump
 // prints is the AST and every node's shape and span is decided here. Where the
 // reference implementation recovers from malformed input by reporting a
-// diagnostic and rebuilding a node, this file refuses instead: a diagnostic is
-// the @DIAG half of the protocol, which is a separate piece of work, and a
-// driver that printed a *rebuilt* node without printing the diagnostic would
-// diff clean against nothing. So a construct that only appears in erroneous
-// input (an item with no name, a `const` inside a block, an `else` that is
-// neither a block nor an `if`) makes the driver exit 2 rather than produce an
-// AST the reference would have reported.
+// diagnostic and rebuilding a node, this file refuses instead - a driver that
+// printed a *rebuilt* node without printing the diagnostic would diff clean
+// against nothing. So a construct that only appears in erroneous input (an item
+// with no name, a `const` inside a block, an `else` that is neither a block nor
+// an `if`) makes the driver exit 2 rather than produce an AST the reference
+// would have reported.
+//
+// The one exception is a diagnostic the reference records without changing the
+// node it builds: a `try` with neither a `catch` nor a `finally` still parses to
+// the same TryCatch, so refusing it would report less than stage-0 does. Those
+// are written into the @DIAG section (see `diag` below) and the parse carries
+// on.
+//
+// The one exception is a diagnostic stage-0 reports *and still builds the node*
+// for: an integer literal beyond u64 keeps its node (with the saturated value
+// ParseUint returned) and its E-PARSE-022 line is emitted through emit_diag, so
+// both halves of the block match. Everything else still refuses.
 //
 // The span rules are pkg/parser's, and they are not the obvious ones:
 //
@@ -45,6 +55,7 @@
 mod lexer;
 mod ast;
 mod litdec;
+mod dumpio;
 
 use std::io;
 
@@ -88,6 +99,32 @@ fn refuse(what: &str) {
     m = m + "; see compiler/PARITY.md"
     io::eprintln(m)
     exit(2)
+}
+
+// ---- diagnostics ----
+
+// diag records one parser diagnostic in the protocol's @DIAG form:
+//
+//	d <CODE> <sl>:<sc>-<el>:<ec>@<so>-<eo> "<escaped message>"
+//
+// It writes into dumpio's buffer, the same sink the driver's other protocol
+// text goes through: main.kova stashes the parser's lines before it dumps the
+// AST and puts them back after the @DIAG header, so a diagnostic always lands
+// in the section it belongs to. Only a diagnostic this parser can reproduce
+// exactly - same code, same span, same message as stage-0 - is recorded, and
+// that covers both a parse that fails and one that succeeds but reports
+// something (today: a literal no Kova integer type can hold, E-PARSE-022).
+// stage-0 recovers from malformed input and rebuilds nodes, and this parser
+// still refuses what it cannot reproduce rather than print a diagnostic
+// without the tree that goes with it.
+fn diag(code: ast::Code, sp: ast::Span, msg: &str) {
+    dumpio::put("d ")
+    dumpio::put(code)
+    dumpio::put(" ")
+    dumpio::span(sp)
+    dumpio::put(" ")
+    dumpio::desc(msg)
+    dumpio::put("\n")
 }
 
 // ---- nesting depth ----
@@ -937,15 +974,28 @@ fn parse_generic_params() -> Vec<ast::GenericParam> {
 // parse_where_clauses parses `where` and the comma-separated predicate list that
 // follows it; a second `where` after the list is accepted as well, as in
 // pkg/parser.
+//
+// A `where` that states no constraint at all is malformed, and stage-0 reports
+// it and recovers rather than stopping: it keeps the (possibly empty) clause
+// list and parses the rest of the declaration. The same diagnostic is recorded
+// here, with the same span on both shapes - the `where` keyword when no clause
+// follows it at all, the clause itself when the clause names a target but no
+// bound and no predicate - so the @DIAG half of the block matches too.
 fn parse_where_clauses() -> Vec<ast::WhereClause> {
     let mut out: Vec<ast::WhereClause> = new_where()
     while at("where") {
+        let where_i = ps_pos
         bump()
         if at("{") || at(";") || at("EOF") {
-            refuse("a `where` clause with no bound or predicate")
+            diag(ast::EWhereParse, tok_span(where_i), where_needs_constraint())
+            break
         }
         while true {
-            out.push(parse_where_predicate())
+            let wc = parse_where_predicate()
+            if wc.bounds.len() == 0 && wc.predicate.len() == 0 {
+                diag(ast::EWhereParse, wc.span_, where_needs_constraint())
+            }
+            out.push(wc)
             if !at(",") {
                 break
             }
@@ -956,6 +1006,12 @@ fn parse_where_clauses() -> Vec<ast::WhereClause> {
         }
     }
     return out
+}
+
+// where_needs_constraint is stage-0's message for a `where` clause that states
+// nothing, spelled once so both diagnostic sites cannot drift.
+fn where_needs_constraint() -> String {
+    return "a where clause needs a bound (`T: Trait`) or a compile-time predicate (`N > 0`)"
 }
 
 // parse_where_predicate parses ONE predicate: a trait constraint (`T: Clone +
@@ -1528,10 +1584,28 @@ fn use_segment() -> String {
     return ""
 }
 
+// reject_path_prefix reproduces pkg/parser's rejectPathPrefix: `crate` is the
+// one spelling Kova used to accept as a path root and no longer does. It is an
+// ordinary identifier rather than a keyword, which is what lets a program write
+// it and the parser answer with a diagnostic naming the replacement. Called on
+// the *head* segment only: a later `crate` segment is an ordinary module name.
+fn reject_path_prefix(seg: &str, sp: ast::Span) {
+    if !ttext(seg, "crate") {
+        return
+    }
+    diag(ast::EName008, sp,
+         "`crate::` is not a Kova path prefix; write `nova::` for the nova root") // E-NAME-008
+}
+
 fn parse_use_path() -> ast::UsePath {
     let start_i = ps_pos
     let mut parts: Vec<String> = new_strings()
-    parts.push(use_segment())
+    let head_i = ps_pos
+    let head = use_segment()
+    // The first segment is a path *head*, so it is where a retired root prefix
+    // is reported (pkg/parser's parseUsePath calls rejectPathPrefix there).
+    reject_path_prefix(head, tok_span(head_i))
+    parts.push(head)
     let mut glob: bool = false
     let mut group: Vec<ast::UsePath> = new_use_paths()
     while at("::") {
@@ -2638,6 +2712,13 @@ fn parse_try_stmt() -> ast::Stmt {
         catches.push(parse_catch_clause())
     }
     let fin: Vec<ast::Block> = finally_block()
+    // stage-0 recovers here: it builds the node and records E-PARSE-006 at the
+    // body block's span. The node is the same one, so the only difference is
+    // the diagnostic, which is recorded rather than refused.
+    if catches.len() == 0 && fin.len() == 0 {
+        diag(ast::EParse006, body.base.s,
+             "a `try` block must be followed by at least one `catch` clause or a `finally` block; without one its errors are discarded rather than handled")
+    }
     return ast::Stmt::TryCatch(ast::TryCatch {
         base: base_from(start),
         body: one_block(body),
@@ -2646,13 +2727,7 @@ fn parse_try_stmt() -> ast::Stmt {
     })
 }
 
-fn parse_with_binding() -> ast::WithBinding {
-    let bt = ps_pos
-    let mut is_mut: bool = false
-    if at("mut") {
-        is_mut = true
-        bump()
-    }
+fn parse_with_binding(bt: i64, is_mut: bool) -> ast::WithBinding {
     let nt = expect_ident()
     let nm = text_of(nt)
     expect("=")
@@ -2665,16 +2740,56 @@ fn parse_with_binding() -> ast::WithBinding {
     }
 }
 
+// with_diag writes one `d` line of the protocol for a `with` the parser can
+// still build a node for, the way sema::emit does for the analyzer.
+//
+// Stage-0 reports these from pkg/parser and recovers, so the AST is still
+// produced and the block is still printed -- but a block without the
+// diagnostic would differ from stage-0's on the @DIAG line alone, which is
+// exactly the residue test_with_no_binding.kova measured. Only the messages
+// below are reproduced; every other recoverable parse error is still refused,
+// because a wrong diagnostic is worse than none.
+fn with_diag(sp: ast::Span, msg: &str) {
+    dumpio::put("d ")
+    dumpio::put(ast::EWithParse)
+    dumpio::put(" ")
+    dumpio::span(sp)
+    dumpio::put(" ")
+    dumpio::desc(msg)
+    dumpio::put("\n")
+}
+
 fn parse_with_stmt() -> ast::Stmt {
     let start = ps_pos
     expect("with")
     let mut binds: Vec<ast::WithBinding> = new_with_binds()
-    while at("IDENT") || at("mut") {
-        binds.push(parse_with_binding())
-        if at(",") {
+    let mut go: bool = true
+    while go {
+        let bt = ps_pos
+        let mut is_mut: bool = false
+        if at("mut") {
+            is_mut = true
             bump()
+        }
+        if !at("IDENT") {
+            // pkg/parser reports this at the token it stopped on and then
+            // parses the block anyway, so one mistake yields one diagnostic.
+            if binds.len() == 0 {
+                with_diag(tok_span(ps_pos), "a `with` statement needs at least one resource binding: `with f = open(..) { .. }`")
+            } else {
+                // A dangling binding after `,` needs stage-0's
+                // tokenDescription, which this parser has no spelling of;
+                // refuse rather than print a diagnostic that might differ.
+                refuse("a `with` binding that does not name its resource")
+            }
+            go = false
         } else {
-            break
+            binds.push(parse_with_binding(bt, is_mut))
+            if at(",") {
+                bump()
+            } else {
+                go = false
+            }
         }
     }
     let body = parse_block()
@@ -4447,13 +4562,17 @@ fn loop_stmt_base(s: ast::Stmt) -> ast::Base {
 // stage-0 parses the loop anyway - its body is still parsed, so a syntax error
 // inside it is still reported - and wraps it in a block expression whose base is
 // the loop's own span, reporting E-EXPR-EMPTY at the loop instead of leaving the
-// reader with "expected expression". Only the shape is reproduced below: the
-// diagnostic belongs to the @DIAG half of the protocol, which this front end does
-// not emit yet, so a file whose only problem is this one diverges on @DIAG rather
-// than on the AST.
+// reader with "expected expression". The shape and the diagnostic are both
+// reproduced: the AST is the loop wrapped in a one-statement block, and the
+// diagnostic is recorded at the keyword's own token span with stage-0's message.
 fn loop_expr() -> ast::Expr {
+    let start = ps_pos
     let s = parse_stmt()
     let lb = loop_stmt_base(s)
+    let mut msg: String = "a `"
+    msg = msg + kd(start)
+    msg = msg + "` may run zero times, so it has no value here; a `for` expression collects one element per iteration"
+    diag(ast::EExprEmpty, tok_span(start), msg)
     return ast::Expr::BlockExpr(ast::BlockExpr {
         base: lb,
         block: one_block(ast::Block { base: lb, stmts: one_stmt(s) }),
@@ -5547,6 +5666,12 @@ fn parse_macro_call_tail(start: i64, name: String) -> ast::Expr {
 fn parse_path_expr() -> ast::Expr {
     let start = ps_pos
     let self_head = at("self") || at("Self")
+    // stage-0 has a separate primary arm for `self`/`Self` and builds its Ident
+    // with `Base{S: tok.Span}` -- the head token alone -- while the ordinary
+    // identifier arm uses `spanFrom(startTok)`, which runs to the next
+    // unconsumed token. `Self::make()` therefore ends at the `f` of `Self`
+    // (22:17-22:21), not after `::make` (22:17-22:27).
+    let head_span = tok_span(start)
     let mut parts: Vec<String> = new_strings()
     parts.push(text_of(ps_pos))
     bump()
@@ -5611,8 +5736,9 @@ fn parse_path_expr() -> ast::Expr {
     if at("{") && looks_like_struct_lit() {
         return parse_struct_lit_body(start, parts, tf)
     }
+    let base_span = if self_head { head_span } else { span_from(start) }
     return mk(ast::Expr::Ident(ast::Ident {
-        base: ast::Base { s: span_from(start) },
+        base: ast::Base { s: base_span },
         path: parts,
         turbofish_type_args: tf.types,
         turbofish_args: tf.raw,
@@ -5762,13 +5888,24 @@ fn parse_lit() -> ast::Expr {
         bump()
         // pkg/lexer keeps the magnitude unsigned, so a literal above i64::MAX is
         // `Big` and carries it in UVal instead of wrapping into a negative value.
-        let v = litdec::int_magnitude(raw)
+        let mag = litdec::int_scan(raw)
+        let v = mag.value
         let mut value: i64 = 0
         let mut big: bool = false
         if v <= 9223372036854775807 {
             value = v as i64
         } else {
             big = true
+        }
+        if mag.overflow {
+            // pkg/parser reports a magnitude no Kova integer type can hold
+            // (the widest is u64) at the literal, and still builds the node
+            // with the saturated value ParseUint returned. The AST half is
+            // above; this is the @DIAG half.
+            let mut m: String = "integer literal "
+            m = m + raw
+            m = m + " is out of range for u64"
+            diag(ast::EParse022, b.s, m)
         }
         return ast::Expr::IntLit(ast::IntLit { base: b, raw: raw, value: value, u_val: v, big: big })
     }
