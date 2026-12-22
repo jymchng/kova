@@ -562,6 +562,20 @@ which one it speaks:
   in `test_int_lit_u64_into_i64.kova`) until `dumpio::dunum` gained an unsigned
   path, which is what removed the last crash.
 
+  The magnitude *above* u64 was the other half of the same field and is now
+  stage-0's too. `strconv.ParseUint` returns `math.MaxUint64` together with a
+  range error, so stage-0 keeps the saturated value in `UVal` (`Big` set, since
+  it exceeds `i64::MAX`) and reports E-PARSE-022 at the literal. The Kova port
+  accumulated the digits in a wrapping u64 product instead, so
+  `18446744073709551616` dumped `UVal: 0` / `Big: false` and printed nothing in
+  the @DIAG section: `tests/integration/test_int_lit_u64_overflow.kova` was
+  `same=841 diverge=7` for that reason. `litdec::int_scan` now saturates at the
+  maximum and records the overflow separately, the parser emits the diagnostic
+  into dumpio's buffer (stashed by `main.kova` so it lands after the @DIAG
+  header), and the fixture is byte-identical: `same=842 diverge=6 refused=24`
+  over the 872 fixtures. `pkg/harness/frontend_parity_u64_overflow_test.go`
+  pins the block and names the `UVal`, `Big`, span and diagnostic lines.
+
   The comprehension landing closed 25 refusals at once and showed how the
   refusal histogram hides shared grammar: 13 of the fixtures it unblocked never
   got past the *repeat* form (`static A: [i32; 4] = [0; 4]` is an initializer, so
