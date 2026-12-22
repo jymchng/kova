@@ -2189,6 +2189,45 @@ fn resolve_std_path(parts: Vec[String]) -> String {
 
 // ---- the walk ----
 
+// ---- the `?` operator ----
+//
+// `e?` is a `TryExpr`: stage-0 requires `e` to be a `Result<T, E>`
+// (E-TYPE-002 at the expression, naming the type it got), and the error then
+// either transfers to a matching `catch` clause of an enclosing `try` or makes
+// the enclosing function return it, which needs that function to return a
+// `Result` itself (E-TYPE-003).
+//
+// The slice can decide the first rule when the operand's type is known and is
+// not a `Result`; that is the one diagnostic reproduced here. Everything past
+// it - which catch clause an error type matches, and whether the function's
+// declared `Result<_, E2>` accepts `E` - needs trait-level type comparison the
+// slice does not model, so a `Result` operand refuses by name rather than
+// guessing.
+
+// is_result_ty reports whether a rendered type is the `Result` container.
+fn is_result_ty(t: Ty) -> bool {
+    let tn = ty_name(t)
+    return has_prefix(tn[0..byte_len(tn)], "Result<")
+}
+
+fn walk_try(n: ast::TryExpr, names: Scope, fns: Fns) {
+    if n.inner.len() != 1 {
+        refuse("a `?` without an operand")
+    }
+    walk_expr(n.inner.get(0), names, fns)
+    let it = ty_of_expr(n.inner.get(0), names, fns)
+    if it.cls == ty_unknown {
+        refuse("a `?` operand this slice cannot type")
+    }
+    if !is_result_ty(it) {
+        let mut m: String = "? operator requires a Result<T, E> value, got "
+        m = m + ty_name(it)
+        emit(ast::EType002, n.base.s, m)
+        return
+    }
+    refuse("a `?` on a Result, whose error transfer this slice cannot decide")
+}
+
 fn single_path(id: ast::Ident) -> bool {
     if id.turbofish_type_args.len() > 0 {
         return false
@@ -2384,7 +2423,7 @@ fn walk_expr(e: ast::Expr, names: Scope, fns: Fns) {
             refuse("`await`")
         }
         ast::Expr::TryExpr(n) => {
-            refuse("a `try` expression")
+            walk_try(n, names, fns)
         }
         ast::Expr::TryCatch(n) => {
             refuse("a `try`/`catch` block")

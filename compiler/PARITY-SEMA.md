@@ -1621,3 +1621,49 @@ ok  github.com/kova/kova-compiler/pkg/harness 179.492s
 `pkg/harness/sema_impl_test.go` pins both directions: an inherent impl whose
 method the slice checks end to end prints stage-0's empty body, and a trait impl
 refuses with the arm named and no block on stdout.
+### A `try` expression: the operand rule (measured)
+
+`ast::Expr::TryExpr` refused as `a `try` expression` - 2 fixtures at
+`5e41683`, both stage-0 rejects. `walk_try` now walks and types the operand the
+way `checker_exprs.go`'s `TryExpr` case does, and reproduces the one rule it can
+decide: an operand whose type is known and is not a `Result<T, E>` is
+`E-TYPE-002` at the whole `e?`, with stage-0's message
+(`? operator requires a Result<T, E> value, got i32`).
+
+The rules past that point - which enclosing `catch` clause an error type
+transfers to, and whether the function's declared `Result<_, E2>` accepts that
+error type - compare trait-level types this slice does not model. A `Result`
+operand therefore refuses by name
+(`a `?` on a Result, whose error transfer this slice cannot decide`), as does
+an operand the slice cannot type.
+
+Measured on the corpus, both sides rebuilt from the tree:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=781, refuse-parser=17, same=74
+         positives: same=45 diverge=0 refused=499
+         negatives: same=29 diverge=0 refused=299
+         arm `a `try` expression`: 2 neg
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=781, refuse-parser=17, same=74
+         positives: same=45 diverge=0 refused=499
+         negatives: same=29 diverge=0 refused=299
+         arm `a `try` expression`: 0
+```
+
+`same` does **not** increase, and the reason is measured: both fixtures go on
+to a call to a type or variant constructor (`Ok(10)?` and `return Ok(v)`), so
+neither can become byte-identical from this change alone - the `E-TYPE-002` line
+they now produce is discarded when the file refuses later. `diverge` stays 0.
+
+`pkg/harness/sema_try_test.go` pins the decidable case byte for byte against
+stage-0 (an `i32` operand), including the span that ends at the next token.
+
+The sweep:
+
+```
+whole-corpus MODE sema: 74 of 872 fixtures byte-identical to stage-0, 0
+permitted to differ, 781 refused by the analyzer, 17 refused by the parser
+ok  github.com/kova/kova-compiler/pkg/harness
+```
