@@ -110,8 +110,8 @@ own `E-USE-UNRESOLVED`.
 
 What stays a refusal is every import the standard library alone cannot settle: a
 path not rooted at `std` (a sibling module, `crate`, `self`, `super`, `nova` need
-the project loader), an alias, a glob or a group (each binds a name this slice
-does not track), a bare `use std;`, a `std` path with no module behind it, an
+the project loader), a glob (a name this slice does not track), a bare `use
+std;`, a `std` path with no module behind it, an
 item the module does not declare (a `pub use` re-export included: it is not in
 the table, so it stays a refusal), and a `std` path with two or more segments
 below its module. The missing-module case is deliberately a refusal and *not*
@@ -119,6 +119,19 @@ below its module. The missing-module case is deliberately a refusal and *not*
 message embeds the searched-path list `cmd/kova` derives from the executable's own
 directory, so the analyzer cannot reproduce it byte for byte, and a hand-written
 approximation would be a divergence dressed as a rule.
+
+A group and an alias are not refusals. A use tree is expanded the way
+`pkg/sema/use_tree.go` expands it: a group member inherits the prefix of the
+group it is written in (`use std::{io, string};` checks `std::io` and
+`std::string`, so it resolves exactly like the equivalent list of plain
+declarations), a nested group inherits the concatenation, and a `self` member
+names the module the prefix reached. An alias resolves its path and binds the
+name after `as`. The bound names are kept in item order and seed the scope of
+every body walked after the declaration, so a path qualified by an import
+resolves (`use std::io as i;` makes `i::println(..)` readable). The member of
+such a path is checked against the std and builtin surface, not against the
+module's own item list - the generated tables carry no per-module item list - so
+a member those surfaces do not name refuses rather than being accepted.
 
 The other boundary is a return value at a declared return type whose pair this
 slice cannot decide - a value whose type it cannot see, a declared type it cannot
@@ -157,6 +170,14 @@ clock moved. The constructor rule is the first one since `a791c9d` to replace a
 *refusal* with an answer, and it does it on the negative side: one fixture
 (`test_generic_ctor_ambiguous`) stops being refused by the analyzer and starts
 agreeing, which is the `787 -> 786` and the `61 -> 62` in the two blocks.
+
+The `use`-tree landing (a group and an alias resolved, see "The group and alias
+half of a `use` tree") moves the sweep again: the branch alone measured
+`61 -> 63`, and on the tree merged with main's module tree, module-qualified
+types and enum payloads it prints `73 / 0 / 776 / 23`. The branch's two were
+`tests/integration/use_tree_std/main.kova` (the grouped `std` import) and
+`tests/integration/test_module_imports_duplicate.kova` (a qualified path
+through an import), with no new divergence.
 
 (The corpus was 870 files for every measurement before `fbd1f9c`; the two
 fixtures that commit added, `test_rc_element_read_copy.kova` and
@@ -1467,8 +1488,63 @@ whole-corpus MODE sema: 75 of 872 fixtures byte-identical to stage-0,
 2m51.186s; every listed name still diverges
 ```
 
+Merged with origin/main (which brought the `use` group-alias slice) the sweep
+reads `same=77, diverge=0, refuse-analyzer=772, refuse-parser=23`; the two extra
+agreements are that landing's, not this one's.
+
 `pkg/harness/sema_closure_test.go` pins the shapes: an expression body with a
 typed parameter and a matching call, an annotated block body returning `&str`
 where `String` is declared, the `E-TYPE-015` mismatch (with "closure" in the
 message and the body block's span), the `E-CALL-112` argument mismatch, and the
 two refusals above held to exit 2 naming this document with no block printed.
+
+### The group and alias half of a `use` tree
+
+`resolve_use_path` accepted one leaf: a plain path it could walk down to a
+standard-library module. A group (`use std::{io, fs};`) and an alias
+(`use std::io as i;`) refused by name, because each binds a local name the slice
+did not track - so a program stage-0 accepts stopped at its import.
+
+The tree is now expanded the way `pkg/sema/use_tree.go` expands it. A member
+inherits its group's prefix and is resolved on its own (`use std::{io, string};`
+checks `std::io` and `std::string`, exactly the two checks the equivalent plain
+list makes), a nested group inherits the concatenation, a `self` member names
+the module reached so far, and an alias resolves its path and binds the name
+after `as`. The bindings are a scope: they are collected in item order and seed
+every body walked after their declaration, so `i::println(..)` reads a path
+through the import. The member of such a path is checked against the std and
+builtin surfaces (the generated tables carry no per-module item list), and a
+member they do not name refuses.
+
+Measured on the branch before the merge, both sides rebuilt:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=787, refuse-parser=24, same=61
+         positives: same=39 diverge=0 refused=505
+         negatives: same=22 diverge=0 refused=306
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=785, refuse-parser=24, same=63
+         positives: same=41 diverge=0 refused=503
+         negatives: same=22 diverge=0 refused=306
+```
+
+and on the tree merged with main's module tree, module-qualified types and
+enum payloads:
+
+```
+corpus=872 (stage-0 accepts 544, rejects 328)
+classification: refuse-analyzer=776, refuse-parser=23, same=73
+positives: same=44 diverge=0 refused=500
+negatives: same=29 diverge=0 refused=299
+```
+
+No measurement carries a divergence. On the branch, two fixtures moved from
+refused to agreeing: `tests/integration/use_tree_std/main.kova` (the grouped
+`std` import) and `tests/integration/test_module_imports_duplicate.kova` (a
+qualified call through `use std::string`). The refusal histogram loses the
+`a `use` group` row (3 fixtures) and the `a `use` alias` row (1); the non-`std`
+ones stop one step later at `a `use` path that is not rooted at `std``.
+Resolved imports also let more files walk past a qualified call: on the branch
+that row fell from 70 to 48 while the arms behind it gained the difference,
+which is the histogram moving one layer deeper, not a change in parity.
