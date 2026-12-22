@@ -1942,6 +1942,24 @@ call's, the same correction. A variant the enum does not declare is named
 `decl_add_enum` already flattened are what count a variant's fields (`vowners`/
 `vnames` add the unit variants, which have no payload entry).
 
+### Interpolated f-strings: text plus checked expressions
+
+`ast::Expr::InterpString` was one refusal arm ("an interpolated f-string", 26
+corpus fixtures at `56f13d6`: 24 stage-0 accepts and 2 rejects), so a program
+whose only unmodelled construct was `f"x = {x}"` was never analyzed past that
+line. stage-0's `checkInterp` (pkg/sema/checker_calls.go) checks every
+interpolation's expression with the ordinary expression checker, types the
+whole string as `String`, and validates a format spec against the expression's
+type in `checkInterpFormat`.
+
+The analyzer walks the same shape: each part that is an expression is walked in
+the enclosing scope (so an undefined name inside `{...}` is `E-TYPE-035` at the
+name, exactly where stage-0 reports it), text parts are literals, and the
+f-string's type is `String`. A format spec is the rule the slice does not
+model - it is checked against the expression's type, including
+`E-FMT-SPEC`/`E-FMT-DISPLAY` - so it refuses by name instead of ignoring the
+spec, which would silently contradict the format the reader wrote.
+
 Measured on the corpus with both sides rebuilt:
 
 ```
@@ -2033,3 +2051,22 @@ whole-corpus MODE sema: 74 of 872 fixtures byte-identical to stage-0, 0
 permitted to differ, 775 refused by the analyzer, 23 refused by the parser
 ok  github.com/kova/kova-compiler/pkg/harness
 ```
+
+         arm `an interpolated f-string`: 24 pos + 2 neg
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=764, refuse-parser=23, same=85
+         positives: same=56 diverge=0 refused=488
+         negatives: same=29 diverge=0 refused=299
+         arm `an interpolated f-string`: 0
+         arm `an f-string format spec`: 5 pos + 1 neg
+```
+
+Twelve fixtures moved from refused to agreeing:
+`tests/integration/e2e_io_eof.kova`, `e2e_io_read_all.kova`,
+`e2e_io_stdout.kova`, `e2e_nested_std_module.kova`,
+`nova_nested/greeter.kova`, `test_module_import_io.kova`,
+`test_panic_formatted.kova`, `test_ref_assignment_keeps_source.kova`,
+`test_std_fs.kova`, `test_std_negative.kova`, `test_std_string.kova` and
+`test_string_escapes.kova`. No measurement carries a divergence: the two
+negative fixtures of the old arm stay refused, one now at the format-spec arm
+and one at `a call through a qualified name or a type-argument list`.

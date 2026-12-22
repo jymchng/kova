@@ -1624,6 +1624,11 @@ fn ty_of_expr(e: ast::Expr, sc: Scope, fns: Fns) -> Ty {
         ast::Expr::StringLit(n) => {
             return ty_make(ty_str, "&str")
         }
+        ast::Expr::InterpString(n) => {
+            // stage-0 types an f-string as String (checkInterp returns
+            // InterpExpr with Ty = prog.Types.String).
+            return ty_make(ty_string, "String")
+        }
         ast::Expr::BoolLit(n) => {
             return ty_make(ty_bool, "bool")
         }
@@ -3329,7 +3334,26 @@ fn walk_expr(e: ast::Expr, names: Scope, fns: Fns, d: Decls, ret: i64) {
             refuse("`move`")
         }
         ast::Expr::InterpString(n) => {
-            refuse("an interpolated f-string")
+            // An f-string is text plus interpolations, and each interpolation
+            // is an ordinary expression checked in the scope the string is
+            // written in (pkg/sema/checker_calls.go checkInterp ->
+            // checkExpr). A format spec is checked against the expression's
+            // type by checkInterpFormat, a rule this slice does not model, so
+            // it refuses by name instead of ignoring the spec.
+            let mut i: i64 = 0
+            while i < n.parts.len() {
+                let part = n.parts.get(i)
+                if part.is_expr {
+                    if byte_len(part.format) > 0 {
+                        refuse("an f-string format spec")
+                    }
+                    if part.expr.len() != 1 {
+                        refuse("an f-string interpolation without one expression")
+                    }
+                    walk_expr(part.expr.get(0), names, fns, d, ret)
+                }
+                i = i + 1
+            }
         }
         ast::Expr::ByteStringLit(n) => {
             refuse("a byte-string literal")
