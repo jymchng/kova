@@ -109,9 +109,10 @@ fn emit_parsed(mode: i64, path: String, src: String) {
     parser::reset(src)
     let f = parser::parse_file(path)
     // The parser records the diagnostics it can reproduce exactly (E-EXPR-EMPTY
-    // for a loop in value position) into dumpio's buffer. They belong after the
-    // AST and under the @DIAG header, so they are stashed here, the dump takes
-    // the buffer, and they are put back once @DIAG is written.
+    // for a loop in value position, E-WHERE-PARSE for a `where` clause that
+    // states no constraint) into dumpio's buffer. They belong after the AST and
+    // under the @DIAG header, so they are stashed here, the dump takes the
+    // buffer, and they are put back once @DIAG is written.
     dumpio::stash()
     lexer::put("@AST\n")
     lexer::flush()

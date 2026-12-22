@@ -623,6 +623,23 @@ which one it speaks:
   moved from diverge to same (`same=842 diverge=6 refused=24`, from
   `same=841 diverge=7 refused=24`), and it was pruned from the permit list.
 
+  The malformed-`where` landing carries the first parser diagnostic through that
+  section. stage-0 reports E-WHERE-PARSE and recovers when a `where` clause
+  states no constraint, and `compiler/parser.kova` built the very same AST
+  without the diagnostic, so `tests/integration/test_where_malformed.kova`
+  differed on `@DIAG` alone. `parse_where_clauses` now records the diagnostic at
+  exactly stage-0's two sites - the `where` keyword when no clause follows it
+  (`where {`, `where ;`, end of input), and the clause's own span when the
+  clause names a target but no bound and no predicate (`where T`) - with
+  stage-0's message, into `dumpio`'s buffer; `main.kova` stashes that buffer
+  across the AST dump and prints it under `@DIAG`, in both emitting modes. The
+  recovery itself is unchanged and now held to the reference: measured over the
+  872 fixtures with both sides built from this tree, the fixture moved from
+  diverge to same (`same=842 diverge=6 refused=24`, from `841/7/24`), and it was
+  pruned from the permit list. `pkg/harness/frontend_parity_where_test.go` pins
+  the whole block for both shapes, a malformed second clause of a list, and the
+  two well-formed spellings that must stay silent.
+
   The function-type production also carried the language defect the generics
   goal tracks: `let mut ret: Vec<ast::Type> = one_type(unit_type())` followed by
   `if at("->") { ret = one_type(parse_type()) }` is the conditionally reassigned

@@ -72,6 +72,11 @@
 # a `while`/`loop` in value position. Measured over all 872 fixtures with both
 # sides built from that tree: same=842 diverge=6 refused=24 (from same=841
 # diverge=7 refused=24), the one file moving from diverged to byte-identical.
+# tests/integration/test_where_malformed.kova left by prune too: compiler/
+# parser.kova now records stage-0's E-WHERE-PARSE for a `where` that states no
+# constraint, so the @DIAG half of its block agrees (same=842 diverge=6
+# refused=24 over 872 fixtures, was same=841 diverge=7 refused=24).
+#
 # tests/integration/test_self_assoc_path.kova left this list by prune as well.
 # Its divergence was the Ident base of a `Self::` path: compiler/parser.kova's
 # parse_path_expr covered the whole path with spanFrom, while stage-0's
@@ -80,6 +85,5 @@
 # path), and pkg/harness/frontend_parity_self_assoc_test.go pins both spellings.
 tests/integration/test_int_lit_u64_overflow.kova
 tests/integration/test_try_catch_no_handler.kova
-tests/integration/test_where_malformed.kova
 tests/integration/test_with_no_binding.kova
 tests/integration/use_nova_prefix_rejected/main.kova
