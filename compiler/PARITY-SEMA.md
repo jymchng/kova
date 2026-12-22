@@ -1398,3 +1398,45 @@ ok  github.com/kova/kova-compiler/pkg/harness 53.485s
 ```
 
 
+### A generic `struct` declaration: type parameters in scope for the fields (measured)
+
+`decl_add_struct` refused every struct with generics (`a generic `struct`
+declaration`), 21 corpus fixtures. It now records the type parameters and stores
+them with each field, so `resolve_type` resolves `struct Pair[T, U] { first: T,
+second: U }` - and `struct Nested[T] { items: Vec[T] }` - against the parameters
+in scope instead of refusing the declaration. The shapes that carry their own
+rules keep refusing by name: a bounded parameter (`[T: Clone]`, the bound's trait
+resolution), a default (`[T = i32]`), a comptime or variadic parameter, an
+infer-only one, and a duplicate parameter name. Applying a generic type
+(`Pair[i32, u32]`), generic functions, `impl` blocks and where clauses are still
+outside the slice, which is why every moved fixture stops at one of them:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=784, refuse-parser=24, same=64
+         positives: same=42 diverge=0 refused=502
+         negatives: same=22 diverge=0 refused=306
+         arm `a generic `struct` declaration`: 18 pos + 3 neg = 21
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=784, refuse-parser=24, same=64
+         positives: same=42 diverge=0 refused=502
+         negatives: same=22 diverge=0 refused=306
+         arm `a generic `struct` declaration`: 0
+```
+
+`diverge` stays 0, and that is the part worth checking for a declaration rule: a
+negative fixture accepted unchecked would print an empty body. The 21 stop at
+these arms instead: 6 at an `impl` block, 4 at a type name that names no
+declaration in the file (a generic *function*'s parameter, the next gap), 3 at a
+generic parameter with a default, 2 at a comptime generic parameter, 2 at a
+`trait` declaration, 1 each at a variadic generic parameter, a type argument
+list on a declared type, a where-clause-only type name. `pkg/harness/
+sema_generic_struct_test.go` pins `Pair[T, U]`/`Nested[T]` accepted and a bounded
+parameter refused by name.
+
+```
+whole-corpus MODE sema: 64 of 872 fixtures byte-identical to stage-0, 0
+permitted to differ, 784 refused by the analyzer, 24 refused by the parser,
+3m12.424s; every listed name still diverges
+ok  github.com/kova/kova-compiler/pkg/harness 293.032s
+```

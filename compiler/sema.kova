@@ -497,6 +497,10 @@ struct Decls {
     flabel: Vec[String],
     ftype: Vec[ast::Type],
     fspan: Vec[ast::Span],
+    // the type parameters in scope for each struct field, in the field's own
+    // order: a generic struct's field `T` resolves to the parameter, not to a
+    // missing declaration.
+    fgenerics: Vec[Vec[String]],
     // an enum's variants, flattened like the struct fields above: which enum
     // declares the variant, its name, and each payload field's label, type and
     // span (a tuple field has an empty label, a struct variant's field has its
@@ -525,6 +529,7 @@ fn new_decls() -> Decls {
         flabel: Vec::new[String](),
         ftype: Vec::new[ast::Type](),
         fspan: Vec::new[ast::Span](),
+        fgenerics: Vec::new[Vec[String]](),
         vowner: Vec::new[String](),
         vname: Vec::new[String](),
         vlabel: Vec::new[String](),
@@ -2852,11 +2857,37 @@ fn decl_add_struct(d: Decls, n: ast::StructDecl) -> Decls {
     if n.attrs.len() > 0 {
         refuse("an attributed `struct` declaration")
     }
-    if n.generics.len() > 0 {
-        refuse("a generic `struct` declaration")
-    }
     if n.where_clauses.len() > 0 {
         refuse("a `struct` with a where clause")
+    }
+    // A generic struct is modelled: its type parameters are in scope for its
+    // fields, so `struct Pair[T, U] { first: T, second: U }` resolves each
+    // field to the parameter's name. The shapes that carry their own rules -
+    // bounds, defaults, comptime and variadic parameters - still refuse.
+    let mut gens: Vec[String] = Vec::new[String]()
+    let mut gi: i64 = 0
+    while gi < n.generics.len() {
+        let gp = n.generics.get(gi)
+        if gp.bounds.len() > 0 {
+            refuse("a generic parameter with a bound")
+        }
+        if gp.default.len() > 0 || gp.default_expr.len() > 0 {
+            refuse("a generic parameter with a default")
+        }
+        if gp.is_comptime_value || gp.value_type.len() > 0 {
+            refuse("a comptime generic parameter")
+        }
+        if gp.infer_only {
+            refuse("an infer-only generic parameter")
+        }
+        if gp.is_variadic {
+            refuse("a variadic generic parameter")
+        }
+        if str_in(gens, gp.name[0..byte_len(gp.name)]) {
+            refuse("a duplicate generic parameter")
+        }
+        gens.push(gp.name)
+        gi = gi + 1
     }
     d.names.push(n.name)
     d.kinds.push(dk_struct)
@@ -2880,6 +2911,7 @@ fn decl_add_struct(d: Decls, n: ast::StructDecl) -> Decls {
         d.flabel.push(label)
         d.ftype.push(f.type_.get(0))
         d.fspan.push(f.span_)
+        d.fgenerics.push(gens)
         i = i + 1
     }
     return d
@@ -3163,7 +3195,7 @@ fn rectype_walk(cur: String, path: Vec[String], edges: Vec[String], d: Decls, de
         let owner = d.fowner.get(i)
         if same(owner[0..byte_len(owner)], cur[0..byte_len(cur)]) {
             let ft = d.ftype.get(i)
-            let rt = resolve_type(ft, new_generics(), d, 1)
+            let rt = resolve_type(ft, d.fgenerics.get(i), d, 1)
             if rt.cls == ty_named {
                 let tgt = ty_name(rt)
                 let tk = decl_kind(d, tgt[0..byte_len(tgt)])
@@ -3288,7 +3320,7 @@ fn check_decl_types(d: Decls) {
     }
     i = 0
     while i < d.ftype.len() {
-        let rt = resolve_type(d.ftype.get(i), new_generics(), d, 1)
+        let rt = resolve_type(d.ftype.get(i), d.fgenerics.get(i), d, 1)
         if rt.cls == ty_unknown {
             refuse("a `struct` field type this slice cannot resolve")
         }
