@@ -1219,9 +1219,9 @@ driver's message named the `const` declaration in statement position - and
 `same` after, and the whole-corpus sweep reads `842 of 872 fixtures
 byte-identical to stage-0, 7 permitted to differ (0 of them unstable, goal #69),
 23 refused cleanly` on the tree the landing was measured on (one fewer refusal,
-same agreements). The merged tree measures `844 of 872 ... 5 permitted to
-differ ... 23 refused cleanly`: the two extra agreements are other landings
-that came in with main, not this one.
+same agreements). The merged tree at this commit measures `849 of 872
+fixtures byte-identical to stage-0, 0 permitted to differ, 23 refused cleanly`:
+the extra agreements are other landings that came in with main, not this one.
 pkg/harness/frontend_parity_const_stmt_test.go pins six spellings - typed,
 untyped, no initialiser, no trailing `;`, between two statements and in a nested
 block - each byte for byte against stage-0, with the E-PARSE-003 line at the

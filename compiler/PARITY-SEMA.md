@@ -1280,9 +1280,9 @@ had stage-0's `E-PARSE-003` and the driver's `undefined name N`.
 Measured with both sides built from the tree:
 
 ```
-whole-corpus MODE sema: 64 of 872 fixtures byte-identical to stage-0,
-0 permitted to differ, 785 refused by the analyzer, 23 refused by the parser,
-2m11.265s
+whole-corpus MODE sema: 71 of 872 fixtures byte-identical to stage-0,
+0 permitted to differ, 778 refused by the analyzer, 23 refused by the parser,
+2m12.476s
 ```
 
 `test_const_item_local.kova` and `test_for_expr_loop_position.kova` are the two
