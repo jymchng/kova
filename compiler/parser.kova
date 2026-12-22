@@ -2727,13 +2727,7 @@ fn parse_try_stmt() -> ast::Stmt {
     })
 }
 
-fn parse_with_binding() -> ast::WithBinding {
-    let bt = ps_pos
-    let mut is_mut: bool = false
-    if at("mut") {
-        is_mut = true
-        bump()
-    }
+fn parse_with_binding(bt: i64, is_mut: bool) -> ast::WithBinding {
     let nt = expect_ident()
     let nm = text_of(nt)
     expect("=")
@@ -2746,16 +2740,56 @@ fn parse_with_binding() -> ast::WithBinding {
     }
 }
 
+// with_diag writes one `d` line of the protocol for a `with` the parser can
+// still build a node for, the way sema::emit does for the analyzer.
+//
+// Stage-0 reports these from pkg/parser and recovers, so the AST is still
+// produced and the block is still printed -- but a block without the
+// diagnostic would differ from stage-0's on the @DIAG line alone, which is
+// exactly the residue test_with_no_binding.kova measured. Only the messages
+// below are reproduced; every other recoverable parse error is still refused,
+// because a wrong diagnostic is worse than none.
+fn with_diag(sp: ast::Span, msg: &str) {
+    dumpio::put("d ")
+    dumpio::put(ast::EWithParse)
+    dumpio::put(" ")
+    dumpio::span(sp)
+    dumpio::put(" ")
+    dumpio::desc(msg)
+    dumpio::put("\n")
+}
+
 fn parse_with_stmt() -> ast::Stmt {
     let start = ps_pos
     expect("with")
     let mut binds: Vec<ast::WithBinding> = new_with_binds()
-    while at("IDENT") || at("mut") {
-        binds.push(parse_with_binding())
-        if at(",") {
+    let mut go: bool = true
+    while go {
+        let bt = ps_pos
+        let mut is_mut: bool = false
+        if at("mut") {
+            is_mut = true
             bump()
+        }
+        if !at("IDENT") {
+            // pkg/parser reports this at the token it stopped on and then
+            // parses the block anyway, so one mistake yields one diagnostic.
+            if binds.len() == 0 {
+                with_diag(tok_span(ps_pos), "a `with` statement needs at least one resource binding: `with f = open(..) { .. }`")
+            } else {
+                // A dangling binding after `,` needs stage-0's
+                // tokenDescription, which this parser has no spelling of;
+                // refuse rather than print a diagnostic that might differ.
+                refuse("a `with` binding that does not name its resource")
+            }
+            go = false
         } else {
-            break
+            binds.push(parse_with_binding(bt, is_mut))
+            if at(",") {
+                bump()
+            } else {
+                go = false
+            }
         }
     }
     let body = parse_block()

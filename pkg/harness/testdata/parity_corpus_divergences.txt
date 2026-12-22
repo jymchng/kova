@@ -115,4 +115,4 @@
 # KwSelf/KwSelfType arm builds the node with tok.Span -- the `Self` token alone.
 # The head now takes its own token's span (a non-keyword head keeps the whole
 # path), and pkg/harness/frontend_parity_self_assoc_test.go pins both spellings.
-tests/integration/test_with_no_binding.kova
+
