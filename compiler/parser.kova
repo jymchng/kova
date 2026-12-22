@@ -45,6 +45,7 @@
 mod lexer;
 mod ast;
 mod litdec;
+mod dumpio;
 
 use std::io;
 
@@ -88,6 +89,29 @@ fn refuse(what: &str) {
     m = m + "; see compiler/PARITY.md"
     io::eprintln(m)
     exit(2)
+}
+
+// ---- diagnostics ----
+
+// diag records one parser diagnostic in the protocol's @DIAG form:
+//
+//	d <CODE> <sl>:<sc>-<el>:<ec>@<so>-<eo> "<escaped message>"
+//
+// It writes into dumpio's buffer, the same sink the driver's other protocol
+// text goes through: main.kova stashes the parser's lines before it dumps the
+// AST and puts them back after the @DIAG header, so a diagnostic always lands
+// in the section it belongs to. Only a diagnostic this parser can reproduce
+// exactly is recorded - stage-0 recovers from malformed input and rebuilds
+// nodes, and this parser still refuses those rather than print a diagnostic
+// without the tree that goes with it.
+fn diag(code: ast::Code, sp: ast::Span, msg: &str) {
+    dumpio::put("d ")
+    dumpio::put(code)
+    dumpio::put(" ")
+    dumpio::span(sp)
+    dumpio::put(" ")
+    dumpio::desc(msg)
+    dumpio::put("\n")
 }
 
 // ---- nesting depth ----
@@ -4447,13 +4471,17 @@ fn loop_stmt_base(s: ast::Stmt) -> ast::Base {
 // stage-0 parses the loop anyway - its body is still parsed, so a syntax error
 // inside it is still reported - and wraps it in a block expression whose base is
 // the loop's own span, reporting E-EXPR-EMPTY at the loop instead of leaving the
-// reader with "expected expression". Only the shape is reproduced below: the
-// diagnostic belongs to the @DIAG half of the protocol, which this front end does
-// not emit yet, so a file whose only problem is this one diverges on @DIAG rather
-// than on the AST.
+// reader with "expected expression". The shape and the diagnostic are both
+// reproduced: the AST is the loop wrapped in a one-statement block, and the
+// diagnostic is recorded at the keyword's own token span with stage-0's message.
 fn loop_expr() -> ast::Expr {
+    let start = ps_pos
     let s = parse_stmt()
     let lb = loop_stmt_base(s)
+    let mut msg: String = "a `"
+    msg = msg + kd(start)
+    msg = msg + "` may run zero times, so it has no value here; a `for` expression collects one element per iteration"
+    diag(ast::EExprEmpty, tok_span(start), msg)
     return ast::Expr::BlockExpr(ast::BlockExpr {
         base: lb,
         block: one_block(ast::Block { base: lb, stmts: one_stmt(s) }),
