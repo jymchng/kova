@@ -56,8 +56,10 @@
 // rather than `E-MOD-NOTFOUND` for the reason the module-path section records;
 // a return value whose type the slice cannot see or a declared return type it
 // cannot resolve, `use`/`mod`-qualified paths, generics, type annotations (a
-// type reference is its own resolution problem), struct/enum/trait/impl/const/
-// static/type items, patterns other than a plain identifier binding, `match`,
+// type reference is its own resolution problem), struct/enum/trait/const/
+// static/type items, an `impl` the slice cannot decide (a trait impl, generics,
+// a where clause, attributes, associated types), patterns other than a plain
+// identifier binding, `match`,
 // `for`, `loop`, closures, field and index accesses, turbofish lists, and any
 // call whose arity or callee shape a later slice will have to check. The
 // boundaries above are refusals rather than rules because an empty `@DIAG` body
@@ -2785,7 +2787,7 @@ fn walk_stmt(s: ast::Stmt, names: Scope, fns: Fns, d: Decls, ret: i64) -> Scope 
     }
 }
 
-fn walk_fn(f: ast::FnDecl, fns: Fns, d: Decls) {
+fn walk_fn(f: ast::FnDecl, fns: Fns, d: Decls, self_ty: Vec[Ty]) {
     if f.is_extern {
         refuse("an extern declaration")
     }
@@ -2812,7 +2814,16 @@ fn walk_fn(f: ast::FnDecl, fns: Fns, d: Decls) {
     while i < f.params.len() {
         let p = f.params.get(i)
         if p.is_self || p.is_ref_self || p.is_mut_self {
-            refuse("a self parameter")
+            // A `self` receiver is only meaningful inside an `impl` method,
+            // where the caller passes the owner type down: the name `self`
+            // then resolves like any other binding.  A receiver on a free
+            // function has no owner to bind to, so it stays a refusal.
+            if self_ty.len() != 1 {
+                refuse("a self parameter")
+            }
+            scope = bind(scope, "self", self_ty.get(0))
+            i = i + 1
+            continue
         }
         if p.default.len() > 0 {
             refuse("a default parameter")
@@ -2835,6 +2846,43 @@ fn walk_fn(f: ast::FnDecl, fns: Fns, d: Decls) {
         }
     }
     walk_body(f.body.get(0), scope, fns, d, ret)
+}
+
+// walk_impl analyzes one inherent `impl` block: its target type is resolved
+// once and each method is walked as an ordinary function whose receiver binds
+// `self` to that type.  The declaration's other parts each carry rules this
+// slice does not model, so they refuse by name rather than being skipped:
+// a trait impl (stage-0 resolves the trait and can report E-NAME-005 for one
+// that is not declared), generic parameters and where clauses (method
+// signatures would need them in scope), attributes (the decorator rules) and
+// associated types (trait bindings).
+fn walk_impl(n: ast::ImplDecl, fns: Fns, d: Decls) {
+    if n.attrs.len() > 0 {
+        refuse("an attributed `impl` block")
+    }
+    if n.trait_.len() > 0 {
+        refuse("an `impl` block for a trait")
+    }
+    if n.generics.len() > 0 {
+        refuse("a generic `impl` block")
+    }
+    if n.where_clauses.len() > 0 {
+        refuse("a where clause")
+    }
+    if n.assoc_types.len() > 0 {
+        refuse("an associated type in an `impl` block")
+    }
+    if n.type_.len() != 1 {
+        refuse("an `impl` block without a target type")
+    }
+    let owner = resolve_type(n.type_.get(0), new_generics(), d, 1)
+    let mut self_ty: Vec[Ty] = Vec::new[Ty]()
+    self_ty.push(owner)
+    let mut i: i64 = 0
+    while i < n.methods.len() {
+        walk_fn(n.methods.get(i), fns, d, self_ty)
+        i = i + 1
+    }
 }
 
 // ---- the declaration passes ----
@@ -3682,7 +3730,7 @@ fn analyze_items(items: Vec[ast::Item], path: String, ctx: ModCtx) {
         let it = items.get(i)
         match it {
             ast::Item::FnDecl(n) => {
-                walk_fn(n, fns, d)
+                walk_fn(n, fns, d, Vec::new[Ty]())
             }
             ast::Item::UseDecl(n) => {
                 // An import is checked for existence, never accepted unchecked
@@ -3706,7 +3754,7 @@ fn analyze_items(items: Vec[ast::Item], path: String, ctx: ModCtx) {
                 refuse("a `trait` declaration")
             }
             ast::Item::ImplDecl(n) => {
-                refuse("an `impl` block")
+                walk_impl(n, fns, d)
             }
             ast::Item::ModDecl(n) => {
                 if str_in(modnames, n.name[0..byte_len(n.name)]) {
