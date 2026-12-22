@@ -105,12 +105,12 @@ built from the same format strings.
 
 This half is mostly unwritten: the Kova parser refuses a construct it cannot
 reproduce rather than printing a rebuilt node without its diagnostic. The one
-entry it does reproduce is E-NAME-008, for a `use` path written with the
-retired `crate::` root prefix: `pkg/parser` reports it, rebuilds the path and
+entry it does reproduce is for a `use` path written with the
+retired `crate::` root prefix (E-NAME-008): `pkg/parser` rebuilds the path and
 keeps going, so `compiler/parser.kova` records the same entry (same code, the
 head segment's span, the same message) and continues too. A file with any other
-diagnostic is still refused, and `compiler/PARITY.md`'s staged-state notes say
-so where they describe it.
+diagnostic is still refused, and this file's staged-state notes say so where
+they describe it.
 
 ## Escaping
 

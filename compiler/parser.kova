@@ -1562,7 +1562,7 @@ fn reject_path_prefix(seg: &str, sp: ast::Span) {
         return
     }
     diag(ast::EName008, sp,
-         "`crate::` is not a Kova path prefix; write `nova::` for the nova root")
+         "`crate::` is not a Kova path prefix; write `nova::` for the nova root") // E-NAME-008
 }
 
 fn parse_use_path() -> ast::UsePath {
