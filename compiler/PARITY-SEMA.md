@@ -703,8 +703,9 @@ $ printf 'MODE sema\n.../dupdecl.kova\n' | semadump   # struct S { a: i32, a: i3
 ```
 
 The duplicate-field rule stage-0 does carry is on a *construction literal*, and
-the slice does not model a struct literal yet, so that program is refused by name
-(`a struct literal`, exit 2 naming this file) instead of being checked:
+the slice now models the literal for a struct this file declares (see the
+struct-literal section at the end), so that program is checked rather than
+refused:
 
 ```
 $ printf 'MODE sema\n.../duplit.kova\n' | semadump    # let s = S { a: 1, a: 2 };
@@ -1212,9 +1213,11 @@ Construction and patterns are still outside the slice, and each refuses at its
 own named arm rather than being guessed at: `E::V(args)` is `a call through a
 qualified name or a type-argument list` (or `a call to a type or variant
 constructor` for the bare `V(args)` form), a variant pattern is reached through
-`a `match` statement` (or `this pattern`), a struct variant literal is `a struct
-literal`. Generic enums, discriminants and variant fields with defaults or
-attributes keep their own refusal arms. On the self-sema run over
+`a `match` statement` (or `this pattern`), and a struct variant literal is
+checked field by field (unknown, repeated and missing fields are E-ENUM-014,
+E-ENUM-015 and E-ENUM-016 - see the struct-literal section at the end). Generic
+enums, discriminants and variant fields with defaults or attributes keep their
+own refusal arms. On the self-sema run over
 `compiler/*.kova`, the first refusal after this construct is `a module-qualified
 type`.
 
@@ -1246,7 +1249,7 @@ and the 84 fixtures are accounted for, one per outcome (the count is what
 | same | 1 | `tests/integration/user_nested_mod/utils/mod.kova`, a clean tree |
 | refuse: module import cycle | 24 | `a module import cycle` |
 | refuse: qualified name | 24 | `a call through a qualified name or a type-argument list` |
-| refuse: other construct | 19 | the next arm the slice does not model (struct literal, field access, trait, f-string, array literal, enum payload, generic struct, extern, static mut, bare `str`, default parameter, macro) |
+| refuse: other construct | 19 | the next arm the slice does not model (field access, trait, f-string, array literal, enum payload, generic struct, extern, static mut, bare `str`, default parameter, macro; a struct literal is modelled now) |
 | refuse: module graph | 10 | 4 `a `mod` declaration whose file is not found`, 4 `a diagnostic in a module this slice loaded`, 1 `a duplicate module name`, 1 `a module file that cannot be read` |
 | refuse: type path or use | 6 | 2 `use` group, 1 `use` alias, 1 `use` path not rooted at `std`, 1 `use` glob, 1 qualified type path |
 
@@ -1317,9 +1320,11 @@ Construction and patterns are still outside the slice, and each refuses at its
 own named arm rather than being guessed at: `E::V(args)` is `a call through a
 qualified name or a type-argument list` (or `a call to a type or variant
 constructor` for the bare `V(args)` form), a variant pattern is reached through
-`a `match` statement` (or `this pattern`), a struct variant literal is `a struct
-literal`. Generic enums, discriminants and variant fields with defaults or
-attributes keep their own refusal arms. On the self-sema run over
+`a `match` statement` (or `this pattern`), and a struct variant literal is
+checked field by field (unknown, repeated and missing fields are E-ENUM-014,
+E-ENUM-015 and E-ENUM-016 - see the struct-literal section at the end). Generic
+enums, discriminants and variant fields with defaults or attributes keep their
+own refusal arms. On the self-sema run over
 `compiler/*.kova`, the first refusal after this construct is `a module-qualified
 type`.
 
@@ -1423,3 +1428,61 @@ ok  github.com/kova/kova-compiler/pkg/harness 53.485s
 ```
 
 
+### A struct literal: fields against the declaration (measured)
+
+`ast::Expr::StructLit` was refused as `a struct literal`, the arm 39 fixtures
+carried at `8041734` (22 stage-0 accepts, 17 rejects). It is now checked the
+way `pkg/sema/checker_calls.go`'s `checkStructLit` checks it: the type path is
+resolved against this file's declarations, every named field must exist on the
+struct (`E-CALL-095 no field x on S`), may be given once (`E-ARCH-FIELD`), its
+value is walked and compared with the declared field type (the annotated
+literal-fit rule, `E-TYPE-001`, and the assignment verdict, `E-CALL-110`), and
+a field the literal omits is `E-ARCH-MISSING` - this slice refuses a field with
+a default, so every omitted field here is required. A duplicate or unknown
+field suppresses the missing-field filling exactly as stage-0 does (one
+mistake, one diagnostic).
+
+The same `ast.StructLit` node is how the parser spells a struct-variant
+literal (`Shape::Rect { w: 1 }`), so that half is checked too, against the
+payload fields `Decls` already records: `E-ENUM-014` for an unknown field,
+`E-ENUM-015` for a repeated one, `E-ENUM-016` for an omitted one, and the same
+value check per field.
+
+Everything the rule cannot decide refuses by name rather than resolving to a
+plausible type: a module-qualified literal path, `Self`, a variant this slice
+cannot see, a type-argument list, a struct the file does not declare, and a
+field value whose type the slice cannot see.
+
+Measured on the corpus, both sides rebuilt from the tree:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=778, refuse-parser=23, same=71
+         positives: same=42 diverge=0 refused=502
+         negatives: same=29 diverge=0 refused=299
+         arm `a struct literal`: 22 pos + 17 neg = 39
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=775, refuse-parser=23, same=74
+         positives: same=42 diverge=0 refused=502
+         negatives: same=32 diverge=0 refused=296
+         arm `a struct literal`: 0
+```
+
+`diverge` stays 0 on both halves: no fixture that was compared got worse. The
+39 fixtures stop at these arms instead - 8 at a field access, 6 at a return
+value the slice cannot see, 4 at an interpolated f-string, 4 at a reference
+expression, 3 at a `match` statement, 3 at a pattern, 2 at an assignment to a
+place other than a name, 2 at a module-qualified literal, 1 each at a
+byte-string literal, an unmeasured call argument, a closure and a `Self`
+literal - and 3 now agree with stage-0 byte for byte: the three
+`test_enum_struct_variant_{duplicate,missing,unknown}_field.kova` fixtures,
+each of which is a payload declaration plus one variant literal and nothing
+else the slice cannot see.
+
+The sweep:
+
+```
+whole-corpus MODE sema: 74 of 872 fixtures byte-identical to stage-0, 0
+permitted to differ, 775 refused by the analyzer, 23 refused by the parser
+ok  github.com/kova/kova-compiler/pkg/harness
+```
