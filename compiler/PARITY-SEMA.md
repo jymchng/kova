@@ -179,6 +179,13 @@ types and enum payloads it prints `73 / 0 / 776 / 23`. The branch's two were
 `tests/integration/test_module_imports_duplicate.kova` (a qualified path
 through an import), with no new divergence.
 
+The `loop` landing ("A `loop` statement: the body is walked") prints
+`74 / 0 / 781 / 17` both before and after: the `a `loop`` arm (15 fixtures, all
+accepted by stage-0) is gone, but every one of those fixtures then meets a
+`a method call` or a `a `match` statement` arm, so no file becomes fully
+accepted. The counts are unchanged because the arm moved, not because it was
+answered - the histogram now names the next slice.
+
 (The corpus was 870 files for every measurement before `fbd1f9c`; the two
 fixtures that commit added, `test_rc_element_read_copy.kova` and
 `test_rc_vec_pop_transfer.kova`, are the difference, and both are refused by the
@@ -775,6 +782,29 @@ The permit-list is empty for the first time.
 `tests/integration/test_generic_ctor_ambiguous.kova`, its only name, now
 refuses as `a call to a type or variant constructor` instead of printing
 `E-CALL-114 unknown function` where stage-0 prints `E-CTOR-002`.
+
+### A `loop` statement: the body is walked
+
+`walk_stmt` refused `ast::Stmt::LoopStmt` outright (`a `loop``). It now walks the
+body block in a nested scope, exactly as it walks any block: the bindings a
+`loop` body introduces do not leak past it, and every rule inside the body
+applies unchanged. An empty body slot is left alone rather than guessed at.
+
+Measured with both sides rebuilt from the tree:
+
+| | before | after |
+| --- | --- | --- |
+| the `a `loop`` refusal arm | 15 (15 pos, 0 neg) | 0 |
+| `same` | 74 | 74 |
+| `diverge` | 0 | 0 |
+| `refuse-analyzer` | 781 | 781 |
+| `refuse-parser` | 17 | 17 |
+
+`same` does not move, and the reason is measured rather than assumed: every one
+of the 15 fixtures is a read-line loop whose body calls a method
+(`r.is_err()`, `opt.is_none()`, `r.unwrap()`) or runs a `match` statement, so
+each moves to `a method call` (13) or `a `match` statement` (2). Those are
+separate arms with their own rules; the `loop` itself no longer gates them.
 
 ### The prelude constructors: one rule modelled, the rest refused
 

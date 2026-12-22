@@ -60,7 +60,7 @@
 // static/type items, an `impl` the slice cannot decide (a trait impl, generics,
 // a where clause, attributes, associated types), patterns other than a plain
 // identifier binding, `match`,
-// `for`, `loop`, closures, field and index accesses, turbofish lists, and any
+// `for`, closures, field and index accesses, turbofish lists, and any
 // call whose arity or callee shape a later slice will have to check. The
 // boundaries above are refusals rather than rules because an empty `@DIAG` body
 // for an import the analyzer never resolved, or for a return value it never
@@ -2919,7 +2919,12 @@ fn walk_stmt(s: ast::Stmt, names: Scope, fns: Fns, d: Decls, ret: i64) -> Scope 
             refuse("a `for` loop")
         }
         ast::Stmt::LoopStmt(n) => {
-            refuse("a `loop`")
+            // A `loop`'s body is a block, so it is walked in a nested scope
+            // (bindings do not leak out) with the same rules as any block.
+            if n.body.len() == 1 {
+                walk_block(n.body.get(0), names, fns, d, ret)
+            }
+            return names
         }
         ast::Stmt::BreakStmt(n) => {
             refuse("`break`")
