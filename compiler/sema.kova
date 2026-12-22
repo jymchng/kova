@@ -551,6 +551,21 @@ fn is_numeric_ty(t: Ty) -> bool {
     return false
 }
 
+// displayable reports whether an f-string interpolation of this type has a
+// text form the slice can vouch for: the builtin scalars stage-0 displays.
+// A declared type may implement Display through a trait/impl the slice does
+// not model, so anything else is refused at the f-string rather than
+// accepted.
+fn displayable(t: Ty) -> bool {
+    if is_string_ty(t) || is_numeric_ty(t) {
+        return true
+    }
+    if t.cls == ty_bool || t.cls == ty_char {
+        return true
+    }
+    return false
+}
+
 // int_bits and int_signed read the width and the sign out of the type's own
 // name, which is the spelling both sides already agree on (`u32`, `isize`).
 // A width of 0 means the name is no integer this slice knows.
@@ -3448,6 +3463,14 @@ fn walk_expr(e: ast::Expr, names: Scope, fns: Fns, d: Decls, ret: i64) {
                         refuse("an f-string interpolation without one expression")
                     }
                     walk_expr(part.expr.get(0), names, fns, d, ret)
+                    // checkInterpFormat also asks whether the value has a text
+                    // form at all (E-FMT-DISPLAY for a type with no Display).
+                    // Which types implement it is a rule this slice does not
+                    // model, so a type outside the builtin display set refuses
+                    // by name rather than being accepted silently.
+                    if !displayable(ty_of_expr(part.expr.get(0), names, fns, d)) {
+                        refuse("an f-string interpolation of a type this slice cannot display")
+                    }
                 }
                 i = i + 1
             }
