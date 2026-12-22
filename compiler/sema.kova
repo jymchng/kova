@@ -1521,7 +1521,8 @@ fn method_call_ty(n: ast::MethodCallExpr, sc: Scope, fns: Fns) -> Ty {
 
 // ty_of_expr is the type of an expression, as far as this slice can see it: a
 // bound name, a literal (with its suffix, which is the type it declares), a
-// unary operator, a binary expression and a call to a function of this file.
+// unary operator, a binary expression, a call to a function of this file and a
+// tuple literal (its element types, which carry its arity).
 // Everything else is `ty_none`, and each rule that reads a type refuses on an
 // unknown rather than printing a message with a placeholder in it.
 fn ty_of_expr(e: ast::Expr, sc: Scope, fns: Fns) -> Ty {
@@ -1595,6 +1596,9 @@ fn ty_of_expr(e: ast::Expr, sc: Scope, fns: Fns) -> Ty {
         }
         ast::Expr::MethodCallExpr(n) => {
             return method_call_ty(n, sc, fns)
+        }
+        ast::Expr::TupleLit(n) => {
+            return tuple_ty(n, sc, fns)
         }
         _ => {
             return ty_none()
@@ -1751,6 +1755,30 @@ fn bind_closure(c: ast::ClosureExpr, names: Scope, target: ast::Pattern, d: Decl
         }
     }
     return sc
+}
+// tuple_ty is a tuple literal's type: its element types in order, which carries
+// both the arity and the spelling stage-0 prints ("(i32, i64)"). An element whose
+// type this slice cannot see makes the whole type unknown, so the caller refuses
+// by name rather than inventing a member. A one-element tuple (`(x,)`) is refused
+// here: its type is the one-element tuple type resolve_type already refuses.
+fn tuple_ty(n: ast::TupleLit, sc: Scope, fns: Fns) -> Ty {
+    if n.elems.len() == 1 {
+        refuse("a one-element tuple literal")
+    }
+    let mut parts: Vec[String] = Vec::new[String]()
+    let mut i: i64 = 0
+    while i < n.elems.len() {
+        let t = ty_of_expr(n.elems.get(i), sc, fns)
+        if t.cls == ty_unknown {
+            return ty_none()
+        }
+        parts.push(ty_name(t))
+        i = i + 1
+    }
+    let mut s: String = "("
+    s = s + join_types(parts)
+    s = s + ")"
+    return ty_make(ty_other, s)
 }
 
 // ---- a declared return type ----
@@ -2845,7 +2873,11 @@ fn walk_expr(e: ast::Expr, names: Scope, fns: Fns, d: Decls, ret: i64) {
             refuse("a struct literal")
         }
         ast::Expr::TupleLit(n) => {
-            refuse("a tuple literal")
+            let mut i: i64 = 0
+            while i < n.elems.len() {
+                walk_expr(n.elems.get(i), names, fns, d, ret)
+                i = i + 1
+            }
         }
         ast::Expr::ArrayLit(n) => {
             refuse("an array literal")

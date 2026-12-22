@@ -154,22 +154,27 @@ The Kova side is `compiler/main.kova` in `MODE sema`, and
 the file, the line and the diagnostic.
 
 Measured by that test (`go test ./pkg/harness -run
-TestSemaParityWholeCorpus -v`), over all 872 fixtures, on top of `06f587e` with
-the constructor rule of "The prelude constructors" below:
+TestSemaParityWholeCorpus -v`), over all 872 fixtures, on top of `8041734` with
+the tuple-literal rule of "The tuple literal" below:
 
 ```
-whole-corpus MODE sema: 62 of 872 fixtures byte-identical to stage-0,
-0 permitted to differ, 786 refused by the analyzer, 24 refused by the parser,
-44.507s; every listed name still diverges
+whole-corpus MODE sema: 71 of 872 fixtures byte-identical to stage-0,
+0 permitted to differ, 778 refused by the analyzer, 23 refused by the parser,
+2m20.588s; every listed name still diverges
 ```
 
-At `a791c9d` the same sweep printed `61 / 0 / 787 / 24` (`46.082s`) and at
-`06f587e`, a prose-only change to this document, the same four counts in
-`48.404s`, so the classification is a property of the slice and only the wall
-clock moved. The constructor rule is the first one since `a791c9d` to replace a
-*refusal* with an answer, and it does it on the negative side: one fixture
+The same sweep at `8041734` without the tuple rule prints the same four counts
+(`71 / 0 / 778 / 23`): the rule removes a refusal arm without turning any file
+into an accepted one, and "The tuple literal" below records why.
+
+Earlier measurements of this block quote `62 / 0 / 786 / 24` (`06f587e`) and
+`61 / 0 / 787 / 24` (`a791c9d`). The constructor rule of "The prelude
+constructors" is the first one since `a791c9d` to replace a *refusal* with an
+answer, and it does it on the negative side: one fixture
 (`test_generic_ctor_ambiguous`) stops being refused by the analyzer and starts
-agreeing, which is the `787 -> 786` and the `61 -> 62` in the two blocks.
+agreeing, which is the `787 -> 786` and the `61 -> 62` in the two blocks. The
+`62 -> 71` since then is other cards landing on `main`; the parser's refusal
+count moved from 24 to 23 for the same reason.
 
 The `use`-tree landing (a group and an alias resolved, see "The group and alias
 half of a `use` tree") moves the sweep again: the branch alone measured
@@ -198,11 +203,11 @@ assignment rule (`E-TYPE-044`), the constructor's ambiguity rule (`E-CTOR-002`)
 and the declared-return-type boundary
 (`E-TYPE-001`, `E-TYPE-015`) - seventeen of the twenty-four codes catalogued in
 the count section below, the other seven arriving with the `match` rules under
-"Measured: `match` arms, guards and patterns" - for the slice those 62
+"Measured: `match` arms, guards and patterns" - for the slice those 71
 non-refused fixtures use, and refuses the
-rest rather than printing an empty `@DIAG` body it did not earn: 786 files hit a
+rest rather than printing an empty `@DIAG` body it did not earn: 778 files hit a
 construct `compiler/sema.kova`
-does not model, and 24 are outside the Kova *parser* (`compiler/PARITY.md`) and
+does not model, and 23 are outside the Kova *parser* (`compiler/PARITY.md`) and
 never reach semantic analysis at all. Both refusals are exit 2 with no block on
 stdout, and the test fails if the message stops naming one of the two contract
 documents.
@@ -783,6 +788,44 @@ The permit-list is empty for the first time.
 `tests/integration/test_generic_ctor_ambiguous.kova`, its only name, now
 refuses as `a call to a type or variant constructor` instead of printing
 `E-CALL-114 unknown function` where stage-0 prints `E-CTOR-002`.
+
+### The tuple literal (measured)
+
+`walk_expr` has one arm per AST variant, and `ast::Expr::TupleLit` was refused
+(`a tuple literal`). It is now walked element by element, and `ty_of_expr`
+answers its type as the tuple of its element types (`tuple_ty`), which carries
+both the arity and the spelling stage-0 prints -- `(i32, i64)`. An element whose
+type the slice cannot see makes the whole type unknown, and a one-element
+literal (`(x,)`) is refused by name, because the one-element tuple *type* is
+already refused by `resolve_type`.
+
+Measured with both sides rebuilt from the tree, over the 872 fixtures:
+
+| | before | after |
+| --- | --- | --- |
+| the `a tuple literal` refusal arm | 15 (8 pos, 7 neg) | 0 |
+| `same` | 71 | 71 |
+| `diverge` | 0 | 0 |
+| `refuse-analyzer` | 778 | 778 |
+| `refuse-parser` | 23 | 23 |
+
+`same` does not move, and that is a measurement rather than a regression: each
+of the 15 fixtures meets another named refusal after its first tuple literal, so
+none of them becomes fully accepted. The arm each one lands in next:
+
+| fixture | next refusal |
+| --- | --- |
+| `test_match_or_divergent_bindings`, `test_match_or_patterns` | a `match` expression |
+| `test_tuple_pattern_arity`, `test_tuple_pattern_rest` | a `match` statement |
+| `test_tuple_nested_field`, `test_unit_in_aggregate`, `test_unpack_swap`, `test_unpack_tuple` | a declared return type the slice cannot resolve |
+| `test_unpack_arity`, `test_unpack_dup`, `test_unpack_wildcard` | this pattern |
+| `test_int_literal_tuple_element_range`, `test_tuple_element_type_mismatch`, `test_tuple_literal_annotated` | an assignment this slice has not measured |
+| `test_tuple_nested_field_range` | a tuple-field access |
+
+So the next fixture that can move `same` is behind one of those arms -- the
+tuple-field access, tuple patterns, the tuple return type or the annotated tuple
+assignment -- not behind another tuple-literal rule. This landing removes the
+arm; the refusal histogram now points at the real next slice.
 
 ### The prelude constructors: one rule modelled, the rest refused
 
