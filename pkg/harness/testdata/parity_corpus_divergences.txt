@@ -37,7 +37,7 @@
 #     | grep -c '^[^#].*\.kova$'
 #
 # prints for it. Nine of the 16 now agree with stage-0 (each measured on its own
-# path through both sides) and are pruned here, leaving the 7 below. They shared
+# path through both sides) and are pruned here, leaving 7 names. They shared
 # one root cause, worth recording because it was not a parser difference at all:
 # `gc_alloc` (std/runtime/gc.kova) handed back uninitialised `malloc` memory
 # while `gc_child_count` walks a strided payload by *capacity* (`size / stride`),
@@ -93,6 +93,22 @@
 # same=842 diverge=6 refused=24, against same=841 diverge=7 refused=24 before it.
 # pkg/harness/frontend_parity_u64_overflow_test.go pins the block, and the UVal,
 # Big, span and diagnostic lines by name.
+# One more was pruned, and again because it started agreeing rather than by hand:
+# tests/integration/use_nova_prefix_rejected/main.kova. compiler/parser.kova now
+# reproduces pkg/parser's E-NAME-008 entry for a `use` path written with the
+# retired `crate::` root prefix -- same code, the head segment's span, the same
+# message -- in its @DIAG section instead of leaving that section empty, so the
+# whole MODE both block is byte-identical. The sweep that measured it (adbf3f2
+# plus that change, both sides built from the tree) printed:
+#
+#   whole-corpus MODE both: 842 of 872 fixtures byte-identical to stage-0, 6
+#   permitted to differ (0 of them unstable, goal #69), 24 refused cleanly, 25
+#   driver rounds (0 retried after an intermittent exit), 1.84s; 1 measured name
+#   now agrees - progress, not a failure - prune it:
+#   #
+# The fixture total moved from the 869 above because the corpus grew, so the
+# agreeing count is 842 rather than 838.
+#
 # tests/integration/test_self_assoc_path.kova left this list by prune as well.
 # Its divergence was the Ident base of a `Self::` path: compiler/parser.kova's
 # parse_path_expr covered the whole path with spanFrom, while stage-0's
@@ -100,4 +116,3 @@
 # The head now takes its own token's span (a non-keyword head keeps the whole
 # path), and pkg/harness/frontend_parity_self_assoc_test.go pins both spellings.
 tests/integration/test_with_no_binding.kova
-tests/integration/use_nova_prefix_rejected/main.kova

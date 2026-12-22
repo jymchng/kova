@@ -1584,10 +1584,28 @@ fn use_segment() -> String {
     return ""
 }
 
+// reject_path_prefix reproduces pkg/parser's rejectPathPrefix: `crate` is the
+// one spelling Kova used to accept as a path root and no longer does. It is an
+// ordinary identifier rather than a keyword, which is what lets a program write
+// it and the parser answer with a diagnostic naming the replacement. Called on
+// the *head* segment only: a later `crate` segment is an ordinary module name.
+fn reject_path_prefix(seg: &str, sp: ast::Span) {
+    if !ttext(seg, "crate") {
+        return
+    }
+    diag(ast::EName008, sp,
+         "`crate::` is not a Kova path prefix; write `nova::` for the nova root") // E-NAME-008
+}
+
 fn parse_use_path() -> ast::UsePath {
     let start_i = ps_pos
     let mut parts: Vec<String> = new_strings()
-    parts.push(use_segment())
+    let head_i = ps_pos
+    let head = use_segment()
+    // The first segment is a path *head*, so it is where a retired root prefix
+    // is reported (pkg/parser's parseUsePath calls rejectPathPrefix there).
+    reject_path_prefix(head, tok_span(head_i))
+    parts.push(head)
     let mut glob: bool = false
     let mut group: Vec<ast::UsePath> = new_use_paths()
     while at("::") {
