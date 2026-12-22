@@ -103,6 +103,15 @@ One line per entry of stage-0's `diagnostics.Bag`, in bag order. The Kova front
 end must produce the same codes, spans and message text, so the messages are
 built from the same format strings.
 
+This half is mostly unwritten: the Kova parser refuses a construct it cannot
+reproduce rather than printing a rebuilt node without its diagnostic. The one
+entry it does reproduce is E-NAME-008, for a `use` path written with the
+retired `crate::` root prefix: `pkg/parser` reports it, rebuilds the path and
+keeps going, so `compiler/parser.kova` records the same entry (same code, the
+head segment's span, the same message) and continues too. A file with any other
+diagnostic is still refused, and `compiler/PARITY.md`'s staged-state notes say
+so where they describe it.
+
 ## Escaping
 
 Strings (token values and diagnostic messages) are printed between `"` and `"`

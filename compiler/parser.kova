@@ -45,6 +45,7 @@
 mod lexer;
 mod ast;
 mod litdec;
+mod dumpio;
 
 use std::io;
 
@@ -88,6 +89,29 @@ fn refuse(what: &str) {
     m = m + "; see compiler/PARITY.md"
     io::eprintln(m)
     exit(2)
+}
+
+// ---- diagnostics ----
+//
+// The @DIAG half of the protocol is stage-0's diagnostics.Bag, and a few
+// productions have to reproduce an entry in it rather than refuse: stage-0
+// reports the problem, rebuilds the node and keeps parsing, so the AST still
+// parses and only the diagnostic block would differ. Such a production records
+// its entry here, in bag order, through dumpio (the driver's text sink) and
+// parsing continues exactly where stage-0 continues.
+//
+// The text is written at parse time but belongs *after* the AST dump; main.kova
+// parks it with dumpio::stash before dumping and unstashes it under @DIAG. A
+// file whose only problem is a recorded diagnostic therefore prints the same
+// block as stage-0 instead of exiting 2 with no block at all.
+fn diag(code: ast::Code, sp: ast::Span, msg: &str) {
+    dumpio::put("d ")
+    dumpio::put(code)
+    dumpio::put(" ")
+    dumpio::span(sp)
+    dumpio::put(" ")
+    dumpio::desc(msg)
+    dumpio::put("\n")
 }
 
 // ---- nesting depth ----
@@ -1528,10 +1552,28 @@ fn use_segment() -> String {
     return ""
 }
 
+// reject_path_prefix reproduces pkg/parser's rejectPathPrefix: `crate` is the
+// one spelling Kova used to accept as a path root and no longer does. It is an
+// ordinary identifier rather than a keyword, which is what lets a program write
+// it and the parser answer with a diagnostic naming the replacement. Called on
+// the *head* segment only: a later `crate` segment is an ordinary module name.
+fn reject_path_prefix(seg: &str, sp: ast::Span) {
+    if !ttext(seg, "crate") {
+        return
+    }
+    diag(ast::EName008, sp,
+         "`crate::` is not a Kova path prefix; write `nova::` for the nova root")
+}
+
 fn parse_use_path() -> ast::UsePath {
     let start_i = ps_pos
     let mut parts: Vec<String> = new_strings()
-    parts.push(use_segment())
+    let head_i = ps_pos
+    let head = use_segment()
+    // The first segment is a path *head*, so it is where a retired root prefix
+    // is reported (pkg/parser's parseUsePath calls rejectPathPrefix there).
+    reject_path_prefix(head, tok_span(head_i))
+    parts.push(head)
     let mut glob: bool = false
     let mut group: Vec<ast::UsePath> = new_use_paths()
     while at("::") {

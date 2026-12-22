@@ -110,10 +110,16 @@ fn emit_parsed(mode: i64, path: String, src: String) {
     let f = parser::parse_file(path)
     lexer::put("@AST\n")
     lexer::flush()
-    dumpio::reset()
+    // A diagnostic recorded while the tree was built belongs in the @DIAG
+    // section, after the dump, so its text is parked before the dumper reuses
+    // the buffer and put back once @DIAG is on the wire.
+    dumpio::stash()
     dump::dump_file(f)
     dumpio::flush()
     lexer::put("@DIAG\n")
+    lexer::flush()
+    dumpio::unstash()
+    dumpio::flush()
     lexer::put("@@END\n")
     lexer::flush()
 }
