@@ -3046,6 +3046,108 @@ fn walk_impl(n: ast::ImplDecl, fns: Fns, d: Decls, uses: Scope) {
 
 // ---- the declaration passes ----
 
+// ---- a `@derive` attribute ----
+//
+// `@derive(Debug, Clone, PartialEq)` is not a marker: pkg/meta generates an
+// impl block per trait into the same file and stage-0's sema checks it as
+// ordinary code (pkg/meta/derive.go). The generated shape is fixed:
+//
+//   Debug      fn debug(self) -> String     return f"S { x: {self.x}, .. }";
+//   Clone      fn clone(self) -> Self       return Self { x: self.x, .. };
+//   PartialEq  fn eq(self, other: Self)     return self.x == other.x && ..;
+//
+// so accepting a derive means asserting that code has no diagnostic. Two of
+// the three can be decided from the struct's field types: the Debug method
+// interpolates every field (a field type without a text form is E-FMT-DISPLAY)
+// and the PartialEq method compares every field with `==`. Clone only rebuilds
+// the struct field by field at the same types, so it has nothing to decide
+// beyond the declaration itself.
+//
+// A derive this slice cannot see is refused by name, never skipped: a
+// user-defined derive runs a macro to generate arbitrary code (E-META-001/004,
+// E-NAME-003 in the corpus), and an unknown name is E-META-011.
+
+// derive_trait_of classifies one `@derive` argument: 1 Debug, 2 Clone,
+// 3 PartialEq, 0 anything this slice does not model (a user derive, an unknown
+// name, or an argument that is no single-segment identifier).
+fn derive_trait_of(e: ast::Expr) -> i64 {
+    match e {
+        ast::Expr::Ident(n) => {
+            if !single_path(n) {
+                return 0
+            }
+            let nm = n.path.get(0)
+            let s = nm[0..byte_len(nm)]
+            if same(s, "Debug") {
+                return 1
+            }
+            if same(s, "Clone") {
+                return 2
+            }
+            if same(s, "PartialEq") {
+                return 3
+            }
+            return 0
+        }
+        _ => {
+            return 0
+        }
+    }
+}
+
+// field_text_form reports whether the Debug derive's f-string can interpolate a
+// field of this type. Only the scalar classes are known to have a text form; a
+// struct, an enum, a container or anything else refuses.
+fn field_text_form(t: Ty) -> bool {
+    if t.cls == ty_str || t.cls == ty_string {
+        return true
+    }
+    if t.cls == ty_int || t.cls == ty_int64 {
+        return true
+    }
+    if t.cls == ty_bool || t.cls == ty_char {
+        return true
+    }
+    return false
+}
+
+// field_comparable reports whether the PartialEq derive's `==` can compare a
+// field of this type. Floats are left out: their equality carries a warning
+// this slice does not model, and a wrong answer either way is worse than a
+// refusal.
+fn field_comparable(t: Ty) -> bool {
+    return field_text_form(t)
+}
+
+fn check_derive(attr: ast::Attribute, n: ast::StructDecl, d: Decls) {
+    if attr.args.len() > 0 {
+        refuse("a `@derive` with named arguments")
+    }
+    let mut i: i64 = 0
+    while i < attr.pos_args.len() {
+        let k = derive_trait_of(attr.pos_args.get(i))
+        if k == 0 {
+            refuse("a `@derive` of a trait this slice does not model")
+        }
+        let mut fi: i64 = 0
+        while fi < n.fields.len() {
+            let f = n.fields.get(fi)
+            if f.type_.len() != 1 {
+                refuse("a `struct` field without a declared type")
+            }
+            let ft = resolve_type(f.type_.get(0), new_generics(), d, 1)
+            if k == 1 && !field_text_form(ft) {
+                refuse("a `@derive(Debug)` whose field has no text form")
+            }
+            if k == 3 && !field_comparable(ft) {
+                refuse("a `@derive(PartialEq)` whose field is not comparable")
+            }
+            fi = fi + 1
+        }
+        i = i + 1
+    }
+}
+
 // decl_add_struct records one `struct` and its fields. A struct this slice
 // cannot model refuses *here* rather than at a use site, because a declaration
 // with an attribute, a default, a generic parameter or a where-clause carries
@@ -3056,8 +3158,19 @@ fn decl_add_struct(d: Decls, n: ast::StructDecl) -> Decls {
     if n.is_attribute {
         refuse("an attribute `struct`")
     }
-    if n.attrs.len() > 0 {
-        refuse("an attributed `struct` declaration")
+    // `@derive(Trait, ..)` is modelled for the derives whose generated impl
+    // this slice can prove silent (see check_derive); every other attribute
+    // still refuses, by name.
+    let mut ai: i64 = 0
+    while ai < n.attrs.len() {
+        let a = n.attrs.get(ai)
+        let an = a.name[0..byte_len(a.name)]
+        if same(an, "derive") {
+            check_derive(a, n, d)
+        } else {
+            refuse("an attributed `struct` declaration")
+        }
+        ai = ai + 1
     }
     if n.generics.len() > 0 {
         refuse("a generic `struct` declaration")
