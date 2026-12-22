@@ -51,8 +51,8 @@
 // Everything else is outside the slice and refuses: a `use` declaration whose
 // path the standard library alone cannot settle - one not rooted at `std` (a
 // sibling module, `crate`, `self`, `super`, `nova` need the project loader), or
-// one binding a name this slice does not track (an alias, a glob, a group), or
-// one naming a standard-library module that is not there, which stays a refusal
+// a glob, or one naming a standard-library module that is not there, which stays
+// a refusal
 // rather than `E-MOD-NOTFOUND` for the reason the module-path section records;
 // a return value whose type the slice cannot see or a declared return type it
 // cannot resolve, `use`/`mod`-qualified paths, generics, type annotations (a
@@ -379,6 +379,12 @@ const ty_int64: i64 = 8
 // `[T; N]`/`[T]`, a tuple, a function type, a generic parameter in scope.
 const ty_named: i64 = 9
 const ty_other: i64 = 10
+// A module imported by a `use` declaration, or an item it imports. They are
+// scope entries like any binding, so a later path can be read through them:
+// `use std::io as i; i::println(..)` has to know that `i` names the module `io`.
+// The two classes stay apart because only a module may qualify a path.
+const ty_module: i64 = 11
+const ty_import: i64 = 12
 
 struct Ty {
     cls: i64,
@@ -1083,6 +1089,20 @@ fn bind(sc: Scope, n: &str, ty: Ty) -> Scope {
     ot.push(ty_name(ty))
     oc.push(ty.cls)
     return Scope { names: out, tname: ot, tcls: oc }
+}
+
+// bind_scope appends every binding of `extra` to `sc`, in order. It is how the
+// file's imports join a function's parameter scope without a second scope type.
+fn bind_scope(sc: Scope, extra: Scope) -> Scope {
+    let mut out = sc
+    let mut i: i64 = 0
+    while i < extra.names.len() {
+        let n = extra.names.get(i)
+        out = bind(out, n[0..byte_len(n)],
+                   Ty { cls: extra.tcls.get(i), name: extra.tname.get(i) })
+        i = i + 1
+    }
+    return out
 }
 
 // binary_ty is the type of a binary expression, as far as this slice can see it.
@@ -1989,19 +2009,80 @@ fn mod_upto(parts: Vec[String], upto: i64) -> String {
     return s
 }
 
-// resolve_use_path checks one leaf of a use tree, accepting it only when the
-// standard-library module it names is one the generated table holds.
-fn resolve_use_path(p: ast::UsePath) {
-    if p.group.len() > 0 {
-        refuse("a `use` group")
-    }
+// resolve_use_member checks one member of a use tree, accepting it only when the
+// standard-library module it names is one the generated table holds. `prefix`
+// is the path the member inherits from the group it is written in, so
+// `use std::{io, fs};` reads its two members as `std::io` and `std::fs`.
+//
+// A group is resolved by resolving every member with the group's own path as
+// the prefix, which is exactly what the equivalent list of plain `use`
+// declarations would resolve: `use std::{io, fs};` is
+// `use std::io; use std::fs;`. A nested group inherits the concatenation, so
+// `use std::{io::{self, print}};` checks `std::io`, `std::io::print`.
+//
+// An alias binds the name after `as` instead of the last segment. The binding
+// is recorded in the returned scope (a module with ty_module, an item with
+// ty_import) so a later expression can resolve a path through it; the path
+// itself is resolved by the same rule an unaliased one is.
+fn resolve_use_member(sc: Scope, prefix: Vec[String],
+                      p: ast::UsePath) -> Scope {
     if p.glob {
         refuse("a `use` glob")
     }
-    if byte_len(p.alias) > 0 {
-        refuse("a `use` alias")
+    let full = use_full(prefix, p)
+    if p.group.len() > 0 {
+        let mut out = sc
+        let mut i: i64 = 0
+        while i < p.group.len() {
+            out = resolve_use_member(out, full, p.group.get(i))
+            i = i + 1
+        }
+        return out
     }
-    let parts = p.parts
+    // A `self` member names the module the prefix reached: `use std::{io, self}`
+    // imports `std::io` itself. Its segments are the prefix's, not prefix+self.
+    let mut parts = full
+    if p.parts.len() == 1 {
+        let only = p.parts.get(0)
+        if same(only[0..byte_len(only)], "self") {
+            parts = prefix
+        }
+    }
+    let module = resolve_std_path(parts)
+    let mut local: String = parts.get(parts.len() - 1)
+    if byte_len(p.alias) > 0 {
+        local = p.alias
+    }
+    let joined = mod_upto(parts, parts.len() as i64)
+    if same(module[0..byte_len(module)], joined[0..byte_len(joined)]) {
+        return bind(sc, local[0..byte_len(local)],
+                    Ty { cls: ty_module, name: module })
+    }
+    return bind(sc, local[0..byte_len(local)],
+                Ty { cls: ty_import, name: module })
+}
+
+// use_full joins a member's written segments onto the prefix it inherits.
+fn use_full(prefix: Vec[String], p: ast::UsePath) -> Vec[String] {
+    let mut out: Vec[String] = Vec::new[String]()
+    let mut i: i64 = 0
+    while i < prefix.len() {
+        out.push(prefix.get(i))
+        i = i + 1
+    }
+    i = 0
+    while i < p.parts.len() {
+        out.push(p.parts.get(i))
+        i = i + 1
+    }
+    return out
+}
+
+// resolve_std_path resolves a whole use path against the standard-library
+// module table and returns the module it names (e.g. `io` for `std::io` and for
+// `std::io::print`, whose first two segments are the module). A path that is
+// not rooted at `std` or that names no module refuses.
+fn resolve_std_path(parts: Vec[String]) -> String {
     if parts.len() < 2 {
         refuse("a `use` of the `std` module itself")
     }
@@ -2013,24 +2094,11 @@ fn resolve_use_path(p: ast::UsePath) {
     while i >= 2 {
         let cand = mod_upto(parts, i)
         if sema_names::std_module_exists(cand[0..byte_len(cand)]) {
-            return
+            return cand
         }
         i = i - 1
     }
     refuse("a `use` of a standard-library module that is not there")
-}
-
-// resolve_use_decl checks every member of one `use` declaration. A declaration
-// with no members cannot be accepted either: it names nothing.
-fn resolve_use_decl(n: ast::UseDecl) {
-    if n.paths.len() == 0 {
-        refuse("a `use` declaration with no path")
-    }
-    let mut i: i64 = 0
-    while i < n.paths.len() {
-        resolve_use_path(n.paths.get(i))
-        i = i + 1
-    }
 }
 
 // ---- the walk ----
@@ -2048,15 +2116,64 @@ fn single_path(id: ast::Ident) -> bool {
     return true
 }
 
+// module_of returns the standard-library module a scope name was imported from,
+// or "" when the name is not a module import. Only a module may qualify a path.
+fn module_of(names: Scope, n: &str) -> String {
+    let i = name_index(names, n)
+    if i < 0 {
+        return ""
+    }
+    if names.tcls.get(i) != ty_module {
+        return ""
+    }
+    return names.tname.get(i)
+}
+
+// qualified_member resolves the member of a two-segment path whose head is an
+// imported module. It returns true when the path is `Module::member` and the
+// member is a name the standard library or the builtin surface declares - the
+// shape stage-0 resolves through the import. The member is deliberately checked
+// against that whole surface, not against the module's own item list: the
+// generated tables carry no per-module item list, so the alternative would be
+// claiming more than the slice knows.
+fn qualified_member(id: ast::Ident, names: Scope) -> bool {
+    if id.path.len() != 2 {
+        return false
+    }
+    if id.turbofish_type_args.len() > 0 {
+        return false
+    }
+    if id.turbofish_args.len() > 0 {
+        return false
+    }
+    let h = id.path.get(0)
+    let m = module_of(names, h[0..byte_len(h)])
+    if byte_len(m) == 0 {
+        return false
+    }
+    let mem = id.path.get(1)
+    if is_builtin(mem[0..byte_len(mem)]) || is_std(mem[0..byte_len(mem)]) {
+        return true
+    }
+    refuse("a member of an imported module that this slice cannot resolve")
+    return false
+}
+
 fn walk_expr(e: ast::Expr, names: Scope, fns: Fns) {
     match e {
         ast::Expr::Ident(n) => {
+            if qualified_member(n, names) {
+                return
+            }
             if !single_path(n) {
                 refuse("a qualified name or a type-argument list")
             }
             let nm = n.path.get(0)
             let s = nm[0..byte_len(nm)]
             if has(names, s) {
+                if ty_of_name(names, s).cls == ty_module {
+                    refuse("a module used as a value")
+                }
                 return
             }
             if fn_index(fns, s) >= 0 {
@@ -2274,12 +2391,35 @@ fn walk_call(c: ast::CallExpr, names: Scope, fns: Fns) {
     let mut cname: String = ""
     match callee {
         ast::Expr::Ident(id) => {
+            if qualified_member(id, names) {
+                // A call through an imported module: the std and builtin
+                // surfaces are checked by their own slices, so the arguments
+                // are walked and the arity rules are left to them, exactly as
+                // for a bare std name below.
+                let mut k: i64 = 0
+                while k < c.args.len() {
+                    walk_expr(c.args.get(k), names, fns)
+                    k = k + 1
+                }
+                return
+            }
             if !single_path(id) {
                 refuse("a call through a qualified name or a type-argument list")
             }
             let nm = id.path.get(0)
             let s = nm[0..byte_len(nm)]
             if has(names, s) {
+                let bi = name_index(names, s)
+                if names.tcls.get(bi) == ty_import {
+                    // A name imported by `use` is a std item: its own slice
+                    // checks the call, as for a bare std name below.
+                    let mut k: i64 = 0
+                    while k < c.args.len() {
+                        walk_expr(c.args.get(k), names, fns)
+                        k = k + 1
+                    }
+                    return
+                }
                 refuse("a call through a local binding")
             }
             fi = fn_index(fns, s)
@@ -2716,7 +2856,7 @@ fn walk_stmt(s: ast::Stmt, names: Scope, fns: Fns, d: Decls, ret: i64) -> Scope 
     }
 }
 
-fn walk_fn(f: ast::FnDecl, fns: Fns, d: Decls) {
+fn walk_fn(f: ast::FnDecl, fns: Fns, d: Decls, uses: Scope) {
     if f.is_extern {
         refuse("an extern declaration")
     }
@@ -2755,6 +2895,10 @@ fn walk_fn(f: ast::FnDecl, fns: Fns, d: Decls) {
         scope = bind(scope, p.name[0..byte_len(p.name)], pt)
         i = i + 1
     }
+    // The file's imports are visible in every body, after the parameters so a
+    // parameter of the same name wins the lookup (name_index returns the first
+    // match, and bind appends).
+    scope = bind_scope(scope, uses)
     // The declared return type is the value boundary the slice checks; a type it
     // cannot resolve is `sn_ret_unknown`, which refuses the moment a value
     // crosses it - see check_return_value.
@@ -3223,17 +3367,31 @@ pub fn analyze(f: ast::File) {
     let d = collect_decls(f)
     check_decl_types(d)
     let fns = collect_fns(f, d)
+    // The imports resolved so far, in item order: a body sees the ones written
+    // above it, which is where a program writes them. Resolving them where they
+    // are walked (rather than in a pre-pass) keeps the refusal order of the
+    // item loop unchanged, so the refusal histogram still points at the
+    // construct a file stops at.
+    let mut uses = new_scope()
     let mut i: i64 = 0
     while i < f.items.len() {
         let it = f.items.get(i)
         match it {
             ast::Item::FnDecl(n) => {
-                walk_fn(n, fns, d)
+                walk_fn(n, fns, d, uses)
             }
             ast::Item::UseDecl(n) => {
-                // An import is checked for existence, never accepted unchecked
-                // (see resolve_use_decl).
-                resolve_use_decl(n)
+                // An import is checked for existence, never accepted unchecked,
+                // and the names it binds are visible to the bodies below it.
+                if n.paths.len() == 0 {
+                    refuse("a `use` declaration with no path")
+                }
+                let mut k: i64 = 0
+                while k < n.paths.len() {
+                    uses = resolve_use_member(uses, Vec::new[String](),
+                                              n.paths.get(k))
+                    k = k + 1
+                }
             }
             ast::Item::StructDecl(n) => {
                 // Resolved and size-checked by check_decl_types.
