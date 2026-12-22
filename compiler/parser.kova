@@ -11,13 +11,18 @@
 // The grammar is pkg/parser's, production for production, because what the dump
 // prints is the AST and every node's shape and span is decided here. Where the
 // reference implementation recovers from malformed input by reporting a
-// diagnostic and rebuilding a node, this file refuses instead: a diagnostic is
-// the @DIAG half of the protocol, which is a separate piece of work, and a
-// driver that printed a *rebuilt* node without printing the diagnostic would
-// diff clean against nothing. So a construct that only appears in erroneous
-// input (an item with no name, a `const` inside a block, an `else` that is
-// neither a block nor an `if`) makes the driver exit 2 rather than produce an
-// AST the reference would have reported.
+// diagnostic and rebuilding a node, this file refuses instead - a driver that
+// printed a *rebuilt* node without printing the diagnostic would diff clean
+// against nothing. So a construct that only appears in erroneous input (an item
+// with no name, a `const` inside a block, an `else` that is neither a block nor
+// an `if`) makes the driver exit 2 rather than produce an AST the reference
+// would have reported.
+//
+// The one exception is a diagnostic the reference records without changing the
+// node it builds: a `try` with neither a `catch` nor a `finally` still parses to
+// the same TryCatch, so refusing it would report less than stage-0 does. Those
+// are written into the @DIAG section (see `diag` below) and the parse carries
+// on.
 //
 // The span rules are pkg/parser's, and they are not the obvious ones:
 //
@@ -45,6 +50,7 @@
 mod lexer;
 mod ast;
 mod litdec;
+mod dumpio;
 
 use std::io;
 
@@ -88,6 +94,26 @@ fn refuse(what: &str) {
     m = m + "; see compiler/PARITY.md"
     io::eprintln(m)
     exit(2)
+}
+
+// ---- diagnostics ----
+
+// diag records one parse diagnostic in the protocol's @DIAG form (PARITY.md):
+// `d <CODE> <span> "<escaped message>"`. It writes into dumpio's buffer, which
+// main.kova stashes across the AST dump and prints after the `@DIAG` header, so
+// the text reaches stdout after the tree it belongs to and in parse order.
+//
+// Only diagnostics the reference *records and keeps parsing through* are
+// written here; everything else stays a refusal, because a driver that printed
+// a rebuilt node without its diagnostic would diff clean against nothing.
+fn diag(code: ast::Code, sp: ast::Span, msg: &str) {
+    dumpio::put("d ")
+    dumpio::put(code)
+    dumpio::put(" ")
+    dumpio::span(sp)
+    dumpio::put(" ")
+    dumpio::desc(msg)
+    dumpio::put("\n")
 }
 
 // ---- nesting depth ----
@@ -2638,6 +2664,13 @@ fn parse_try_stmt() -> ast::Stmt {
         catches.push(parse_catch_clause())
     }
     let fin: Vec<ast::Block> = finally_block()
+    // stage-0 recovers here: it builds the node and records E-PARSE-006 at the
+    // body block's span. The node is the same one, so the only difference is
+    // the diagnostic, which is recorded rather than refused.
+    if catches.len() == 0 && fin.len() == 0 {
+        diag(ast::EParse006, body.base.s,
+             "a `try` block must be followed by at least one `catch` clause or a `finally` block; without one its errors are discarded rather than handled")
+    }
     return ast::Stmt::TryCatch(ast::TryCatch {
         base: base_from(start),
         body: one_block(body),

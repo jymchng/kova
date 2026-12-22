@@ -108,12 +108,18 @@ fn emit_parsed(mode: i64, path: String, src: String) {
     }
     parser::reset(src)
     let f = parser::parse_file(path)
+    // The parser records @DIAG text as it goes; park it so the AST dump can
+    // use the same buffer, exactly as emit_sema does with the analyzer's.
+    dumpio::stash()
     lexer::put("@AST\n")
     lexer::flush()
     dumpio::reset()
     dump::dump_file(f)
     dumpio::flush()
     lexer::put("@DIAG\n")
+    lexer::flush()
+    dumpio::unstash()
+    dumpio::flush()
     lexer::put("@@END\n")
     lexer::flush()
 }
