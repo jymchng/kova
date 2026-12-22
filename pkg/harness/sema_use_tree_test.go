@@ -16,6 +16,14 @@
 // derives from the same std files (one entry per file, so a directory that
 // holds no `mod.kova` is not a module).
 //
+// A use tree is a tree, not a list, and the resolver reads it as one: a group's
+// members inherit its prefix and are each resolved (`use std::{io, string};`
+// is `use std::io; use std::string;`), a nested group inherits the
+// concatenation, a `self` member names the module the prefix reached, and an
+// alias binds the name after `as`. The bound names are collected in item order
+// and seed every body walked after them, so a qualified path through an import
+// resolves - `use std::io as i; i::println(..)`.
+//
 // Measured at the commit that landed it, with both sides built from the tree
 // (`go build -o kova ./cmd/kova`, `kova build compiler/main.kova -o kfront`,
 // `go build -o semadump ./cmd/semadump`, KOVA_STD pointing at the repository's
@@ -28,10 +36,9 @@
 //     i.e. the refusal stands in for a rejection this slice cannot reproduce
 //     byte for byte, because the message embeds the searched-path list cmd/kova
 //     derives from its own directory.
-//   - `use std::io as x;` and `use std::{io, string};`: driver exit 2; stage-0
-//     accepts both. The analyzer refuses because an alias and a group bind
-//     names it does not track, so accepting would be claiming an import it
-//     never checked.
+//   - `use std::{io, string};` and `use std::io as i;`: both resolve, and a
+//     path through either (`string::is_ascii(..)`, `i::println(..)`) analyses to
+//     the same empty body stage-0 prints.
 //   - `use super::x;`: driver exit 2; stage-0 reports `E-NAME-007`
 //     ("unresolved module path: super ..."), which needs the project loader.
 //
@@ -96,8 +103,9 @@ func TestSemaUseTreeRefusesWhatItCannotSettle(t *testing.T) {
 	}{
 		{"unknown_module", "std::nope", "a `use` of a standard-library module that is not there", "E-MOD-NOTFOUND"},
 		{"directory_is_not_a_module", "std::net", "a `use` of a standard-library module that is not there", "E-MOD-NOTFOUND"},
-		{"alias", "std::io as x", "a `use` alias", ""},
-		{"group", "std::{io, string}", "a `use` group", ""},
+		{"group_unknown_member", "std::{io, nope}", "a `use` of a standard-library module that is not there", "E-MOD-NOTFOUND"},
+		{"alias_unknown_module", "std::nope as x", "a `use` of a standard-library module that is not there", "E-MOD-NOTFOUND"},
+		{"glob", "std::io::*", "a `use` glob", "E-USE-GLOB"},
 		{"not_rooted_at_std", "super::x", "a `use` path that is not rooted at `std`", "E-NAME-007"},
 		{"bare_std", "std", "a `use` of the `std` module itself", "E-USE-UNRESOLVED"},
 	}
@@ -141,6 +149,146 @@ func TestSemaUseTreeRefusesWhatItCannotSettle(t *testing.T) {
 				t.Fatalf("the refusal should name the arm %q, got stderr:\n%s", tc.arm, drive.stderr)
 			}
 		})
+	}
+}
+
+// TestSemaUseTreeResolvesGroupsAndAliases pins the other half of a use tree:
+// a group is resolved member by member and an alias binds its own name. Each
+// case analyses to the same body stage-0 prints, through
+// runSemaUseTreeFixture's byte-for-byte comparison, and each body *uses* the
+// bound name so a resolver that accepted the declaration without binding
+// anything would fail on the call instead of passing quietly.
+func TestSemaUseTreeResolvesGroupsAndAliases(t *testing.T) {
+	root := repoRoot(t)
+	driver := frontendDriver(t)
+
+	cases := []struct {
+		name string
+		why  string
+		src  string
+	}{
+		{
+			name: "group",
+			why:  "a group member binds like the plain declaration it stands for",
+			src: `use std::{io, string};
+
+fn main() {
+    io::println("grouped");
+    println(string::is_ascii("abc"));
+}
+`,
+		},
+		{
+			name: "nested_group_with_self",
+			why:  "a nested group inherits the prefix and `self` names the module reached so far",
+			src: `use std::{io::{self, print}, string};
+
+fn main() {
+    io::println("nested");
+    print("x");
+    println(string::byte_len("abcd"));
+}
+`,
+		},
+		{
+			name: "alias_module",
+			why:  "`as` binds the alias, not the module's own last segment",
+			src: `use std::io as i;
+
+fn main() {
+    i::println("aliased");
+}
+`,
+		},
+		{
+			name: "alias_item",
+			why:  "an aliased item is callable under its alias",
+			src: `use std::io::print as p;
+
+fn main() {
+    p("aliased item");
+}
+`,
+		},
+	}
+
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			runSemaUseTreeFixture(t, root, driver, tc.name, tc.src)
+		})
+	}
+}
+
+// TestSemaUseTreeGroupMatchesPlainList pins the acceptance criterion literally:
+// a group resolves like the equivalent list of plain `use` declarations. Both
+// files are analysed (each byte-identical to stage-0) and the two driver bodies
+// are then compared with each other, so "equivalent" is an observation about
+// the analyzer rather than a claim about two separate runs.
+func TestSemaUseTreeGroupMatchesPlainList(t *testing.T) {
+	root := repoRoot(t)
+	driver := frontendDriver(t)
+
+	group := `use std::{io, string};
+
+fn main() {
+    io::println("grouped");
+    println(string::is_ascii("abc"));
+}
+`
+	plain := `use std::io;
+use std::string;
+
+fn main() {
+    io::println("grouped");
+    println(string::is_ascii("abc"));
+}
+`
+	_, gotGroup := runSemaUseTreeFixture(t, root, driver, "group_matches_plain", group)
+	_, gotPlain := runSemaUseTreeFixture(t, root, driver, "plain_matches_group", plain)
+	if !semaLinesEqual(gotGroup, gotPlain) {
+		t.Fatalf("the group and the equivalent plain list analyse differently\n  group: %s\n  plain: %s",
+			strings.Join(gotGroup, "\n  "), strings.Join(gotPlain, "\n  "))
+	}
+}
+
+// TestSemaUseTreeRefusesUnknownModuleMember pins the boundary of the qualified
+// resolution: a member of an imported module that the std and builtin surfaces
+// do not declare is refused rather than accepted, because this slice has no
+// per-module item table to decide it. stage-0 reports E-CALL-114 for the same
+// file, which is the diagnostic the refusal stands in for.
+func TestSemaUseTreeRefusesUnknownModuleMember(t *testing.T) {
+	root := repoRoot(t)
+	driver := frontendDriver(t)
+
+	src := `use std::io as i;
+
+fn main() {
+    i::nonexistent_member();
+}
+`
+	path := writeSemaUseTreeFixture(t, "use_unknown_member.kova", src)
+
+	reference, err := semadump.Block(path)
+	if err != nil {
+		t.Fatalf("stage-0 cannot analyze the unknown-member fixture: %v", err)
+	}
+	if !strings.Contains(reference, "E-CALL-114") {
+		t.Fatalf("stage-0 was expected to report E-CALL-114 for `i::nonexistent_member()`, its block does not:\n%s", reference)
+	}
+
+	drive := runSemaDriver(root, driver, path)
+	var exitErr *exec.ExitError
+	if !errors.As(drive.err, &exitErr) || exitErr.ExitCode() != 2 {
+		t.Fatalf("an unknown member of an imported module must refuse with exit 2, got %v (stdout: %s)", drive.err, drive.stdout)
+	}
+	if strings.TrimSpace(drive.stdout) != "" {
+		t.Fatalf("a refusal must print no block on stdout, got:\n%s", drive.stdout)
+	}
+	for _, want := range []string{"compiler/PARITY-SEMA.md", "a member of an imported module that this slice cannot resolve"} {
+		if !strings.Contains(drive.stderr, want) {
+			t.Fatalf("the refusal should name %q, got stderr:\n%s", want, drive.stderr)
+		}
 	}
 }
 
