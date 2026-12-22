@@ -506,6 +506,12 @@ struct Decls {
     vlabel: Vec[String],
     vftype: Vec[ast::Type],
     vfspan: Vec[ast::Span],
+    // the file these declarations come from, so a `mod::Type` path is looked
+    // up beside it (the loader's rule), and the module names the crate
+    // declares, so a qualified type is only resolved through a module that
+    // exists.
+    path: String,
+    modnames: Vec[String],
 }
 
 fn new_decls() -> Decls {
@@ -524,6 +530,8 @@ fn new_decls() -> Decls {
         vlabel: Vec::new[String](),
         vftype: Vec::new[ast::Type](),
         vfspan: Vec::new[ast::Span](),
+        path: "",
+        modnames: Vec::new[String](),
     }
 }
 
@@ -681,7 +689,37 @@ fn resolve_type(t: ast::Type, generics: Vec[String], d: Decls, depth: i64) -> Ty
                 if same(n.path.get(0)[0..byte_len(n.path.get(0))], "dyn") {
                     refuse("a `dyn` type")
                 }
-                refuse("a module-qualified type")
+                // A module-qualified type (`ast::Expr`) is resolved through the
+                // module tree, not refused. The head segment has to name a
+                // module this crate declares - a path whose first segment is a
+                // type (`Other::Item`, an associated projection) or a module
+                // nobody imported is not resolved - and the item is looked up
+                // in the file the loader would read for that module.
+                let head = n.path.get(0)
+                if !str_in(d.modnames, head[0..byte_len(head)]) {
+                    refuse("a qualified type that names no module")
+                }
+                let last = n.path.len() - 1
+                let item = n.path.get(last)
+                let mf = module_of_path(d.path, n.path)
+                if byte_len(mf) == 0 {
+                    refuse("a qualified type that names no module")
+                }
+                let mm = parse_module(mf)
+                let k = mod_item_kind(mm.items, item[0..byte_len(item)])
+                if k == dk_struct || k == dk_enum {
+                    return ty_make(ty_named, qualified_name(n.path))
+                }
+                if k == dk_alias {
+                    let tgt = mod_alias_targets(mm.items, item[0..byte_len(item)])
+                    if tgt.len() != 1 {
+                        refuse("a `type` alias without a target type")
+                    }
+                    let mut md = collect_decls(mm.items)
+                    md.path = mm.path
+                    return resolve_type(tgt.get(0), generics, md, depth + 1)
+                }
+                refuse("a type name that names no declaration in the module")
             }
             let head = n.path.get(0)
             let hn = head[0..byte_len(head)]
@@ -3401,13 +3439,48 @@ fn check_static(n: ast::StaticDecl, d: Decls) {
 struct ModCtx {
     seen: Vec[String],
     done: Vec[String],
+    // every module name the crate declares, seeded from the root file and
+    // carried into each module the tree loads: a `mod::Type` path is only
+    // resolved through a name in here, so a qualified type cannot be accepted
+    // for a module the program never declared.
+    modnames: Vec[String],
 }
 
 fn new_modctx() -> ModCtx {
     return ModCtx {
         seen: Vec::new[String](),
         done: Vec::new[String](),
+        modnames: Vec::new[String](),
     }
+}
+
+// seed_modnames collects the module names a file's items declare, so a type
+// path into one of them can be resolved before the walk reaches it. A Vec is a
+// value, not a shared handle, so the result is returned rather than pushed
+// into the caller's.
+fn seed_modnames(items: Vec[ast::Item]) -> Vec[String] {
+    let mut out: Vec[String] = Vec::new[String]()
+    let mut i: i64 = 0
+    while i < items.len() {
+        let it = items.get(i)
+        match it {
+            ast::Item::ModDecl(n) => {
+                out.push(n.name)
+                if n.inline {
+                    let inner = seed_modnames(n.items)
+                    let mut k: i64 = 0
+                    while k < inner.len() {
+                        out.push(inner.get(k))
+                        k = k + 1
+                    }
+                }
+            }
+            _ => {
+            }
+        }
+        i = i + 1
+    }
+    return out
 }
 
 fn str_in(v: Vec[String], s: &str) -> bool {
@@ -3442,9 +3515,10 @@ fn join_path(dir: String, name: String) -> String {
     return dir + "/" + name
 }
 
-// module_file applies the loader's search order (spec/06-modules.md §3.1): the
-// declaring file's directory, `name.kova` before `name/mod.kova`.
-fn module_file(dir: String, name: String) -> String {
+// find_module_file is the loader's search without the refusal: the declaring
+// file's directory, `name.kova` before `name/mod.kova`, and "" when neither
+// exists (the caller decides whether that is an error).
+fn find_module_file(dir: String, name: String) -> String {
     let a = join_path(dir, name + ".kova")
     if fs::exists(a) {
         return a
@@ -3453,8 +3527,108 @@ fn module_file(dir: String, name: String) -> String {
     if fs::exists(b) {
         return b
     }
-    refuse("a `mod` declaration whose file is not found")
-    return b
+    return ""
+}
+
+// module_file applies the loader's search order (spec/06-modules.md §3.1): the
+// declaring file's directory, `name.kova` before `name/mod.kova`.
+fn module_file(dir: String, name: String) -> String {
+    let mf = find_module_file(dir, name)
+    if byte_len(mf) == 0 {
+        refuse("a `mod` declaration whose file is not found")
+    }
+    return mf
+}
+
+// module_of_path resolves the module segments of a qualified type path
+// (`ast::Expr` -> module `ast`, `a::wrap::P` -> `a` then `a::wrap`) against the
+// file system the loader reads, starting beside the file the path is written
+// in, and returns the file of the innermost module ("" when one is not there).
+fn module_of_path(path: String, parts: Vec[String]) -> String {
+    let mut dir: String = dir_of(path)
+    let last: i64 = (parts.len() - 2) as i64
+    let mut i: i64 = 0
+    while i <= last {
+        let mf = find_module_file(dir, parts.get(i))
+        if byte_len(mf) == 0 {
+            return ""
+        }
+        if i == last {
+            return mf
+        }
+        dir = dir_of(mf)
+        i = i + 1
+    }
+    return ""
+}
+
+// qualified_name joins a type path's segments the way stage-0 renders a named
+// type: `ast::Expr`.
+fn qualified_name(parts: Vec[String]) -> String {
+    let mut s: String = ""
+    let mut i: i64 = 0
+    while i < parts.len() {
+        if i > 0 {
+            s = s + "::"
+        }
+        s = s + parts.get(i)
+        i = i + 1
+    }
+    return s
+}
+
+// mod_item_kind finds a type item in a module's items: dk_struct, dk_enum,
+// dk_alias, or 0 when the module declares no such type.
+fn mod_item_kind(items: Vec[ast::Item], name: &str) -> i64 {
+    let mut i: i64 = 0
+    while i < items.len() {
+        let it = items.get(i)
+        match it {
+            ast::Item::StructDecl(n) => {
+                if same(n.name[0..byte_len(n.name)], name) {
+                    return dk_struct
+                }
+            }
+            ast::Item::EnumDecl(n) => {
+                if same(n.name[0..byte_len(n.name)], name) {
+                    return dk_enum
+                }
+            }
+            ast::Item::TypeAliasDecl(n) => {
+                if same(n.name[0..byte_len(n.name)], name) {
+                    return dk_alias
+                }
+            }
+            _ => {
+            }
+        }
+        i = i + 1
+    }
+    return 0
+}
+
+// mod_alias_targets returns a module's `type` alias target(s) for `name`: one
+// entry when the alias has a target, none otherwise.
+fn mod_alias_targets(items: Vec[ast::Item], name: &str) -> Vec[ast::Type] {
+    let mut out: Vec[ast::Type] = Vec::new[ast::Type]()
+    let mut i: i64 = 0
+    while i < items.len() {
+        let it = items.get(i)
+        match it {
+            ast::Item::TypeAliasDecl(n) => {
+                if same(n.name[0..byte_len(n.name)], name) {
+                    if n.type_.len() == 1 {
+                        out.push(n.type_.get(0))
+                    }
+                    return out
+                }
+            }
+            _ => {
+            }
+        }
+        i = i + 1
+    }
+    return out
 }
 
 fn parse_module(path: String) -> ast::File {
@@ -3492,7 +3666,9 @@ fn visit_module(path: String, ctx: ModCtx) {
 // It writes nothing to stdout itself: main.kova flushes the buffer only after
 // the AST dump, so a refusal here still leaves the block unwritten.
 fn analyze_items(items: Vec[ast::Item], path: String, ctx: ModCtx) {
-    let d = collect_decls(items)
+    let mut d = collect_decls(items)
+    d.path = path
+    d.modnames = ctx.modnames
     check_decl_types(d)
     let fns = collect_fns(items, d)
     // Module names declared by this body, for the E-MOD-DUP case: a name may be
@@ -3537,6 +3713,11 @@ fn analyze_items(items: Vec[ast::Item], path: String, ctx: ModCtx) {
                     refuse("a duplicate module name")
                 }
                 modnames.push(n.name)
+                // a module declared by a module file is a name a type path may
+                // use, so the shared set grows with the tree
+                if !str_in(ctx.modnames, n.name[0..byte_len(n.name)]) {
+                    ctx.modnames.push(n.name)
+                }
                 if n.inline {
                     // An inline module is a module of its own, expanded to a
                     // synthetic file by pkg/sema before stage-0's resolver runs
@@ -3565,6 +3746,7 @@ fn analyze_items(items: Vec[ast::Item], path: String, ctx: ModCtx) {
 // appends its diagnostics to dumpio's buffer.
 pub fn analyze(f: ast::File) {
     let ctx = new_modctx()
+    ctx.modnames = seed_modnames(f.items)
     ctx.seen.push(f.path)
     analyze_items(f.items, f.path, ctx)
     ctx.done.push(f.path)

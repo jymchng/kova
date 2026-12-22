@@ -1294,3 +1294,67 @@ permitted to differ, 785 refused by the analyzer, 24 refused by the parser,
 ok  github.com/kova/kova-compiler/pkg/harness 54.524s
 ```
 
+### A module-qualified type: resolved through the module tree (measured)
+
+`resolve_type` refused every named type with more than one path segment (`a
+module-qualified type`) right after the `dyn` check, so a file that typed
+anything as `types::Point` or `ast::Expr` was never analyzed past it - on the
+compiler's own sources, `ast::Span` in a struct field was the first one.
+
+The path is now resolved instead of refused. The head segment has to name a
+module the crate declares - `Decls.modnames`, seeded from the root file's `mod`
+items and extended by the module tree as it loads, so a path whose first
+segment is a *type* (`Other::Item`, an associated projection) or a module the
+program never imported still refuses. The module file is then found with the
+loader's own rule (`module_of_path`: beside the declaring file, `name.kova`
+before `name/mod.kova`, one directory per segment for a nested `a::wrap::P`),
+parsed with the same `lexer`/`parser` the driver uses, and the item looked up:
+a `struct` or `enum` is a named type whose name is stage-0's rendering of the
+path (`ast::Expr`), and a `type` alias is followed with that module's own
+declarations in scope. An item the module does not declare refuses by name.
+
+The corpus barely moves, and the reason is worth recording: exactly one fixture
+carried this arm, `tests/integration/test_assoc_projection.kova`, and it is a
+negative whose `Other::Item` is an associated-type projection rather than a
+module type. It keeps refusing, at the more precise arm, so the classification
+is unchanged and only the histogram row moves:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=784, refuse-parser=24, same=64
+         positives: same=42 diverge=0 refused=502
+         negatives: same=22 diverge=0 refused=306
+         arm `a module-qualified type`: 1 neg
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=784, refuse-parser=24, same=64
+         positives: same=42 diverge=0 refused=502
+         negatives: same=22 diverge=0 refused=306
+         arm `a module-qualified type`: 0
+         arm `a qualified type that names no module`: 1 neg
+```
+
+(The two sections above are this tree's other landings - the module tree and
+the enum payloads - and the counts here are measured on top of both, which is
+why `same` is 64 rather than the 61 main carries.)
+
+What the corpus cannot show is the point of the change: the compiler's own
+sources. `MODE sema compiler/sema.kova` refused at this arm before; it now
+advances to the next one, `a `struct` field whose type stores a declared type
+inline`, which is reached while analyzing `compiler/ast.kova` (sema.kova
+declares `mod ast;` and the tree loads it) at `Diagnostic.related: Vec[Span]`.
+Through the crate root (`MODE sema compiler/main.kova`) the next refusal is `a
+diagnostic in a module this slice loaded`, the quiet-scope guard of the module
+tree section above. `pkg/harness/sema_qualified_type_test.go` pins both
+directions of the new rule: a program that types a parameter as `types::Point`
+with `mod types;` produces stage-0's empty body, and the same program without
+the declaration refuses naming the arm.
+
+The sweep is unchanged, which is the honest result of a rule that replaces one
+refusal with a deeper one on the only fixture that reaches it:
+
+```
+whole-corpus MODE sema: 64 of 872 fixtures byte-identical to stage-0, 0
+permitted to differ, 784 refused by the analyzer, 24 refused by the parser,
+51.532s; every listed name still diverges
+ok  github.com/kova/kova-compiler/pkg/harness 53.485s
+```
