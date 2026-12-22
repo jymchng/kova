@@ -5575,6 +5575,12 @@ fn parse_macro_call_tail(start: i64, name: String) -> ast::Expr {
 fn parse_path_expr() -> ast::Expr {
     let start = ps_pos
     let self_head = at("self") || at("Self")
+    // stage-0 has a separate primary arm for `self`/`Self` and builds its Ident
+    // with `Base{S: tok.Span}` -- the head token alone -- while the ordinary
+    // identifier arm uses `spanFrom(startTok)`, which runs to the next
+    // unconsumed token. `Self::make()` therefore ends at the `f` of `Self`
+    // (22:17-22:21), not after `::make` (22:17-22:27).
+    let head_span = tok_span(start)
     let mut parts: Vec<String> = new_strings()
     parts.push(text_of(ps_pos))
     bump()
@@ -5639,8 +5645,9 @@ fn parse_path_expr() -> ast::Expr {
     if at("{") && looks_like_struct_lit() {
         return parse_struct_lit_body(start, parts, tf)
     }
+    let base_span = if self_head { head_span } else { span_from(start) }
     return mk(ast::Expr::Ident(ast::Ident {
-        base: ast::Base { s: span_from(start) },
+        base: ast::Base { s: base_span },
         path: parts,
         turbofish_type_args: tf.types,
         turbofish_args: tf.raw,
