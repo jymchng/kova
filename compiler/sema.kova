@@ -78,9 +78,11 @@
 mod ast;
 mod dumpio;
 mod lexer;
+mod parser;
 mod sema_names;
 
 use std::io;
+use std::fs;
 
 extern "C" fn exit(code: i32);
 
@@ -98,7 +100,19 @@ fn refuse(what: &str) {
 
 // ---- the diagnostics sink (compiler/PARITY-SEMA.md's `d` line) ----
 
+// q_depth counts the module bodies being analyzed on borrowed context: a file
+// reached by a `mod` declaration, or an inline module body, is a module of its
+// own, and this slice does not model the cross-module scope that decides
+// whether a name inside it is bound or a diagnostic stage-0 prints. Rather than
+// answer on a scope it cannot see, it refuses as soon as one of those bodies
+// would emit: a diagnostic there is exactly the case where a borrowed scope
+// could have made the analyzer's answer differ from stage-0's.
+static q_depth: i64 = 0
+
 fn emit(code: ast::Code, sp: ast::Span, msg: String) {
+    if q_depth > 0 {
+        refuse("a diagnostic in a module this slice loaded")
+    }
     dumpio::put("d error ")
     dumpio::put(code)
     dumpio::put(" ")
@@ -1618,6 +1632,9 @@ fn span_of_expr(e: ast::Expr) -> ast::Span {
 // declared type cannot represent. The number goes through dnum because stage-0
 // prints the magnitude in decimal, whatever base the source spelled it in.
 fn emit_not_fit(sp: ast::Span, mag: i64, neg: bool, tname: &str) {
+    if q_depth > 0 {
+        refuse("a diagnostic in a module this slice loaded")
+    }
     dumpio::put("d error ")
     dumpio::put(ast::EType001)
     dumpio::put(" ")
@@ -2873,11 +2890,11 @@ fn decl_add_alias(d: Decls, n: ast::TypeAliasDecl) -> Decls {
     return d
 }
 
-fn collect_decls(f: ast::File) -> Decls {
+fn collect_decls(items: Vec[ast::Item]) -> Decls {
     let mut d = new_decls()
     let mut i: i64 = 0
-    while i < f.items.len() {
-        let it = f.items.get(i)
+    while i < items.len() {
+        let it = items.get(i)
         match it {
             ast::Item::StructDecl(n) => {
                 d = decl_add_struct(d, n)
@@ -3109,11 +3126,11 @@ fn check_decl_types(d: Decls) {
 // collect_fns resolves every function's parameter types and records its declared
 // return type, so a call can be checked against its declaration and a call's
 // value can be typed.
-fn collect_fns(f: ast::File, d: Decls) -> Fns {
+fn collect_fns(items: Vec[ast::Item], d: Decls) -> Fns {
     let mut out = new_fns()
     let mut i: i64 = 0
-    while i < f.items.len() {
-        let it = f.items.get(i)
+    while i < items.len() {
+        let it = items.get(i)
         match it {
             ast::Item::FnDecl(n) => {
                 out.names.push(n.name)
@@ -3215,17 +3232,134 @@ fn check_static(n: ast::StaticDecl, d: Decls) {
     }
 }
 
-// analyze walks the file and appends its diagnostics to dumpio's buffer.
+// ---- the module tree (a `mod` declaration) ----
+//
+// A `mod` declaration is not a construct to refuse: it is how the rest of a
+// program becomes reachable, and pkg/modloader resolves it before stage-0's
+// sema ever runs (compiler/PARITY-SEMA.md, "What each side runs"). The analyzer
+// therefore resolves it the same way the loader does - a file module is read
+// from the declaring file's directory (`name.kova` first, then `name/mod.kova`)
+// and an inline module body is analyzed in place - and analyzes each module it
+// reaches.
+//
+// The scope of a module is not the scope of its importer, and this slice has no
+// cross-module resolver, so the analysis of a module reached this way runs with
+// q_depth set: the moment one of its bodies would emit, the analyzer refuses
+// instead of answering on a scope it cannot see. A module that analyzes clean
+// adds no diagnostic, which is exactly what stage-0 has for it, so a clean tree
+// is accepted and anything else stays a refusal.
+//
+// seen is every file whose load has started and done every file that finished;
+// they are Vec handles, so pushing through one copy is visible to all of them.
+// A path in seen but not done is being loaded, i.e. an import cycle - refused
+// rather than followed, because E-MOD-CYCLE is reported by the loader with the
+// whole chain in its message and this slice does not print it.
+struct ModCtx {
+    seen: Vec[String],
+    done: Vec[String],
+}
+
+fn new_modctx() -> ModCtx {
+    return ModCtx {
+        seen: Vec::new[String](),
+        done: Vec::new[String](),
+    }
+}
+
+fn str_in(v: Vec[String], s: &str) -> bool {
+    let mut i: i64 = 0
+    while i < v.len() {
+        let cand = v.get(i)
+        if same(cand[0..byte_len(cand)], s) {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+// dir_of is filepath.Dir for the paths the driver is handed: everything before
+// the last '/', and "" when there is none.
+fn dir_of(p: String) -> String {
+    let mut i: i64 = byte_len(p) - 1
+    while i >= 0 {
+        if (byte_at(p, i) as i64) == 47 {
+            return p[0..i]
+        }
+        i = i - 1
+    }
+    return ""
+}
+
+fn join_path(dir: String, name: String) -> String {
+    if byte_len(dir) == 0 {
+        return name
+    }
+    return dir + "/" + name
+}
+
+// module_file applies the loader's search order (spec/06-modules.md §3.1): the
+// declaring file's directory, `name.kova` before `name/mod.kova`.
+fn module_file(dir: String, name: String) -> String {
+    let a = join_path(dir, name + ".kova")
+    if fs::exists(a) {
+        return a
+    }
+    let b = join_path(join_path(dir, name), "mod.kova")
+    if fs::exists(b) {
+        return b
+    }
+    refuse("a `mod` declaration whose file is not found")
+    return b
+}
+
+fn parse_module(path: String) -> ast::File {
+    let res = fs::read_to_string(path)
+    if res.is_err() {
+        refuse("a module file that cannot be read")
+    }
+    let src = res.unwrap()
+    lexer::lex(src)
+    parser::reset(src)
+    return parser::parse_file(path)
+}
+
+// visit_module loads and analyzes one file module. A file already loaded is
+// reused (a shared dependency is not an error); a file still loading is a
+// cycle.
+fn visit_module(path: String, ctx: ModCtx) {
+    if str_in(ctx.done, path[0..byte_len(path)]) {
+        return
+    }
+    if str_in(ctx.seen, path[0..byte_len(path)]) {
+        refuse("a module import cycle")
+    }
+    ctx.seen.push(path)
+    let mf = parse_module(path)
+    q_depth = q_depth + 1
+    analyze_items(mf.items, mf.path, ctx)
+    q_depth = q_depth - 1
+    ctx.done.push(path)
+}
+
+// analyze_items walks one module's items and appends its diagnostics to
+// dumpio's buffer.
 //
 // It writes nothing to stdout itself: main.kova flushes the buffer only after
 // the AST dump, so a refusal here still leaves the block unwritten.
-pub fn analyze(f: ast::File) {
-    let d = collect_decls(f)
+fn analyze_items(items: Vec[ast::Item], path: String, ctx: ModCtx) {
+    let d = collect_decls(items)
     check_decl_types(d)
-    let fns = collect_fns(f, d)
+    let fns = collect_fns(items, d)
+    // Module names declared by this body, for the E-MOD-DUP case: a name may be
+    // declared only once per module (inline or file, it is the same dotted
+    // path). The diagnostic itself is not printed - its message and span are
+    // modelled, but the loader's identity rules are not - so the duplicate is a
+    // refusal.
+    let mut modnames: Vec[String] = Vec::new[String]()
     let mut i: i64 = 0
-    while i < f.items.len() {
-        let it = f.items.get(i)
+    while i < items.len() {
+        let it = items.get(i)
         match it {
             ast::Item::FnDecl(n) => {
                 walk_fn(n, fns, d)
@@ -3255,7 +3389,22 @@ pub fn analyze(f: ast::File) {
                 refuse("an `impl` block")
             }
             ast::Item::ModDecl(n) => {
-                refuse("a `mod` declaration")
+                if str_in(modnames, n.name[0..byte_len(n.name)]) {
+                    refuse("a duplicate module name")
+                }
+                modnames.push(n.name)
+                if n.inline {
+                    // An inline module is a module of its own, expanded to a
+                    // synthetic file by pkg/sema before stage-0's resolver runs
+                    // (expandInlineModules). Its items are analyzed under the
+                    // same quiet scope as a loaded file, and its `mod`
+                    // declarations resolve relative to this same file.
+                    q_depth = q_depth + 1
+                    analyze_items(n.items, path, ctx)
+                    q_depth = q_depth - 1
+                } else {
+                    visit_module(module_file(dir_of(path), n.name), ctx)
+                }
             }
             ast::Item::LetStmt(n) => {
                 refuse("a top-level `let`")
@@ -3266,4 +3415,13 @@ pub fn analyze(f: ast::File) {
         }
         i = i + 1
     }
+}
+
+// analyze is the driver's entry: it walks the file the parser produced and
+// appends its diagnostics to dumpio's buffer.
+pub fn analyze(f: ast::File) {
+    let ctx = new_modctx()
+    ctx.seen.push(f.path)
+    analyze_items(f.items, f.path, ctx)
+    ctx.done.push(f.path)
 }

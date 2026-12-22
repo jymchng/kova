@@ -1152,3 +1152,79 @@ The refusal is a refusal and not a reproduction of `E-USE-UNRESOLVED`: the
 message names the module and the item, which this arm knows, but stage-0 reports
 it at the use path's own span, and reproducing a diagnostic the slice does not
 model is exactly what the contract tells it not to do.
+
+### The module tree: a `mod` declaration is resolved, not refused
+
+`mod` was one of the largest single refusal arms: 84 fixtures at `adbf3f2`
+(45 that stage-0 accepts, 39 that it rejects). It is also the one construct
+whose resolution is not a matter of opinion - `pkg/modloader` already does it
+before stage-0's sema runs, so the analyzer can apply the loader's own rules
+(spec/06-modules.md §3.1): a file module is searched for relative to the
+**declaring file's directory**, `name.kova` first and then `name/mod.kova`; an
+inline module body is a module of its own; and the same file reached through
+several declarations is loaded once.
+
+`compiler/sema.kova` now walks that tree. A file module is read, parsed with the
+same `lexer`/`parser` the driver uses, and analyzed under its own declaration
+scope; an inline module body is analyzed in place, and its `mod` declarations
+resolve relative to the same file. A file already loaded is reused (a diamond
+dependency is not an error); a file reached while it is still loading is an
+import cycle and refuses, as do a `mod` whose file is absent, a file that cannot
+be read, and a name declared twice in one module.
+
+What the analyzer does **not** do is resolve across modules. This slice has no
+cross-module scope, so a module reached by `mod` is analyzed with `q_depth` set
+and the first diagnostic one of its bodies would emit is a refusal
+(`a diagnostic in a module this slice loaded`) rather than an answer computed
+against a scope it cannot see. A module that analyzes clean adds nothing, which
+is exactly what stage-0 has for it; anything else stays a refusal. The same rule
+is why the arm did not simply become a set of new accepts: a program whose
+modules import each other still stops at its next construct, and one whose
+imports are private or cyclic still refuses at the module graph.
+
+Measured on the 872-fixture corpus, both sides rebuilt (`scripts/sema-corpus.py`):
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=787, refuse-parser=24, same=61
+         positives: same=39 diverge=0 refused=505
+         negatives: same=22 diverge=0 refused=306
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=786, refuse-parser=24, same=62
+         positives: same=40 diverge=0 refused=504
+         negatives: same=22 diverge=0 refused=306
+```
+
+The refusal histogram for the `a `mod` declaration` arm itself goes to zero:
+
+```
+before   84   a `mod` declaration        (45 accepted, 39 rejected)
+after     0   a `mod` declaration
+```
+
+and the 84 fixtures are accounted for, one per outcome (the count is what
+`scripts/sema-corpus.py --json` reports per row, grouped by the next reason):
+
+| after | count | fixtures stop at |
+| --- | --- | --- |
+| same | 1 | `tests/integration/user_nested_mod/utils/mod.kova`, a clean tree |
+| refuse: module import cycle | 24 | `a module import cycle` |
+| refuse: qualified name | 24 | `a call through a qualified name or a type-argument list` |
+| refuse: other construct | 19 | the next arm the slice does not model (struct literal, field access, trait, f-string, array literal, enum payload, generic struct, extern, static mut, bare `str`, default parameter, macro) |
+| refuse: module graph | 10 | 4 `a `mod` declaration whose file is not found`, 4 `a diagnostic in a module this slice loaded`, 1 `a duplicate module name`, 1 `a module file that cannot be read` |
+| refuse: type path or use | 6 | 2 `use` group, 1 `use` alias, 1 `use` path not rooted at `std`, 1 `use` glob, 1 qualified type path |
+
+Every refusal is the honest limit of the same slice, not a lost answer: the
+cycle, missing-file, unreadable-file and duplicate cases are exactly the module
+graph errors stage-0 reports as `E-MOD-CYCLE`, `E-MOD-NOTFOUND`, `E-MOD-001` and
+`E-MOD-DUP`, whose messages embed paths and chains this slice does not reproduce;
+the 24 qualified names need a cross-module resolver; and the rest are the arms
+they were always going to meet once the declaration stopped hiding them.
+
+The full sweep prints the same classification:
+
+```
+whole-corpus MODE sema: 62 of 872 fixtures byte-identical to stage-0,
+0 permitted to differ, 786 refused by the analyzer, 24 refused by the parser,
+1m4.612s; every listed name still diverges
+```

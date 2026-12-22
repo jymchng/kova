@@ -611,9 +611,17 @@ which one it speaks:
   `tests/acceptance/ergonomics_expression_control_flow/main.kova` now differs
   from stage-0 on nothing but the `MatchArm.Origin` line, which this compiler
   widens to 20224 where the field holds 0 (the narrow-field widening goal). A
-  `while`/`loop` in value position is the one case that is *shaped* right and
+  `while`/`loop` in value position is the one case that was *shaped* right and
   still not equal: stage-0 also reports E-EXPR-EMPTY there, and this front end
-  emits no `@DIAG` section yet, so the file differs on the diagnostic half.
+  emitted no `@DIAG` section, so the file differed on the diagnostic half.
+  That half is now carried for this one diagnostic: `loop_expr` records
+  E-EXPR-EMPTY at the keyword with stage-0's message, the parser writes it into
+  dumpio's buffer, and `main.kova` stashes it across the AST dump and prints it
+  under `@DIAG`. A loop in *statement* position still reports nothing, because
+  it has no value to deliver. Measured over the 872 fixtures with both sides
+  built from this tree, `tests/integration/test_for_expr_loop_position.kova`
+  moved from diverge to same (`same=842 diverge=6 refused=24`, from
+  `same=841 diverge=7 refused=24`), and it was pruned from the permit list.
 
   The function-type production also carried the language defect the generics
   goal tracks: `let mut ret: Vec<ast::Type> = one_type(unit_type())` followed by
