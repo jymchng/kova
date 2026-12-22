@@ -133,7 +133,7 @@ keyword \`use\``) and the rest of the file is still parsed.
 | `spec/` | The normative language specification, chapters 00–11, with every complete example checked by `spec/check.sh` |
 | `.github/workflows/ci.yml`, `.github/workflows/release.yml` | Remote validation on every push, and the tag-triggered release |
 | `examples/*.kova`, `examples/*/main.kova` | Single-file examples (Hello, Fibonacci, structs, enums, loops, async, attributes) and multi-file nova examples (`multimod/`, `acceptance/result_io/`) |
-| `Makefile` | `build`, `test`, `test-integration`, `test-acceptance`, `examples`, `install`, `package`, `release`, `coverage`, `vet`, `fmt`, `clean` |
+| `Makefile` | `build`, `ci`, `test`, `test-integration`, `test-acceptance`, `spec`, `examples`, `install`, `package`, `release`, `coverage`, `vet`, `fmt`, `clean` |
 
 ---
 
@@ -160,6 +160,7 @@ export PATH=$GOROOT/bin:$PATH
 
 ```sh
 make            # builds ./kova
+make ci         # runs what the CI workflow runs, in the same order: build, vet, unit, integration, acceptance, spec
 make test       # runs go test ./... (includes the AST-mirror freshness guard)
 make test-integration   # runs the end-to-end integration suite
 make test-acceptance    # runs the Section 8 acceptance programs
@@ -170,8 +171,17 @@ make release-dry-run VERSION=v0.1.0   # builds the release assets and SHA256SUMS
 make clean      # removes ./kova, *.o, *.ll, a.out
 ```
 
-`spec/check.sh` is not part of `make`; it compiles and runs every program marked
-`<!-- kova:program -->` in `spec/`, and CI runs it as its own step.
+`make ci` is the local copy of the CI job: it runs `build`, `vet`, `test`,
+`test-integration`, `test-acceptance` and `spec` in that order, stops at the
+first failure naming the step, and prints a one-line summary at the end. It is
+what to run to reproduce a red workflow without reading the YAML;
+`pkg/harness/ci_make_target_test.go` fails if `make ci` and
+`.github/workflows/ci.yml` drift apart.
+
+`make spec` runs `spec/check.sh`, which compiles and runs every program marked
+`<!-- kova:program -->` in `spec/` and also drives the three test suites
+(`spec/check.sh --spec` runs only the marked examples). CI runs it as its own
+step.
 
 A plain `go build -o kova ./cmd/kova` also works if you don't have
 `make` available.

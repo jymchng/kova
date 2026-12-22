@@ -2,6 +2,7 @@
 #
 # Typical workflow:
 #   make	    # builds the `kova` binary
+#   make ci	# runs everything the CI workflow runs, in the same order
 #   make test	# runs all Go unit tests
 #   make examples    # builds & runs every example program under examples/
 #   make package     # rebuilds the release archive kova-compiler.zip
@@ -31,7 +32,7 @@ ROOT_DIR := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 # Prefix for `make install`.
 PREFIX ?= /usr/local
 
-.PHONY: all build test clean examples install fmt vet coverage test-integration test-acceptance package release release-dry-run parity
+.PHONY: all build test clean examples install fmt vet coverage test-integration test-acceptance spec ci package release release-dry-run parity
 
 all: build
 
@@ -57,6 +58,45 @@ test-integration:
 # programs, compiled and executed with the real compiler + runtime).
 test-acceptance:
 	./tests/run_acceptance.sh
+
+# spec: check the specification's marked programs and conformance suites.
+# With no flags spec/check.sh runs all four checks -- the marked examples and
+# the unit, integration and acceptance suites -- which is exactly what the
+# workflow's last step runs.
+spec:
+	./spec/check.sh
+
+# ci: run the steps of .github/workflows/ci.yml, in the workflow's order, from
+# one command.
+#
+# The workflow is the authority on what CI runs, but it is only readable as
+# YAML, so reproducing a red run meant reading the workflow and remembering its
+# environment. This target is that sequence: build, vet, unit tests, integration,
+# acceptance and the specification check. It stops at the first failing step,
+# names it, and ends with a one-line summary either way.
+#
+# pkg/harness/ci_make_target_test.go keeps the two in lockstep: every `run:`
+# command of the workflow's check steps must appear here, in the same order, and
+# every target this recipe invokes must be one the workflow names. The
+# environment-provisioning steps (installing LLVM, verifying the toolchain) are
+# the runner's, not the tree's, so they are not part of this target.
+ci:
+	@set -e; \
+	run() { \
+		name="$$1"; shift; \
+		printf '==> ci: %s\n' "$$name"; \
+		if ! "$$@"; then \
+			printf 'ci: FAILED at step %s\n' "$$name"; \
+			exit 1; \
+		fi; \
+	}; \
+	run build $(MAKE) --no-print-directory build; \
+	run vet $(MAKE) --no-print-directory vet; \
+	run test $(MAKE) --no-print-directory test; \
+	run test-integration $(MAKE) --no-print-directory test-integration; \
+	run test-acceptance $(MAKE) --no-print-directory test-acceptance; \
+	run spec ./spec/check.sh; \
+	printf 'ci: PASSED (build, vet, test, test-integration, test-acceptance, spec)\n'
 
 # parity: classify the front-end parity corpus (compiler/PARITY.md) with both
 # sides built from *this* working tree.
