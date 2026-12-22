@@ -66,8 +66,16 @@
 # tests/integration/test_vec_algorithms.kova left this file that way, by prune
 # and not by hand, once the zeroing fix in std/runtime/gc.kova cleared the one
 # root cause behind both (compiler/PARITY.md records the measurement).
+#
+# tests/integration/test_int_lit_u64_overflow.kova left the same way, by prune:
+# its literal overflows u64, and the front end now saturates the magnitude at
+# u64::MAX (what strconv.ParseUint returns on a range error) instead of letting
+# the u64 product wrap to 0, and prints stage-0's E-PARSE-022 at the literal.
+# Measured with scripts/parity-corpus.py over all 872 fixtures on this change:
+# same=842 diverge=6 refused=24, against same=841 diverge=7 refused=24 before it.
+# pkg/harness/frontend_parity_u64_overflow_test.go pins the block, and the UVal,
+# Big, span and diagnostic lines by name.
 tests/integration/test_for_expr_loop_position.kova
-tests/integration/test_int_lit_u64_overflow.kova
 tests/integration/test_self_assoc_path.kova
 tests/integration/test_try_catch_no_handler.kova
 tests/integration/test_where_malformed.kova

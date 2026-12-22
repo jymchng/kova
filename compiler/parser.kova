@@ -19,6 +19,11 @@
 // neither a block nor an `if`) makes the driver exit 2 rather than produce an
 // AST the reference would have reported.
 //
+// The one exception is a diagnostic stage-0 reports *and still builds the node*
+// for: an integer literal beyond u64 keeps its node (with the saturated value
+// ParseUint returned) and its E-PARSE-022 line is emitted through emit_diag, so
+// both halves of the block match. Everything else still refuses.
+//
 // The span rules are pkg/parser's, and they are not the obvious ones:
 //
 //   * spanFrom(start) ends at the *start of the next unconsumed token*, not at
@@ -45,6 +50,7 @@
 mod lexer;
 mod ast;
 mod litdec;
+mod dumpio;
 
 use std::io;
 
@@ -88,6 +94,24 @@ fn refuse(what: &str) {
     m = m + "; see compiler/PARITY.md"
     io::eprintln(m)
     exit(2)
+}
+
+// ---- diagnostics ----
+//
+// A parse that succeeds but reports something - today only a literal no Kova
+// integer type can hold - writes stage-0's `d` line into dumpio's buffer, the
+// same sink the AST dump uses. main.kova stashes that text before it dumps the
+// tree and unstashes it after the @DIAG header, so the lines land in the
+// protocol's diagnostic section rather than inside the AST. The format is
+// pkg/frontdump's DumpDiags: `d <code> <span> <quoted message>`.
+fn emit_diag(code: ast::Code, sp: ast::Span, msg: String) {
+    dumpio::put("d ")
+    dumpio::put(code)
+    dumpio::put(" ")
+    dumpio::span(sp)
+    dumpio::put(" ")
+    dumpio::desc(msg)
+    dumpio::put("\n")
 }
 
 // ---- nesting depth ----
@@ -5762,13 +5786,24 @@ fn parse_lit() -> ast::Expr {
         bump()
         // pkg/lexer keeps the magnitude unsigned, so a literal above i64::MAX is
         // `Big` and carries it in UVal instead of wrapping into a negative value.
-        let v = litdec::int_magnitude(raw)
+        let mag = litdec::int_scan(raw)
+        let v = mag.value
         let mut value: i64 = 0
         let mut big: bool = false
         if v <= 9223372036854775807 {
             value = v as i64
         } else {
             big = true
+        }
+        if mag.overflow {
+            // pkg/parser reports a magnitude no Kova integer type can hold
+            // (the widest is u64) at the literal, and still builds the node
+            // with the saturated value ParseUint returned. The AST half is
+            // above; this is the @DIAG half.
+            let mut m: String = "integer literal "
+            m = m + raw
+            m = m + " is out of range for u64"
+            emit_diag(ast::EParse022, b.s, m)
         }
         return ast::Expr::IntLit(ast::IntLit { base: b, raw: raw, value: value, u_val: v, big: big })
     }

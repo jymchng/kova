@@ -23,7 +23,9 @@
 //     valid UTF-8, so a String could not hold it;
 //   - an integer's magnitude is unsigned (`u64`, not i64: half of u64's domain is
 //     above i64::MAX) with `_` separators and the 0x/0o/0b prefixes, and stops at
-//     the type suffix; `Big` is set when the magnitude does not fit in an i64;
+//     the type suffix; `Big` is set when the magnitude does not fit in an i64,
+//     and a magnitude beyond u64 saturates at u64::MAX (what strconv.ParseUint
+//     returns on a range error) with the overflow recorded separately;
 //   - a float's value is its number text with the `f32`/`f64` suffix removed,
 //     read by strtod, which is what strconv.ParseFloat does for the spellings the
 //     lexer accepts.
@@ -471,10 +473,28 @@ pub fn to_string() -> String {
 
 // ---- numeric literals ----
 
-// int_magnitude is pkg/lexer's integer value: the digits of the literal in its
-// own base (0x/0o/0b prefixes, `_` separators skipped), stopping at the type
-// suffix. It is unsigned because u64 is wider than i64 (parseIntRaw).
-pub fn int_magnitude(raw: &str) -> u64 {
+// IntMagnitude is a scanned integer literal: its magnitude and whether that
+// magnitude did not fit in a u64.
+//
+// The two travel together because the magnitude alone cannot tell u64::MAX from
+// a value one past it: the reference parses with strconv.ParseUint, which returns
+// math.MaxUint64 *and* an error on overflow, so a saturated magnitude is the
+// reference's value for both. `overflow` is the error half.
+pub struct IntMagnitude {
+    value: u64,
+    overflow: bool,
+}
+
+// int_scan is pkg/lexer's integer value: the digits of the literal in its own
+// base (0x/0o/0b prefixes, `_` separators skipped), stopping at the type suffix.
+// It is unsigned because u64 is wider than i64 (parseIntRaw).
+//
+// The accumulation saturates instead of wrapping, which is what strconv.ParseUint
+// returns on a range error (math.MaxUint64); a wrapping product turned
+// 18446744073709551616 into 0, a magnitude the literal does not spell. The
+// `overflow` flag records that the saturation happened, because the saturated
+// value is also a legal literal.
+pub fn int_scan(raw: &str) -> IntMagnitude {
     let n = byte_len(raw)
     let mut i: i64 = 0
     let mut base: u64 = 10
@@ -492,6 +512,7 @@ pub fn int_magnitude(raw: &str) -> u64 {
         }
     }
     let mut acc: u64 = 0
+    let mut over: bool = false
     while i < n {
         let c = byte_at(raw, i) as i64
         if c == 95 {
@@ -505,10 +526,27 @@ pub fn int_magnitude(raw: &str) -> u64 {
         if d as u64 >= base {
             break
         }
-        acc = acc * base + d as u64
+        if acc > (18446744073709551615 - d as u64) / base {
+            over = true
+            acc = 18446744073709551615
+        } else {
+            acc = acc * base + d as u64
+        }
         i = i + 1
     }
-    return acc
+    return IntMagnitude { value: acc, overflow: over }
+}
+
+// int_magnitude is the scanned value alone: the digits without any narrowing to
+// i64, saturated at u64's maximum.
+pub fn int_magnitude(raw: &str) -> u64 {
+    return int_scan(raw).value
+}
+
+// int_overflow reports whether the magnitude is beyond u64, i.e. whether no Kova
+// integer type can hold the literal. The parser reports it as E-PARSE-022.
+pub fn int_overflow(raw: &str) -> bool {
+    return int_scan(raw).overflow
 }
 
 // int_big is ast.IntLit.Big: the magnitude does not fit in an i64, so the value
