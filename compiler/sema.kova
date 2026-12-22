@@ -1065,6 +1065,10 @@ struct Fns {
     pname: Vec[String],
     pcls: Vec[i64],
     ret: Vec[i64],
+    // whether the declaration has generic parameters: a call to one is
+    // monomorphized at the call site, which this slice cannot do, so it refuses
+    // rather than compare an argument with an unsubstituted parameter type.
+    generic: Vec[bool],
 }
 
 fn new_fns() -> Fns {
@@ -1075,6 +1079,7 @@ fn new_fns() -> Fns {
         pname: Vec::new[String](),
         pcls: Vec::new[i64](),
         ret: Vec::new[i64](),
+        generic: Vec::new[bool](),
     }
 }
 
@@ -2550,6 +2555,15 @@ fn walk_call(c: ast::CallExpr, names: Scope, fns: Fns) {
                     }
                     unknown_fn(s, id.base.s)
                 }
+            } else if fns.generic.get(fi) {
+                // A call to a generic function is monomorphized at the call
+                // site: the const arguments are inferred and the type
+                // parameters substituted before the arguments are compared.
+                // This slice does neither, so comparing an argument with the
+                // unsubstituted parameter type would invent diagnostics (an
+                // `i32` against `T`) or miss them (a const parameter that no
+                // argument can supply, E-CONST-EVAL).
+                refuse("a call to a generic function")
             } else if fns.arity.get(fi) != c.args.len() {
                 refuse("a call whose argument count differs from the declaration")
             }
@@ -2956,7 +2970,39 @@ fn walk_fn(f: ast::FnDecl, fns: Fns, d: Decls, uses: Scope, self_ty: Vec[Ty]) {
         refuse("an attributed function")
     }
     if f.generics.len() > 0 {
-        refuse("a generic function")
+        // A generic declaration is a template: stage-0 does not check its body
+        // at the declaration (checkFunction returns for IsGeneric; the body is
+        // checked once per instantiation), so the body is not walked here
+        // either - walking it would let a rule print a diagnostic stage-0 never
+        // prints. The parameter shapes whose declaration rules this slice does
+        // not model refuse by name instead.
+        let mut i: i64 = 0
+        while i < f.generics.len() {
+            let g = f.generics.get(i)
+            if g.bounds.len() > 0 {
+                refuse("a generic parameter with a bound")
+            }
+            if g.default.len() > 0 || g.default_expr.len() > 0 {
+                refuse("a generic parameter with a default")
+            }
+            if g.is_comptime_value || g.value_type.len() > 0 {
+                refuse("a const generic parameter")
+            }
+            if g.infer_only {
+                refuse("an infer-only generic parameter")
+            }
+            if g.is_variadic {
+                refuse("a variadic generic parameter")
+            }
+            i = i + 1
+        }
+        if f.where_clauses.len() > 0 {
+            refuse("a where clause")
+        }
+        if f.body.len() != 1 {
+            refuse("a function without a body")
+        }
+        return
     }
     if f.where_clauses.len() > 0 {
         refuse("a where clause")
@@ -3631,6 +3677,22 @@ fn check_decl_types(d: Decls) {
     rectype_check(d)
 }
 
+// generic_type_names is a declaration's type parameters: the generic names that
+// may appear in a type. A const generic parameter (`comptime N: i32`) is a value,
+// not a type, so it is not one of them.
+fn generic_type_names(f: ast::FnDecl) -> Vec[String] {
+    let mut out: Vec[String] = Vec::new[String]()
+    let mut i: i64 = 0
+    while i < f.generics.len() {
+        let g = f.generics.get(i)
+        if !g.is_comptime_value && g.value_type.len() == 0 {
+            out.push(g.name)
+        }
+        i = i + 1
+    }
+    return out
+}
+
 // collect_fns resolves every function's parameter types and records its declared
 // return type, so a call can be checked against its declaration and a call's
 // value can be typed.
@@ -3644,6 +3706,8 @@ fn collect_fns(items: Vec[ast::Item], d: Decls) -> Fns {
                 out.names.push(n.name)
                 out.arity.push(n.params.len() as i64)
                 out.pstart.push(out.pname.len())
+                out.generic.push(n.generics.len() > 0)
+                let gnames = generic_type_names(n)
                 let mut k: i64 = 0
                 while k < n.params.len() {
                     let p = n.params.get(k)
@@ -3656,7 +3720,7 @@ fn collect_fns(items: Vec[ast::Item], d: Decls) -> Fns {
                     if p.type_.len() != 1 {
                         refuse("a parameter without a declared type")
                     }
-                    let pt = resolve_type(p.type_.get(0), new_generics(), d, 1)
+                    let pt = resolve_type(p.type_.get(0), gnames, d, 1)
                     out.pname.push(ty_name(pt))
                     out.pcls.push(pt.cls)
                     k = k + 1

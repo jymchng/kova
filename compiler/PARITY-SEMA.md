@@ -1621,3 +1621,52 @@ ok  github.com/kova/kova-compiler/pkg/harness 179.492s
 `pkg/harness/sema_impl_test.go` pins both directions: an inherent impl whose
 method the slice checks end to end prints stage-0's empty body, and a trait impl
 refuses with the arm named and no block on stdout.
+
+### A generic function: the declaration is a template (measured)
+
+`walk_fn` refused every declaration with generic parameters (`a generic
+function`) - nine fixtures at this tree, six accepted and three rejected by
+stage-0. stage-0 registers the declaration and delays the body: `checkFunction`
+returns for `IsGeneric`, and each instantiation is checked at its call site.
+
+Two things changed. `collect_fns` resolves a declaration's type parameters
+through its own signature (`generic_type_names` gives `T` for `fn id[T](x: T)`,
+so `x: T` is a known type instead of an unknown name), and `walk_fn` accepts a
+declaration whose generic parameters are plain type parameters **without walking
+its body** - stage-0 emits nothing from a generic body at the declaration, so
+walking it could only produce diagnostics stage-0 never prints. That is pinned
+by an accepting program whose generic body reads an undefined name and which
+both sides accept (`pkg/harness/sema_generic_fn_test.go`).
+
+What refuses by name: `a generic parameter with a bound`, `... with a default`,
+`a const generic parameter` (`comptime N: i32` / `const N: i32`, whose rules -
+E-CONST-TYPE for a non-integer type, E-CONST-EVAL for an argument no call can
+supply, E-TYPE-042 for a false where predicate - are not modelled), an
+infer-only or variadic parameter, a where clause, and `a call to a generic
+function` (monomorphization substitutes the parameters and infers the const
+arguments before comparing them; this slice does neither, so a comparison would
+either invent a mismatch against an unsubstituted `T` or miss one).
+
+Measured with `scripts/sema-corpus.py`, both sides rebuilt from the tree:
+
+```
+before  classification: refuse-analyzer=781, refuse-parser=17, same=74
+        positives: same=45 diverge=0 refused=499
+        negatives: same=29 diverge=0 refused=299
+after   classification: refuse-analyzer=781, refuse-parser=17, same=74
+        positives: same=45 diverge=0 refused=499
+        negatives: same=29 diverge=0 refused=299
+```
+
+The `a generic function` row goes from nine fixtures to none, and `same` does
+**not** move, for a reason worth stating: all nine carry const/comptime
+parameters, so each lands in one of the new arms (8 `a const generic parameter`,
+1 `a generic parameter with a default`) and each of their call sites also uses
+an explicit type-argument list or needs const inference. The change also lets
+several files that used to stop at `a type name that names no declaration in the
+file` - a `T` in a signature - advance to the arm behind it: 4 to `a where
+clause`, 3 to a type-argument-list call, 2 to `a const generic parameter`, 2 to
+`a call to a generic function`, 2 to `a generic parameter with a bound`, and one
+each to `a `match` statement`, `an `impl` block for a trait` and `a call with a
+named argument`. No fixture that agreed before refuses now: `same` is unchanged
+and the whole-corpus sweep passes.
