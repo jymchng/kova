@@ -1426,11 +1426,11 @@ after    corpus=872 (stage-0 accepts 544, rejects 328)
 
 `diverge` stays 0, and that is the part worth checking for a declaration rule: a
 negative fixture accepted unchecked would print an empty body. The 21 stop at
-these arms instead: 6 at an `impl` block, 4 at a type name that names no
-declaration in the file (a generic *function*'s parameter, the next gap), 3 at a
+these arms instead: 7 at an `impl` block, 4 at a type name that names no
+declaration in the file (a generic *function*'s parameter, the next gap), 4 at a
 generic parameter with a default, 2 at a comptime generic parameter, 2 at a
-`trait` declaration, 1 each at a variadic generic parameter, a type argument
-list on a declared type, a where-clause-only type name. `pkg/harness/
+`trait` declaration, 1 at a type argument list on a declared type and 1 at a
+variadic generic parameter. `pkg/harness/
 sema_generic_struct_test.go` pins `Pair[T, U]`/`Nested[T]` accepted and a bounded
 parameter refused by name.
 
