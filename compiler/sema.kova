@@ -1329,6 +1329,9 @@ fn ty_of_expr(e: ast::Expr, sc: Scope, fns: Fns) -> Ty {
         ast::Expr::CallExpr(n) => {
             return call_ty(n, sc, fns)
         }
+        ast::Expr::SliceExpr(n) => {
+            return slice_ty(n, sc, fns, false)
+        }
         _ => {
             return ty_none()
         }
@@ -2333,7 +2336,7 @@ fn walk_expr(e: ast::Expr, names: Scope, fns: Fns) {
             refuse("an index expression")
         }
         ast::Expr::SliceExpr(n) => {
-            refuse("a slice expression")
+            walk_slice(n, names, fns)
         }
         ast::Expr::StructLit(n) => {
             refuse("a struct literal")
@@ -2585,6 +2588,286 @@ fn walk_call(c: ast::CallExpr, names: Scope, fns: Fns) {
         }
         i = i + 1
     }
+}
+
+// ---- slice expressions ----
+//
+// stage-0's checkSlice (pkg/sema/checker_slices.go) types the receiver, requires
+// a sequence, checks each bound is an integer, and judges constant bounds
+// against a known length (negative, out of order, past the end, and a string
+// cut that splits a UTF-8 code point). This slice carries the cases it can
+// decide exactly: a receiver whose sequence type it can name, integer bounds,
+// no step (or the literal step 1), and constant bounds that pass every check.
+// The diagnostics it does not reproduce (E-CALL-077 for a non-sequence,
+// E-SLICE-BOUND/ORDER/STEP for a bad bound) are refused instead.
+
+// seq_elem_text is the element type of a rendered array type, "[i32; 3]" ->
+// "i32". Nested arrays are why it counts brackets instead of taking the first
+// `;`.
+fn seq_elem_text(nm: &str) -> &str {
+    let n = byte_len(nm)
+    if n < 5 {
+        return ""
+    }
+    if byte_at(nm, 0) as i64 != 91 || byte_at(nm, n - 1) as i64 != 93 {
+        return ""
+    }
+    let mut depth: i64 = 0
+    let mut i: i64 = 1
+    while i < n - 1 {
+        let c = byte_at(nm, i) as i64
+        if c == 91 {
+            depth = depth + 1
+        }
+        if c == 93 {
+            depth = depth - 1
+        }
+        if c == 59 && depth == 0 {
+            return nm[1..i]
+        }
+        i = i + 1
+    }
+    return ""
+}
+
+// is_int_lit_expr reports an integer literal, optionally signed.
+fn is_int_lit_expr(e: ast::Expr) -> bool {
+    match e {
+        ast::Expr::IntLit(n) => {
+            return true
+        }
+        ast::Expr::UnaryExpr(n) => {
+            if n.x.len() != 1 {
+                return false
+            }
+            let op = n.op[0..byte_len(n.op)]
+            if same(op, "-") || same(op, "+") {
+                return is_int_lit_expr(n.x.get(0))
+            }
+            return false
+        }
+        _ => {
+            return false
+        }
+    }
+}
+
+// vec_elem_text is the element type of a Vec type, "Vec<i32>" -> "i32".
+fn vec_elem_text(nm: &str) -> &str {
+    let n = byte_len(nm)
+    if n < 6 {
+        return ""
+    }
+    return nm[4..n - 1]
+}
+
+// array_len_of_text reads the length of a rendered array type, "[i32; 3]" -> 3.
+// 0 means the length could not be read (and the constant-bound checks that need
+// it are skipped, exactly as stage-0 skips them when the length is unknown).
+fn array_len_of_text(nm: &str) -> i64 {
+    let n = byte_len(nm)
+    let mut depth: i64 = 0
+    let mut i: i64 = 0
+    while i < n {
+        let c = byte_at(nm, i) as i64
+        if c == 91 {
+            depth = depth + 1
+        }
+        if c == 93 {
+            depth = depth - 1
+        }
+        if c == 59 && depth == 1 {
+            let mut v: i64 = 0
+            let mut k: i64 = i + 1
+            while k < n - 1 {
+                let d = byte_at(nm, k) as i64
+                if d >= 48 && d <= 57 {
+                    v = v * 10 + (d - 48)
+                }
+                k = k + 1
+            }
+            return v
+        }
+        i = i + 1
+    }
+    return 0
+}
+
+// slice_result_ty is the view a slice produces: `&[T]` for a sequence,
+// `&str` for a string.
+fn slice_result_ty(is_str: bool, elem: &str) -> Ty {
+    if is_str {
+        return ty_make(ty_str, "&str")
+    }
+    let mut s: String = "&["
+    s = s + elem
+    s = s + "]"
+    return ty_make(ty_other, s)
+}
+
+// slice_bound_const returns a bound's literal value, or -1 when it is not a
+// non-negative literal (an open bound, a variable, or a negative one, which
+// refuses: Kova has no negative-index semantics).
+fn slice_bound_const(bound: Vec[ast::Expr], sc: Scope, fns: Fns) -> i64 {
+    if bound.len() != 1 {
+        return -1
+    }
+    let e = bound.get(0)
+    let bt = ty_of_expr(e, sc, fns)
+    if bt.cls == ty_unknown {
+        refuse("a slice bound whose type the slice cannot see")
+    }
+    if !is_int_ty(bt) {
+        refuse("a slice bound that is not an integer")
+    }
+    if !is_int_lit_expr(e) {
+        return -1
+    }
+    if lit_neg(e) {
+        refuse("a negative slice bound")
+    }
+    return lit_mag(e)
+}
+
+// slice_ty is a slice expression's type, or a refusal for every case whose
+// stage-0 answer is not certain. report_utf8 is true only on the walking path:
+// ty_of_expr reads the same type for the value rules and must not print the
+// UTF-8 diagnostic a second time.
+fn slice_ty(n: ast::SliceExpr, sc: Scope, fns: Fns, report_utf8: bool) -> Ty {
+    if n.recv.len() != 1 {
+        refuse("a slice without a receiver")
+    }
+    let rt = ty_of_expr(n.recv.get(0), sc, fns)
+    let mut is_str = false
+    let mut elem: &str = ""
+    let mut known_len: i64 = 0
+    if is_string_ty(rt) {
+        is_str = true
+    } else if rt.cls == ty_other {
+        // One reference level is read through, because stage-0 derefs the
+        // receiver once per reference (`r[1..3]` on a `&[i32; 4]` slices the
+        // array). The Kova renderer spells `&[i32]` as "&[i32]" for a slice and
+        // as "&[i32; 3]" for a reference to an array, so the brackets are
+        // classified after the `&` is gone.
+        let mut seq = rt.name
+        while has_prefix(seq, "&") {
+            let sn = byte_len(seq)
+            if has_prefix(seq, "&mut ") {
+                seq = seq[5..sn]
+            } else {
+                seq = seq[1..sn]
+            }
+        }
+        if has_prefix(seq, "[") {
+            let el = seq_elem_text(seq[0..byte_len(seq)])
+            if byte_len(el) > 0 {
+                elem = el
+                known_len = array_len_of_text(seq[0..byte_len(seq)])
+            } else {
+                let sn = byte_len(seq)
+                if sn < 3 {
+                    refuse("a slice whose element type cannot be read")
+                }
+                elem = seq[1..sn - 1]
+            }
+        } else if has_prefix(seq, "Vec<") {
+            elem = vec_elem_text(seq[0..byte_len(seq)])
+        } else {
+            refuse("a slice of a type this slice cannot see")
+        }
+        if byte_len(elem) == 0 {
+            refuse("a slice whose element type cannot be read")
+        }
+    } else {
+        refuse("a slice of a type this slice cannot see")
+    }
+    let mut lit_bytes: &str = ""
+    if is_str {
+        match n.recv.get(0) {
+            ast::Expr::StringLit(sl) => {
+                lit_bytes = sl.value
+                known_len = byte_len(lit_bytes)
+            }
+            _ => {
+            }
+        }
+    }
+    let lo = slice_bound_const(n.lo, sc, fns)
+    let hi = slice_bound_const(n.hi, sc, fns)
+    let mut end = hi
+    if n.inclusive && hi >= 0 {
+        end = hi + 1
+    }
+    if n.hi.len() == 0 && known_len > 0 {
+        end = known_len
+    }
+    if lo >= 0 && end >= 0 && lo > end {
+        refuse("slice bounds that do not ascend")
+    }
+    if known_len > 0 {
+        if lo > known_len {
+            refuse("a slice bound past the end of the sequence")
+        }
+        if end > known_len {
+            refuse("a slice bound past the end of the sequence")
+        }
+    }
+    // A string cut may only fall on a code-point boundary; stage-0 reports the
+    // continuation byte it found at the slice's own span.
+    if report_utf8 && is_str && byte_len(lit_bytes) > 0 {
+        let mut cuts: i64 = 0
+        while cuts < 2 {
+            let mut cut: i64 = lo
+            let mut which: &str = "start"
+            if cuts == 1 {
+                cut = end
+                which = "end"
+            }
+            if cut >= 0 && cut < known_len {
+                let b = byte_at(lit_bytes, cut) as i64
+                if b & 192 == 128 {
+                    let mut m: String = "string slice cuts through a UTF-8 code point: byte "
+                    m = m + itoa_len(cut)
+                    m = m + " (the slice "
+                    m = m + which
+                    m = m + ") is a continuation byte"
+                    emit(ast::ESliceUTF8, n.base.s, m)
+                }
+            }
+            cuts = cuts + 1
+        }
+    }
+    if n.step.len() == 1 {
+        let st = ty_of_expr(n.step.get(0), sc, fns)
+        if st.cls == ty_unknown {
+            refuse("a slice step whose type the slice cannot see")
+        }
+        if !is_int_ty(st) {
+            refuse("a slice step that is not an integer")
+        }
+        if !is_int_lit_expr(n.step.get(0)) || lit_mag(n.step.get(0)) != 1 {
+            refuse("a slice step other than 1")
+        }
+    }
+    return slice_result_ty(is_str, elem)
+}
+
+// walk_slice checks a slice expression's receiver and every operand, then its
+// type.
+fn walk_slice(n: ast::SliceExpr, names: Scope, fns: Fns) {
+    if n.recv.len() == 1 {
+        walk_expr(n.recv.get(0), names, fns)
+    }
+    if n.lo.len() == 1 {
+        walk_expr(n.lo.get(0), names, fns)
+    }
+    if n.hi.len() == 1 {
+        walk_expr(n.hi.get(0), names, fns)
+    }
+    if n.step.len() == 1 {
+        walk_expr(n.step.get(0), names, fns)
+    }
+    let _ty = slice_ty(n, names, fns, true)
 }
 
 fn bind_pattern(p: ast::Pattern, names: Scope, ty: Ty) -> Scope {
