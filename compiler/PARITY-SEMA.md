@@ -1495,3 +1495,63 @@ ones stop one step later at `a `use` path that is not rooted at `std``.
 Resolved imports also let more files walk past a qualified call: on the branch
 that row fell from 70 to 48 while the arms behind it gained the difference,
 which is the histogram moving one layer deeper, not a change in parity.
+
+### Constructor calls: a type or variant name resolves to stage-0's answer
+
+The `a call to a type or variant constructor` arm refused every capitalised
+callee - 32 fixtures at `56f13d6`, 14 that stage-0 accepts and 18 that it
+rejects - because one capital letter can mean three different things and the
+analyzer modelled none of them. Each is answered now, with stage-0's own rule
+and message:
+
+| shape | stage-0 | analyzer |
+| --- | --- | --- |
+| `Ok(v)`, `Err(v)`, `Some(v)`, `None()` | accepted | accepted, arguments walked |
+| `Ok()`, `Err()`, `Some()` | `E-CTOR-002` "cannot infer type arguments ..." | same code, span and text |
+| `Ok(1, 2)`, `None(1)` | `E-CTOR-001` "`Ok` takes 1 payload argument(s), got 2" | same |
+| `E::A(1)`, `E::B`, `A(1)`, `B` | accepted | accepted |
+| wrong variant arity | `E-ENUM-008` | same |
+| `E::Nope(1)` | `E-ENUM-006` "enum `E` has no variant `Nope`" | same |
+| `E::A` (payload variant as a value) | `E-ENUM-009` | same |
+| `P(1)`, `P` a declared type | `E-CALL-114 unknown function P` | same |
+
+The span is the call's own - the argument list - for `E-CALL-114`,
+`E-CTOR-001`/`002` and `E-ENUM-006`/`008`, which is where pkg/sema reports them;
+the analyzer's unknown-call report used the callee's span and now uses the
+call's, the same correction. A variant the enum does not declare is named
+(`E-ENUM-006`) rather than reported as an unknown call, and the payload lists
+`decl_add_enum` already flattened are what count a variant's fields (`vowners`/
+`vnames` add the unit variants, which have no payload entry).
+
+Measured on the corpus with both sides rebuilt:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=776, refuse-parser=23, same=73
+         positives: same=44 diverge=0 refused=500
+         negatives: same=29 diverge=0 refused=299
+         arm `a call to a type or variant constructor`: 14 pos + 18 neg
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=772, refuse-parser=23, same=77
+         positives: same=44 diverge=0 refused=500
+         negatives: same=33 diverge=0 refused=295
+         arm `a call to a type or variant constructor`: 0
+```
+
+Four fixtures moved from refused to agreeing:
+`tests/acceptance/program2_user_enums_arity.kova`,
+`tests/integration/test_enum_payload_arity.kova`,
+`tests/integration/test_generic_ctor_ambiguous.kova` and
+`tests/integration/test_recursive_enum_alias.kova`. No measurement carries a
+divergence. The sweep:
+
+```
+whole-corpus MODE sema: 77 of 872 fixtures byte-identical to stage-0, 0
+permitted to differ, 772 refused by the analyzer, 23 refused by the parser,
+2m46.726s; every listed name still diverges
+ok  github.com/kova/kova-compiler/pkg/harness 174.732s
+```
+
+`pkg/harness/sema_constructor_test.go` pins the table: six programs compared
+byte for byte against stage-0, one per shape, each held to the codes it is the
+evidence for so an agreeing-but-empty pair cannot pass.
