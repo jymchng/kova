@@ -103,6 +103,15 @@ One line per entry of stage-0's `diagnostics.Bag`, in bag order. The Kova front
 end must produce the same codes, spans and message text, so the messages are
 built from the same format strings.
 
+This half is mostly unwritten: the Kova parser refuses a construct it cannot
+reproduce rather than printing a rebuilt node without its diagnostic. The one
+entry it does reproduce is for a `use` path written with the
+retired `crate::` root prefix (E-NAME-008): `pkg/parser` rebuilds the path and
+keeps going, so `compiler/parser.kova` records the same entry (same code, the
+head segment's span, the same message) and continues too. A file with any other
+diagnostic is still refused, and this file's staged-state notes say so where
+they describe it.
+
 ## Escaping
 
 Strings (token values and diagnostic messages) are printed between `"` and `"`
@@ -562,6 +571,20 @@ which one it speaks:
   in `test_int_lit_u64_into_i64.kova`) until `dumpio::dunum` gained an unsigned
   path, which is what removed the last crash.
 
+  The magnitude *above* u64 was the other half of the same field and is now
+  stage-0's too. `strconv.ParseUint` returns `math.MaxUint64` together with a
+  range error, so stage-0 keeps the saturated value in `UVal` (`Big` set, since
+  it exceeds `i64::MAX`) and reports E-PARSE-022 at the literal. The Kova port
+  accumulated the digits in a wrapping u64 product instead, so
+  `18446744073709551616` dumped `UVal: 0` / `Big: false` and printed nothing in
+  the @DIAG section: `tests/integration/test_int_lit_u64_overflow.kova` was
+  `same=841 diverge=7` for that reason. `litdec::int_scan` now saturates at the
+  maximum and records the overflow separately, the parser emits the diagnostic
+  into dumpio's buffer (stashed by `main.kova` so it lands after the @DIAG
+  header), and the fixture is byte-identical: `same=842 diverge=6 refused=24`
+  over the 872 fixtures. `pkg/harness/frontend_parity_u64_overflow_test.go`
+  pins the block and names the `UVal`, `Big`, span and diagnostic lines.
+
   The comprehension landing closed 25 refusals at once and showed how the
   refusal histogram hides shared grammar: 13 of the fixtures it unblocked never
   got past the *repeat* form (`static A: [i32; 4] = [0; 4]` is an initializer, so
@@ -622,6 +645,25 @@ which one it speaks:
   built from this tree, `tests/integration/test_for_expr_loop_position.kova`
   moved from diverge to same (`same=842 diverge=6 refused=24`, from
   `same=841 diverge=7 refused=24`), and it was pruned from the permit list.
+
+  The malformed-`where` landing carries the first parser diagnostic through that
+  section. stage-0 reports E-WHERE-PARSE and recovers when a `where` clause
+  states no constraint, and `compiler/parser.kova` built the very same AST
+  without the diagnostic, so `tests/integration/test_where_malformed.kova`
+  differed on `@DIAG` alone. `parse_where_clauses` now records the diagnostic at
+  exactly stage-0's two sites - the `where` keyword when no clause follows it
+  (`where {`, `where ;`, end of input), and the clause's own span when the
+  clause names a target but no bound and no predicate (`where T`) - with
+  stage-0's message, into `dumpio`'s buffer; `main.kova` stashes that buffer
+  across the AST dump and prints it under `@DIAG`, in both emitting modes. The
+  recovery itself is unchanged and now held to the reference: measured over the
+  872 fixtures with both sides built from this tree, the fixture moved from
+  diverge to same (`same=842 diverge=6 refused=24`, from `841/7/24`), and it was
+  pruned from the permit list. `pkg/harness/frontend_parity_where_test.go` pins
+  the whole block for both shapes, a malformed second clause of a list, and the
+  two well-formed spellings that must stay silent.
+
+  records no such diagnostic, so the file differs on the diagnostic half.
 
   The function-type production also carried the language defect the generics
   goal tracks: `let mut ret: Vec<ast::Type> = one_type(unit_type())` followed by
@@ -856,7 +898,7 @@ which one it speaks:
   quotes: neither figure is wrong, but neither reproduces without the other. The
   10 are guards and other gaps, not the f-string: 4 are `a backslash in an
   interpolation body`, 1 is a `}` that closes no interpolation (stage-0 makes
-  that E-FMT-BRACE, which is the @DIAG half this parser does not carry), 3 are
+  that E-FMT-BRACE, which is a @DIAG the parser does not carry), 3 are
   an escape sequence inside a literal run, and 2 are unrelated (an
   angle-bracket `>` and an `async` statement). None of the 231 crashes.
 
@@ -1162,6 +1204,28 @@ which one it speaks:
   be byte-identical now, which the next full corpus pass should confirm rather
   than assume.
 
+
+The @DIAG sink's first entry closed `test_try_catch_no_handler.kova`, one of
+the permitted divergences. stage-0 does not refuse a `try` that has neither a
+`catch` nor a `finally`: it builds the ordinary `TryCatch` and records
+E-PARSE-006 at the body block's span. This parser built the same node and
+printed an empty @DIAG, so the fixture differed on exactly that one line. `diag`
+in compiler/parser.kova now writes the protocol's
+`d <CODE> <span> "<message>"` line into dumpio's buffer, main.kova stashes it
+across the AST dump and prints it after the @DIAG header (the stash the sema
+mode already uses), and the try production records E-PARSE-006 when both its
+`catches` and its `finally_` are empty. Measured with both sides built from this
+tree: `scripts/parity-corpus.py --why
+tests/integration/test_try_catch_no_handler.kova` reports `same` (it reported
+`diverge` before), and the whole-corpus sweep reports `842 of 872 fixtures
+byte-identical to stage-0, 6 permitted to differ (0 of them unstable, goal #69),
+24 refused cleanly`. The name is pruned from
+pkg/harness/testdata/parity_corpus_divergences.txt, and
+pkg/harness/frontend_parity_try_test.go pins both directions - the unhandled
+forms in statement and expression position and a nested one inside a handler
+carry the line, the handled ones carry none - because a sink that emitted it
+unconditionally would pass a one-sided test. This is one diagnostic, not the
+@DIAG half: the other permitted divergences are unchanged.
 
 ### Reference-side requirements the corpus exposed
 
