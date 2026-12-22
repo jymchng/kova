@@ -14,20 +14,16 @@
 // diagnostic and rebuilding a node, this file refuses instead - a driver that
 // printed a *rebuilt* node without printing the diagnostic would diff clean
 // against nothing. So a construct that only appears in erroneous input (an item
-// with no name, a `const` inside a block, an `else` that is neither a block nor
-// an `if`) makes the driver exit 2 rather than produce an AST the reference
-// would have reported.
+// with no name, an `else` that is neither a block nor an `if`) makes the driver
+// exit 2 rather than produce an AST the reference would have reported.
 //
-// The one exception is a diagnostic the reference records without changing the
-// node it builds: a `try` with neither a `catch` nor a `finally` still parses to
-// the same TryCatch, so refusing it would report less than stage-0 does. Those
+// Three shapes are exceptions, because the reference records a diagnostic
+// without changing the tree it returns: a statement-position `const` is
+// reported E-PARSE-003 and dropped, a `try` with neither a `catch` nor a
+// `finally` is reported E-PARSE-006 and kept, and an integer literal beyond u64
+// is reported E-PARSE-022 and kept with the saturated value. Those diagnostics
 // are written into the @DIAG section (see `diag` below) and the parse carries
-// on.
-//
-// The one exception is a diagnostic stage-0 reports *and still builds the node*
-// for: an integer literal beyond u64 keeps its node (with the saturated value
-// ParseUint returned) and its E-PARSE-022 line is emitted through emit_diag, so
-// both halves of the block match. Everything else still refuses.
+// on; everything else still refuses.
 //
 // The span rules are pkg/parser's, and they are not the obvious ones:
 //
@@ -78,6 +74,15 @@ static ps_n: i64 = 0
 static ps_vgt: i64 = 0
 static ps_vgt_i: i64 = 0
 
+// ps_diags counts the diagnostics recorded for the current file, and ps_sema
+// selects how they are rendered: the front-end protocol prints `d <CODE> ...`
+// (PARITY.md) while the semantic one prints `d <severity> <CODE> ...`
+// (PARITY-SEMA.md). The driver reads the count in MODE sema to reproduce
+// stage-0's early return: pkg/sema.AnalyzeModules does nothing when the bag
+// already holds errors, so a file the parser reported on is never analyzed.
+static ps_diags: i64 = 0
+static ps_sema: bool = false
+
 // reset prepares the parser for one file: the source text and the token count of
 // the stream compiler/lexer.kova just recorded.
 pub fn reset(s: &str) {
@@ -86,6 +91,20 @@ pub fn reset(s: &str) {
     ps_n = lexer::tk_count()
     ps_vgt = 0
     ps_vgt_i = 0
+    ps_diags = 0
+    ps_sema = false
+}
+
+// sema_diags switches the @DIAG rendering to the semantic protocol's
+// severity-bearing form. MODE sema calls it after reset; the front-end modes
+// leave it off.
+pub fn sema_diags() {
+    ps_sema = true
+}
+
+// diag_count is how many diagnostics the last parse recorded.
+pub fn diag_count() -> i64 {
+    return ps_diags
 }
 
 // ---- refusal ----
@@ -119,12 +138,16 @@ fn refuse(what: &str) {
 // without the tree that goes with it.
 fn diag(code: ast::Code, sp: ast::Span, msg: &str) {
     dumpio::put("d ")
+    if ps_sema {
+        dumpio::put("error ")
+    }
     dumpio::put(code)
     dumpio::put(" ")
     dumpio::span(sp)
     dumpio::put(" ")
     dumpio::desc(msg)
     dumpio::put("\n")
+    ps_diags = ps_diags + 1
 }
 
 // ---- nesting depth ----
@@ -2187,12 +2210,11 @@ fn parse_stmt_body() -> ast::Stmt {
     if at("{") {
         return ast::Stmt::Block(parse_block())
     }
-    if at("const") {
-        // Stage-0 reports E-PARSE-003 here and then consumes the declaration for
-        // recovery. Without a diagnostic sink this file cannot reproduce that, so
-        // the construct stays refused rather than silently dropping the item.
-        refuse("a `const` declaration in statement position")
-    }
+    // `const` is not a statement: stage-0 reports E-PARSE-003 and drops the
+    // declaration, so parse_block_body consumes it before calling this
+    // production (see const_stmt_recover).  Reaching here with one would fall
+    // through to parse_expr_stmt and refuse on "this expression", which is the
+    // honest answer for a context stage-0 does not accept it in either.
     if at("async") {
         refuse("an `async` statement")
     }
@@ -2230,10 +2252,53 @@ fn parse_block_body() -> ast::Block {
     expect("{")
     let mut stmts: Vec<ast::Stmt> = new_stmts()
     while !at("}") && !at("EOF") {
-        stmts.push(parse_stmt())
+        if at("const") {
+            const_stmt_recover()
+        } else {
+            stmts.push(parse_stmt())
+        }
     }
     expect("}")
     return ast::Block { base: ast::Base { s: span_from(start) }, stmts: stmts }
+}
+
+// const_stmt_recover is stage-0's parseConstStmt: a `const` written in statement
+// position is reported and consumed, and it builds no statement at all.
+//
+// A `const` is an item - it is registered in the module's symbol table before any
+// body is lowered - so a declaration inside a block has no item list to be
+// registered in, and accepting it would produce a name no use can resolve.
+// stage-0 therefore records E-PARSE-003 at the `const` token and parses the rest
+// of the declaration for recovery: the name (if it is an identifier), an
+// optional type annotation, an optional initialiser, and the `;`. The node it
+// builds is thrown away, which is why the fixture's block holds only the
+// statement after it.
+//
+// A declaration whose name is not an identifier takes stage-0's expectName
+// failure path (a second diagnostic, E-PARSE-006, and no consumption of the
+// rest). This file refuses there instead of reproducing two diagnostics: the
+// grammar that reaches it is outside what the sink carries, and a refusal is a
+// smaller answer than a guessed recovery.
+fn const_stmt_recover() {
+    let k = ps_pos
+    bump()
+    diag(ast::EParse003, tok_span(k),
+         "`const` declarations are only allowed at item level; use `let` for a local binding")
+    if !at("IDENT") {
+        refuse("a `const` declaration whose name is not an identifier")
+    }
+    bump()
+    if at(":") {
+        bump()
+        let _ = parse_type()
+    }
+    if at("=") {
+        bump()
+        let _ = parse_expr()
+    }
+    if at(";") {
+        bump()
+    }
 }
 
 // let_value is parseLet's optional initialiser. It is a function rather than a
@@ -2750,13 +2815,7 @@ fn parse_with_binding(bt: i64, is_mut: bool) -> ast::WithBinding {
 // below are reproduced; every other recoverable parse error is still refused,
 // because a wrong diagnostic is worse than none.
 fn with_diag(sp: ast::Span, msg: &str) {
-    dumpio::put("d ")
-    dumpio::put(ast::EWithParse)
-    dumpio::put(" ")
-    dumpio::span(sp)
-    dumpio::put(" ")
-    dumpio::desc(msg)
-    dumpio::put("\n")
+    diag(ast::EWithParse, sp, msg)
 }
 
 fn parse_with_stmt() -> ast::Stmt {
