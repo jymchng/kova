@@ -3506,7 +3506,12 @@ fn rectype_walk(cur: String, path: Vec[String], edges: Vec[String], d: Decls, de
                 }
             } else if rt.cls == ty_other {
                 let nm = ty_name(rt)
-                if mentions_decl(nm[0..byte_len(nm)], d) {
+                // A type parameterized over stored types (`Vec[Span]`) is only
+                // an inline edge when its head is inline: a reference, a
+                // pointer, a slice or a heap container is one pointer wide, so
+                // the stored type is behind it and the walk stops - the same
+                // rule the enum payload branch below applies.
+                if mentions_decl(nm[0..byte_len(nm)], d) && !indirect_name(nm[0..byte_len(nm)]) {
                     refuse("a `struct` field whose type stores a declared type inline")
                 }
             }

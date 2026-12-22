@@ -1527,6 +1527,31 @@ implement.
 
 Measured with `scripts/sema-corpus.py`, both sides rebuilt:
 
+### An indirection is not an inline edge: `Vec[Span]` is a field the walk can stop at (measured)
+
+The inline-size walk followed a struct field only when its resolved type was a
+bare declared name, and refused anything else whose rendered type *mentioned* a
+declaration (`a `struct` field whose type stores a declared type inline`). That
+is right for a tuple or an array - `struct A { p: (A, i32) }` really does store
+`A` inline - but wrong for a heap container, a reference, a pointer, a slice or
+`String`: those are one pointer wide, so the declaration is behind the pointer
+and cannot make the layout infinite. `compiler/ast.kova`'s
+`Diagnostic.related: Vec[Span]` is the first field the self-sema run met.
+
+The walk now applies the same `indirect_name` test the enum payload branch
+already used: a rendered type whose head is `Vec<`, `HashMap<`, `Set<`, `String`,
+`&`, `*` or `[` is not an inline edge, while `Option<...>`, `Result<...>`, tuples
+and arrays still refuse rather than being followed blindly. Direct cycles are
+unchanged, which is the property the blunt rule existed for:
+`pkg/harness/sema_inline_field_test.go` pins `Vec[Item]` accepted, `Option[Item]`
+refused by name and `struct Node { next: Node }` reported as the same
+`E-TYPE-027` stage-0 prints.
+
+The corpus has one fixture at this arm and it moves one arm deeper rather than
+becoming an answer - `tests/integration/test_reassigned_vec_conditional.kova`
+now stops at `a call through a qualified name or a type-argument list`
+(`Vec::new[E]()`) - so the classification is unchanged:
+
 ```
 before   corpus=872 (stage-0 accepts 544, rejects 328)
          classification: refuse-analyzer=784, refuse-parser=24, same=64
@@ -1611,6 +1636,19 @@ those is a separate landing.
 
 The sweep:
 
+         arm `a `struct` field whose type stores a declared type inline`: 1 pos
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=784, refuse-parser=24, same=64
+         positives: same=42 diverge=0 refused=502
+         negatives: same=22 diverge=0 refused=306
+         arm `a `struct` field whose type stores a declared type inline`: 0
+```
+
+What moves is the self-sema run: `MODE sema compiler/sema.kova` advanced past
+this arm and now refuses at `an extern declaration` (`extern "C" fn exit(code:
+i32);`). Through the crate root, `MODE sema compiler/main.kova` still stops at `a
+diagnostic in a module this slice loaded`, the quiet-scope guard.
+
 ```
 whole-corpus MODE sema: 64 of 872 fixtures byte-identical to stage-0, 0
 permitted to differ, 784 refused by the analyzer, 24 refused by the parser,
@@ -1621,3 +1659,7 @@ ok  github.com/kova/kova-compiler/pkg/harness 179.492s
 `pkg/harness/sema_impl_test.go` pins both directions: an inherent impl whose
 method the slice checks end to end prints stage-0's empty body, and a trait impl
 refuses with the arm named and no block on stdout.
+
+2m36.62s; every listed name still diverges
+ok  github.com/kova/kova-compiler/pkg/harness 265.925s
+```
