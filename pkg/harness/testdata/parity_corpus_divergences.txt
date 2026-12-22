@@ -66,10 +66,14 @@
 # tests/integration/test_vec_algorithms.kova left this file that way, by prune
 # and not by hand, once the zeroing fix in std/runtime/gc.kova cleared the one
 # root cause behind both (compiler/PARITY.md records the measurement).
+#
+# tests/integration/test_where_malformed.kova left by prune too: compiler/
+# parser.kova now records stage-0's E-WHERE-PARSE for a `where` that states no
+# constraint, so the @DIAG half of its block agrees (same=842 diverge=6
+# refused=24 over 872 fixtures, was same=841 diverge=7 refused=24).
 tests/integration/test_for_expr_loop_position.kova
 tests/integration/test_int_lit_u64_overflow.kova
 tests/integration/test_self_assoc_path.kova
 tests/integration/test_try_catch_no_handler.kova
-tests/integration/test_where_malformed.kova
 tests/integration/test_with_no_binding.kova
 tests/integration/use_nova_prefix_rejected/main.kova

@@ -108,12 +108,20 @@ fn emit_parsed(mode: i64, path: String, src: String) {
     }
     parser::reset(src)
     let f = parser::parse_file(path)
+    // The parser records the diagnostics it can reproduce exactly (a `where`
+    // clause that states no constraint) into dumpio's buffer. They belong
+    // after the AST and under the @DIAG header, so they are stashed here, the
+    // dump takes the buffer, and they are put back once @DIAG is written.
+    dumpio::stash()
     lexer::put("@AST\n")
     lexer::flush()
     dumpio::reset()
     dump::dump_file(f)
     dumpio::flush()
     lexer::put("@DIAG\n")
+    lexer::flush()
+    dumpio::unstash()
+    dumpio::flush()
     lexer::put("@@END\n")
     lexer::flush()
 }

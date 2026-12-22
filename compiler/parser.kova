@@ -45,6 +45,7 @@
 mod lexer;
 mod ast;
 mod litdec;
+mod dumpio;
 
 use std::io;
 
@@ -88,6 +89,27 @@ fn refuse(what: &str) {
     m = m + "; see compiler/PARITY.md"
     io::eprintln(m)
     exit(2)
+}
+
+// ---- diagnostics ----
+
+// diag records one parser diagnostic in the protocol's @DIAG form:
+//
+//	d <CODE> <sl>:<sc>-<el>:<ec>@<so>-<eo> "<escaped message>"
+//
+// It writes into dumpio's buffer, the same sink the driver's other protocol
+// text goes through: main.kova stashes the parser's lines before it dumps the
+// AST and puts them back after the @DIAG header, so a diagnostic always lands
+// in the section it belongs to. Only a diagnostic this parser can reproduce
+// exactly - same code, same span, same message as stage-0 - is recorded.
+fn diag(code: ast::Code, sp: ast::Span, msg: &str) {
+    dumpio::put("d ")
+    dumpio::put(code)
+    dumpio::put(" ")
+    dumpio::span(sp)
+    dumpio::put(" ")
+    dumpio::desc(msg)
+    dumpio::put("\n")
 }
 
 // ---- nesting depth ----
@@ -937,15 +959,28 @@ fn parse_generic_params() -> Vec<ast::GenericParam> {
 // parse_where_clauses parses `where` and the comma-separated predicate list that
 // follows it; a second `where` after the list is accepted as well, as in
 // pkg/parser.
+//
+// A `where` that states no constraint at all is malformed, and stage-0 reports
+// it and recovers rather than stopping: it keeps the (possibly empty) clause
+// list and parses the rest of the declaration. The same diagnostic is recorded
+// here, with the same span on both shapes - the `where` keyword when no clause
+// follows it at all, the clause itself when the clause names a target but no
+// bound and no predicate - so the @DIAG half of the block matches too.
 fn parse_where_clauses() -> Vec<ast::WhereClause> {
     let mut out: Vec<ast::WhereClause> = new_where()
     while at("where") {
+        let where_i = ps_pos
         bump()
         if at("{") || at(";") || at("EOF") {
-            refuse("a `where` clause with no bound or predicate")
+            diag(ast::EWhereParse, tok_span(where_i), where_needs_constraint())
+            break
         }
         while true {
-            out.push(parse_where_predicate())
+            let wc = parse_where_predicate()
+            if wc.bounds.len() == 0 && wc.predicate.len() == 0 {
+                diag(ast::EWhereParse, wc.span_, where_needs_constraint())
+            }
+            out.push(wc)
             if !at(",") {
                 break
             }
@@ -956,6 +991,12 @@ fn parse_where_clauses() -> Vec<ast::WhereClause> {
         }
     }
     return out
+}
+
+// where_needs_constraint is stage-0's message for a `where` clause that states
+// nothing, spelled once so both diagnostic sites cannot drift.
+fn where_needs_constraint() -> String {
+    return "a where clause needs a bound (`T: Trait`) or a compile-time predicate (`N > 0`)"
 }
 
 // parse_where_predicate parses ONE predicate: a trait constraint (`T: Clone +
