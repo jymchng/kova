@@ -136,6 +136,98 @@ fn unknown_fn(name: &str, sp: ast::Span) {
     emit(ast::ECall114, sp, m)
 }
 
+// enum_arity is stage-0's E-ENUM-008: a variant called with the wrong number of
+// field arguments. sp is the call's span (the argument list), which is where
+// pkg/sema reports it.
+fn enum_arity(owner: &str, vn: &str, want: i64, got: i64, sp: ast::Span) {
+    let mut m: String = "enum variant `"
+    m = m + owner
+    m = m + "::"
+    m = m + vn
+    m = m + "` takes "
+    m = m + itoa_len(want)
+    m = m + " field argument(s), got "
+    m = m + itoa_len(got)
+    emit(ast::EEnum008, sp, m)
+}
+
+// enum_no_variant is stage-0's E-ENUM-006: a qualified variant path names a
+// variant its enum does not declare.
+fn enum_no_variant(owner: &str, vn: &str, sp: ast::Span) {
+    let mut m: String = "enum `"
+    m = m + owner
+    m = m + "` has no variant `"
+    m = m + vn
+    m = m + "`"
+    emit(ast::EEnum006, sp, m)
+}
+
+// variant_needs_args is stage-0's E-ENUM-009: a payload-carrying variant used as
+// a bare value.
+fn variant_needs_args(owner: &str, vn: &str, arity: i64, sp: ast::Span) {
+    let mut m: String = "enum variant `"
+    m = m + owner
+    m = m + "::"
+    m = m + vn
+    m = m + "` takes "
+    m = m + itoa_len(arity)
+    m = m + " field argument(s); write `"
+    m = m + owner
+    m = m + "::"
+    m = m + vn
+    m = m + "(...)`"
+    emit(ast::EEnum009, sp, m)
+}
+
+// ctor_payload_arity is stage-0's E-CTOR-001 for the prelude constructors.
+fn ctor_payload_arity(name: &str, want: i64, got: i64, sp: ast::Span) {
+    let mut m: String = "`"
+    m = m + name
+    m = m + "` takes "
+    m = m + itoa_len(want)
+    m = m + " payload argument(s), got "
+    m = m + itoa_len(got)
+    emit(ast::ECtor001, sp, m)
+}
+
+// ctor_no_payload is stage-0's E-CTOR-002: a prelude constructor called with no
+// payload argument, so nothing determines its generic parameters.
+fn ctor_no_payload(name: &str, placeholders: &str, sp: ast::Span) {
+    let mut m: String = "cannot infer type arguments for `"
+    m = m + name
+    m = m + "()`: the constructor has no payload argument to infer from; write "
+    m = m + "the turbofish form `"
+    m = m + name
+    m = m + "["
+    m = m + placeholders
+    m = m + "](value)`"
+    emit(ast::ECtor002, sp, m)
+}
+
+// is_prelude_ctor reports the four constructors pkg/sema checks before ordinary
+// call resolution (checkBuiltinCtor).
+fn is_prelude_ctor(n: &str) -> bool {
+    return same(n, "Ok") || same(n, "Err") || same(n, "Some") ||
+        same(n, "None")
+}
+
+// ctor_payloads is the number of value arguments each prelude constructor takes.
+fn ctor_payloads(n: &str) -> i64 {
+    if same(n, "None") {
+        return 0
+    }
+    return 1
+}
+
+// ctor_placeholders is the generic parameter list the E-CTOR-002 message tells
+// the reader to write.
+fn ctor_placeholders(n: &str) -> &str {
+    if same(n, "Ok") || same(n, "Err") {
+        return "T, E"
+    }
+    return "T"
+}
+
 // ---- names ----
 //
 // A scope is a flat name list plus its parallel type list, innermost last.
@@ -522,6 +614,12 @@ struct Decls {
     vlabel: Vec[String],
     vftype: Vec[ast::Type],
     vfspan: Vec[ast::Span],
+    // every variant again, unit ones included: the payload lists above hold
+    // fields, so a variant with no fields has no entry there, and a constructor
+    // call has to tell "this variant exists" from "this enum has no such
+    // variant".
+    vowners: Vec[String],
+    vnames: Vec[String],
     // the file these declarations come from, so a `mod::Type` path is looked
     // up beside it (the loader's rule), and the module names the crate
     // declares, so a qualified type is only resolved through a module that
@@ -553,6 +651,8 @@ fn new_decls() -> Decls {
         vlabel: Vec::new[String](),
         vftype: Vec::new[ast::Type](),
         vfspan: Vec::new[ast::Span](),
+        vowners: Vec::new[String](),
+        vnames: Vec::new[String](),
         path: "",
         modnames: Vec::new[String](),
         trnames: Vec::new[String](),
@@ -576,8 +676,7 @@ fn decl_kind(d: Decls, n: &str) -> i64 {
     return 0
 }
 
-fn alias_target(d: Decls, n: &str) -> ast::Type {
-    let mut i: i64 = 0
+fn alias_target(d: Decls, n: &str) -> ast::Type {    let mut i: i64 = 0
     while i < d.anames.len() {
         let cand = d.anames.get(i)
         if same(cand[0..byte_len(cand)], n) {
@@ -587,6 +686,53 @@ fn alias_target(d: Decls, n: &str) -> ast::Type {
     }
     refuse("a `type` alias the declaration table does not hold")
     return d.atargets.get(0)
+}
+
+// variant_owner_of finds the enum that declares a variant written without its
+// qualifier (`A` for `E::A`), or "" when none does. Scope decides between two
+// enums with a same-named variant in stage-0; the corpus has none, so the first
+// declaration is the answer and a program that needs more refuses later.
+fn variant_owner_of(d: Decls, vn: &str) -> String {
+    let mut i: i64 = 0
+    while i < d.vnames.len() {
+        let v = d.vnames.get(i)
+        if same(v[0..byte_len(v)], vn) {
+            return d.vowners.get(i)
+        }
+        i = i + 1
+    }
+    return ""
+}
+
+// variant_exists reports whether owner declares variant vn, unit variants
+// included.
+fn variant_exists(d: Decls, owner: &str, vn: &str) -> bool {
+    let mut i: i64 = 0
+    while i < d.vnames.len() {
+        let o = d.vowners.get(i)
+        let v = d.vnames.get(i)
+        if same(o[0..byte_len(o)], owner) && same(v[0..byte_len(v)], vn) {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+// variant_arity counts the payload fields of owner::vn, the number its
+// constructor takes.
+fn variant_arity(d: Decls, owner: &str, vn: &str) -> i64 {
+    let mut n: i64 = 0
+    let mut i: i64 = 0
+    while i < d.vname.len() {
+        let o = d.vowner.get(i)
+        let v = d.vname.get(i)
+        if same(o[0..byte_len(o)], owner) && same(v[0..byte_len(v)], vn) {
+            n = n + 1
+        }
+        i = i + 1
+    }
+    return n
 }
 
 fn in_generics(generics: Vec[String], n: &str) -> bool {
@@ -2415,6 +2561,26 @@ fn walk_expr(e: ast::Expr, names: Scope, fns: Fns, d: Decls, ret: i64) {
             if qualified_member(n, names) {
                 return
             }
+            if n.path.len() == 2 {
+                let h = n.path.get(0)
+                if decl_kind(d, h[0..byte_len(h)]) == dk_enum {
+                    // `E::A` as a value: a payload-carrying variant needs its
+                    // arguments, a unit one is the value itself, and a name the
+                    // enum does not declare is stage-0's undefined name.
+                    let vn = n.path.get(1)
+                    if variant_exists(d, h, vn) {
+                        let ar = variant_arity(d, h, vn)
+                        if ar > 0 {
+                            variant_needs_args(h[0..byte_len(h)],
+                                               vn[0..byte_len(vn)], ar,
+                                               n.base.s)
+                        }
+                        return
+                    }
+                    undef(vn[0..byte_len(vn)], n.base.s)
+                    return
+                }
+            }
             if !single_path(n) {
                 refuse("a qualified name or a type-argument list")
             }
@@ -2430,6 +2596,14 @@ fn walk_expr(e: ast::Expr, names: Scope, fns: Fns, d: Decls, ret: i64) {
                 return
             }
             if is_builtin(s) || is_std(s) {
+                return
+            }
+            let owner = variant_owner_of(d, s)
+            if byte_len(owner) > 0 {
+                let ar = variant_arity(d, owner, s)
+                if ar > 0 {
+                    variant_needs_args(owner, s, ar, n.base.s)
+                }
                 return
             }
             undef(s, n.base.s)
@@ -2617,6 +2791,36 @@ fn lenient_arg(from: Ty, to: Ty) -> i64 {
     return assign_verdict(from, to)
 }
 
+// walk_call_args walks every value argument of a call. It is the tail shared by
+// the calls this slice accepts without owning their arity rules (a std or
+// imported name, a variant constructor).
+fn walk_call_args(c: ast::CallExpr, names: Scope, fns: Fns, d: Decls,
+                  ret: i64) {
+    let mut k: i64 = 0
+    while k < c.args.len() {
+        walk_expr(c.args.get(k), names, fns, d, ret)
+        k = k + 1
+    }
+}
+
+// ctor_call checks a prelude constructor call (Ok/Err/Some/None) the way
+// checkBuiltinCtor does: the payload arity is declared, and a call with no
+// payload has nothing to infer its generic parameters from.
+fn ctor_call(name: &str, c: ast::CallExpr, names: Scope, fns: Fns,
+             d: Decls, ret: i64) {
+    let want = ctor_payloads(name)
+    let got = c.args.len()
+    if got != want {
+        if got == 0 {
+            ctor_no_payload(name, ctor_placeholders(name), c.base.s)
+        } else {
+            ctor_payload_arity(name, want, got, c.base.s)
+        }
+        return
+    }
+    walk_call_args(c, names, fns, d, ret)
+}
+
 fn walk_call(c: ast::CallExpr, names: Scope, fns: Fns, d: Decls, ret: i64) {
     if c.callee.len() != 1 {
         refuse("a call without a callee")
@@ -2652,6 +2856,28 @@ fn walk_call(c: ast::CallExpr, names: Scope, fns: Fns, d: Decls, ret: i64) {
                     k = k + 1
                 }
                 return
+            }
+            if id.path.len() == 2 {
+                let h = id.path.get(0)
+                if decl_kind(d, h[0..byte_len(h)]) == dk_enum {
+                    // `E::A(..)`: a variant constructor. Its field count is
+                    // declared, so it is checked here; a variant that does not
+                    // exist is named rather than reported as an unknown call.
+                    let vn = id.path.get(1)
+                    if !variant_exists(d, h, vn) {
+                        enum_no_variant(h[0..byte_len(h)],
+                                        vn[0..byte_len(vn)], c.base.s)
+                        return
+                    }
+                    let ar = variant_arity(d, h, vn)
+                    if ar != c.args.len() {
+                        enum_arity(h[0..byte_len(h)], vn[0..byte_len(vn)],
+                                   ar, c.args.len(), c.base.s)
+                        return
+                    }
+                    walk_call_args(c, names, fns, d, ret)
+                    return
+                }
             }
             if !single_path(id) {
                 refuse("a call through a qualified name or a type-argument list")
@@ -2702,17 +2928,29 @@ fn walk_call(c: ast::CallExpr, names: Scope, fns: Fns, d: Decls, ret: i64) {
                     // The builtin and std surfaces are checked by their own
                     // slices: their arity rules are not modelled here.
                 } else {
-                    // A callee that is not a function, a builtin or a std name
-                    // but starts with a capital letter names a type or a variant
-                    // constructor (`Ok()`, `Some(1)`, `Point(1, 2)`). Its rules -
-                    // E-CTOR-002's inference, the constructor's arity, the
-                    // payload's own type - are not modelled here, and E-CALL-114
-                    // "unknown function" is a diagnostic stage-0 never prints for
-                    // a name it resolves as a constructor.
                     if upper_start(s) {
-                        refuse("a call to a type or variant constructor")
+                        // A capitalised callee is a prelude constructor, a
+                        // declared variant, or a type name - and each answer
+                        // is stage-0's: Ok/Err/Some/None check their payload
+                        // arity, a variant checks its field count, and a type
+                        // name is not a function at all.
+                        if is_prelude_ctor(s) {
+                            ctor_call(s, c, names, fns, d, ret)
+                            return
+                        }
+                        let owner = variant_owner_of(d, s)
+                        if byte_len(owner) > 0 {
+                            let ar = variant_arity(d, owner, s)
+                            if ar != c.args.len() {
+                                enum_arity(owner, s, ar, c.args.len(),
+                                           c.base.s)
+                                return
+                            }
+                            walk_call_args(c, names, fns, d, ret)
+                            return
+                        }
                     }
-                    unknown_fn(s, id.base.s)
+                    unknown_fn(s, c.base.s)
                 }
             } else if fns.arity.get(fi) != c.args.len() {
                 refuse("a call whose argument count differs from the declaration")
@@ -3632,6 +3870,8 @@ fn decl_add_enum(d: Decls, n: ast::EnumDecl) -> Decls {
             k = k + 1
         }
         let mut fi: i64 = 0
+        d.vowners.push(n.name)
+        d.vnames.push(v.name)
         while fi < v.fields.len() {
             let f = v.fields.get(fi)
             if f.default.len() > 0 {

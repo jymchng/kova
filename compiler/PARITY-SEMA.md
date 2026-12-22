@@ -171,7 +171,6 @@ clock moved. The constructor rule is the first one since `a791c9d` to replace a
 (`test_generic_ctor_ambiguous`) stops being refused by the analyzer and starts
 agreeing, which is the `787 -> 786` and the `61 -> 62` in the two blocks.
 
-<<<<<<< HEAD
 The `use`-tree landing (a group and an alias resolved, see "The group and alias
 half of a `use` tree") moves the sweep again: the branch alone measured
 `61 -> 63`, and on the tree merged with main's module tree, module-qualified
@@ -179,7 +178,6 @@ types and enum payloads it prints `73 / 0 / 776 / 23`. The branch's two were
 `tests/integration/use_tree_std/main.kova` (the grouped `std` import) and
 `tests/integration/test_module_imports_duplicate.kova` (a qualified path
 through an import), with no new divergence.
-=======
 Later landings move those counts again, and the current one is quoted where it
 was measured rather than carried forward: at the method-call landing below the
 same sweep prints `70 / 0 / 778 / 24` (`3m21.794s` on a shared machine), and
@@ -188,7 +186,6 @@ refuse-analyzer=778, refuse-parser=24`, with the pre-landing run on the same
 tree at `same=64, refuse-analyzer=784`. The 62 here and the 64 there are the
 same kind of number at two trees, not a contradiction: the doc's blocks are
 measurements, and other arms landed between them.
->>>>>>> origin/card-36-sema-method-call
 
 (The corpus was 870 files for every measurement before `fbd1f9c`; the two
 fixtures that commit added, `test_rc_element_read_copy.kova` and
@@ -1785,9 +1782,62 @@ ok  github.com/kova/kova-compiler/pkg/harness 179.492s
 method the slice checks end to end prints stage-0's empty body, and a trait impl
 refuses with the arm named and no block on stdout.
 
-2m36.62s; every listed name still diverges
-ok  github.com/kova/kova-compiler/pkg/harness 265.925s
+### Constructor calls: a type or variant name resolves to stage-0's answer
 
-3m12.424s; every listed name still diverges
-ok  github.com/kova/kova-compiler/pkg/harness 293.032s
+The `a call to a type or variant constructor` arm refused every capitalised
+callee - 32 fixtures at `56f13d6`, 14 that stage-0 accepts and 18 that it
+rejects - because one capital letter can mean three different things and the
+analyzer modelled none of them. Each is answered now, with stage-0's own rule
+and message:
+
+| shape | stage-0 | analyzer |
+| --- | --- | --- |
+| `Ok(v)`, `Err(v)`, `Some(v)`, `None()` | accepted | accepted, arguments walked |
+| `Ok()`, `Err()`, `Some()` | `E-CTOR-002` "cannot infer type arguments ..." | same code, span and text |
+| `Ok(1, 2)`, `None(1)` | `E-CTOR-001` "`Ok` takes 1 payload argument(s), got 2" | same |
+| `E::A(1)`, `E::B`, `A(1)`, `B` | accepted | accepted |
+| wrong variant arity | `E-ENUM-008` | same |
+| `E::Nope(1)` | `E-ENUM-006` "enum `E` has no variant `Nope`" | same |
+| `E::A` (payload variant as a value) | `E-ENUM-009` | same |
+| `P(1)`, `P` a declared type | `E-CALL-114 unknown function P` | same |
+
+The span is the call's own - the argument list - for `E-CALL-114`,
+`E-CTOR-001`/`002` and `E-ENUM-006`/`008`, which is where pkg/sema reports them;
+the analyzer's unknown-call report used the callee's span and now uses the
+call's, the same correction. A variant the enum does not declare is named
+(`E-ENUM-006`) rather than reported as an unknown call, and the payload lists
+`decl_add_enum` already flattened are what count a variant's fields (`vowners`/
+`vnames` add the unit variants, which have no payload entry).
+
+Measured on the corpus with both sides rebuilt:
+
 ```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=776, refuse-parser=23, same=73
+         positives: same=44 diverge=0 refused=500
+         negatives: same=29 diverge=0 refused=299
+         arm `a call to a type or variant constructor`: 14 pos + 18 neg
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=772, refuse-parser=23, same=77
+         positives: same=44 diverge=0 refused=500
+         negatives: same=33 diverge=0 refused=295
+         arm `a call to a type or variant constructor`: 0
+```
+
+Four fixtures moved from refused to agreeing:
+`tests/acceptance/program2_user_enums_arity.kova`,
+`tests/integration/test_enum_payload_arity.kova`,
+`tests/integration/test_generic_ctor_ambiguous.kova` and
+`tests/integration/test_recursive_enum_alias.kova`. No measurement carries a
+divergence. The sweep:
+
+```
+whole-corpus MODE sema: 77 of 872 fixtures byte-identical to stage-0, 0
+permitted to differ, 772 refused by the analyzer, 23 refused by the parser,
+2m46.726s; every listed name still diverges
+ok  github.com/kova/kova-compiler/pkg/harness 174.732s
+```
+
+`pkg/harness/sema_constructor_test.go` pins the table: six programs compared
+byte for byte against stage-0, one per shape, each held to the codes it is the
+evidence for so an agreeing-but-empty pair cannot pass.
