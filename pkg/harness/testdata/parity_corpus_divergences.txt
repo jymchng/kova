@@ -66,9 +66,15 @@
 # tests/integration/test_vec_algorithms.kova left this file that way, by prune
 # and not by hand, once the zeroing fix in std/runtime/gc.kova cleared the one
 # root cause behind both (compiler/PARITY.md records the measurement).
+#
+# tests/integration/test_self_assoc_path.kova left this list by prune as well.
+# Its divergence was the Ident base of a `Self::` path: compiler/parser.kova's
+# parse_path_expr covered the whole path with spanFrom, while stage-0's
+# KwSelf/KwSelfType arm builds the node with tok.Span -- the `Self` token alone.
+# The head now takes its own token's span (a non-keyword head keeps the whole
+# path), and pkg/harness/frontend_parity_self_assoc_test.go pins both spellings.
 tests/integration/test_for_expr_loop_position.kova
 tests/integration/test_int_lit_u64_overflow.kova
-tests/integration/test_self_assoc_path.kova
 tests/integration/test_try_catch_no_handler.kova
 tests/integration/test_where_malformed.kova
 tests/integration/test_with_no_binding.kova
