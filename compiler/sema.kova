@@ -9,6 +9,7 @@
 // so a partial analyzer can never diff clean against stage-0.
 //
 // What the slice models, and the fifteen diagnostics it can therefore produce
+// What the slice models, and the sixteen diagnostics it can therefore produce
 // (the first six predate the operator, return-boundary and module rules):
 //
 //	E-TYPE-035  undefined name <n>      a name read in value position that no
@@ -55,6 +56,11 @@
 //	E-CONST-007 constant V of type     a `const` of a heap-owning container
 //	            `Vec<i32>` cannot be   with a container-constructor initialiser
 //	            a compile-time constant
+//	E-TYPE-020  for loop range bounds   a `for` range whose bounds are not both
+//	            must be integers        integers, naming both types
+//	E-TYPE-004  a for loop over a range a `for` range whose pattern is not one
+//	            binds a single loop     name and not a wildcard
+//	            variable, e.g. ...
 //
 // The last eight are not name resolution: they are the first type rules the
 // analyzer carries, and each one is reported exactly where stage-0 reports it
@@ -80,6 +86,9 @@
 // returned value is compared with the owner) - so a method resolves against the
 // type it belongs to. Outside an impl it refuses by name, because there is
 // nothing it could denote.
+// E-CALL-077/091, the range expression's for E-TYPE-020, the pattern's for
+// E-TYPE-004, and the call's for 092/114), because a code with the wrong span
+// is a divergence too.
 //
 // Everything else is outside the slice and refuses: a `use` declaration whose
 // path the standard library alone cannot settle - one not rooted at `std` (a
@@ -7721,6 +7730,7 @@ fn walk_stmt(s: ast::Stmt, names: Scope, fns: Fns, d: Decls, ret: i64, dret: Vec
                 refuse("a `for` loop without a body")
             }
             walk_block(n.body.get(0), body_scope, fns, d, ret, dret)
+            walk_for_range(n, names, fns, d, ret, dret)
             return names
         }
         ast::Stmt::LoopStmt(n) => {
@@ -7802,6 +7812,119 @@ fn walk_generic_params(f: ast::FnDecl, d: Decls) {
         i = i + 1
     }
 }
+// walk_for_range models the `for` shape this slice can decide: one loop
+// variable over an integer range (`for i in 0..n`). stage-0's rules for it are
+// pkg/sema/checker_exprs.go checkForRange - the bounds are checked in order,
+// both must be integers (E-TYPE-020 names both types), the loop variable is
+// bound in a fresh scope around the body, and a pattern that is not one name is
+// E-TYPE-004. Everything the slice cannot decide refuses by name: a step, an
+// iterable that is not a range, and two integer bounds of different widths
+// (stage-0 picks their common numeric type, a rule this slice does not model).
+fn walk_for_range(n: ast::ForStmt, names: Scope, fns: Fns, d: Decls, ret: i64, dret: Vec[ast::Type]) {
+    if n.pattern.len() != 1 {
+        refuse("a `for` loop without a pattern")
+    }
+    if n.iter.len() != 1 {
+        refuse("a `for` loop without an iterable")
+    }
+    if n.body.len() != 1 {
+        refuse("a `for` loop without a body")
+    }
+    match n.iter.get(0) {
+        ast::Expr::RangeExpr(r) => {
+            if r.step.len() == 1 {
+                refuse("a `for` range with a step")
+            }
+            if r.lo.len() != 1 || r.hi.len() != 1 {
+                refuse("a `for` range without both bounds")
+            }
+            walk_expr(r.lo.get(0), names, fns, d, ret, dret)
+            walk_expr(r.hi.get(0), names, fns, d, ret, dret)
+            let lt = ty_of_expr(r.lo.get(0), names, fns, d)
+            let ht = ty_of_expr(r.hi.get(0), names, fns, d)
+            if lt.cls == ty_unknown || ht.cls == ty_unknown {
+                refuse("a `for` range whose bound types the slice cannot see")
+            }
+            let mut elem = ty_none()
+            if is_int_ty(lt) && is_int_ty(ht) {
+                if !same_ty(lt, ht) {
+                    refuse("a `for` range whose bounds have different integer types")
+                }
+                elem = lt
+            } else {
+                // stage-0 reports this and goes on with i32, so the body is
+                // walked with the type stage-0 uses.
+                let mut m: String = "for loop range bounds must be integers, but they have types "
+                m = m + ty_name(lt)
+                m = m + " and "
+                m = m + ty_name(ht)
+                emit(ast::EType020, r.base.s, m)
+                elem = ty_make(ty_int, "i32")
+            }
+            walk_for_body(n, names, fns, d, ret, elem, dret)
+        }
+        _ => {
+            refuse("a `for` loop over an iterable this slice cannot model")
+        }
+    }
+}
+
+// walk_for_body binds the loop variable and walks the body. A pattern that is
+// not one name is stage-0's E-TYPE-004 at the pattern's own span, reported
+// before the body is checked.
+fn walk_for_body(n: ast::ForStmt, names: Scope, fns: Fns, d: Decls, ret: i64, elem: Ty, dret: Vec[ast::Type]) {
+    let pat = n.pattern.get(0)
+    let mut inner = names
+    match pat {
+        ast::Pattern::IdentPattern(p) => {
+            if !p.is_wild {
+                inner = bind(names, p.name[0..byte_len(p.name)], elem)
+            }
+        }
+        ast::Pattern::WildPattern(p) => {
+        }
+        _ => {
+            let m: String = "a for loop over a range binds a single loop variable, e.g. `for i in 0..n`"
+            emit(ast::EType004, pattern_span(pat), m)
+        }
+    }
+    walk_block(n.body.get(0), inner, fns, d, ret, dret)
+}
+
+// pattern_span is a pattern's own span, whatever its shape: every pattern node
+// carries a base.
+fn pattern_span(p: ast::Pattern) -> ast::Span {
+    match p {
+        ast::Pattern::IdentPattern(n) => {
+            return n.base.s
+        }
+        ast::Pattern::LitPattern(n) => {
+            return n.base.s
+        }
+        ast::Pattern::TuplePattern(n) => {
+            return n.base.s
+        }
+        ast::Pattern::ArrayPattern(n) => {
+            return n.base.s
+        }
+        ast::Pattern::StructPattern(n) => {
+            return n.base.s
+        }
+        ast::Pattern::EnumPattern(n) => {
+            return n.base.s
+        }
+        ast::Pattern::WildPattern(n) => {
+            return n.base.s
+        }
+        ast::Pattern::OrPattern(n) => {
+            return n.base.s
+        }
+        ast::Pattern::RangePattern(n) => {
+            return n.base.s
+        }
+    }
+}
+
 fn walk_fn(f: ast::FnDecl, fns: Fns, d: Decls, uses: Scope, self_ty: Vec[Ty], items: Vec[ast::Item], generics: Vec[String]) {
     if f.is_extern {
         refuse("an extern declaration")
