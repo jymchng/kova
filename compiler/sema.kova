@@ -718,6 +718,11 @@ struct Decls {
     // check_decl_types once the whole file's declarations are known.
     trnames: Vec[String],
     tftype: Vec[ast::Type],
+    // names a `use` binding brought in, and the origin (`file::Item`) each
+    // carries: a type written as an imported name resolves through them,
+    // following the same module tree and re-exports the use resolver did.
+    inames: Vec[String],
+    iorigin: Vec[String],
     // one entry per trait method, parallel to the signature types above: the
     // trait that declares it, its name, where its non-self parameters start in
     // tftype and how many there are, and where its return type sits (-1 when it
@@ -752,6 +757,8 @@ fn new_decls() -> Decls {
         modnames: Vec::new[String](),
         trnames: Vec::new[String](),
         tftype: Vec::new[ast::Type](),
+        inames: Vec::new[String](),
+        iorigin: Vec::new[String](),
         tmowner: Vec::new[String](),
         tmname: Vec::new[String](),
         tmpstart: Vec::new[i64](),
@@ -1098,6 +1105,35 @@ fn resolve_type(t: ast::Type, generics: Vec[String], d: Decls, depth: i64) -> Ty
             if k == dk_alias {
                 let at = alias_target(d, hn)
                 return resolve_type(at, generics, d, depth + 1)
+            }
+            // A name a `use` brought in: the binding carries the item's
+            // origin, so the declaration is read from the module file the
+            // same resolver followed (groups, aliases and re-exports
+            // included).
+            let oi = name_in(d.inames, hn)
+            if oi >= 0 {
+                let origin = origin_split(d.iorigin.get(oi))
+                if origin.len() == 2 {
+                    let mf = origin.get(0)
+                    let item = origin.get(1)
+                    let mm = parse_module(mf)
+                    let ok = mod_item_kind(mm.items, item[0..byte_len(item)])
+                    if ok == dk_struct || ok == dk_enum {
+                        return ty_make(ty_named, item)
+                    }
+                    if ok == dk_alias {
+                        let tgt = mod_alias_targets(mm.items,
+                                                    item[0..byte_len(item)])
+                        if tgt.len() != 1 {
+                            refuse("a `type` alias without a target type")
+                        }
+                        let mut md = collect_decls(mm.items)
+                        md.path = mm.path
+                        md.modnames = seed_modnames(mm.items)
+                        return resolve_type(tgt.get(0), generics, md, depth + 1)
+                    }
+                }
+                refuse("a `use` of something that is not a type")
             }
             refuse("a type name that names no declaration in the file")
         }
@@ -1811,6 +1847,18 @@ fn ty_of_expr(e: ast::Expr, sc: Scope, fns: Fns, d: Decls) -> Ty {
             let k = decl_kind(d, nm[0..byte_len(nm)])
             if k == dk_struct || k == dk_enum {
                 return ty_make(ty_named, nm)
+            }
+            // An imported struct is named by the module's declaration, which
+            // is what the annotated binding beside the literal is checked
+            // against.
+            let origin = import_origin(sc, nm[0..byte_len(nm)])
+            if origin.len() == 2 {
+                let mm = parse_module(origin.get(0))
+                let item = origin.get(1)
+                let ok = mod_item_kind(mm.items, item[0..byte_len(item)])
+                if ok == dk_struct || ok == dk_enum {
+                    return ty_make(ty_named, item)
+                }
             }
             return ty_none()
         }
@@ -3753,7 +3801,13 @@ fn import_origin(names: Scope, n: &str) -> Vec[String] {
     if names.tcls.get(i) != ty_import {
         return Vec::new[String]()
     }
-    let target = names.tname.get(i)
+    return origin_split(names.tname.get(i))
+}
+
+// origin_split splits an imported item's origin `file::Item` into its two
+// parts (the last `::` is the separator; a file path holds none).  Empty when
+// the binding carries no origin.
+fn origin_split(target: String) -> Vec[String] {
     let mut k: i64 = byte_len(target) - 3
     while k >= 0 {
         if (byte_at(target, k) as i64) == 58 && (byte_at(target, k + 1) as i64) == 58 {
@@ -3765,6 +3819,38 @@ fn import_origin(names: Scope, n: &str) -> Vec[String] {
         k = k - 1
     }
     return Vec::new[String]()
+}
+
+// record_imports copies the imported names of `sc` into `d`, so a type
+// written as an imported name resolves through the same origin a struct
+// literal does.  A name already recorded is left alone (the first binding is
+// the visible one).
+fn record_imports(d: Decls, sc: Scope) -> Decls {
+    let mut i: i64 = 0
+    while i < sc.names.len() {
+        if sc.tcls.get(i) == ty_import {
+            let n = sc.names.get(i)
+            if name_in(d.inames, n[0..byte_len(n)]) < 0 {
+                d.inames.push(n)
+                d.iorigin.push(sc.tname.get(i))
+            }
+        }
+        i = i + 1
+    }
+    return d
+}
+
+// name_in is str_in's index: the position of `s` in `v`, or -1.
+fn name_in(v: Vec[String], s: &str) -> i64 {
+    let mut i: i64 = 0
+    while i < v.len() {
+        let cand = v.get(i)
+        if same(cand[0..byte_len(cand)], s) {
+            return i
+        }
+        i = i + 1
+    }
+    return -1
 }
 
 // walk_struct_lit checks one struct literal and walks its field values.
@@ -8144,6 +8230,9 @@ fn analyze_items(items: Vec[ast::Item], path: String, ctx: ModCtx) {
                                               n.paths.get(k), ctx.root)
                     k = k + 1
                 }
+                // The type resolver reads the same bindings, so a name
+                // imported here resolves in a type written below it.
+                d = record_imports(d, uses)
             }
             ast::Item::StructDecl(n) => {
                 // Resolved and size-checked by check_decl_types.

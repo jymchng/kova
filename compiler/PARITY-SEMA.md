@@ -291,6 +291,21 @@ in the file`: the `W` annotation beside the literal in
 `resolve_type` cannot read through a `use` yet. That is the recorded reason
 `same` does not grow - the literal is settled, the annotation beside it is not.
 
+The type-position landing is measured the same way (main had moved on, so the
+absolute counts differ from the block above; both sides are this tree):
+
+```
+                    same  diverge  refuse-analyzer  refuse-parser
+before               161        0              694             17
+after                161        0              694             17
+```
+
+`a type name that names no declaration in the file` held 14 fixtures and holds
+12; both moved to `a member of an imported module that this slice cannot
+resolve` (3 -> 5). `same` does not grow because the next construct in
+`tests/integration/use_tree/main.kova` is `utils::plus(..)`, a function of a
+project module, which the slice does not resolve yet.
+
 So the analyzer covers name resolution, the literal and builtin shape rules, the
 string-operand operator rules (`E-TYPE-007/009/010/012`), the compound
 assignment rule (`E-TYPE-044`), the constructor's ambiguity rule (`E-CTOR-002`),

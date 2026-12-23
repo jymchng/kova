@@ -528,6 +528,10 @@ pub enum Color {
 }
 
 pub type Alias = Widget;
+
+pub fn helper() -> i32 {
+    return 1;
+}
 `
 	cases := []struct {
 		name string
@@ -572,34 +576,95 @@ fn main() {
 }
 `,
 		},
+		{
+			name: "typed_direct",
+			main: `mod utils;
+
+use nova::utils::Widget;
+
+fn main() {
+    let a: Widget = Widget { w: 1 };
+    println(1);
+}
+`,
+		},
+		{
+			name: "typed_reexport",
+			main: `mod facade;
+mod utils;
+
+use nova::facade::W;
+
+fn main() {
+    let a: W = W { w: 1 };
+    println(1);
+}
+`,
+		},
 	}
 
 	for _, tc := range cases {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
-			path := writeSemaProject(t, map[string]string{
-				"utils.kova": utils,
-				"main.kova":  tc.main,
+			checkSemaProject(t, root, driver, tc.name, map[string]string{
+				"utils.kova":  utils,
+				"facade.kova": "pub use nova::utils::Widget as W;\n",
+				"main.kova":   tc.main,
 			})
-			reference, err := semadump.Block(path)
-			if err != nil {
-				t.Fatalf("stage-0 cannot analyze the %s fixture: %v", tc.name, err)
-			}
-			wantBody, ok := semaDiagBody(reference, path)
-			if !ok {
-				t.Fatalf("stage-0's block for %s is not @@FILE/@DIAG/@@END around a body:\n%s", tc.name, reference)
-			}
-			drive := runSemaDriver(root, driver, path)
-			if drive.err != nil {
-				t.Fatalf("%s did not analyze: %v\nstderr:\n%s", tc.name, drive.err, drive.stderr)
-			}
-			gotBody, ok := semaDiagBody(drive.stdout, path)
-			if !ok {
-				t.Fatalf("the driver exited 0 without a well-formed block for %s:\n%s", tc.name, drive.stdout)
-			}
-			if !semaLinesEqual(wantBody, gotBody) {
-				failSemaDivergence(t, tc.name, wantBody, gotBody)
-			}
 		})
+	}
+
+	// A `use` of something that is no type is stage-0's E-TYPE-039 in type
+	// position; its message carries the type-environment depth, which this
+	// slice does not model, so the analyzer refuses by name.
+	t.Run("not_a_type", func(t *testing.T) {
+		path := writeSemaProject(t, map[string]string{
+			"utils.kova": utils,
+			"main.kova": `mod utils;
+
+use nova::utils::helper;
+
+fn main() {
+    let a: helper = 1;
+    println(1);
+}
+`,
+		})
+		drive := runSemaDriver(root, driver, path)
+		var exitErr *exec.ExitError
+		if !errors.As(drive.err, &exitErr) || exitErr.ExitCode() != 2 {
+			t.Fatalf("a non-type in type position must refuse with exit 2, got %v (stdout: %s)", drive.err, drive.stdout)
+		}
+		for _, want := range []string{"compiler/PARITY-SEMA.md", "a `use` of something that is not a type"} {
+			if !strings.Contains(drive.stderr, want) {
+				t.Fatalf("the refusal should name %q, got stderr:\n%s", want, drive.stderr)
+			}
+		}
+	})
+}
+
+// checkSemaProject writes files, analyzes main.kova with stage-0 and with the
+// driver and compares the two `@DIAG` bodies byte for byte.
+func checkSemaProject(t *testing.T, root, driver, label string, files map[string]string) {
+	t.Helper()
+	path := writeSemaProject(t, files)
+	reference, err := semadump.Block(path)
+	if err != nil {
+		t.Fatalf("stage-0 cannot analyze the %s fixture: %v", label, err)
+	}
+	wantBody, ok := semaDiagBody(reference, path)
+	if !ok {
+		t.Fatalf("stage-0's block for %s is not @@FILE/@DIAG/@@END around a body:\n%s", label, reference)
+	}
+	drive := runSemaDriver(root, driver, path)
+	if drive.err != nil {
+		t.Fatalf("%s did not analyze: %v\nstderr:\n%s", label, drive.err, drive.stderr)
+	}
+	gotBody, ok := semaDiagBody(drive.stdout, path)
+	if !ok {
+		t.Fatalf("the driver exited 0 without a well-formed block for %s:\n%s", label, drive.stdout)
+	}
+	if !semaLinesEqual(wantBody, gotBody) {
+		failSemaDivergence(t, label, wantBody, gotBody)
 	}
 }
