@@ -2067,6 +2067,39 @@ fn builtin_attr(n: &str) -> bool {
     return false
 }
 
+// decide_builtin_attr is the per-attribute half of the table above: the one
+// attribute this slice can decide is accepted, and every other one refuses by
+// the name of what it is instead of under one blanket word.
+//
+//   - `inline` is a codegen hint. stage-0 reports nothing for it on a function
+//     (measured: an empty @DIAG body), and no sema rule reads it, so accepting
+//     it is the decision, not an omission.
+//   - `derive` expands into impl blocks, `cfg` adds and removes items before
+//     sema, `deprecated` marks uses that this slice does not warn about, and
+//     `attribute`/`annotation` declare an annotation type: each changes the
+//     program in a pass this slice does not model.
+//   - `proc_macro`, `derive_macro`, `attr_macro`, `func_macro` and
+//     `annotation_processor` mark a compile-time-only function whose calls are
+//     macro expansions.
+fn decide_builtin_attr(n: &str) {
+    if same(n, "inline") {
+        return
+    }
+    if same(n, "derive") {
+        refuse("a `derive` attribute")
+    }
+    if same(n, "cfg") {
+        refuse("a `cfg` attribute")
+    }
+    if same(n, "deprecated") {
+        refuse("a `deprecated` attribute")
+    }
+    if same(n, "attribute") || same(n, "annotation") {
+        refuse("an annotation-type declaration")
+    }
+    refuse("a macro attribute")
+}
+
 fn attr_named(attrs: Vec[ast::Attribute], n: &str) -> bool {
     let mut i: i64 = 0
     while i < attrs.len() {
@@ -2117,22 +2150,20 @@ fn check_fn_attrs(attrs: Vec[ast::Attribute], items: Vec[ast::Item], fns: Fns) {
         let n = nm[0..byte_len(nm)]
         let ns = a.namespace
         if builtin_attr(n) {
-            refuse("a builtin attribute")
-        }
-        if byte_len(ns) > 0 {
+            decide_builtin_attr(n)
+        } else if byte_len(ns) > 0 {
             refuse("a namespaced attribute")
-        }
-        if fn_index(fns, n) >= 0 {
+        } else if fn_index(fns, n) >= 0 {
             refuse("a decorator application")
-        }
-        if has_meta_surface(items) {
+        } else if has_meta_surface(items) {
             refuse("an annotation or macro attribute")
+        } else {
+            // stage-0's E-DEC-UNKNOWN, byte for byte
+            let mut m: String = "unknown decorator `"
+            m = m + n
+            m = m + "`: no function of that name is declared, and it is not a builtin attribute, an `@annotation` type or a macro"
+            emit(ast::EDecUnknown, a.span_, m)
         }
-        // stage-0's E-DEC-UNKNOWN, byte for byte
-        let mut m: String = "unknown decorator `"
-        m = m + n
-        m = m + "`: no function of that name is declared, and it is not a builtin attribute, an `@annotation` type or a macro"
-        emit(ast::EDecUnknown, a.span_, m)
         i = i + 1
     }
 }

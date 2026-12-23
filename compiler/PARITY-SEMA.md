@@ -1668,3 +1668,51 @@ permitted to differ, 780 refused by the analyzer, 17 refused by the parser,
 2m52.406s; every listed name still diverges
 ok  github.com/kova/kova-compiler/pkg/harness 179.896s
 ```
+### A builtin attribute: one decided, the rest named (measured)
+
+An attribute stage-0 knows as a builtin is not a decorator, so the decorator
+pass skips it - but skipping is not the same as ignoring, and the blanket
+refusal `a builtin attribute` said nothing about which one the file stopped at.
+Each is now decided by name:
+
+| attribute | decision |
+| --- | --- |
+| `inline` | accepted: a codegen hint stage-0 reports nothing for on a function (measured: empty `@DIAG`) and no sema rule reads |
+| `derive` | refuses `a `derive` attribute`: it expands into impl blocks |
+| `cfg` | refuses `a `cfg` attribute`: it adds and removes items before sema |
+| `deprecated` | refuses `a `deprecated` attribute`: its use-site warning is not modelled |
+| `attribute`, `annotation` | refuses `an annotation-type declaration` |
+| `proc_macro`, `derive_macro`, `attr_macro`, `func_macro`, `annotation_processor` | refuses `a macro attribute`: a compile-time-only function whose calls are macro expansions |
+
+`pkg/harness/sema_attr_test.go` pins both halves: `@inline` accepted by both
+sides, `@proc_macro` refused by name.
+
+The corpus cannot show a `same` increase here, and the reason is worth
+recording: all six fixtures behind the arm are macro definitions
+(`test_proc_macro*`, `test_func_macro`, `test_macro_step_limit`), and each also
+contains a macro call (`foo!(...)`) that the slice refuses, so the attribute was
+never the only gap:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=780, refuse-parser=17, same=75
+         positives: same=45 diverge=0 refused=499
+         negatives: same=30 diverge=0 refused=298
+         arm `a builtin attribute`: 4 pos + 2 neg = 6
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=780, refuse-parser=17, same=75
+         positives: same=45 diverge=0 refused=499
+         negatives: same=30 diverge=0 refused=298
+         arm `a builtin attribute`: 0
+         arm `a macro attribute`: 4 pos + 2 neg = 6
+```
+
+`diverge` stays 0. The arm is gone as a class; its six fixtures are named by
+what they actually are.
+
+```
+whole-corpus MODE sema: 75 of 872 fixtures byte-identical to stage-0, 0
+permitted to differ, 780 refused by the analyzer, 17 refused by the parser,
+1m43.288s; every listed name still diverges
+ok  github.com/kova/kova-compiler/pkg/harness 335.642s
+```

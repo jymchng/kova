@@ -47,10 +47,10 @@ fn main() {
 	}
 }
 
-// TestSemaBuiltinAttributeRefused pins the guard: a builtin attribute belongs
-// to a metaprogramming surface this slice does not model, so it is named in a
-// refusal rather than ignored.
-func TestSemaBuiltinAttributeRefused(t *testing.T) {
+// TestSemaInlineAttributeAccepted pins the one builtin attribute the slice
+// decides: @inline is a codegen hint, stage-0 reports nothing for it, and no
+// sema rule reads it.
+func TestSemaInlineAttributeAccepted(t *testing.T) {
 	root := repoRoot(t)
 	driver := frontendDriver(t)
 
@@ -63,15 +63,38 @@ fn main() {
     println(f(1))
 }
 `
-	path := writeSemaUseTreeFixture(t, "attr_builtin.kova", src)
+	want, got := runSemaUseTreeFixture(t, root, driver, "attr_inline", src)
+	if len(want) != 0 || len(got) != 0 {
+		t.Fatalf("stage-0 and the analyzer should both accept @inline, got %d and %d diagnostic(s):\n  %s",
+			len(want), len(got), strings.Join(append(want, got...), "\n  "))
+	}
+}
+
+// TestSemaMacroAttributeRefused pins the guard: a macro marker names a
+// compile-time-only function whose calls are macro expansions this slice does
+// not model, so it refuses by name rather than being ignored.
+func TestSemaMacroAttributeRefused(t *testing.T) {
+	root := repoRoot(t)
+	driver := frontendDriver(t)
+
+	src := `@proc_macro
+fn make(s: &str) -> &str {
+    return s
+}
+
+fn main() {
+    println(1)
+}
+`
+	path := writeSemaUseTreeFixture(t, "attr_macro.kova", src)
 	drive := runSemaDriver(root, driver, path)
 	if drive.err == nil {
-		t.Fatalf("the metaprogramming surface is not modelled, so @inline must refuse, but the driver exited 0:\n%s", drive.stdout)
+		t.Fatalf("the macro surface is not modelled, so @proc_macro must refuse, but the driver exited 0:\n%s", drive.stdout)
 	}
 	if strings.TrimSpace(drive.stdout) != "" {
 		t.Fatalf("a refusal must print no block on stdout, got:\n%s", drive.stdout)
 	}
-	if !strings.Contains(drive.stderr, "a builtin attribute") {
+	if !strings.Contains(drive.stderr, "a macro attribute") {
 		t.Fatalf("the refusal should name the arm, got stderr:\n%s", drive.stderr)
 	}
 }
