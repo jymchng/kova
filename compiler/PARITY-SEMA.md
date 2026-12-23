@@ -3162,3 +3162,45 @@ fixtures that leave the arm stop at other unmodelled rules -
 and `test_match_sequence_arity` at `a match arm whose result type the slice
 cannot see`. Each is its own arm, so the count cannot move until one of them
 lands; the shrink is recorded here rather than presented as parity.
+
+### A match arm's result type: the rejected arm does not constrain the join
+
+The arm-result machinery already existed (`block_value_ty` takes a block's
+trailing expression type, `join_arm_ty` joins the arms, and `match_ty` carries
+the join to the enclosing rule), and the card was written against the four
+fixtures #324 left at *a match arm whose result type the slice cannot see*.
+What was missing is the piece stage-0 spells `WildPat{Rejected: true}`: an arm
+whose pattern was rejected still has its body walked, but it constrains no
+result type. This slice kept the arm's body type, so a rejected `[a, b]` arm
+(whose placeholders are `()`) made the join `() vs i32` fail and turned the one
+real diagnostic - the sequence arity - into an arm-result refusal.
+
+`bind_match_pattern` now records that it rejected a pattern (a static flag,
+reset per arm), and both `walk_match` and `match_ty` type such an arm as never,
+which the join skips.
+
+Measured on this merged tree, both sides rebuilt:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=685, refuse-parser=16, same=171
+         positives: same=105 diverge=0 refused=439
+         negatives: same=66 diverge=0 refused=262
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=684, refuse-parser=16, same=172
+         positives: same=105 diverge=0 refused=439
+         negatives: same=67 diverge=0 refused=261
+```
+
+`test_match_sequence_arity` now agrees: stage-0 prints only the arity error,
+and so does the driver. `diverge` is 0.
+
+The other three fixtures #324 named are still refused for rules of their own:
+`test_match_or_patterns` and `ergonomics_structural_pattern_matching` at
+`a cast whose source type the slice cannot see`, and
+`test_match_sequence_patterns` at an arm body whose arithmetic mixes `i32` and
+`usize` (`a * 100 + b + len(rest)`), which `binary_ty` cannot type. The two
+`test_match_arm_*_value` and `test_match_arm_type_mismatch` fixtures are still
+refused at `match arms whose result types differ` rather than printing
+stage-0's `E-MATCH-001`/`002`: that message is a rule this slice does not
+model.

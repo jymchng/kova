@@ -2517,6 +2517,11 @@ fn emit_not_fit(sp: ast::Span, mag: i64, neg: bool, tname: &str) {
 // is being walked (the walker is single-threaded, so a counter is enough).
 static q_closure: i64 = 0
 
+// pat_rejected is 1 while an arm whose pattern the binder rejected is being
+// typed: stage-0 answers such an arm with a Rejected wildcard, which carries no
+// result type, so it must not constrain the match's join.
+static pat_rejected: i64 = 0
+
 fn what_returns() -> &str {
     if q_closure > 0 {
         return "closure"
@@ -5298,6 +5303,7 @@ fn bind_match_pattern(p: ast::Pattern, names: Scope, ty: Ty, fns: Fns,
             if byte_len(base) == 0 || (byte_at(base, 0) as i64) != 40 {
                 let mut m: String = "tuple pattern requires a tuple scrutinee, got "
                 m = m + rn
+                pat_rejected = 1
                 if report == 1 { emit(ast::ECall108, n.base.s, m) }
                 return names
             }
@@ -5309,6 +5315,7 @@ fn bind_match_pattern(p: ast::Pattern, names: Scope, ty: Ty, fns: Fns,
                     m = m + " element(s), but the scrutinee is a "
                     m = m + itoa_len(members.len() as i64)
                     m = m + "-tuple (the `..` stands for the remaining element(s))"
+                    pat_rejected = 1
                     if report == 1 { emit(ast::ECall106, n.base.s, m) }
                     return names
                 }
@@ -5318,6 +5325,7 @@ fn bind_match_pattern(p: ast::Pattern, names: Scope, ty: Ty, fns: Fns,
                 m = m + " element(s), but the scrutinee is a "
                 m = m + itoa_len(members.len() as i64)
                 m = m + "-tuple (use `..` to ignore the tail)"
+                pat_rejected = 1
                 if report == 1 { emit(ast::ECall107, n.base.s, m) }
                 return names
             }
@@ -5397,6 +5405,7 @@ fn bind_match_pattern(p: ast::Pattern, names: Scope, ty: Ty, fns: Fns,
                     m = m + vn
                     m = m + "` is an enum variant, but the scrutinee has type "
                     m = m + ty_name(ty)
+                    pat_rejected = 1
                     if report == 1 { emit(ast::EEnum012, n.base.s, m) }
                     return names
                 }
@@ -5406,6 +5415,7 @@ fn bind_match_pattern(p: ast::Pattern, names: Scope, ty: Ty, fns: Fns,
                 m = m + owner
                 m = m + " has no variant "
                 m = m + vn
+                pat_rejected = 1
                 if report == 1 { emit(ast::ECall083, n.base.s, m) }
                 return names
             }
@@ -5457,6 +5467,7 @@ fn bind_match_pattern(p: ast::Pattern, names: Scope, ty: Ty, fns: Fns,
             while i < n.fields.len() {
                 let f = n.fields.get(i)
                 if field_type(d, owner, f.name[0..byte_len(f.name)]).len() != 1 {
+                    pat_rejected = 1
                     if report == 1 {
                         let mut m: String = "struct pattern "
                         m = m + owner
@@ -5471,6 +5482,7 @@ fn bind_match_pattern(p: ast::Pattern, names: Scope, ty: Ty, fns: Fns,
                 i = i + 1
             }
             if !n.has_rest && n.fields.len() != struct_field_count(d, owner) {
+                pat_rejected = 1
                 if report == 1 {
                     let mut m: String = "struct pattern "
                     m = m + owner
@@ -5486,6 +5498,7 @@ fn bind_match_pattern(p: ast::Pattern, names: Scope, ty: Ty, fns: Fns,
                 return names
             }
             if n.has_rest && (n.fields.len() as i64) > struct_field_count(d, owner) {
+                pat_rejected = 1
                 if report == 1 {
                     let mut m: String = "struct pattern "
                     m = m + owner
@@ -5523,16 +5536,18 @@ fn bind_match_pattern(p: ast::Pattern, names: Scope, ty: Ty, fns: Fns,
             // reported. The rest binds a `&[T]` view.
             let sh = seq_shape(ty)
             if sh.kind == 0 {
+                pat_rejected = 1
                 if report == 1 {
                     let mut m: String = "array pattern requires an array, a slice or a `Vec`, but this is "
                     m = m + ty_name(ty)
                     emit(ast::EUnpackArity, n.base.s, m)
                 }
-                return names
+                return bind_placeholders_array(n.subs, names)
             }
             if sh.kind == 1 {
                 if n.has_rest {
                     if (n.subs.len() as i64) - 1 > sh.len {
+                        pat_rejected = 1
                         if report == 1 {
                             let mut m: String = "sequence pattern binds "
                             m = m + itoa_len((n.subs.len() as i64) - 1)
@@ -5540,9 +5555,10 @@ fn bind_match_pattern(p: ast::Pattern, names: Scope, ty: Ty, fns: Fns,
                             m = m + itoa_len(sh.len)
                             emit(ast::EUnpackArity, n.base.s, m)
                         }
-                        return names
+                        return bind_placeholders_array(n.subs, names)
                     }
                 } else if (n.subs.len() as i64) != sh.len {
+                    pat_rejected = 1
                     if report == 1 {
                         let mut m: String = "sequence pattern binds "
                         m = m + itoa_len(n.subs.len() as i64)
@@ -5551,7 +5567,7 @@ fn bind_match_pattern(p: ast::Pattern, names: Scope, ty: Ty, fns: Fns,
                         m = m + ": this arm can never match (write `..` to ignore the element(s) it does not name)"
                         emit(ast::EUnpackArity, n.base.s, m)
                     }
-                    return names
+                    return bind_placeholders_array(n.subs, names)
                 }
             }
             let elem = ty_from_rendered(sh.elem[0..byte_len(sh.elem)])
@@ -5813,6 +5829,7 @@ fn walk_match(scrutinee: Vec[ast::Expr], arms: Vec[ast::MatchArm], names: Scope,
         if a.pattern.len() != 1 {
             refuse("a match arm without one pattern")
         }
+        pat_rejected = 0
         let ascope = bind_match_pattern(a.pattern.get(0), names, sty, fns, d, 1)
         if a.guard.len() > 0 {
             walk_guard(a.guard.get(0), ascope, fns, d, ret)
@@ -5821,7 +5838,12 @@ fn walk_match(scrutinee: Vec[ast::Expr], arms: Vec[ast::MatchArm], names: Scope,
             refuse("a match arm without one body")
         }
         walk_block(a.body.get(0), ascope, fns, d, ret)
-        let t = block_value_ty(a.body.get(0), ascope, fns, d)
+        let mut t = block_value_ty(a.body.get(0), ascope, fns, d)
+        if pat_rejected == 1 {
+            // A rejected pattern is stage-0's Rejected wildcard: the arm is
+            // still walked, but it constrains no result type.
+            t = ty_make(ty_never, "!")
+        }
         if t.cls == ty_unknown {
             refuse("a match arm whose result type the slice cannot see")
         }
@@ -7045,8 +7067,15 @@ fn match_ty(n: ast::MatchExpr, sc: Scope, fns: Fns, d: Decls) -> Ty {
         if a.pattern.len() != 1 || a.body.len() != 1 {
             return ty_none()
         }
+        pat_rejected = 0
         let ascope = bind_match_pattern(a.pattern.get(0), sc, sty, fns, d, 0)
-        let t = block_value_ty(a.body.get(0), ascope, fns, d)
+        let mut t = block_value_ty(a.body.get(0), ascope, fns, d)
+        if pat_rejected == 1 {
+            // The arm's pattern was rejected (its diagnostic is already in the
+            // bag), so like stage-0's Rejected wildcard it constrains no
+            // result type.
+            t = ty_make(ty_never, "!")
+        }
         if t.cls == ty_unknown {
             return ty_none()
         }
