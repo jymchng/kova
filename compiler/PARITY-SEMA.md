@@ -3373,6 +3373,23 @@ name); any other value is compared as one type. A mismatch prints stage-0's
 
 Measured on the corpus, both sides rebuilt from this tree:
 
+### Tuple field access: `t.0` resolves to its member
+
+The expression walker refused `ast::Expr::TupleFieldExpr` outright, so a
+program that read a tuple member was never analysed past it - the arm held 5
+fixtures at `96be078` (1 stage-0 accepts, 4 rejects). The rule is stage-0's
+`TupleFieldExpr` case (`pkg/sema/checker_exprs.go`): dereference the receiver,
+answer the member for an index inside the tuple, and report `E-TYPE-028 tuple
+index out of range` or `E-TYPE-030 type X is not a tuple, so it has no field N`
+at the access itself.
+
+The tuple's members are read from its rendered type name - the only structure
+this slice carries for a tuple - by splitting at top-level commas with bracket
+depth, so a comma inside a nested type does not end a member, and
+`ty_from_rendered` gives a member back its class.
+
+Measured on the corpus, both sides rebuilt:
+
 ```
 before   corpus=872 (stage-0 accepts 544, rejects 328)
          classification: refuse-analyzer=730, refuse-parser=17, same=125
@@ -3591,3 +3608,14 @@ place other than a name`) and `test_unpack_tuple` (at `this pattern`) - and
 **`same` does not increase** because each of the four meets another arm this
 slice does not model. Each of those is its own card's arm, which is the
 recorded reason the count cannot move here.
+
+         positives: same=80 diverge=0 refused=464
+         negatives: same=47 diverge=0 refused=281
+```
+
+The `a tuple-field access` arm goes 5 -> 0. Two fixtures agree -
+`test_tuple_field_non_tuple` and `test_tuple_nested_field_range` - and the
+other three move one step deeper: `test_tuple_ref_field` and
+`test_tuple_ref_field_out_of_range` stop at `a reference expression`, and
+`test_call_arg_composite_tuple_mismatch` at `a call argument this slice has not
+measured`. `diverge` is 0 before and after.
