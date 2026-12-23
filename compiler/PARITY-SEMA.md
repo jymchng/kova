@@ -2112,3 +2112,38 @@ permitted to differ, 777 refused by the analyzer, 23 refused by the parser,
 `pkg/harness/sema_field_test.go` pins both directions: a struct field read by
 value and through a reference analyzes clean on both sides, and a field the
 struct does not declare refuses with the arm named and no block on stdout.
+
+### The tuple return boundary: the written type, checked member by member
+
+The declared-return boundary carried one scalar id (`sn_ret_*`), so a tuple type
+in return position was `a declared return type the slice cannot resolve`, and
+every body behind it refused. The boundary now carries the written type
+(`Vec[ast::Type]`) instead of only its id: `ret_id` still decides the scalar
+cases exactly as before, and a tuple is compared member by member. A tuple
+literal is checked element-wise against the declared members with the same
+assignability matrix an annotation uses (a pair it has not measured refuses by
+name); any other value is compared as one type. A mismatch prints stage-0's
+`E-TYPE-015` with both whole tuple types rendered, e.g. `cannot return
+(bool, i32) from a function declared to return (i32, bool)`.
+
+Measured on the corpus, both sides rebuilt from this tree:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=730, refuse-parser=17, same=125
+         positives: same=80 diverge=0 refused=464
+         negatives: same=45 diverge=0 refused=283
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=730, refuse-parser=17, same=125
+         positives: same=80 diverge=0 refused=464
+         negatives: same=45 diverge=0 refused=283
+```
+
+`diverge` is 0 before and after, and the `a declared return type the slice
+cannot resolve` arm falls from 9 pos to 5 pos (its 3 neg are unchanged). Four
+fixtures get past it - `test_tuple_nested_field` and `test_unit_in_aggregate`
+(now at `a tuple-field access`), `test_unpack_swap` (at `an assignment to a
+place other than a name`) and `test_unpack_tuple` (at `this pattern`) - and
+**`same` does not increase** because each of the four meets another arm this
+slice does not model. Each of those is its own card's arm, which is the
+recorded reason the count cannot move here.
