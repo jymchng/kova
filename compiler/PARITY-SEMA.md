@@ -1621,3 +1621,47 @@ ok  github.com/kova/kova-compiler/pkg/harness 179.492s
 `pkg/harness/sema_impl_test.go` pins both directions: an inherent impl whose
 method the slice checks end to end prints stage-0's empty body, and a trait impl
 refuses with the arm named and no block on stdout.
+
+### A const generic parameter: the declaration is modelled (measured)
+
+Declarations with generic parameters all refused as `a generic function` - nine
+fixtures at this tree, every one of them carrying `comptime N: i32` or
+`const N: i32`. A const generic parameter is a compile-time *value* parameter,
+and stage-0 registers the declaration while checking its body only per
+instantiation (`checkFunction` returns for `IsGeneric`), so the declaration is
+what a slice can decide.
+
+`walk_generic_params` now accepts an integer-typed const parameter with no
+bound and no default, and the body of such a declaration is **not** walked,
+because stage-0 emits nothing from a generic body at the declaration. It refuses
+by name: a non-integer value type (`a const generic parameter that is not an
+integer` - stage-0's E-CONST-TYPE appears only once the function is
+instantiated), a default, a bound, an infer-only or variadic parameter, and a
+where clause. A type parameter still refuses as `a generic function`: that
+declaration is a template whose body stage-0 checks per instantiation, which is
+a separate landing. `a call to a generic function` refuses too - the call site
+infers const arguments and substitutes type parameters, and this slice does
+neither, so comparing an argument with the unsubstituted parameter type would
+invent diagnostics or miss them (stage-0's E-CONST-EVAL).
+
+Measured with `scripts/sema-corpus.py`, both sides rebuilt from the tree:
+
+```
+before  classification: refuse-analyzer=781, refuse-parser=17, same=74
+        positives: same=45 diverge=0 refused=499
+        negatives: same=29 diverge=0 refused=299
+after   classification: refuse-analyzer=781, refuse-parser=17, same=74
+        positives: same=45 diverge=0 refused=499
+        negatives: same=29 diverge=0 refused=299
+```
+
+The `a generic function` row goes from nine fixtures to none, and `same` does
+**not** move: the nine land in the arms behind it - 3 at a type-argument-list
+call, 2 at a where clause, and one each at a generic-parameter default, a call to
+a generic function, a non-integer const type and a `for` loop. `diverge` stays 0,
+and no fixture that agreed before refuses now.
+
+`pkg/harness/sema_const_generic_test.go` pins the accepting declaration (with a
+body both sides must ignore) and the three refusals - a non-integer const type, a
+default, and a call that needs const inference, the last against stage-0's
+E-CONST-EVAL.

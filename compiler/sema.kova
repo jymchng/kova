@@ -1065,6 +1065,11 @@ struct Fns {
     pname: Vec[String],
     pcls: Vec[i64],
     ret: Vec[i64],
+    // whether the declaration has generic parameters: its call site is
+    // monomorphized (const arguments inferred, type parameters substituted),
+    // which this slice cannot do, so a call to one refuses instead of
+    // comparing an argument with an unsubstituted parameter type.
+    generic: Vec[bool],
 }
 
 fn new_fns() -> Fns {
@@ -1075,6 +1080,7 @@ fn new_fns() -> Fns {
         pname: Vec::new[String](),
         pcls: Vec::new[i64](),
         ret: Vec::new[i64](),
+        generic: Vec::new[bool](),
     }
 }
 
@@ -2550,6 +2556,15 @@ fn walk_call(c: ast::CallExpr, names: Scope, fns: Fns) {
                     }
                     unknown_fn(s, id.base.s)
                 }
+            } else if fns.generic.get(fi) {
+                // A call to a generic function is monomorphized at the call
+                // site: the const arguments are inferred and the type
+                // parameters substituted before the arguments are compared.
+                // This slice does neither, so comparing an argument with the
+                // unsubstituted parameter type would invent diagnostics (an
+                // `i32` against `T`) or miss them (a const parameter that no
+                // argument can supply, E-CONST-EVAL).
+                refuse("a call to a generic function")
             } else if fns.arity.get(fi) != c.args.len() {
                 refuse("a call whose argument count differs from the declaration")
             }
@@ -2942,6 +2957,52 @@ fn walk_stmt(s: ast::Stmt, names: Scope, fns: Fns, d: Decls, ret: i64) -> Scope 
     }
 }
 
+// walk_generic_params decides the generic parameter list of a declaration this
+// slice can model, or refuses by name.
+//
+// A const generic parameter (`const N: i64`, also spelled `comptime N: i32`) is
+// a compile-time *value* parameter, and stage-0 checks three things about it:
+// its declared type must be an integer (E-CONST-TYPE), an argument has to be
+// inferable at every call site (E-CONST-EVAL), and a `where N > 0` predicate is
+// evaluated per instantiation (E-TYPE-042). Only the first is a property of the
+// declaration, and even that one is refused here rather than printed, because
+// the message and its interaction with defaults are a rule of their own.
+//
+// A type parameter makes the declaration a template whose body stage-0 checks
+// per instantiation; that is a separate card, so it stays `a generic function`.
+fn walk_generic_params(f: ast::FnDecl, d: Decls) {
+    if f.where_clauses.len() > 0 {
+        refuse("a where clause")
+    }
+    let mut i: i64 = 0
+    while i < f.generics.len() {
+        let g = f.generics.get(i)
+        if !(g.is_comptime_value || g.value_type.len() > 0) {
+            refuse("a generic function")
+        }
+        if g.bounds.len() > 0 {
+            refuse("a generic parameter with a bound")
+        }
+        if g.default.len() > 0 || g.default_expr.len() > 0 {
+            refuse("a generic parameter with a default")
+        }
+        if g.infer_only {
+            refuse("an infer-only generic parameter")
+        }
+        if g.is_variadic {
+            refuse("a variadic generic parameter")
+        }
+        if g.value_type.len() != 1 {
+            refuse("a const generic parameter without a value type")
+        }
+        let vt = resolve_type(g.value_type.get(0), new_generics(), d, 1)
+        if !is_int_ty(vt) {
+            refuse("a const generic parameter that is not an integer")
+        }
+        i = i + 1
+    }
+}
+
 fn walk_fn(f: ast::FnDecl, fns: Fns, d: Decls, uses: Scope, self_ty: Vec[Ty]) {
     if f.is_extern {
         refuse("an extern declaration")
@@ -2956,7 +3017,16 @@ fn walk_fn(f: ast::FnDecl, fns: Fns, d: Decls, uses: Scope, self_ty: Vec[Ty]) {
         refuse("an attributed function")
     }
     if f.generics.len() > 0 {
-        refuse("a generic function")
+        walk_generic_params(f, d)
+        // A declaration carrying a generic parameter is a template: stage-0
+        // does not check its body at the declaration (checkFunction returns
+        // for IsGeneric; the body is checked once per instantiation), so it
+        // is not walked here either - walking it would let a rule print a
+        // diagnostic stage-0 never prints.
+        if f.body.len() != 1 {
+            refuse("a function without a body")
+        }
+        return
     }
     if f.where_clauses.len() > 0 {
         refuse("a where clause")
@@ -3644,6 +3714,7 @@ fn collect_fns(items: Vec[ast::Item], d: Decls) -> Fns {
                 out.names.push(n.name)
                 out.arity.push(n.params.len() as i64)
                 out.pstart.push(out.pname.len())
+                out.generic.push(n.generics.len() > 0)
                 let mut k: i64 = 0
                 while k < n.params.len() {
                     let p = n.params.get(k)
