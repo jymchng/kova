@@ -38,6 +38,12 @@ import (
 // catch.
 const semaSelfMinCompleted = 2
 
+// semaSelfBudget is the wall-clock guard for this sweep. The shared
+// semaParityBudget constant this used to read was replaced by a per-corpus
+// computation for the fixture sweep; the self-sema sweep has a different size,
+// so it keeps its own ceiling rather than borrowing one measured elsewhere.
+const semaSelfBudget = 10 * time.Minute
+
 // TestSemaParitySelfRatchet measures the self-sema distance and fails on a
 // regression or a divergence.
 func TestSemaParitySelfRatchet(t *testing.T) {
@@ -88,9 +94,9 @@ func TestSemaParitySelfRatchet(t *testing.T) {
 	elapsed := time.Since(started)
 	t.Logf("self-sema: %d of %d compiler sources complete (%d refused), %.1fs",
 		completed, len(sources), refused, elapsed.Seconds())
-	if elapsed > semaParityBudget {
+	if elapsed > semaSelfBudget {
 		t.Fatalf("the self-sema sweep took %s, over the %s budget",
-			elapsed, semaParityBudget)
+			elapsed, semaSelfBudget)
 	}
 	if completed < semaSelfMinCompleted {
 		t.Fatalf("only %d of %d compiler sources complete a MODE sema run, below the floor of %d; the first refusal is %s",
