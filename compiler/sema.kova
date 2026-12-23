@@ -1700,13 +1700,13 @@ fn ty_of_expr(e: ast::Expr, sc: Scope, fns: Fns, d: Decls) -> Ty {
         }
         ast::Expr::TupleLit(n) => {
             return tuple_ty(n, sc, fns, d)
-}
+        }
         ast::Expr::IndexExpr(n) => {
             if n.recv.len() != 1 || n.idx.len() != 1 {
                 return ty_none()
             }
             return index_ty(ty_of_expr(n.recv.get(0), sc, fns, d), ty_of_expr(n.idx.get(0), sc, fns, d))
-}
+        }
         ast::Expr::FieldExpr(n) => {
             return field_expr_ty(n, sc, fns, d)
         }
@@ -1732,6 +1732,9 @@ fn ty_of_expr(e: ast::Expr, sc: Scope, fns: Fns, d: Decls) -> Ty {
                 return ty_none()
             }
             return cast_ty(n.type_.get(0))
+        }
+        ast::Expr::ArrayLit(n) => {
+            return array_value_ty(n, sc, fns, d)
         }
         _ => {
             return ty_none()
@@ -3620,7 +3623,7 @@ fn walk_expr(e: ast::Expr, names: Scope, fns: Fns, d: Decls, ret: i64) {
             }
         }
         ast::Expr::ArrayLit(n) => {
-            refuse("an array literal")
+            walk_array(n, names, fns, d, ret)
         }
         ast::Expr::RefExpr(n) => {
             refuse("a reference expression")
@@ -4311,6 +4314,119 @@ fn join_arm_ty(a: Ty, b: Ty) -> Ty {
     return ty_none()
 }
 
+// ---- array literals ----
+//
+// stage-0's checkArrayLit (pkg/sema/checker_calls.go) types the elements,
+// widens their common numeric type, reports a mismatched element
+// (E-CALL-111), a jagged nested literal (E-CALL-121) and the repeat form's
+// count rules (E-CALL-070/071/072, plus E-CALL-078 for a non-Copy element).
+// This slice carries the part it can decide exactly: every element's type must
+// be known, the elements must agree (equal, two integer widths, or two float
+// widths), and a repeat count must be a non-negative integer literal of a
+// Copy-ish element. Every pair it cannot decide refuses - so the mismatch
+// diagnostics above are never needed to be right: the file gets no answer
+// instead of a wrong one.
+
+// is_copy_ty decides the copy question for the repeat form on the types this
+// slice can see: scalars, and nested arrays of them. A named type (a struct or
+// enum the file declares) could own heap storage, so it answers false and the
+// caller refuses rather than guessing.
+fn is_copy_ty(t: Ty) -> bool {
+    if t.cls == ty_int || t.cls == ty_int64 || t.cls == ty_float || t.cls == ty_bool {
+        return true
+    }
+    if t.cls == ty_char || t.cls == ty_str || t.cls == ty_unit {
+        return true
+    }
+    if t.cls != ty_other {
+        return false
+    }
+    let nm = t.name
+    if !has_prefix(nm, "[") {
+        return false
+    }
+    let inner = array_elem_text(nm[0..byte_len(nm)])
+    if byte_len(inner) == 0 {
+        return false
+    }
+    return is_copy_name(inner)
+}
+
+// is_copy_name is the same question on a rendered type name, so a nested array
+// recurses through its element text.
+fn is_copy_name(nm: &str) -> bool {
+    if int_bits(nm) > 0 {
+        return true
+    }
+    if same(nm, "f32") || same(nm, "f64") || same(nm, "bool") || same(nm, "char") {
+        return true
+    }
+    if same(nm, "&str") || same(nm, "()") {
+        return true
+    }
+    if has_prefix(nm, "[") {
+        let inner = array_elem_text(nm)
+        if byte_len(inner) == 0 {
+            return false
+        }
+        return is_copy_name(inner)
+    }
+    return false
+}
+
+// array_elem_text is the element type of a rendered array type, "[i32; 3]" ->
+// "i32". Empty when the text is not one.
+fn array_elem_text(nm: &str) -> &str {
+    let n = byte_len(nm)
+    if n < 5 {
+        return ""
+    }
+    if byte_at(nm, 0) as i64 != 91 || byte_at(nm, n - 1) as i64 != 93 {
+        return ""
+    }
+    let mut depth: i64 = 0
+    let mut i: i64 = 1
+    while i < n - 1 {
+        let c = byte_at(nm, i) as i64
+        if c == 91 {
+            depth = depth + 1
+        }
+        if c == 93 {
+            depth = depth - 1
+        }
+        if c == 59 && depth == 0 {
+            return nm[1..i]
+        }
+        i = i + 1
+    }
+    return ""
+}
+
+// unify_elem is the common element type of two elements when this slice can
+// name it: the same type, two integer widths, or two float widths. Anything
+// else is unknown and the caller refuses.
+fn unify_elem(a: Ty, b: Ty) -> Ty {
+    if same_ty(a, b) {
+        return a
+    }
+    if is_int_ty(a) && is_int_ty(b) {
+        let an = a.name
+        let bn = b.name
+        if int_bits(an[0..byte_len(an)]) >= int_bits(bn[0..byte_len(bn)]) {
+            return a
+        }
+        return b
+    }
+    if a.cls == ty_float && b.cls == ty_float {
+        let an = a.name
+        if same(an[0..byte_len(an)], "f64") {
+            return a
+        }
+        return b
+    }
+    return ty_none()
+}
+
 // walk_match walks a match expression: subject, then each arm in its own scope.
 // The arms' result types are joined by join_arm_ty, and a pair it cannot join is
 // refused - that is the join rule (E-MATCH-001/E-MATCH-002) this slice does not
@@ -4359,6 +4475,132 @@ fn walk_match(scrutinee: Vec[ast::Expr], arms: Vec[ast::MatchArm], names: Scope,
         }
         i = i + 1
     }
+}
+
+// array_value_ty is an array literal's type, `[T; N]`, or a refusal when the
+// elements or the repeat count are outside the slice. It walks nothing; the
+// caller that has to check the elements does that first (walk_array).
+fn array_value_ty(n: ast::ArrayLit, sc: Scope, fns: Fns, d: Decls) -> Ty {
+    if n.repeat_val.len() == 1 {
+        if n.repeat_cnt.len() != 1 {
+            refuse("a repeat form without its count")
+        }
+        let elem = ty_of_expr(n.repeat_val.get(0), sc, fns, d)
+        if elem.cls == ty_unknown {
+            refuse("a repeated element whose type the slice cannot see")
+        }
+        let cnt = n.repeat_cnt.get(0)
+        match cnt {
+            ast::Expr::IntLit(k) => {
+                if k.big {
+                    refuse("a repeat count this slice cannot measure")
+                }
+                if k.value > 1048576 {
+                    refuse("a repeat count above the maximum")
+                }
+                if k.value > 1 && !is_copy_ty(elem) {
+                    refuse("a repeated element that may own heap storage")
+                }
+                let en = elem.name
+                let mut s: String = "["
+                s = s + en
+                s = s + "; "
+                s = s + itoa_len(k.value)
+                s = s + "]"
+                return ty_make(ty_other, s)
+            }
+            _ => {
+                refuse("a repeat count that is not an integer literal")
+            }
+        }
+    }
+    let mut elem = ty_none()
+    let mut seen = false
+    let mut i: i64 = 0
+    while i < n.elems.len() {
+        let et = ty_of_expr(n.elems.get(i), sc, fns, d)
+        if et.cls == ty_unknown {
+            refuse("an array element whose type the slice cannot see")
+        }
+        if seen {
+            let u = unify_elem(elem, et)
+            if u.cls == ty_unknown {
+                refuse("array elements of different types")
+            }
+            elem = u
+        } else {
+            elem = et
+            seen = true
+        }
+        i = i + 1
+    }
+    if !seen {
+        elem = ty_make(ty_unit, "()")
+    }
+    // Every element must fit the element type the array settled on; stage-0
+    // reports a literal that does not as E-TYPE-001 at the literal.
+    let mut k: i64 = 0
+    while k < n.elems.len() {
+        let el = n.elems.get(k)
+        if int_lit_like(el) {
+            let mag = lit_mag(el)
+            let en = elem.name
+            if mag < 0 {
+                refuse("an integer element this slice cannot measure")
+            }
+            if !integer_fits_name(mag, lit_neg(el), en[0..byte_len(en)]) {
+                refuse("an integer element the array's type cannot hold")
+            }
+        }
+        k = k + 1
+    }
+    let en = elem.name
+    let mut s: String = "["
+    s = s + en
+    s = s + "; "
+    s = s + itoa_len(n.elems.len() as i64)
+    s = s + "]"
+    return ty_make(ty_other, s)
+}
+
+// int_lit_like reports an integer literal, optionally signed.
+fn int_lit_like(e: ast::Expr) -> bool {
+    match e {
+        ast::Expr::IntLit(n) => {
+            return true
+        }
+        ast::Expr::UnaryExpr(n) => {
+            if n.x.len() != 1 {
+                return false
+            }
+            let op = n.op[0..byte_len(n.op)]
+            if same(op, "-") || same(op, "+") {
+                return int_lit_like(n.x.get(0))
+            }
+            return false
+        }
+        _ => {
+            return false
+        }
+    }
+}
+
+// walk_array checks an array literal's elements (or the repeat form's value and
+// count) and then reads the literal's type.
+fn walk_array(n: ast::ArrayLit, names: Scope, fns: Fns, d: Decls, ret: i64) {
+    if n.repeat_val.len() == 1 {
+        walk_expr(n.repeat_val.get(0), names, fns, d, ret)
+        if n.repeat_cnt.len() == 1 {
+            walk_expr(n.repeat_cnt.get(0), names, fns, d, ret)
+        }
+    } else {
+        let mut i: i64 = 0
+        while i < n.elems.len() {
+            walk_expr(n.elems.get(i), names, fns, d, ret)
+            i = i + 1
+        }
+    }
+    let _ty = array_value_ty(n, names, fns, d)
 }
 
 fn bind_pattern(p: ast::Pattern, names: Scope, ty: Ty, d: Decls) -> Scope {

@@ -1321,6 +1321,15 @@ Everything else keeps a named refusal rather than a guessed answer:
   E-MATCH-002 live, so those fixtures refuse instead of being accepted silently;
 * the `match` *statement* form, which has its own arm.
 
+### Measured: an array literal
+
+`[...]` was one refusal, so neither the elements nor the length of an array were ever named. The slice now types both forms:
+
+* the comma-separated literal walks its elements in order and unifies their types into one element type - the same type, two integer widths (what `[1, 2u8]` and `[1u8, 2]` rely on), or two float widths (`[1.5f32, 2.5]` is `f64`) - and its type is `[T; N]` with `N` the element count. An element whose type is unknown, a pair that does not unify, and an integer literal that does not fit the settled element type each refuse.
+* the repeat form `[v; n]` walks the value and the count, requires the count to be an integer literal at most the checker's bound, and requires the element to be Copy by inspection (a scalar, or a nested array of them) whenever `n > 1`. Its type is `[T; n]`.
+
+What is not modelled is what would need the full checker: an element typed by the surrounding declared type (`let a: [String; 2] = ["a", "b"]` coerces both elements), the mismatch diagnostics `E-CALL-111`/`E-CALL-121`, and the repeat form's `E-CALL-070`/`071`/`072`/`078` reports. Those files keep a named refusal instead - `array elements of different types`, `a repeat count that is not an integer literal`, `a repeated element that may own heap storage` - because a refusal is a smaller answer than a wrong diagnostic.
+
 Measured on the corpus, both sides rebuilt from the tree:
 
 ```
@@ -1346,6 +1355,19 @@ constructor call - which is the histogram's whole purpose. The non-vacuity floor
 moved with it (`65` against `69`). `pkg/harness/sema_match_expr_test.go` pins the
 three outcomes: an accepted match, the two E-MATCH-004 lines byte for byte, and
 the refusal of arms stage-0 rejects with E-MATCH-001.
+
+         classification: refuse-analyzer=781, refuse-parser=17, same=74
+         positives: same=45 diverge=0 refused=499
+         negatives: same=29 diverge=0 refused=299
+         arm `an array literal`: 40 (18 accepted + 22 rejected)
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=781, refuse-parser=17, same=74
+         positives: same=45 diverge=0 refused=499
+         negatives: same=29 diverge=0 refused=299
+         arm `an array literal`: 0
+```
+
+`same` does not rise, and the measurement says why: every one of the 18 accepted fixtures goes on to an arm this slice still refuses - 7 an index expression, 6 a comprehension, 1 a slice expression, 1 an assignment, 1 a repeat count that is not a literal, 1 a declared return type and 1 a pattern. The array literal was the first obstacle, not the last, and an array's ordinary use is `a[i]`, which is a different arm. The 22 rejected fixtures likewise stop later (6 at a slice expression, 4 at an assignment, 2 at a comprehension, 2 at an array length, 1 each at a `match` expression, an index expression and a repeat count) or at this slice's own refusal for the 5 whose elements do not unify. `diverge` stays 0 in both directions. `pkg/harness/sema_array_lit_test.go` pins the accepting shapes (mixed integer elements, the repeat form, a nested literal, all read with `len`) and the two refusals.
 
 ### The item half of a `use` path
 
