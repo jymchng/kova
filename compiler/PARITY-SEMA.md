@@ -2215,6 +2215,35 @@ operand therefore refuses by name
 (`a `?` on a Result, whose error transfer this slice cannot decide`), as does
 an operand the slice cannot type.
 
+### A `match` statement: scalar scrutinees and flat patterns (measured)
+
+`ast::Stmt::MatchStmt` refused as `a `match` statement` - 30 fixtures at
+`5e41683` (the card's 7 is this arm at `adbf3f2`).
+
+`walk_match_stmt` checks the statement form the way `checker_exprs.go`'s
+`MatchStmt` case does, as far as this slice can decide:
+
+- the scrutinee is walked and typed; a scrutinee of a named type refuses,
+  because exhaustiveness (`E-MATCH-003`) is a rule for enumerable scrutinees
+  and this slice cannot enumerate one, so it cannot answer "exhaustive" for a
+  match that is not;
+- each arm's pattern is bound against the scrutinee - an identifier (including
+  `_`, which binds nothing) or a literal; any other pattern refuses
+  (`this pattern`);
+- an arm that came from `if let`/`while let` sugar refuses, because the `else`
+  arm of an irrefutable `if let` carries `W-LET-EXHAUST`, a warning this slice
+  does not model;
+- a guard is walked and must be `bool` (`E-MATCH-004 match guard must be bool,
+  got i32`); a guard the slice cannot type refuses;
+- the arm body block is walked in the arm's scope.
+
+A match statement in trailing position is the block's value, so its arms cross
+the declared return type: `check_match_trailing_value` reproduces the
+literal-fit half of that (`E-TYPE-001`, the same rule `check_return_value`
+applies to a trailing expression). That rule is what keeps
+`test_match_arm_literal_out_of_range.kova` byte-identical instead of a
+divergence - the arm's `9000000000` does not fit the declared `i32`.
+
 Measured on the corpus, both sides rebuilt from the tree:
 
 ```
@@ -2444,6 +2473,29 @@ they now produce is discarded when the file refuses later. `diverge` stays 0.
 
 `pkg/harness/sema_try_test.go` pins the decidable case byte for byte against
 stage-0 (an `i32` operand), including the span that ends at the next token.
+
+         classification: refuse-analyzer=781, refuse-parser=17, same=74
+         positives: same=45 diverge=0 refused=499
+         negatives: same=29 diverge=0 refused=299
+         arm `a `match` statement`: 30
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=777, refuse-parser=17, same=78
+         positives: same=48 diverge=0 refused=496
+         negatives: same=30 diverge=0 refused=298
+         arm `a `match` statement`: 0
+```
+
+Four fixtures now agree byte for byte:
+`test_match_nonexhaustive_int.kova`, `test_match_nonexhaustive_bool.kova`,
+`test_match_nonexhaustive_stmt.kova` and
+`test_match_arm_literal_out_of_range.kova`. The other 26 stop at these arms:
+19 at `a `match` whose exhaustiveness this slice cannot decide` (an enum,
+`Option`, `Result` or `if let` scrutinee), 2 at `this pattern`, 1 each at a
+field access, `if let`/`while let` sugar, an f-string, a closure and a
+constructor call. `diverge` stays 0.
+
+`pkg/harness/sema_match_stmt_test.go` pins the accepting shapes, the guard
+diagnostic and both refusals.
 
 The sweep:
 
@@ -2765,4 +2817,9 @@ whole-corpus MODE sema: 75 of 872 fixtures byte-identical to stage-0, 0
 permitted to differ, 780 refused by the analyzer, 17 refused by the parser,
 2m52.406s; every listed name still diverges
 ok  github.com/kova/kova-compiler/pkg/harness 179.896s
+```
+
+whole-corpus MODE sema: 78 of 872 fixtures byte-identical to stage-0, 0
+permitted to differ, 777 refused by the analyzer, 17 refused by the parser
+ok  github.com/kova/kova-compiler/pkg/harness
 ```
