@@ -2720,6 +2720,20 @@ fn meta_type(n: &str) -> bool {
     return false
 }
 
+// meta_type_names is the scope a macro function's body has: the meta types
+// above, as opaque named types (the generic-name list is exactly "a name in
+// scope that is not a declaration of this file").
+fn meta_type_names() -> Vec[String] {
+    let mut out: Vec[String] = Vec::new[String]()
+    out.push("TokenStream")
+    out.push("Token")
+    out.push("DeriveInput")
+    out.push("DeriveField")
+    out.push("DeriveVariant")
+    out.push("MacroContext")
+    return out
+}
+
 // is_macro_attr reports whether an attribute marks a compile-time-only macro
 // function (pkg/meta.IsBuiltinAttr's macro markers, which pkg/sema's resolver
 // skips from the runtime symbol table). Inside one, the meta types above are in
@@ -4529,14 +4543,17 @@ fn walk_fn(f: ast::FnDecl, fns: Fns, d: Decls, uses: Scope, self_ty: Vec[Ty]) {
     if f.is_extern {
         refuse("an extern declaration")
     }
+    // A macro-marked function is compile-time-only: stage-0 registers it in
+    // the macro table and checks its body with the meta types in scope, so it
+    // is walked as an ordinary function here.  Every other attribute is a
+    // decorator (E-DEC-UNKNOWN / E-DEC-ARG / E-DEC-SIG), which this slice does
+    // not model, so it still refuses instead of being analysed as a plain one.
+    let mut scopenames: Vec[String] = Vec::new[String]()
     if f.attrs.len() > 0 {
-        // An attribute on a function is a decorator, and stage-0 decides it
-        // with E-DEC-UNKNOWN (no such function, builtin, `@annotation` type or
-        // macro), E-DEC-ARG (arguments the decorator does not take) and
-        // E-DEC-SIG (a last parameter that is not the function type it must
-        // receive). None of the three is modelled here, so an attributed
-        // function refuses instead of being analysed as a plain one.
-        refuse("an attributed function")
+        if !is_macro_attr(f.attrs) {
+            refuse("an attributed function")
+        }
+        scopenames = meta_type_names()
     }
     if f.generics.len() > 0 {
         refuse("a generic function")
@@ -4569,7 +4586,7 @@ fn walk_fn(f: ast::FnDecl, fns: Fns, d: Decls, uses: Scope, self_ty: Vec[Ty]) {
         if p.type_.len() != 1 {
             refuse("a parameter without a declared type")
         }
-        let pt = resolve_type(p.type_.get(0), new_generics(), d, 1)
+        let pt = resolve_type(p.type_.get(0), scopenames, d, 1)
         scope = bind(scope, p.name[0..byte_len(p.name)], pt)
         i = i + 1
     }

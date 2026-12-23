@@ -2152,3 +2152,38 @@ after    corpus=872 (stage-0 accepts 544, rejects 328)
 
 `pkg/harness/sema_macro_body_test.go` pins it: a `@derive_macro` function taking
 a `DeriveInput` refuses at the attribute, never at the type name.
+### A macro function: its body is walked (measured)
+
+A function marked `@proc_macro`, `@derive_macro`, `@attr_macro` or
+`@func_macro` is compile-time-only: stage-0 registers it in the macro table and
+checks its body with the meta types in scope. It used to refuse as `an
+attributed function`; it is now walked as an ordinary function, with
+`TokenStream`, `Token`, `DeriveInput`, `DeriveField`, `DeriveVariant` and
+`MacroContext` bound in the body's scope. Every other attribute is a decorator,
+whose E-DEC rules this slice does not model, and still refuses.
+
+The body walk is the point: the macro-library bodies are ordinary Kova
+statements over the builder API, so they stop at the next construct the slice
+does not model rather than at the attribute - in these six fixtures
+`a call through a qualified name or a type-argument list` (`TokenStream::new()`
+and friends). The classification is unchanged, because the fixtures still have
+those calls:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=730, refuse-parser=17, same=125
+         positives: same=80 diverge=0 refused=464
+         negatives: same=45 diverge=0 refused=283
+         arm `an attributed function`: 11 pos + 5 neg
+         arm `a call through a qualified name or a type-argument list`: 60 pos + 16 neg
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=730, refuse-parser=17, same=125
+         positives: same=80 diverge=0 refused=464
+         negatives: same=45 diverge=0 refused=283
+         arm `an attributed function`: 1 pos + 3 neg
+         arm `a call through a qualified name or a type-argument list`: 66 pos + 16 neg
+```
+
+`diverge` stays 0: nothing was accepted that stage-0 rejects. `same` cannot
+increase until the qualified-call arm is modelled - recorded rather than
+claimed.
