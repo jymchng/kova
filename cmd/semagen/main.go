@@ -299,6 +299,10 @@ type stdSurface struct {
 	// names one of these, so the analyzer needs the list to answer "does this
 	// module exist" without a filesystem of its own.
 	Modules []string
+	// Items is every top-level name each std module declares, with its
+	// visibility: a `use` path that names an item has to know which module
+	// declares it, and whether it may be imported at all.
+	Items []stdItem
 	// Root is the std tree the names were read from, for the header.
 	Root string
 	// Files is how many std files were parsed, and Fns how many `pub fn`
@@ -307,6 +311,14 @@ type stdSurface struct {
 	// see the two agree.
 	Files int
 	Fns   int
+}
+
+// stdItem is one top-level name of one std module: the module path in
+// pkg/modloader's spelling, the name, and whether the declaration is public.
+type stdItem struct {
+	Module string
+	Name   string
+	Public bool
 }
 
 // stdSurfaceFrom reads every std/**/*.kova, plus the runtime sources pkg/rtsrc
@@ -368,13 +380,19 @@ func stdSurfaceFrom() (*stdSurface, error) {
 			}
 			return nil, fmt.Errorf("%s does not parse, so its public surface is unknown: %s", p, first)
 		}
+		mod, err := modulePathOf(root, p)
+		if err != nil {
+			return nil, err
+		}
 		for _, item := range file.Items {
 			fn, ok := item.(*ast.FnDecl)
-			if !ok || fn.Visibility != ast.VisPub {
-				continue
+			if ok && fn.Visibility == ast.VisPub {
+				out.Fns++
+				names[fn.Name] = true
 			}
-			out.Fns++
-			names[fn.Name] = true
+			if mod != "" {
+				collectItems(item, mod, out)
+			}
 		}
 	}
 	if len(names) == 0 {
@@ -402,13 +420,11 @@ func stdSurfaceFrom() (*stdSurface, error) {
 func moduleNames(root string, paths []string) ([]string, error) {
 	set := map[string]bool{}
 	for _, p := range paths {
-		rel, err := filepath.Rel(root, p)
+		rel, err := modulePathOf(root, p)
 		if err != nil {
-			return nil, fmt.Errorf("locating %s under the std tree at %s: %w", p, root, err)
+			return nil, err
 		}
-		rel = filepath.ToSlash(strings.TrimSuffix(rel, ".kova"))
-		rel = strings.TrimSuffix(rel, "/mod")
-		if rel == "" || rel == "." || strings.HasPrefix(rel, "..") {
+		if rel == "" {
 			// A std file at or above the tree root is not a `use`-able module:
 			// pkg/modloader only resolves a non-empty sub-path.
 			continue
@@ -419,6 +435,91 @@ func moduleNames(root string, paths []string) ([]string, error) {
 		return nil, fmt.Errorf("no standard-library module found under %s; the std tree moved", root)
 	}
 	return sorted(set), nil
+}
+
+// modulePathOf is one std file's module path, in pkg/modloader's spelling:
+// `<rel>` for `<rel>.kova` and for `<rel>/mod.kova`, and "" for a file at the
+// tree root (which is no `use`-able module).
+func modulePathOf(root, p string) (string, error) {
+	rel, err := filepath.Rel(root, p)
+	if err != nil {
+		return "", fmt.Errorf("locating %s under the std tree at %s: %w", p, root, err)
+	}
+	rel = filepath.ToSlash(strings.TrimSuffix(rel, ".kova"))
+	rel = strings.TrimSuffix(rel, "/mod")
+	if rel == "" || rel == "." || strings.HasPrefix(rel, "..") {
+		return "", nil
+	}
+	return rel, nil
+}
+
+// collectItems records the top-level names one std item declares under its
+// module: a declaration with its visibility, or - for a `pub use` - the names
+// it re-exports.
+//
+// A private declaration is recorded too (Public false): a `use` of it is
+// E-USE-VIS in stage-0, a different diagnostic from E-USE-UNRESOLVED, so the
+// analyzer has to tell "private" from "absent" rather than call both absent.
+func collectItems(item ast.Item, mod string, out *stdSurface) {
+	add := func(name string, pub bool) {
+		if name == "" {
+			return
+		}
+		out.Items = append(out.Items, stdItem{Module: mod, Name: name, Public: pub})
+	}
+	switch it := item.(type) {
+	case *ast.FnDecl:
+		add(it.Name, it.Visibility == ast.VisPub)
+	case *ast.StructDecl:
+		add(it.Name, it.Visibility == ast.VisPub)
+	case *ast.EnumDecl:
+		add(it.Name, it.Visibility == ast.VisPub)
+	case *ast.TraitDecl:
+		add(it.Name, it.Visibility == ast.VisPub)
+	case *ast.TypeAliasDecl:
+		add(it.Name, it.Visibility == ast.VisPub)
+	case *ast.ConstDecl:
+		add(it.Name, it.Visibility == ast.VisPub)
+	case *ast.StaticDecl:
+		add(it.Name, it.Visibility == ast.VisPub)
+	case *ast.UseDecl:
+		if it.Visibility != ast.VisPub {
+			return
+		}
+		for _, p := range it.Paths {
+			collectUseExports(p, nil, add)
+		}
+	}
+}
+
+// collectUseExports is the local name a `pub use` member exports, following a
+// group with the prefix it inherits: the alias when written, the prefix's last
+// segment for a `self` member, and the last written segment otherwise. A glob
+// exports names this table cannot list, and there is none in the std tree.
+func collectUseExports(p ast.UsePath, prefix []string, add func(string, bool)) {
+	full := append(append([]string{}, prefix...), p.Parts...)
+	if len(p.Group) > 0 {
+		for _, m := range p.Group {
+			collectUseExports(m, full, add)
+		}
+		return
+	}
+	if p.Glob {
+		return
+	}
+	if p.Alias != "" {
+		add(p.Alias, true)
+		return
+	}
+	if len(p.Parts) == 1 && p.Parts[0] == "self" {
+		if len(prefix) > 0 {
+			add(prefix[len(prefix)-1], true)
+		}
+		return
+	}
+	if len(p.Parts) > 0 {
+		add(p.Parts[len(p.Parts)-1], true)
+	}
 }
 
 // sorted returns the keys of set in order.
@@ -478,6 +579,7 @@ func generate(b *builtinSurface, s *stdSurface) string {
 	sb.WriteString("// the std tree.\n")
 	fmt.Fprintf(&sb, "// %d module paths, from the same file list (one entry per file, so a\n", len(s.Modules))
 	sb.WriteString("// directory that holds no `mod.kova` is not a module and does not appear).\n")
+	fmt.Fprintf(&sb, "// %d item names across those modules, from std_item_kind.\n", len(s.sortedItems()))
 	sb.WriteString("//\n")
 	sb.WriteString("// Regenerate with `go run ./cmd/semagen`; `go test ./cmd/semagen` fails when\n")
 	sb.WriteString("// this file is not what the tree produces.\n")
@@ -503,8 +605,61 @@ func generate(b *builtinSurface, s *stdSurface) string {
 	sb.WriteString("// tree, e.g. `io` or `net/tcp` - names a standard-library module, so a `use`\n")
 	sb.WriteString("// declaration reaching it can be resolved instead of refused.\n")
 	writeNames(&sb, "std_module_exists", s.Modules)
+	sb.WriteString("\n")
+	sb.WriteString("// std_item_kind reports what module m declares under the name n: 1 for a\n")
+	sb.WriteString("// public item (a declaration or a `pub use` re-export), 2 for a private one,\n")
+	sb.WriteString("// and 0 when the module does not declare it. m is a `/`-separated path below\n")
+	sb.WriteString("// the std tree, as in std_module_exists. A `use` path that names an item\n")
+	sb.WriteString("// consults this: absent is E-USE-UNRESOLVED, private is E-USE-VIS.\n")
+	sb.WriteString("pub fn std_item_kind(m: &str, n: &str) -> i64 {\n")
+	last := ""
+	for _, it := range s.sortedItems() {
+		if it.Module != last {
+			if last != "" {
+				sb.WriteString("        return 0\n")
+				sb.WriteString("    }\n")
+			}
+			fmt.Fprintf(&sb, "    if same(m, %q) {\n", it.Module)
+			last = it.Module
+		}
+		kind := 2
+		if it.Public {
+			kind = 1
+		}
+		fmt.Fprintf(&sb, "        if same(n, %q) {\n            return %d\n        }\n", it.Name, kind)
+	}
+	if last != "" {
+		sb.WriteString("        return 0\n")
+		sb.WriteString("    }\n")
+	}
+	sb.WriteString("    return 0\n}\n")
 
 	return sb.String()
+}
+
+// sortedItems is the module item table in one order: by module, then by name,
+// with a name declared twice kept once (public if either declaration is).
+func (s *stdSurface) sortedItems() []stdItem {
+	seen := map[string]int{}
+	var out []stdItem
+	for _, it := range s.Items {
+		key := it.Module + "\x00" + it.Name
+		if at, ok := seen[key]; ok {
+			if it.Public {
+				out[at].Public = true
+			}
+			continue
+		}
+		seen[key] = len(out)
+		out = append(out, it)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Module != out[j].Module {
+			return out[i].Module < out[j].Module
+		}
+		return out[i].Name < out[j].Name
+	})
+	return out
 }
 
 // writeNames writes one table function.

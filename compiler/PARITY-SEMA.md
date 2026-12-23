@@ -2918,3 +2918,64 @@ move: five of the seven iterate a range (`a range expression`) and two iterate a
 
 `pkg/harness/sema_for_test.go` pins the accepting program and the two refusals
 that replaced the statement arm.
+### A `use` path that names an item: the module item table (measured)
+
+`is_std` is a flat union of the standard library's public function names, so a
+`use` path that reached a module could not be checked any further: `use
+std::io::missing;` bound `missing` and the analyzer stayed silent, while
+stage-0 reports
+
+```
+d error E-USE-UNRESOLVED 1:5-1:8@4-7 "use path `std::io::missing` does not resolve: module `std::io` declares no item `missing` and does not re-export one"
+```
+
+`cmd/semagen` now also generates `std_item_kind(m, n)` from the same std file
+walk: for every module path and every top-level name it declares, `1` for a
+public item (`pub fn`, `pub struct`, `pub enum`, `pub trait`, `pub type`,
+`pub const`, `pub static`, or a `pub use` re-export, groups and aliases
+included), `2` for a private one, and `0` for a name the module does not
+declare. 293 item names across the 18 module paths (the table is 940 lines of
+the generated file).
+
+The `use` lookup consults it once the module prefix is known:
+
+- absent -> `E-USE-UNRESOLVED`, at the member's own head token, with the member
+  as written (`missing` inside a group, `std::io::missing` as a plain path), the
+  module in its `std::` spelling and the item name;
+- private -> refuses (`a `use` of a private standard-library item`): stage-0 has
+  `E-USE-VIS` there, whose message embeds the importing module's path;
+- more than one name past the module -> refuses: stage-0 has `E-NAME-007`,
+  whose message embeds the nova root path;
+- present -> binds the name as before.
+
+This is what lets `std::convert::From` (a trait) resolve while `std::string::String`
+is reported as absent - `String` is a builtin container, not an item of the
+`string` module, and stage-0 says exactly that.
+
+Measured on the corpus, both sides rebuilt from the tree (the baseline in a
+detached worktree at the same commit):
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=694, refuse-parser=17, same=161
+         positives: same=103 diverge=0 refused=441
+         negatives: same=58 diverge=0 refused=270
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=694, refuse-parser=17, same=161
+         positives: same=103 diverge=0 refused=441
+         negatives: same=58 diverge=0 refused=270
+```
+
+The counts are unchanged because no corpus fixture imports a std item its
+module does not declare - the rule is a silent accept removed, not a fixture
+flipped - and `diverge` stays 0 on both halves. `pkg/harness/sema_std_item_test.go`
+pins the measured line for a plain path and a group member, the resolving
+`From`/`print` guard, and the private-item refusal.
+
+The sweep:
+
+```
+whole-corpus MODE sema: 161 of 872 fixtures byte-identical to stage-0, 0
+permitted to differ, 694 refused by the analyzer, 17 refused by the parser
+ok  github.com/kova/kova-compiler/pkg/harness
+```
