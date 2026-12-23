@@ -253,6 +253,12 @@ name or a type-argument list` arm goes from 76 (60 pos, 16 neg) to 54 (40 pos,
 `tests/integration/nova_basic/main.kova`, `nova_nested/main.kova` and
 `user_nested_mod/main.kova`.
 
+The prelude-constructor landing ("A prelude constructor with an explicit
+type-argument list") is measured on `96be078`: the call arm goes 76 -> 61 while
+`same` stays 125, `refuse-analyzer` 730, `refuse-parser` 17 and `diverge` 0. The
+reason `same` does not move is measured in that section: every fixture that left
+the arm meets another named refusal.
+
 (The corpus was 870 files for every measurement before `fbd1f9c`; the two
 fixtures that commit added, `test_rc_element_read_copy.kova` and
 `test_rc_vec_pop_transfer.kova`, are the difference, and both are refused by the
@@ -1036,6 +1042,36 @@ The arm still holds the prelude constructors with an explicit type-argument
 list (`Ok[i32, String](42)`, `Some[i32](7)`), type-qualified calls (`T::f(x)`),
 generic `f[T](x)` and inline-module members -- each a separate rule, and the
 next slice is whichever of them the histogram names.
+
+### A prelude constructor with an explicit type-argument list (measured)
+
+`walk_call` refused `Ok[i32, String](42)`, `Some[i32](7)`, `None[i32]` and
+`Err[i32, String]("bad")` as `a call through a qualified name or a
+type-argument list`, because the turbofish made the callee not a single-segment
+path. It now recognises a prelude constructor with an explicit list: each type
+argument is resolved with `resolve_type`, the count is checked against the
+constructor's own (two for `Ok`/`Err`, one for `Some`/`None`), and the payload
+goes through the existing `ctor_call` checks. The parser records the type
+arguments in `turbofish_args` as well, so that list is accepted when every entry
+is a type. A wrong count refuses (`a constructor with the wrong number of type
+arguments`) -- stage-0's E-CTOR-003 message and span are not spelled yet -- and
+so do a payload-type mismatch (E-CTOR-005) and an unknown type argument
+(E-TYPE-039).
+
+| | before | after |
+| --- | --- | --- |
+| the call arm | 76 (60 pos, 16 neg) | 61 (53 pos, 8 neg) |
+| `same` | 125 | 125 |
+| `diverge` | 0 | 0 |
+| `refuse-analyzer` | 730 | 730 |
+| `refuse-parser` | 17 | 17 |
+
+`same` does not increase, and the reason is measured: all 15 fixtures that left
+the arm meet another named refusal -- a return value whose type the slice cannot
+see (6), a constructor arity it refuses (4), an annotated binding whose
+initialiser type it cannot see (2), a type name it cannot resolve (2), and a
+qualified name (1). Each of those is a separate rule; the prelude constructor is
+no longer what gates them.
 
 ### The prelude constructors: one rule modelled, the rest refused
 

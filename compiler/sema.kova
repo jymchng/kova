@@ -4839,6 +4839,40 @@ fn walk_call(c: ast::CallExpr, names: Scope, fns: Fns, d: Decls, ret: i64) {
                 // has no value arguments, so there is nothing to walk, and
                 // stage-0 resolves it to the container type with no
                 // diagnostic.  call_ty answers its type.
+            }
+            if id.path.len() == 1 && is_prelude_ctor(id.path.get(0)) &&
+                id.turbofish_type_args.len() > 0 {
+                // `Ok[T, E](v)`, `Some[T](v)`, `None[T]`: an explicit
+                // type-argument list on a prelude constructor.  Its arity
+                // rule (E-CTOR-003) and payload-type rule (E-CTOR-005) are
+                // not modelled, so only the matching count goes through to
+                // the payload checks the call already has; anything else
+                // refuses by name.
+                let nm = id.path.get(0)
+                let want = if same(nm[0..byte_len(nm)], "Ok") || same(nm[0..byte_len(nm)], "Err") {
+                    2
+                } else {
+                    1
+                }
+                if id.turbofish_type_args.len() != want {
+                    refuse("a constructor with the wrong number of type arguments")
+                }
+                // The parser records the type arguments in both lists; an
+                // entry that is not a type is a value turbofish here.
+                let mut ta: i64 = 0
+                while ta < id.turbofish_args.len() {
+                    if !id.turbofish_args.get(ta).is_type {
+                        refuse("a constructor with a value turbofish")
+                    }
+                    ta = ta + 1
+                }
+                ta = 0
+                while ta < id.turbofish_type_args.len() {
+                    resolve_type(id.turbofish_type_args.get(ta),
+                                 new_generics(), d, 1)
+                    ta = ta + 1
+                }
+                ctor_call(nm[0..byte_len(nm)], c, names, fns, d, ret)
                 return
             }
             if !single_path(id) {
