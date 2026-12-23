@@ -179,6 +179,13 @@ types and enum payloads it prints `73 / 0 / 776 / 23`. The branch's two were
 `tests/integration/test_module_imports_duplicate.kova` (a qualified path
 through an import), with no new divergence.
 
+The `const` landing ("A `const` of an allocating type") moves it once more:
+`74 / 0 / 781 / 17` -> `78 / 0 / 777 / 17`. Two fixtures of the arm now agree
+(`test_const_string_not_constant`, `test_const_string_alias_not_constant`), the
+container one stays refused by name, and two more
+(`test_const_private_short_name_other_module/{m,main}.kova`) agree because a
+`const` now binds its name for the items below it.
+
 (The corpus was 870 files for every measurement before `fbd1f9c`; the two
 fixtures that commit added, `test_rc_element_read_copy.kova` and
 `test_rc_vec_pop_transfer.kova`, are the difference, and both are refused by the
@@ -775,6 +782,37 @@ The permit-list is empty for the first time.
 `tests/integration/test_generic_ctor_ambiguous.kova`, its only name, now
 refuses as `a call to a type or variant constructor` instead of printing
 `E-CALL-114 unknown function` where stage-0 prints `E-CTOR-002`.
+
+### A `const` of an allocating type (measured)
+
+`check_const` refused every declared type `scalar_static_ty` did not recognise
+(`a `const` whose declared type allocates`). The rule it was standing in for is
+stage-0's `reportConstNotConstant` (`pkg/sema/checker_const.go`): when the
+declared type owns heap storage, the initializer is already as constant as it
+can be, so the diagnostic explains the *type* instead of asking for a literal:
+
+```
+d error E-CONST-007 13:23-13:26@652-655 "constant A of type `String` cannot be a compile-time constant: an owned `String` is allocated at run time, so it is not a value the compiler can know before the program starts; declare it `&str`, a borrowed view of compile-time bytes, or build the `String` at run time"
+```
+
+The slice decides the case it can: an owned `String` declared type with a
+literal initializer is reported exactly, including the alias spelling
+`` `S` (which denotes `String`) `` (`const_type_label` mirrors
+`constDeclaredTypeLabel`, and `const_alloc_kind` mirrors `staticTypeAllowed` for
+the types this slice resolves). A `Vec`/`Set`/`HashMap` is refused by name --
+its initializer would have to be lowered before stage-0's message is the one
+above -- and so is a type whose fields the slice cannot walk (`struct`, `enum`,
+`Option`, a tuple, an array). A `const` also binds its name for the items below
+it, which is what makes the two private-name fixtures agree.
+
+| | before | after |
+| --- | --- | --- |
+| the `a `const` whose declared type allocates` arm | 3 (0 pos, 3 neg) | 0 |
+| `a `const` of a container type that owns heap storage` | 0 | 1 |
+| `same` | 74 | 78 |
+| `diverge` | 0 | 0 |
+| `refuse-analyzer` | 781 | 777 |
+| `refuse-parser` | 17 | 17 |
 
 ### The prelude constructors: one rule modelled, the rest refused
 
