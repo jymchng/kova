@@ -4875,6 +4875,15 @@ fn walk_call(c: ast::CallExpr, names: Scope, fns: Fns, d: Decls, ret: i64) {
                     walk_call_args(c, names, fns, d, ret)
                     return
                 }
+                if meta_type(h[0..byte_len(h)]) {
+                    // `TokenStream::new()`, `Token::ident(..)`: the head is a
+                    // compiler meta type, not a module or a declared type of
+                    // this file. Its associated functions are the macro
+                    // builder API, whose argument and return rules this slice
+                    // does not model, so the call refuses by its own name
+                    // rather than as a generic qualified call.
+                    refuse("an associated call on a meta type")
+                }
             }
             if container_new_shape(c) {
                 // `Vec::new[i32]()`: a prelude container's constructor.  It

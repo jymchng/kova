@@ -3253,3 +3253,29 @@ one `E-TYPE-021` line, and the `else`-less value if refuses naming the arm.
 
 `pkg/harness/sema_macro_body_test.go` pins it: a `@derive_macro` function taking
 a `DeriveInput` refuses at the attribute, never at the type name.
+
+### An associated call on a meta type: named, not folded into the qualified-call arm
+
+`TokenStream::new()` has a head that is neither a module nor a type the file
+declares, so it refused as the generic `a call through a qualified name or a
+type-argument list`.  The head is one of the compiler's meta types
+(pkg/meta/tokentree.go), whose associated functions are the macro builder API -
+rules this slice does not model - so the call now refuses as `an associated
+call on a meta type`, the specific arm instead of the generic one.
+
+The corpus does not move on this tree: the meta builder calls are inside macro
+function bodies, and walking those is the macro-function card (not in this
+tree), so no fixture reaches the arm yet.  The classification is unchanged and
+there is no divergence:
+
+```
+corpus=872 (stage-0 accepts 544, rejects 328)
+classification: refuse-analyzer=730, refuse-parser=17, same=125
+positives: same=80 diverge=0 refused=464
+negatives: same=45 diverge=0 refused=283
+arm `a call through a qualified name or a type-argument list`: 60 pos + 16 neg
+arm `an associated call on a meta type`: 0 (unreachable until a macro body is walked)
+```
+
+`pkg/harness/sema_assoc_meta_test.go` pins the refusal: a `TokenStream::new()`
+call is refused by the meta-type arm, with no block on stdout.
