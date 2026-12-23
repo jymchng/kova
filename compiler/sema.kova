@@ -667,6 +667,10 @@ const dk_alias: i64 = 3
 struct Decls {
     names: Vec[String],
     kinds: Vec[i64],
+    // the number of type parameters each declared struct/enum takes, in the
+    // same order as `names`/`kinds`: a use site `Pair[i32, i64]` checks its
+    // list against it. An alias or a non-generic type records 0.
+    gcount: Vec[i64],
     anames: Vec[String],
     atargets: Vec[ast::Type],
     sname: Vec[String],
@@ -711,6 +715,7 @@ fn new_decls() -> Decls {
     return Decls {
         names: Vec::new[String](),
         kinds: Vec::new[i64](),
+        gcount: Vec::new[i64](),
         anames: Vec::new[String](),
         atargets: Vec::new[ast::Type](),
         sname: Vec::new[String](),
@@ -735,6 +740,63 @@ fn new_decls() -> Decls {
 
 fn new_generics() -> Vec[String] {
     return Vec::new[String]()
+}
+
+// text_has reports whether the rendered type `nm` mentions `part` anywhere.
+fn text_has(nm: &str, part: &str) -> bool {
+    let n = byte_len(nm)
+    let pn = byte_len(part)
+    if pn == 0 || pn > n {
+        return false
+    }
+    let mut i: i64 = 0
+    while i + pn <= n {
+        if lexer::span_eq_text(nm, i, i + pn, part) {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+// text_mentions_any reports whether `nm` mentions any of `parts`.
+fn text_mentions_any(nm: &str, parts: Vec[String]) -> bool {
+    let mut i: i64 = 0
+    while i < parts.len() {
+        let p = parts.get(i)
+        if text_has(nm, p[0..byte_len(p)]) {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+// list_index is the index of `n` in `xs`, or -1.
+fn list_index(xs: Vec[String], n: &str) -> i64 {
+    let mut i: i64 = 0
+    while i < xs.len() {
+        let cand = xs.get(i)
+        if same(cand[0..byte_len(cand)], n) {
+            return i
+        }
+        i = i + 1
+    }
+    return -1
+}
+
+// decl_generic_count is the type-parameter count of a declared type, or -1
+// when the name is not declared here.
+fn decl_generic_count(d: Decls, n: &str) -> i64 {
+    let mut i: i64 = 0
+    while i < d.names.len() {
+        let cand = d.names.get(i)
+        if same(cand[0..byte_len(cand)], n) {
+            return d.gcount.get(i)
+        }
+        i = i + 1
+    }
+    return -1
 }
 
 fn decl_kind(d: Decls, n: &str) -> i64 {
@@ -991,14 +1053,30 @@ fn resolve_type(t: ast::Type, generics: Vec[String], d: Decls, depth: i64) -> Ty
                 nm = nm + ">"
                 return ty_make(ty_other, nm)
             }
-            if n.args.len() > 0 {
-                refuse("a type argument list on a declared type")
-            }
             if in_generics(generics, hn) {
+                if n.args.len() > 0 {
+                    refuse("a type argument list on a generic parameter")
+                }
                 return ty_make(ty_other, hn)
             }
             let k = decl_kind(d, hn)
             if k == dk_struct || k == dk_enum {
+                // Every argument is resolved (its own errors come first) and
+                // the list is checked against the declaration's parameters.
+                // stage-0 monomorphizes the type but renders it by its
+                // declaration path ("Pair"), so the name stays the plain one;
+                // too many arguments are silently dropped there and a missing
+                // one is E-TYPE-025 at a zero span, which this slice refuses
+                // instead of printing.
+                let want = decl_generic_count(d, hn)
+                let mut i: i64 = 0
+                while i < n.args.len() {
+                    let _a = resolve_type(n.args.get(i), generics, d, depth + 1)
+                    i = i + 1
+                }
+                if n.args.len() as i64 != want {
+                    refuse("a type argument list of the wrong length")
+                }
                 return ty_make(ty_named, hn)
             }
             if str_in(d.trnames, hn) {
@@ -3103,6 +3181,12 @@ fn walk_struct_lit(n: ast::StructLit, names: Scope, fns: Fns, d: Decls, ret: i64
     }
     let mut seen: Vec[String] = Vec::new[String]()
     let mut malformed: bool = false
+    // The type arguments a generic struct literal's fields pin down, by the
+    // declaration's own parameter name. A field whose declared type is the
+    // parameter `T` gives T the value's type; a second field of the same `T`
+    // must agree, or the literal is one stage-0 reports.
+    let mut inferred_names: Vec[String] = Vec::new[String]()
+    let mut inferred_types: Vec[String] = Vec::new[String]()
     let mut i: i64 = 0
     while i < n.fields.len() {
         let f = n.fields.get(i)
@@ -3125,7 +3209,35 @@ fn walk_struct_lit(n: ast::StructLit, names: Scope, fns: Fns, d: Decls, ret: i64
         }
         let val = f.value.get(0)
         walk_expr(val, names, fns, d, ret)
-        let fty = resolve_type(d.ftype.get(fi), new_generics(), d, 1)
+        // The field's declared type is read in the declaration's own parameter
+        // scope, not in the current module's empty one: `first: T` on
+        // `struct Pair[T, U]` is the parameter, not a missing type name.
+        let fgens = d.fgenerics.get(fi)
+        let fty = resolve_type(d.ftype.get(fi), fgens, d, 1)
+        let ftn = ty_name(fty)
+        if in_generics(fgens, ftn[0..byte_len(ftn)]) {
+            // A field of the bare parameter type infers that parameter from
+            // its value. Two different values for one parameter is a
+            // diagnostic stage-0 prints and this slice does not model, so it
+            // refuses instead.
+            let vt = ty_of_expr(val, names, fns, d)
+            if vt.cls == ty_unknown {
+                refuse("a generic struct field value this slice cannot type")
+            }
+            let vtn = ty_name(vt)
+            let known = list_index(inferred_names, ftn)
+            if known >= 0 {
+                let prev = inferred_types.get(known)
+                if !same(prev[0..byte_len(prev)], vtn[0..byte_len(vtn)]) {
+                    refuse("a struct literal field that contradicts an inferred type argument")
+                }
+            } else {
+                inferred_names.push(ftn)
+                inferred_types.push(vtn)
+            }
+            i = i + 1
+            continue
+        }
         check_struct_field_value(sname, f.span_, f.name, fty, val, names, fns, d)
         i = i + 1
     }
@@ -3144,8 +3256,13 @@ fn walk_struct_lit(n: ast::StructLit, names: Scope, fns: Fns, d: Decls, ret: i64
             let off = byte_len(fo) + 1
             let fname = label[off..byte_len(label)]
             if !str_in(seen, fname) {
-                let fty = resolve_type(d.ftype.get(i), new_generics(), d, 1)
+                let fty = resolve_type(d.ftype.get(i), d.fgenerics.get(i), d, 1)
                 let ftn = ty_name(fty)
+                if text_mentions_any(ftn, d.fgenerics.get(i)) {
+                    // The message would print the parameter, not the
+                    // instantiated type stage-0 prints, so it is not emitted.
+                    refuse("a missing field whose type is a generic parameter")
+                }
                 emit_missing_field(sname, fname, ftn[0..byte_len(ftn)], n.base.s)
             }
         }
@@ -4486,7 +4603,7 @@ fn walk_stmt(s: ast::Stmt, names: Scope, fns: Fns, d: Decls, ret: i64) -> Scope 
     }
 }
 
-fn walk_fn(f: ast::FnDecl, fns: Fns, d: Decls, uses: Scope, self_ty: Vec[Ty]) {
+fn walk_fn(f: ast::FnDecl, fns: Fns, d: Decls, uses: Scope, self_ty: Vec[Ty], generics: Vec[String]) {
     if f.is_extern {
         refuse("an extern declaration")
     }
@@ -4530,7 +4647,7 @@ fn walk_fn(f: ast::FnDecl, fns: Fns, d: Decls, uses: Scope, self_ty: Vec[Ty]) {
         if p.type_.len() != 1 {
             refuse("a parameter without a declared type")
         }
-        let pt = resolve_type(p.type_.get(0), new_generics(), d, 1)
+        let pt = resolve_type(p.type_.get(0), generics, d, 1)
         scope = bind(scope, p.name[0..byte_len(p.name)], pt)
         i = i + 1
     }
@@ -4578,12 +4695,36 @@ fn walk_impl(n: ast::ImplDecl, fns: Fns, d: Decls, uses: Scope) {
     if n.type_.len() != 1 {
         refuse("an `impl` block without a target type")
     }
-    let owner = resolve_type(n.type_.get(0), new_generics(), d, 1)
+    // The target's type-argument list is where an `impl Pair[T, U]` declares
+    // its parameters: a bare name argument is a type parameter in scope for the
+    // target and for every method signature, while a written type (`i32`) is an
+    // ordinary argument the target resolution checks.
+    let mut generics: Vec[String] = new_generics()
+    match n.type_.get(0) {
+        ast::Type::NamedType(tn) => {
+            let mut ai: i64 = 0
+            while ai < tn.args.len() {
+                match tn.args.get(ai) {
+                    ast::Type::NamedType(at) => {
+                        if at.path.len() == 1 && at.args.len() == 0 {
+                            generics.push(at.path.get(0))
+                        }
+                    }
+                    _ => {
+                    }
+                }
+                ai = ai + 1
+            }
+        }
+        _ => {
+        }
+    }
+    let owner = resolve_type(n.type_.get(0), generics, d, 1)
     let mut self_ty: Vec[Ty] = Vec::new[Ty]()
     self_ty.push(owner)
     let mut i: i64 = 0
     while i < n.methods.len() {
-        walk_fn(n.methods.get(i), fns, d, uses, self_ty)
+        walk_fn(n.methods.get(i), fns, d, uses, self_ty, generics)
         i = i + 1
     }
 }
@@ -4637,6 +4778,7 @@ fn decl_add_struct(d: Decls, n: ast::StructDecl) -> Decls {
     }
     d.names.push(n.name)
     d.kinds.push(dk_struct)
+    d.gcount.push(gens.len() as i64)
     d.sname.push(n.name)
     let mut i: i64 = 0
     while i < n.fields.len() {
@@ -4719,6 +4861,8 @@ fn decl_add_enum(d: Decls, n: ast::EnumDecl) -> Decls {
     }
     d.names.push(n.name)
     d.kinds.push(dk_enum)
+    // a generic enum is refused above, so its count is always zero here
+    d.gcount.push(0)
     return d
 }
 
@@ -4842,6 +4986,8 @@ fn decl_add_alias(d: Decls, n: ast::TypeAliasDecl) -> Decls {
     }
     d.names.push(n.name)
     d.kinds.push(dk_alias)
+    // a generic alias is refused above
+    d.gcount.push(0)
     d.anames.push(n.name)
     d.atargets.push(n.type_.get(0))
     return d
@@ -5592,7 +5738,7 @@ fn analyze_items(items: Vec[ast::Item], path: String, ctx: ModCtx) {
         let it = items.get(i)
         match it {
             ast::Item::FnDecl(n) => {
-                walk_fn(n, fns, d, uses, Vec::new[Ty]())
+                walk_fn(n, fns, d, uses, Vec::new[Ty](), new_generics())
             }
             ast::Item::UseDecl(n) => {
                 // An import is checked for existence, never accepted unchecked,
