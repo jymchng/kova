@@ -29,6 +29,7 @@ mod dump;
 mod dumpio;
 mod parser;
 mod sema;
+mod codegen;
 
 use std::io;
 use std::fs;
@@ -41,6 +42,7 @@ const mode_tokens: i64 = 1
 const mode_ast: i64 = 2
 const mode_both: i64 = 3
 const mode_sema: i64 = 4
+const mode_codegen: i64 = 5
 
 // next_line is read_line_result without the Result in the caller's face: the
 // protocol has no way to ask for a line twice, so an I/O error ends the stream
@@ -68,6 +70,9 @@ fn mode_of(line: &str) -> i64 {
     }
     if lexer::span_eq_text(line, 5, n, "sema") {
         return mode_sema
+    }
+    if lexer::span_eq_text(line, 5, n, "codegen") {
+        return mode_codegen
     }
     return 0
 }
@@ -184,6 +189,25 @@ fn emit_sema(path: String, src: String) {
     lexer::flush()
 }
 
+// emit_codegen writes the IR block of compiler/PARITY-CODEGEN.md. The IR goes
+// into dumpio's buffer first, so a refusal (exit 2) leaves the block unwritten;
+// only a completed generation is framed and flushed.
+fn emit_codegen(path: String, src: String) {
+    lexer::lex(src)
+    parser::reset(src)
+    let f = parser::parse_file(path)
+    dumpio::reset()
+    codegen::generate(f)
+    lexer::reset()
+    lexer::put("@@FILE ")
+    lexer::put(path)
+    lexer::put("\n@IR\n")
+    lexer::flush()
+    dumpio::flush()
+    lexer::put("@@END\n")
+    lexer::flush()
+}
+
 // emit_file reads one path and writes its block. A read failure is reported on
 // stderr and turns into exit status 1, with no block emitted.
 fn emit_file(mode: i64, path: String) -> bool {
@@ -199,6 +223,10 @@ fn emit_file(mode: i64, path: String) -> bool {
     }
     if mode == mode_sema {
         emit_sema(path, src)
+        return true
+    }
+    if mode == mode_codegen {
+        emit_codegen(path, src)
         return true
     }
     emit_parsed(mode, path, src)
