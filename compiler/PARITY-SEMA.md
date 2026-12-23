@@ -2112,3 +2112,38 @@ permitted to differ, 777 refused by the analyzer, 23 refused by the parser,
 `pkg/harness/sema_field_test.go` pins both directions: a struct field read by
 value and through a reference analyzes clean on both sides, and a field the
 struct does not declare refuses with the arm named and no block on stdout.
+
+### Tuple field access: `t.0` resolves to its member
+
+The expression walker refused `ast::Expr::TupleFieldExpr` outright, so a
+program that read a tuple member was never analysed past it - the arm held 5
+fixtures at `96be078` (1 stage-0 accepts, 4 rejects). The rule is stage-0's
+`TupleFieldExpr` case (`pkg/sema/checker_exprs.go`): dereference the receiver,
+answer the member for an index inside the tuple, and report `E-TYPE-028 tuple
+index out of range` or `E-TYPE-030 type X is not a tuple, so it has no field N`
+at the access itself.
+
+The tuple's members are read from its rendered type name - the only structure
+this slice carries for a tuple - by splitting at top-level commas with bracket
+depth, so a comma inside a nested type does not end a member, and
+`ty_from_rendered` gives a member back its class.
+
+Measured on the corpus, both sides rebuilt:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=730, refuse-parser=17, same=125
+         positives: same=80 diverge=0 refused=464
+         negatives: same=45 diverge=0 refused=283
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=728, refuse-parser=17, same=127
+         positives: same=80 diverge=0 refused=464
+         negatives: same=47 diverge=0 refused=281
+```
+
+The `a tuple-field access` arm goes 5 -> 0. Two fixtures agree -
+`test_tuple_field_non_tuple` and `test_tuple_nested_field_range` - and the
+other three move one step deeper: `test_tuple_ref_field` and
+`test_tuple_ref_field_out_of_range` stop at `a reference expression`, and
+`test_call_arg_composite_tuple_mismatch` at `a call argument this slice has not
+measured`. `diverge` is 0 before and after.
