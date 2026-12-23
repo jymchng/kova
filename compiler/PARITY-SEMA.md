@@ -3046,3 +3046,40 @@ from refused to agreeing - `test_unpack_struct`, `test_unpack_field` and
 `test_unpack_fields_omitted` - and `test_unpack_wildcard` moved one step
 deeper (`an assignment to a place this slice cannot resolve`). `diverge` is 0
 before and after.
+
+### An enum pattern in a `match` arm
+
+`bind_match_pattern` refused `Shape::Circle(r)` as `this pattern`. The rule is
+pkg/sema's (the `EnumPattern` case of `checkPattern` plus
+`resolveEnumScrutinee`): a variant's payload fields bind by position, a unit
+variant binds nothing, a pattern whose enum is not the scrutinee's type is
+`E-ENUM-012` at the pattern (stage-0 reports it and keeps checking, so the arm
+body's use of the unbound payload name is reported too), an unknown variant is
+`E-CALL-083` and a wrong sub-pattern count `E-CALL-085`, both at the pattern.
+
+What the corpus can reach today is the enum-vs-scrutinee half: a `match` whose
+scrutinee *is* a file-declared enum refuses earlier, at the scrutinee rule
+(`a `match` whose exhaustiveness this slice cannot decide`), before any arm
+pattern is bound. The binding half is implemented, and this measurement is why
+it cannot be exercised by a fixture yet - recorded rather than hidden.
+
+Measured on this merged tree, both sides rebuilt:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=687, refuse-parser=16, same=169
+         positives: same=105 diverge=0 refused=439
+         negatives: same=64 diverge=0 refused=264
+         arm `this pattern`: 3 pos + 5 neg
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=686, refuse-parser=16, same=170
+         positives: same=105 diverge=0 refused=439
+         negatives: same=65 diverge=0 refused=263
+         arm `this pattern`: 3 pos + 3 neg
+```
+
+One fixture agrees (`test_type_alias_not_enum`, whose scrutinee is an `i32`
+alias and whose enum patterns are `E-ENUM-012`), and
+`test_if_let_pattern_mismatch` moves from `this pattern` to `an enum pattern for
+a type this slice cannot resolve` (its `Some` is the builtin `Option` variant,
+which this slice does not model). `diverge` is 0 before and after.

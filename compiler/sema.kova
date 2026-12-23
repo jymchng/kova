@@ -2049,6 +2049,26 @@ fn field_type(d: Decls, owner: String, field: &str) -> Vec[ast::Type] {
     return out
 }
 
+// variant_field_type is the k-th payload field's declared type of
+// owner::vn. The caller has already checked the variant exists and its arity.
+fn variant_field_type(d: Decls, owner: &str, vn: &str, k: i64) -> ast::Type {
+    let mut at: i64 = 0
+    let mut i: i64 = 0
+    while i < d.vname.len() {
+        let o = d.vowner.get(i)
+        let v = d.vname.get(i)
+        if same(o[0..byte_len(o)], owner) && same(v[0..byte_len(v)], vn) {
+            if at == k {
+                return d.vftype.get(i)
+            }
+            at = at + 1
+        }
+        i = i + 1
+    }
+    // Unreachable: the arity check counted these same entries.
+    return d.vftype.get(0)
+}
+
 // struct_field_count is how many fields `owner` declares, the number an
 // omitted-field struct pattern is compared with.
 fn struct_field_count(d: Decls, owner: &str) -> i64 {
@@ -5008,6 +5028,86 @@ fn bind_match_pattern(p: ast::Pattern, names: Scope, ty: Ty, fns: Fns, d: Decls)
             // is refused rather than guessed at.
             if out.names.len() != names.names.len() {
                 refuse("an or-pattern that binds a name")
+            }
+            return out
+        }
+        ast::Pattern::EnumPattern(n) => {
+            // `Shape::Circle(r) => ..` (pkg/sema/checker_calls.go,
+            // EnumPattern): a variant's payload fields bind by position, a
+            // unit variant binds nothing, and the variant's own field list
+            // decides the count.
+            if n.turbofish_type_args.len() > 0 || n.turbofish_args.len() > 0 {
+                refuse("an enum pattern with a type-argument list")
+            }
+            if n.path.len() == 0 {
+                refuse("an enum pattern with an empty path")
+            }
+            if n.path.len() > 2 {
+                refuse("an enum pattern for a module-qualified type")
+            }
+            let vn = n.path.get(n.path.len() - 1)
+            let mut owner: String = ""
+            if n.path.len() == 2 {
+                owner = n.path.get(0)
+            } else {
+                owner = variant_owner_of(d, vn[0..byte_len(vn)])
+            }
+            if byte_len(owner) == 0 || decl_kind(d, owner[0..byte_len(owner)]) != dk_enum {
+                refuse("an enum pattern for a type this slice cannot resolve")
+            }
+            if n.path.len() == 2 {
+                // The scrutinee has to be that enum: stage-0 says so at the
+                // pattern (E-ENUM-012) and keeps checking, which is why the
+                // arm body's use of an unbound payload name is reported too.
+                let stn = field_owner(ty)
+                if !same(stn[0..byte_len(stn)], owner[0..byte_len(owner)]) {
+                    let mut m: String = "pattern `"
+                    m = m + n.path.get(0)
+                    m = m + "::"
+                    m = m + vn
+                    m = m + "` is an enum variant, but the scrutinee has type "
+                    m = m + ty_name(ty)
+                    emit(ast::EEnum012, n.base.s, m)
+                    return names
+                }
+            }
+            if !variant_exists(d, owner, vn) {
+                let mut m: String = "enum "
+                m = m + owner
+                m = m + " has no variant "
+                m = m + vn
+                emit(ast::ECall083, n.base.s, m)
+                return names
+            }
+            let ar = variant_arity(d, owner, vn)
+            if !rest_arity_ok(n.subs.len(), ar, n.has_rest) {
+                let mut m: String = "enum variant "
+                m = m + owner
+                m = m + "::"
+                m = m + vn
+                m = m + " binds "
+                m = m + itoa_len(ar)
+                m = m + " field(s), but the pattern has "
+                m = m + itoa_len(n.subs.len())
+                emit(ast::ECall085, n.base.s, m)
+                return names
+            }
+            let mut out = names
+            let mut i: i64 = 0
+            while i < n.subs.len() {
+                let mut fi = i
+                if n.has_rest {
+                    if i >= n.rest_index {
+                        fi = ar - (n.subs.len() - i)
+                    }
+                }
+                let mut ft = ty_make(ty_unit, "()")
+                if fi >= 0 && fi < ar {
+                    ft = resolve_type(variant_field_type(d, owner, vn, fi),
+                                      new_generics(), d, 1)
+                }
+                out = bind_match_pattern(n.subs.get(i), out, ft, fns, d)
+                i = i + 1
             }
             return out
         }
