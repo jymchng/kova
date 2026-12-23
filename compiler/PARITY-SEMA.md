@@ -1785,6 +1785,29 @@ after    corpus=872 (stage-0 accepts 544, rejects 328)
 
 `same` does not rise, and the measurement says why: three of the five fixtures move to `a declared return type the slice cannot resolve` - their methods return `Pair[T, U]`, a declared generic type this slice's return boundary does not name - and the other two still stop at a type name outside the file's table (the turbofish struct literal, and the imported `Shape`). `diverge` stays 0. `pkg/harness/sema_generic_struct_lit_test.go` pins the inferred-field accept and the contradiction refusal.
 
+### Measured: a generic type in declared return position
+
+The declared-return boundary carries the written type, but a `NamedType` with arguments still collapsed to one scalar id through `ret_id`, so `fn make(..) -> Pair[T, U]` was `a declared return type the slice cannot resolve`. `return_named_ty` now resolves such an application: a builtin container through `resolve_type`, or a declared struct/enum whose argument count is checked against the declaration and whose ordinary arguments are resolved. An argument written as a bare name the file does not declare is an `impl`'s type parameter (a generic function is refused), so it is counted but skipped - the return boundary has no generics list of its own.
+
+The returned value is then compared with the declaration's type (`check_named_return`): a scalar against a declared type reproduces stage-0's E-TYPE-015 with the declaration's own rendering (`cannot return i32 from a function declared to return Pair`), and a pair the slice has not measured refuses by name. A wrong argument count refuses by name too; stage-0 prints two E-TYPE-025 lines at a zero span.
+
+Measured on the corpus, both sides rebuilt from the tree:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=730, refuse-parser=17, same=125
+         positives: same=80 diverge=0 refused=464
+         negatives: same=45 diverge=0 refused=283
+         arm `a declared return type the slice cannot resolve`: 11 (8 accepted + 3 rejected)
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=730, refuse-parser=17, same=125
+         positives: same=80 diverge=0 refused=464
+         negatives: same=45 diverge=0 refused=283
+         arm `a declared return type the slice cannot resolve`: 8 (5 accepted + 3 rejected)
+```
+
+`same` does not rise: the three fixtures that move (the generic-struct method pair) stop at `a type name that names no declaration in the file`, which is the next construct this slice does not carry - a type argument in a turbofish call and a struct field of the struct's own parameter. The other eight in the arm are qualified types from another module and associated paths, which this slice does not resolve at the boundary either. `diverge` stays 0. `pkg/harness/sema_generic_return_test.go` pins the two accepting shapes, the exact E-TYPE-015 line and the by-name count refusal.
+
 ### The item half of a `use` path
 
 `resolve_use_path` accepted a path as soon as the longest prefix that names a
@@ -3619,3 +3642,4 @@ other three move one step deeper: `test_tuple_ref_field` and
 `test_tuple_ref_field_out_of_range` stop at `a reference expression`, and
 `test_call_arg_composite_tuple_mismatch` at `a call argument this slice has not
 measured`. `diverge` is 0 before and after.
+
