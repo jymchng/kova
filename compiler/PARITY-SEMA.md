@@ -72,10 +72,10 @@ d error E-TYPE-027 14:5-14:9@649-653 "recursive struct `Node` has infinite size 
 ## The diagnostics the analyzer can emit
 
 The slice in `compiler/sema.kova` is a slice, so the honest way to read the
-numbers below is to know exactly which rules it carries. Ten of the twenty-five
-codes the file names, each message copied from the stage-0 rule that produces it
-rather than invented - the other fifteen, the six `match` reports among them, are
-listed in the count section below:
+numbers below is to know exactly which rules it carries. Eleven of the
+twenty-six codes the file names, each message copied from the stage-0 rule that
+produces it rather than invented - the other fifteen, the six `match` reports
+among them, are listed in the count section below:
 
 | code | stage-0 rule it reproduces | emitted at |
 | --- | --- | --- |
@@ -89,6 +89,7 @@ listed in the count section below:
 | `E-TYPE-001` | `checkIntLitFits` (`pkg/sema/checker_exprs.go`): an integer literal a declared type cannot represent - `integer literal 300 does not fit in u8` | the literal |
 | `E-TYPE-015` | `checkDeclaredReturn` (same file): a value a declared return type cannot accept - `cannot return &str from a function declared to return i32` | the `return` statement, or the trailing expression |
 | `E-CTOR-002` | `checkBuiltinCtor` (`pkg/sema/checker_ctors.go`): a prelude variant constructor called with no payload argument, so there is nothing to infer its generic parameters from - "cannot infer type arguments for `Ok()`: ..." | the call |
+| `E-GENERIC-ARITY` | monomorphization (`pkg/sema/generics.go`): a turbofish naming a different number of arguments than the declaration has generic parameters - "generic function `id` expects 1 type argument(s), got 2" | the call |
 
 One of the two boundaries is a rule now, and it was a silent accept before: a
 `use` declaration used to be skipped, so a program naming a module that is not
@@ -267,6 +268,36 @@ become byte-identical and one (`test_gc_stress.kova`) moves from `same` to
 refused, because a mixed-signedness assignment is now refused instead of
 silently accepted -- the section records why.
 
+The turbofish call is the next landing, measured at `96be078` with
+`scripts/sema-corpus.py` before and after:
+
+```
+same=125 diverge=0 refuse-analyzer=730 refuse-parser=17
+same=128 diverge=0 refuse-analyzer=727 refuse-parser=17
+```
+
+A generic function is now analysed with its type parameters in scope (`T`
+resolves to a type name it carries), and a call written `f[T](x)` on one this
+file declares checks the explicit type-argument count against the declaration
+(`E-GENERIC-ARITY`, stage-0's own message) and then compares the arguments
+against the substituted parameters. A comptime/const parameter, a bound or a
+default still refuses at the declaration, and a call that would need type
+*inference* (`identity(42)`) refuses rather than compare an argument with an
+unsubstituted name. Three fixtures became byte-identical
+(`test_turbofish.kova`, `test_generic_arity_too_few.kova`,
+`test_generic_arity_too_many.kova`); the `a generic function` arm went from 9
+fixtures to 0, and the `a call through a qualified name or a type-argument list`
+arm from 76 to 28 (the rest now refuse with a more specific reason, such as `a
+call through a qualified name with a type-argument list` or `a type-argument
+list on a name that is not a function`), with no new divergence. The
+whole-corpus test prints:
+
+```
+whole-corpus MODE sema: 128 of 872 fixtures byte-identical to stage-0,
+0 permitted to differ, 727 refused by the analyzer, 17 refused by the parser,
+3m51.39s; every listed name still diverges
+```
+
 (The corpus was 870 files for every measurement before `fbd1f9c`; the two
 fixtures that commit added, `test_rc_element_read_copy.kova` and
 `test_rc_vec_pop_transfer.kova`, are the difference, and both are refused by the
@@ -275,20 +306,15 @@ analyzer.)
 So the analyzer covers name resolution, the literal and builtin shape rules, the
 string-operand operator rules (`E-TYPE-007/009/010/012`), the compound
 assignment rule (`E-TYPE-044`), the constructor's ambiguity rule (`E-CTOR-002`),
-the index subscript's operand rules (`E-CALL-077`, `E-CALL-091`)
-and the declared-return-type boundary
-(`E-TYPE-001`, `E-TYPE-015`) - eighteen of the twenty-five codes catalogued in
+the index subscript's operand rules (`E-CALL-077`, `E-CALL-091`), the turbofish
+call rule (`E-GENERIC-ARITY`) and the declared-return-type boundary
+(`E-TYPE-001`, `E-TYPE-015`) - nineteen of the twenty-six codes catalogued in
 the count section below, the other seven arriving with the `match` rules under
-"Measured: `match` arms, guards and patterns" - for the slice those 71
-non-refused fixtures use, and refuses the
-rest rather than printing an empty `@DIAG` body it did not earn: 778 files hit a
-
-"Measured: `match` arms, guards and patterns" - for the slice those 73
-non-refused fixtures use, and refuses the
-rest rather than printing an empty `@DIAG` body it did not earn: 776 files hit a
-construct `compiler/sema.kova`
-does not model, and 23 are outside the Kova *parser* (`compiler/PARITY.md`) and
-never reach semantic analysis at all. Both refusals are exit 2 with no block on
+"Measured: `match` arms, guards and patterns" - for the slice those 128
+non-refused fixtures use, and refuses the rest rather than printing an empty
+`@DIAG` body it did not earn: 727 files hit a construct
+`compiler/sema.kova` does not model, and 17 are outside the Kova *parser*
+(`compiler/PARITY.md`) and never reach semantic analysis at all. Both refusals are exit 2 with no block on
 stdout, and the test fails if the message stops naming one of the two contract
 documents.
 
@@ -525,12 +551,12 @@ cannot be checked:
   `pkg/diagnostics/registryEntries`; every one of the 160 is a registered code,
   checked as a set difference rather than by eye, so 190 registered codes are
   never produced by this corpus.
-* **the analyzer: 25 codes**, the `ast::E...`/`ast::W...` constants
+* **the analyzer: 26 codes**, the `ast::E...`/`ast::W...` constants
   `compiler/sema.kova` names: `E-CALL-077/091/092/112/114`,
-  `E-CTOR-002`,
+  `E-CTOR-002`, `E-GENERIC-ARITY`,
   `E-MATCH-001/002/003/004`,
   `E-TYPE-001/007/009/010/012/014/015/027/035/037/043/044`,
-  `W-LET-EXHAUST`, `W-MATCH-001`, `W-MATCH-002`. Twenty-one are arguments to
+  `W-LET-EXHAUST`, `W-MATCH-001`, `W-MATCH-002`. Twenty-two are arguments to
   `emit` and three to `emit_warn` (`W-LET-EXHAUST` is the third: a dead arm is
   dead code, and rejecting the program would break a defensive trailing `_`, so
   the severity word is what tells the two apart). The last one, `E-TYPE-001`, is
