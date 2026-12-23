@@ -2835,6 +2835,105 @@ fn is_std(n: &str) -> bool {
     return sema_names::is_std(n)
 }
 
+// ---- attributes on a function (stage-0's decorator pass) ----
+//
+// An attribute on a function is either a marker of the metaprogramming
+// surface, a decorator, or nothing at all. pkg/sema/decorators.go decides
+// which, in this order: a builtin attribute (pkg/meta.IsBuiltinAttr), an
+// `@annotation` type's name and a macro's name are not decorators; a
+// namespaced name is one only when it resolves to an impl method; anything
+// else is a decorator, and one that resolves to no function is E-DEC-UNKNOWN.
+// This slice models none of the rules behind a resolved decorator (E-DEC-ARG,
+// E-DEC-SIG, E-DEC-CYCLE), so every case but the unresolved name refuses by
+// name - an attribute is never silently ignored.
+
+// builtin_attr is pkg/meta.IsBuiltinAttr's set, spelled out.
+fn builtin_attr(n: &str) -> bool {
+    if same(n, "inline") || same(n, "derive") || same(n, "deprecated") {
+        return true
+    }
+    if same(n, "attribute") || same(n, "annotation") {
+        return true
+    }
+    if same(n, "proc_macro") || same(n, "derive_macro") || same(n, "attr_macro") {
+        return true
+    }
+    if same(n, "func_macro") || same(n, "annotation_processor") || same(n, "cfg") {
+        return true
+    }
+    return false
+}
+
+fn attr_named(attrs: Vec[ast::Attribute], n: &str) -> bool {
+    let mut i: i64 = 0
+    while i < attrs.len() {
+        let a = attrs.get(i)
+        let nm = a.name
+        if same(nm[0..byte_len(nm)], n) {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+// has_meta_surface reports whether the file declares a macro or an
+// `@annotation` type: their names are attributes, not decorators, so an
+// attribute of such a name is not E-DEC-UNKNOWN.
+fn has_meta_surface(items: Vec[ast::Item]) -> bool {
+    let mut i: i64 = 0
+    while i < items.len() {
+        let it = items.get(i)
+        match it {
+            ast::Item::MacroDef(n) => {
+                return true
+            }
+            ast::Item::StructDecl(n) => {
+                if attr_named(n.attrs, "annotation") {
+                    return true
+                }
+            }
+            ast::Item::EnumDecl(n) => {
+                if attr_named(n.attrs, "annotation") {
+                    return true
+                }
+            }
+            _ => {
+            }
+        }
+        i = i + 1
+    }
+    return false
+}
+
+fn check_fn_attrs(attrs: Vec[ast::Attribute], items: Vec[ast::Item], fns: Fns) {
+    let mut i: i64 = 0
+    while i < attrs.len() {
+        let a = attrs.get(i)
+        let nm = a.name
+        let n = nm[0..byte_len(nm)]
+        let ns = a.namespace
+        if builtin_attr(n) {
+            refuse("a builtin attribute")
+        }
+        if byte_len(ns) > 0 {
+            refuse("a namespaced attribute")
+        }
+        if fn_index(fns, n) >= 0 {
+            refuse("a decorator application")
+        }
+        if has_meta_surface(items) {
+            refuse("an annotation or macro attribute")
+        }
+        // stage-0's E-DEC-UNKNOWN, byte for byte
+        let mut m: String = "unknown decorator `"
+        m = m + n
+        m = m + "`: no function of that name is declared, and it is not a builtin attribute, an `@annotation` type or a macro"
+        emit(ast::EDecUnknown, a.span_, m)
+        i = i + 1
+    }
+}
+
 // arity_of is the declared parameter count of a function in this file, or -1
 // when the name is not one of them (a builtin, a std function, or unknown).
 fn arity_of(fns: Vec[String], ars: Vec[i64], n: &str) -> i64 {
@@ -5926,19 +6025,14 @@ fn walk_generic_params(f: ast::FnDecl, d: Decls) {
     }
 }
 
-fn walk_fn(f: ast::FnDecl, fns: Fns, d: Decls, uses: Scope, self_ty: Vec[Ty]) {
+fn walk_fn(f: ast::FnDecl, fns: Fns, d: Decls, uses: Scope, self_ty: Vec[Ty], items: Vec[ast::Item]) {
     if f.is_extern {
         refuse("an extern declaration")
     }
-    if f.attrs.len() > 0 {
-        // An attribute on a function is a decorator, and stage-0 decides it
-        // with E-DEC-UNKNOWN (no such function, builtin, `@annotation` type or
-        // macro), E-DEC-ARG (arguments the decorator does not take) and
-        // E-DEC-SIG (a last parameter that is not the function type it must
-        // receive). None of the three is modelled here, so an attributed
-        // function refuses instead of being analysed as a plain one.
-        refuse("an attributed function")
-    }
+    // An attribute on a function is decided by stage-0's decorator pass; the
+    // one case this slice can decide is an unresolved name (E-DEC-UNKNOWN),
+    // and every other case refuses by name (see check_fn_attrs).
+    check_fn_attrs(f.attrs, items, fns)
     if f.generics.len() > 0 {
         // A generic declaration is a template: stage-0 does not check its body
         // at the declaration (checkFunction returns for IsGeneric; the body is
@@ -6241,7 +6335,7 @@ fn check_impl_dups(items: Vec[ast::Item]) {
     }
 }
 
-fn walk_impl(n: ast::ImplDecl, fns: Fns, d: Decls, uses: Scope) {
+fn walk_impl(n: ast::ImplDecl, fns: Fns, d: Decls, uses: Scope, items: Vec[ast::Item]) {
     if n.attrs.len() > 0 {
         refuse("an attributed `impl` block")
     }
@@ -6266,7 +6360,7 @@ fn walk_impl(n: ast::ImplDecl, fns: Fns, d: Decls, uses: Scope) {
     self_ty.push(owner)
     let mut i: i64 = 0
     while i < n.methods.len() {
-        walk_fn(n.methods.get(i), fns, d, uses, self_ty)
+        walk_fn(n.methods.get(i), fns, d, uses, self_ty, items)
         i = i + 1
     }
 }
@@ -7461,7 +7555,7 @@ fn analyze_items(items: Vec[ast::Item], path: String, ctx: ModCtx) {
         let it = items.get(i)
         match it {
             ast::Item::FnDecl(n) => {
-                walk_fn(n, fns, d, uses, Vec::new[Ty]())
+                walk_fn(n, fns, d, uses, Vec::new[Ty](), items)
             }
             ast::Item::UseDecl(n) => {
                 // An import is checked for existence, never accepted unchecked,
@@ -7494,7 +7588,7 @@ fn analyze_items(items: Vec[ast::Item], path: String, ctx: ModCtx) {
                 // check_decl_types, which run before this walk.
             }
             ast::Item::ImplDecl(n) => {
-                walk_impl(n, fns, d, uses)
+                walk_impl(n, fns, d, uses, items)
             }
             ast::Item::ModDecl(n) => {
                 if str_in(modnames, n.name[0..byte_len(n.name)]) {
