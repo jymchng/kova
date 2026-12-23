@@ -1274,10 +1274,60 @@ ten are `match`/`if let` rules (`E-MATCH-*`, `W-MATCH-001`, `W-LET-EXHAUST`,
 `E-TYPE-035` after an `if let`), one is the `f16` float-literal suffix, one an
 annotated array literal, and one a closure initialiser.
 
-`pkg/harness/sema_annotated_let_test.go` pins the four outcomes: a declared
+`pkg/harness/sema_annotated_let_test.go` pins the outcomes: a declared
 call that agrees, the declared-call mismatch, the builtin-call mismatch
-(`len` -> usize against an `i32` annotation), and the constructor refusal held
-to exit 2 naming this document with no block printed.
+(`len` -> usize against an `i32` annotation), `Some(v)`'s payload type (accepted
+at `Option<i32>`, reported as `cannot assign Option<i32> to i32` at a scalar
+annotation), the `Option<i64>` case that needs stage-0's expected-type
+inference (refused), and the `Ok` constructor refusal held to exit 2 naming this
+document with no block printed.
+
+### The annotated-binding arm, fixture by fixture (measured)
+
+The arm `an annotated binding whose initialiser type the slice cannot see`
+still held 13 fixtures after the call-result landing (2 accepted by stage-0, 11
+rejected). Each one stops for a reason that was recorded nowhere, so this table
+names them, grouped by the initialiser's shape:
+
+| shape | count | fixtures | why the type is unknown |
+| --- | --- | --- | --- |
+| prelude constructor call | 10 | `program3_missing_option`, `program3_unreachable_arm`, `test_exhaustive_missing_option`, `test_exhaustive_option_result`, `test_exhaustive_unreachable_after_wildcard`, `test_if_let_binding_scope`, `test_if_let_else_unreachable`, `test_if_let_guard_not_bool` (`Some`); `program3_missing_result`, `test_exhaustive_missing_result` (`Ok`) | `call_ty` had no result for `Some`/`Ok`/`Err`/`None`: `Some(v)` is `Option<T>`, while `Ok`/`Err`/`None` leave one parameter to stage-0's expected-type inference |
+| closure literal | 1 | `test_indirect_call_arg_mismatch` | `ty_of_expr` has no `ClosureExpr` arm: a closure's type is built only for an unannotated `let` (`bind_closure`) |
+| array literal | 1 | `test_annotated_int_expr_literal_operand` | `ty_of_expr` has no `ArrayLit` arm |
+| float literal with an unknown suffix | 1 | `test_float_literal_suffix_f16` | `f16` is not a known float suffix, so the literal is untyped (stage-0 types it `f64` and reports `E-TYPE-043` at it) |
+
+The largest group is the constructor call, and `Some(v)` is the half whose
+result the payload alone determines: `call_ty` now takes `Decls` and answers it
+as `Option<T>` when the payload's type is known. `Ok`, `Err` and `None` stay
+unknown on purpose - their missing parameter comes from the annotation, and
+guessing it would be the expected-type inference this slice refuses everywhere
+else - so the two `Ok` fixtures stay in the arm.
+
+Measured with `scripts/sema-corpus.py`, both sides rebuilt:
+
+```
+before   classification: refuse-analyzer=726, refuse-parser=17, same=129
+         arm `an annotated binding whose initialiser type the slice cannot see`: 13 (2 pos, 11 neg)
+after    classification: refuse-analyzer=726, refuse-parser=17, same=129
+         arm `an annotated binding whose initialiser type the slice cannot see`: 5 (1 pos, 4 neg)
+```
+
+`diverge` stays 0 and `same` does not move, and the reason is recorded per
+group rather than rounded up:
+
+* **constructor** (implemented): the eight `Some` fixtures stop at the next
+  construct, not at this arm - five at `a match on an `Option` or `Result`
+  subject` and three at `a `match` statement` - both refusals this slice already
+  owns, so none becomes byte-identical. The arm is what shrank: 13 -> 5.
+* **closure**: one fixture, and it is the only group where `same` could rise by
+  one (the file's remaining diagnostic is an `E-CALL-112` the slice already
+  models), but it is the smallest group and is not implemented here.
+* **array literal**: `same` cannot rise until an array literal has a type, and
+  the fixture also carries discarded `E-TYPE-014`s from the annotated binary
+  expressions before it.
+* **float literal with an unknown suffix**: `same` cannot rise until the `f16`
+  annotation is a type the comparison can resolve; the literal's own
+  `E-TYPE-043` is modelled, but the `let` refuses before the block is printed.
 
 ### The prelude constructors: one rule modelled, the rest refused
 

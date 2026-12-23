@@ -2132,6 +2132,11 @@ fn call_ty(c: ast::CallExpr, sc: Scope, fns: Fns, d: Decls) -> Ty {
     if byte_len(ct[0..byte_len(ct)]) > 0 {
         return ty_make(ty_other, ct[0..byte_len(ct)])
     }
+// call_ty is the type of a call this slice can name: a function in this file,
+// a builtin or std function whose result the generated tables carry, or a
+// prelude constructor whose result the payload alone determines (`Some(v)` is
+// `Option<T>`). A method, a generic callee, or one whose result type depends on
+// context (`Ok`, `Err`, `None`) is `ty_none`.
     if c.callee.len() != 1 {
         return ty_none()
     }
@@ -2143,6 +2148,20 @@ fn call_ty(c: ast::CallExpr, sc: Scope, fns: Fns, d: Decls) -> Ty {
             let nm = id.path.get(0)
             let fi = fn_index(fns, nm[0..byte_len(nm)])
             if fi < 0 {
+                // `Some(v)`'s result is fully determined by its payload, so it
+                // is answered instead of refused: `Option<T>`. `Ok`/`Err`/`None`
+                // leave one parameter to stage-0's expected-type inference,
+                // which this slice does not model, so they stay unknown.
+                if same(nm[0..byte_len(nm)], "Some") && c.args.len() == 1 {
+                    let pt = ty_of_expr(c.args.get(0), sc, fns, d)
+                    if pt.cls != ty_unknown {
+                        let mut s: String = "Option<"
+                        s = s + ty_name(pt)
+                        s = s + ">"
+                        return ty_make(ty_other, s[0..byte_len(s)])
+                    }
+                    return ty_none()
+                }
                 // The result type of a builtin or a std function is generated
                 // from the Go dispatch and the std sources
                 // (sema_names.builtin_result / std_result); a name with none
