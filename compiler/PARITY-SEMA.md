@@ -1621,3 +1621,49 @@ ok  github.com/kova/kova-compiler/pkg/harness 179.492s
 `pkg/harness/sema_impl_test.go` pins both directions: an inherent impl whose
 method the slice checks end to end prints stage-0's empty body, and a trait impl
 refuses with the arm named and no block on stdout.
+### A range expression as a value (measured)
+
+`ast::Expr::RangeExpr` refused as `a range expression`. In expression position
+stage-0 does not treat a range as a value at all: `checker_exprs.go`'s
+`RangeExpr` case reports `E-TYPE-005` at the range
+(`a range expression (`..`) is only supported as the iterable of a `for` loop,
+e.g. `for i in 0..n``) and returns a unit literal **without checking the
+bounds** - `nope..5` reports no undefined name. `range_as_value` reproduces
+exactly that, and `pkg/harness/sema_range_test.go` pins it byte for byte
+against stage-0 for `nope..5` and `1..=2`, including the absence of
+`E-TYPE-035`.
+
+The iterable form is the other half, and it lives in `checkForRange`: the
+bounds must be integers and the loop variable takes their common numeric type.
+It is reached through the `for` statement, which this slice refuses as a whole
+(`a `for` loop`) before reading its iterable, so it is not modelled here - and
+that is why no corpus fixture reaches a range expression at all:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=781, refuse-parser=17, same=74
+         positives: same=45 diverge=0 refused=499
+         negatives: same=29 diverge=0 refused=299
+         arm `a range expression`: 0
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=781, refuse-parser=17, same=74
+         positives: same=45 diverge=0 refused=499
+         negatives: same=29 diverge=0 refused=299
+         arm `a range expression`: 0
+```
+
+`same` does **not** increase, and the reason is measured: the five for-range
+fixtures stop at the `for` statement arm, so the range rule is never reached on
+the corpus; it is pinned by the focused test instead. `diverge` stays 0.
+
+Two spellings are not in the focused test because the *front end* cannot parse
+them yet: `..=2` (no lower bound) and an open-ended `1..` followed by another
+statement (the parser swallows the next statement as the upper bound).
+
+The sweep:
+
+```
+whole-corpus MODE sema: 74 of 872 fixtures byte-identical to stage-0, 0
+permitted to differ, 781 refused by the analyzer, 17 refused by the parser
+ok  github.com/kova/kova-compiler/pkg/harness
+```

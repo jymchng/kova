@@ -2189,6 +2189,23 @@ fn resolve_std_path(parts: Vec[String]) -> String {
 
 // ---- the walk ----
 
+// ---- a range expression ----
+//
+// A range is not a first-class value in Kova: `..` is only meaningful as the
+// iterable of a `for` loop, where checkForRange reads the bounds as integers
+// and gives the loop variable their common numeric type. In expression
+// position stage-0 reports E-TYPE-005 at the range and returns a unit literal
+// *without* checking the bounds - so `nope..5` reports only this error, and
+// the slice reproduces that by not walking them either.
+//
+// The iterable form belongs to the `for` statement, which this slice does not
+// model (it refuses as `a `for` loop` before its iterable is read), so no
+// corpus fixture reaches a range here.
+fn range_as_value(n: ast::RangeExpr) {
+    let m: String = "a range expression (`..`) is only supported as the iterable of a `for` loop, e.g. `for i in 0..n`"
+    emit(ast::EType005, n.base.s, m)
+}
+
 fn single_path(id: ast::Ident) -> bool {
     if id.turbofish_type_args.len() > 0 {
         return false
@@ -2357,7 +2374,7 @@ fn walk_expr(e: ast::Expr, names: Scope, fns: Fns) {
             refuse("an assignment in expression position")
         }
         ast::Expr::RangeExpr(n) => {
-            refuse("a range expression")
+            range_as_value(n)
         }
         ast::Expr::TupleFieldExpr(n) => {
             refuse("a tuple-field access")
