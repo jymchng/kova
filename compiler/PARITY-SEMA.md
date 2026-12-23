@@ -2112,3 +2112,57 @@ permitted to differ, 777 refused by the analyzer, 23 refused by the parser,
 `pkg/harness/sema_field_test.go` pins both directions: a struct field read by
 value and through a reference analyzes clean on both sides, and a field the
 struct does not declare refuses with the arm named and no block on stdout.
+### A default type parameter
+
+A generic parameter may carry a default: `struct Entry[K, V = i32]`. The
+declaration now records each parameter's name and, when it has one, its
+default type; a written argument list shorter than the parameter count is
+completed from those defaults (`Entry[bool]` resolves as `Entry<bool, i32>`),
+and a list longer than the count refuses (`a type argument list longer than
+the declaration's parameters`).
+
+The parts that carry their own rules still refuse by name rather than being
+guessed at:
+
+* a required parameter after a defaulted one - stage-0's `E-NAME-004`, whose
+  message this slice does not reproduce;
+* a written list that omits a parameter with no default - stage-0's
+  `E-TYPE-025` ("missing type argument for generic parameter `K` of Entry"),
+  likewise not reproduced;
+* a default that names another parameter of the same declaration - resolving
+  it would need substitution, which this slice has none of;
+* a bound, a comptime or variadic parameter, as before.
+
+Measured with `scripts/sema-corpus.py`, both sides rebuilt:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=730, refuse-parser=17, same=125
+         positives: same=80 diverge=0 refused=464
+         negatives: same=45 diverge=0 refused=283
+         arm `a generic parameter with a default`: 2 pos, 2 neg
+         arm `a type argument list on a declared type`: 5 pos
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=730, refuse-parser=17, same=125
+         positives: same=80 diverge=0 refused=464
+         negatives: same=45 diverge=0 refused=283
+         arm `a generic parameter with a default`: 0
+         arm `a type argument list on a declared type`: 1 pos
+```
+
+No fixture changes class, and that is the recorded reason rather than a
+silent one: every fixture that now gets past the declaration or the argument
+list goes on to read a field of an instantiated generic type (`a.key`, where
+the field is declared `key: K`). Field access does not substitute a struct's
+type parameters - it resolves the field's written type with an empty generic
+list - so it refuses at `a type name that names no declaration in the file`.
+That substitution is the next capability; until it lands, modelling the
+declaration only moves the refusal one arm deeper. The one fixture left at
+`a type argument list on a declared type`
+(`tests/integration/test_enum_payload_xmod_match_generic/main.kova`) names a
+type whose parameters this slice has not recorded (enums still refuse
+generics), so its list is longer than the zero it knows.
+
+`pkg/harness/sema_generic_default_test.go` pins both halves: `Entry[bool]` for
+`Entry[K, V = i32]` analyzes clean on both sides, and the three undecidable
+shapes refuse naming the arm.

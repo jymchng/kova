@@ -705,6 +705,14 @@ struct Decls {
     // check_decl_types once the whole file's declarations are known.
     trnames: Vec[String],
     tftype: Vec[ast::Type],
+    // a declared type's generic parameters, in order (owner/name), and the
+    // ones that carry a default (owner/type): the arity a written argument
+    // list is checked against, and what fills the parameters it leaves out.
+    gen_owner: Vec[String],
+    gen_name: Vec[String],
+    gdef_owner: Vec[String],
+    gdef_name: Vec[String],
+    gdef_type: Vec[ast::Type],
 }
 
 fn new_decls() -> Decls {
@@ -730,11 +738,80 @@ fn new_decls() -> Decls {
         modnames: Vec::new[String](),
         trnames: Vec::new[String](),
         tftype: Vec::new[ast::Type](),
+        gen_owner: Vec::new[String](),
+        gen_name: Vec::new[String](),
+        gdef_owner: Vec::new[String](),
+        gdef_name: Vec::new[String](),
+        gdef_type: Vec::new[ast::Type](),
     }
 }
 
 fn new_generics() -> Vec[String] {
     return Vec::new[String]()
+}
+
+// gen_count is the number of type parameters a declared type takes.
+fn gen_count(d: Decls, owner: &str) -> i64 {
+    let mut n: i64 = 0
+    let mut i: i64 = 0
+    while i < d.gen_owner.len() {
+        let cand = d.gen_owner.get(i)
+        if same(cand[0..byte_len(cand)], owner) {
+            n = n + 1
+        }
+        i = i + 1
+    }
+    return n
+}
+
+// gen_param is the i-th type parameter's name (0-based, declaration order).
+fn gen_param(d: Decls, owner: &str, at: i64) -> String {
+    let mut n: i64 = 0
+    let mut i: i64 = 0
+    while i < d.gen_owner.len() {
+        let cand = d.gen_owner.get(i)
+        if same(cand[0..byte_len(cand)], owner) {
+            if n == at {
+                return d.gen_name.get(i)
+            }
+            n = n + 1
+        }
+        i = i + 1
+    }
+    refuse("a generic parameter the declaration table does not hold")
+    return ""
+}
+
+// gen_default is a parameter's default type, or none.
+fn gen_default(d: Decls, owner: &str, name: &str) -> Vec[ast::Type] {
+    let mut out: Vec[ast::Type] = Vec::new[ast::Type]()
+    let mut i: i64 = 0
+    while i < d.gdef_owner.len() {
+        let cand = d.gdef_owner.get(i)
+        if same(cand[0..byte_len(cand)], owner) {
+            let nm = d.gdef_name.get(i)
+            if same(nm[0..byte_len(nm)], name) {
+                out.push(d.gdef_type.get(i))
+                return out
+            }
+        }
+        i = i + 1
+    }
+    return out
+}
+
+// gen_names is every type parameter of a declared type, in order.
+fn gen_names(d: Decls, owner: &str) -> Vec[String] {
+    let mut out: Vec[String] = Vec::new[String]()
+    let mut i: i64 = 0
+    while i < d.gen_owner.len() {
+        let cand = d.gen_owner.get(i)
+        if same(cand[0..byte_len(cand)], owner) {
+            out.push(d.gen_name.get(i))
+        }
+        i = i + 1
+    }
+    return out
 }
 
 fn decl_kind(d: Decls, n: &str) -> i64 {
@@ -891,6 +968,46 @@ fn join_types(parts: Vec[String]) -> String {
 // bare `str`, `f128` (which stage-0 resolves to `()`), a comptime argument, and
 // a name that declares nothing. A name that resolves to the wrong type is worse
 // than a refusal: it would produce a diagnostic stage-0 never prints.
+// instantiate_name renders a written argument list against a declaration's
+// parameters: `Entry[bool]` for `struct Entry[K, V = i32]` is `Entry<bool, i32>`
+// (the omitted parameter takes its default), and a list longer than the
+// declaration's parameter count refuses. A parameter left out without a default
+// is stage-0's E-TYPE-025 ("missing type argument"), whose message this slice
+// does not reproduce, so it refuses by name.
+fn instantiate_name(d: Decls, owner: &str, args: Vec[ast::Type],
+                    generics: Vec[String], depth: i64) -> String {
+    let count = gen_count(d, owner)
+    if args.len() as i64 > count {
+        refuse("a type argument list longer than the declaration's parameters")
+    }
+    let mut parts: Vec[String] = Vec::new[String]()
+    let mut i: i64 = 0
+    while i < count {
+        if i < args.len() as i64 {
+            let a = resolve_type(args.get(i), generics, d, depth + 1)
+            parts.push(ty_name(a))
+        } else {
+            let pn = gen_param(d, owner, i)
+            let def = gen_default(d, owner, pn[0..byte_len(pn)])
+            if def.len() == 0 {
+                refuse("a type argument list missing a required parameter")
+            }
+            // A default is written in the declaration's own scope. Resolving
+            // it here with no parameters in scope refuses a default that names
+            // one (this slice has no substitution), which is the honest
+            // answer rather than a name the use site never wrote.
+            let a = resolve_type(def.get(0), new_generics(), d, depth + 1)
+            parts.push(ty_name(a))
+        }
+        i = i + 1
+    }
+    let mut nm: String = owner
+    nm = nm + "<"
+    nm = nm + join_types(parts)
+    nm = nm + ">"
+    return nm
+}
+
 fn resolve_type(t: ast::Type, generics: Vec[String], d: Decls, depth: i64) -> Ty {
     if depth > 16 {
         refuse("a type alias chain this slice cannot follow")
@@ -991,13 +1108,21 @@ fn resolve_type(t: ast::Type, generics: Vec[String], d: Decls, depth: i64) -> Ty
                 nm = nm + ">"
                 return ty_make(ty_other, nm)
             }
-            if n.args.len() > 0 {
-                refuse("a type argument list on a declared type")
-            }
             if in_generics(generics, hn) {
+                if n.args.len() > 0 {
+                    refuse("a type argument list on a generic parameter")
+                }
                 return ty_make(ty_other, hn)
             }
             let k = decl_kind(d, hn)
+            if n.args.len() > 0 {
+                if k == dk_struct || k == dk_enum {
+                    return ty_make(ty_named,
+                                   instantiate_name(d, hn, n.args, generics,
+                                                    depth))
+                }
+                refuse("a type argument list on a declared type")
+            }
             if k == dk_struct || k == dk_enum {
                 return ty_make(ty_named, hn)
             }
@@ -4608,17 +4733,17 @@ fn decl_add_struct(d: Decls, n: ast::StructDecl) -> Decls {
     }
     // A generic struct is modelled: its type parameters are in scope for its
     // fields, so `struct Pair[T, U] { first: T, second: U }` resolves each
-    // field to the parameter's name. The shapes that carry their own rules -
-    // bounds, defaults, comptime and variadic parameters - still refuse.
+    // field to the parameter's name, and a parameter with a default is recorded
+    // (name and default) so a written argument list shorter than the parameter
+    // count can be completed. The shapes that carry their own rules - bounds,
+    // comptime and variadic parameters - still refuse.
     let mut gens: Vec[String] = Vec::new[String]()
+    let mut seen_default: bool = false
     let mut gi: i64 = 0
     while gi < n.generics.len() {
         let gp = n.generics.get(gi)
         if gp.bounds.len() > 0 {
             refuse("a generic parameter with a bound")
-        }
-        if gp.default.len() > 0 || gp.default_expr.len() > 0 {
-            refuse("a generic parameter with a default")
         }
         if gp.is_comptime_value || gp.value_type.len() > 0 {
             refuse("a comptime generic parameter")
@@ -4631,6 +4756,22 @@ fn decl_add_struct(d: Decls, n: ast::StructDecl) -> Decls {
         }
         if str_in(gens, gp.name[0..byte_len(gp.name)]) {
             refuse("a duplicate generic parameter")
+        }
+        d.gen_owner.push(n.name)
+        d.gen_name.push(gp.name)
+        if gp.default.len() > 0 || gp.default_expr.len() > 0 {
+            if gp.default.len() != 1 {
+                refuse("a generic parameter default that is not a type")
+            }
+            // stage-0's E-NAME-004: a required parameter may not follow a
+            // defaulted one. The message is not reproduced here, so the
+            // declaration refuses by name.
+            seen_default = true
+            d.gdef_owner.push(n.name)
+            d.gdef_name.push(gp.name)
+            d.gdef_type.push(gp.default.get(0))
+        } else if seen_default {
+            refuse("a required generic parameter after a defaulted one")
         }
         gens.push(gp.name)
         gi = gi + 1
@@ -5203,6 +5344,15 @@ fn check_decl_types(d: Decls) {
         let rt = resolve_type(d.tftype.get(i), new_generics(), d, 1)
         if rt.cls == ty_unknown {
             refuse("a trait member signature this slice cannot resolve")
+        }
+        i = i + 1
+    }
+    i = 0
+    while i < d.gdef_type.len() {
+        let owner = d.gdef_owner.get(i)
+        let rt = resolve_type(d.gdef_type.get(i), gen_names(d, owner), d, 1)
+        if rt.cls == ty_unknown {
+            refuse("a generic parameter default this slice cannot resolve")
         }
         i = i + 1
     }
