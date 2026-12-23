@@ -2179,6 +2179,26 @@ user-defined derive (`a `@derive` of a trait this slice does not model`), a
 named arguments on the attribute, and a decorator on a struct
 (`an attributed `struct` declaration`).
 
+### A comprehension: the clauses are walked (measured)
+
+`ast::Expr::ComprehensionExpr` refused as `a comprehension` - 6 fixtures at
+`5e41683` (3 stage-0 accepts, 3 rejects). `walk_comprehension` now checks the
+form the way `checkComprehension` does (`pkg/sema/checker_calls.go`): each
+clause's iterable is walked and resolved in the scope of the clauses before it,
+its binding is added for that clause, the clause's filters are walked and
+checked as conditions (`E-TYPE-021 comprehension filter must be bool, got i32`),
+and the element expression - and a map literal's key - is walked in the
+innermost scope. A domain that is typed but not iterable is `E-CALL-079` at the
+iterable, with stage-0's wording.
+
+The iterable's element type is read out of the rendered type name
+(`Vec<T>`, `[T; N]`, `[T]`, and `char` for a string) by `comp_elem_ty`. A shape
+this slice cannot read refuses by name
+(`a comprehension over an iterable whose element type this slice cannot read`),
+as does a filter it cannot type, a binding that is not a name, and a tuple
+comprehension whose arity rule goes beyond one unfiltered clause over a
+fixed-length array.
+
 Measured on the corpus, both sides rebuilt from the tree:
 
 ```
@@ -2340,6 +2360,30 @@ halves.
 sides, and an unknown derive, a `Debug` struct field, a `PartialEq` float field
 and a decorator each refuse with exit 2, no block on stdout, and the arm named
 in stderr.
+
+         classification: refuse-analyzer=781, refuse-parser=17, same=74
+         positives: same=45 diverge=0 refused=499
+         negatives: same=29 diverge=0 refused=299
+         arm `a comprehension`: 3 pos + 3 neg = 6
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=780, refuse-parser=17, same=75
+         positives: same=45 diverge=0 refused=499
+         negatives: same=30 diverge=0 refused=298
+         arm `a comprehension`: 0
+```
+
+One fixture now agrees byte for byte:
+`tests/integration/test_comprehension_not_iterable.kova`, whose
+`[x for x in 5]` is exactly the E-CALL-079 line above. The other five stop at
+`an array literal` - every comprehension in the corpus iterates `[1, 2, 3]`,
+which is its own arm - so `test_comprehension_filter_not_bool.kova` and
+`test_comprehension_tuple_filtered.kova` cannot reach their filter rules
+until array literals are modelled. That is the reason `same` rises by one
+rather than by more. `diverge` stays 0.
+
+`pkg/harness/sema_comprehension_test.go` pins the accepting shapes (over a
+string, with and without a filter), the non-iterable domain and the non-bool
+filter, byte for byte against stage-0.
 
 The sweep:
 
@@ -2565,3 +2609,8 @@ is a macro-definition file with no call. The other seven
 
 `pkg/harness/sema_macro_test.go` pins both halves: a definition with no call is
 byte-identical to stage-0, and a definition with a call is refused at the call.
+
+whole-corpus MODE sema: 75 of 872 fixtures byte-identical to stage-0, 0
+permitted to differ, 780 refused by the analyzer, 17 refused by the parser
+ok  github.com/kova/kova-compiler/pkg/harness
+```
