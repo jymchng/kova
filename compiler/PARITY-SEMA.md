@@ -1283,6 +1283,27 @@ moved with it (`65` against `69`). `pkg/harness/sema_match_expr_test.go` pins th
 three outcomes: an accepted match, the two E-MATCH-004 lines byte for byte, and
 the refusal of arms stage-0 rejects with E-MATCH-001.
 
+### Measured: type arguments in type position
+
+`T[i32]` on a type this file declares was one refusal. The declaration table now records each declared type's type-parameter count (`gcount`, beside `names`/`kinds`, filled from a generic struct's own parameters), and `resolve_type` resolves every argument of the list - so a bad argument is reported on its own - before checking the count against it. A right count resolves to the declared type's plain name, which is what stage-0 prints: it monomorphizes the type but renders it by its declaration path (`Pair`, not `Pair<i32>`). A wrong count refuses by name (`a type argument list of the wrong length`); stage-0 is silent about too many arguments and reports a missing one as E-TYPE-025 at a zero span, which this slice declines to print.
+
+Measured on the corpus, both sides rebuilt from the tree:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=730, refuse-parser=17, same=125
+         positives: same=80 diverge=0 refused=464
+         negatives: same=45 diverge=0 refused=283
+         arm `a type argument list on a declared type`: 5 (5 accepted)
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=730, refuse-parser=17, same=125
+         positives: same=80 diverge=0 refused=464
+         negatives: same=45 diverge=0 refused=283
+         arm `a type argument list on a declared type`: 1 (1 accepted)
+```
+
+`same` does not rise, and the measurement says why: the five fixtures are generic-heavy programs, and after the type-argument list four of them stop at `a type name that names no declaration in the file` - the `T`/`U` of an `impl Pair[T, U]` target are not in the analyzer's scope, and an imported type is not in the file's declaration table - while the fifth (`test_enum_payload_xmod_match_generic`, whose `Shape[i32]` comes from `use Shape`) still stops at this arm, because an imported type is not a declaration this file carries. Each would go on to a `match`, an f-string or a constructor call. `diverge` stays 0. `pkg/harness/sema_generic_type_args_test.go` pins the accepting shape and the by-name wrong-count refusal.
+
 ### The item half of a `use` path
 
 `resolve_use_path` accepted a path as soon as the longest prefix that names a
