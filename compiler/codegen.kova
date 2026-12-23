@@ -1,0 +1,122 @@
+// codegen.kova - the Kova-written LLVM emitter, first slice.
+//
+// compiler/PARITY-CODEGEN.md fixes the contract: for a fixture the slice
+// covers, the IR this file writes is byte-identical to stage-0's
+// (pkg/codegen/llvm, reached through `kova ir`), and anything outside the
+// slice is *refused* (exit 2, naming the document) rather than approximated.
+//
+// The first slice is exactly one program:
+//
+//	fn main() -> i32 { return 0 }
+//
+// whose IR is the user's `main` (renamed `__kova_main`, return type forced to
+// i32) and the fixed `@main` wrapper stage-0 appends. The runtime prelude and
+// the functions compiled from std/runtime/*.kova are not the fixture's program
+// and are excluded from the comparison by the contract; this file emits only
+// the fixture's own functions.
+//
+// Everything the shape check does not recognise refuses by name, so the
+// histogram of refusals says which construct to write next instead of the
+// file quietly emitting IR for a program it did not understand.
+
+mod ast;
+mod dumpio;
+mod lexer;
+
+use std::io;
+
+extern "C" fn exit(code: i32);
+
+fn refuse(what: &str) {
+    let mut m: String = "kfront: the code generator does not cover "
+    m = m + what
+    m = m + "; see compiler/PARITY-CODEGEN.md"
+    io::eprintln(m)
+    exit(2)
+}
+
+fn same(a: &str, b: &str) -> bool {
+    return lexer::span_eq_text(a, 0, byte_len(a), b)
+}
+
+// generate writes the fixture's IR into dumpio's buffer, or refuses. The
+// caller has parsed the file already; a refusal exits before anything is
+// flushed, so no partial IR reaches stdout.
+pub fn generate(f: ast::File) {
+    if f.items.len() != 1 {
+        refuse("a file with more than one item")
+    }
+    match f.items.get(0) {
+        ast::Item::FnDecl(n) => generate_main(n),
+        _ => refuse("an item that is not a function"),
+    }
+}
+
+fn generate_main(n: ast::FnDecl) {
+    if !same(n.name[0..byte_len(n.name)], "main") {
+        refuse("a function that is not `main`")
+    }
+    if n.is_async || n.is_comptime || n.is_extern {
+        refuse("an async, comptime or extern function")
+    }
+    if n.attrs.len() > 0 {
+        refuse("an attributed function")
+    }
+    if n.generics.len() > 0 {
+        refuse("a generic function")
+    }
+    if n.where_clauses.len() > 0 {
+        refuse("a where clause")
+    }
+    if n.params.len() > 0 {
+        refuse("a function with parameters")
+    }
+    if n.ret_type.len() != 1 {
+        refuse("a function without a declared return type")
+    }
+    match n.ret_type.get(0) {
+        ast::Type::PrimitiveType(t) => {
+            if !same(t.name[0..byte_len(t.name)], "i32") {
+                refuse("a return type other than i32")
+            }
+        }
+        _ => refuse("a return type other than i32"),
+    }
+    if n.body.len() != 1 {
+        refuse("a function without a body")
+    }
+    let b = n.body.get(0)
+    if b.stmts.len() != 1 {
+        refuse("a function body that is not one `return`")
+    }
+    match b.stmts.get(0) {
+        ast::Stmt::ReturnStmt(r) => {
+            if r.value.len() != 1 {
+                refuse("a `return` without a value")
+            }
+            match r.value.get(0) {
+                ast::Expr::IntLit(k) => {
+                    if k.big || k.value != 0 {
+                        refuse("a return value other than the literal 0")
+                    }
+                }
+                _ => refuse("a return value that is not an integer literal"),
+            }
+        }
+        _ => refuse("a statement that is not `return`"),
+    }
+
+    // The user's main, exactly as pkg/codegen/llvm renders it: renamed,
+    // return type forced to i32, the body's `ret` at the end of `entry`.
+    dumpio::put("define i32 @__kova_main() {\n")
+    dumpio::put("entry:\n")
+    dumpio::put("  ret i32 0\n")
+    dumpio::put("}\n\n")
+    // And the fixed platform entry point (emitter.emitMainWrapper).
+    dumpio::put("define i32 @main(i32 %argc, i8** %argv) {\n")
+    dumpio::put("entry:\n")
+    dumpio::put("  call void @kova_set_args(i32 %argc, i8** %argv)\n")
+    dumpio::put("  %r = call i32 @__kova_main()\n")
+    dumpio::put("  ret i32 %r\n")
+    dumpio::put("}\n\n")
+}
