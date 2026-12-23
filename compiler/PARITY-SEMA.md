@@ -3174,3 +3174,27 @@ The self-sema ratchet does **not** rise: `2 of 16 compiler sources complete`
 `compiler/ast_selftest.kova` is `a return value at a declared named type this
 slice cannot compare` - the named-return boundary refuses instead of comparing
 an enum-variant constructor call.
+
+### A constructor call at a named return type
+
+The return boundary at a resolved named type accepted only a value of the same
+named type, compared by rendered name - and a constructor call had no type at
+all, because `call_ty` knew declared functions only. So `return Ident(n)` at a
+declared `ast::Expr` refused (`a return value at a declared named type this
+slice cannot compare`).
+
+`call_ty` now types an enum variant used as a constructor as its enum's type
+(the short name), and the boundary compares the value's type with the declared
+`module::Type` through `ty_same` - the structural identity that compares two
+spellings by the declaration they name - instead of string equality. A variant
+of another enum is not that declaration, so the boundary still refuses by name
+rather than printing a mismatch rendering it cannot vouch for.
+
+Self-sema (`pkg/harness/sema_self_ratchet_test.go`): **2 of 16** compiler
+sources complete, unchanged, so `semaSelfMinCompleted` stays 2. The first
+refusal is now `compiler/ast_selftest.kova` at
+`a call through a qualified name or a type-argument list`; before this landing
+it was the named return boundary.
+
+The corpus is unchanged at `178 / 0 / 678 / 16`: this is a self-sema advance,
+and `diverge` is 0 before and after.

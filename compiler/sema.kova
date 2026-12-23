@@ -1829,6 +1829,14 @@ fn call_ty(c: ast::CallExpr, sc: Scope, fns: Fns, d: Decls) -> Ty {
             let nm = id.path.get(0)
             let fi = fn_index(fns, nm[0..byte_len(nm)])
             if fi < 0 {
+                // An enum variant used as a constructor is a value of its
+                // enum's type: `Ident(n)` has type `ast::Expr`. The enum name
+                // is the short one; the return boundary compares it
+                // structurally against the declared spelling.
+                let owner = variant_owner_of(d, nm[0..byte_len(nm)])
+                if byte_len(owner) > 0 {
+                    return ty_make(ty_named, owner[0..byte_len(owner)])
+                }
                 return ty_none()
             }
             let rid = fns.ret.get(fi)
@@ -3013,9 +3021,11 @@ fn check_return_value(e: ast::Expr, sp: ast::Span, names: Scope, fns: Fns, ret: 
         // this slice cannot vouch for, so it refuses by name.
         if q_fnidx >= 0 {
             if vt.cls == ty_named {
-                let vn = ty_name(vt)
+                // The short name a value carries and the `module::Type` a
+                // declaration names are the same type when they name the same
+                // declaration, which is what ty_same decides.
                 let dn = fns.retnm.get(q_fnidx)
-                if same(vn[0..byte_len(vn)], dn[0..byte_len(dn)]) {
+                if ty_same(vt, d, ty_make(ty_named, dn[0..byte_len(dn)]), d) {
                     return
                 }
             }

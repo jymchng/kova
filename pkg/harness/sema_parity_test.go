@@ -106,10 +106,10 @@ const (
 	// quotes), and 23 after the parse-diagnostic landing in `MODE sema`:
 	// tests/integration/test_const_item_local.kova now parses, so its refusal
 	// is gone (compiler/PARITY-SEMA.md records the sweep). On the merged
-	// twenty-branch tree the same sweep measures 17 refused by the parser (161
-	// agree, 0 differ, 694 analyzer refusals), and the ceiling sits at that
+	// twenty-branch tree the same sweep measures 16 refused by the parser (178
+	// agree, 0 differ, 678 analyzer refusals), and the ceiling sits at that
 	// measured count instead of above it.
-	semaParityMaxParserRefused = 17
+	semaParityMaxParserRefused = 16
 
 	// semaDivergenceList is the measured permit-list of fixtures the analyzer
 	// claims but reports differently from stage-0. See this file's header.
