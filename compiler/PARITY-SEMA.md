@@ -109,9 +109,10 @@ exists because stopping at the module prefix was this rule's last silent accept.
 `tests/integration/test_module_import_unknown_item.kova` pins it against stage-0's
 own `E-USE-UNRESOLVED`.
 
-What stays a refusal is every import the standard library alone cannot settle: a
-path not rooted at `std` (a sibling module, `crate`, `self`, `super`, `nova` need
-the project loader), a glob (a name this slice does not track), a bare `use
+What stays a refusal is every import this slice cannot settle: a
+path rooted at neither `std` nor `nova` (`crate`, `self`, `super` and a
+relative sibling module need the project loader's ancestor walk), a glob (a
+name this slice does not track), a bare `use
 std;`, a `std` path with no module behind it, an
 item the module does not declare (a `pub use` re-export included: it is not in
 the table, so it stays a refusal), and a `std` path with two or more segments
@@ -133,6 +134,19 @@ resolves (`use std::io as i;` makes `i::println(..)` readable). The member of
 such a path is checked against the std and builtin surface, not against the
 module's own item list - the generated tables carry no per-module item list - so
 a member those surfaces do not name refuses rather than being accepted.
+
+A `nova`-rooted path is resolved against the program's own module tree, the one
+the loader walks: `nova::` is the root file's directory, and each segment has to
+be a `mod` declaration of the file before it (a file that merely sits beside
+another is not its submodule). The item is looked up in the parsed module, and
+a `pub use` re-export is followed to the original declaration; a chain that
+revisits a link refuses as a cycle. Two shapes are measured boundaries rather
+than rules. A `pub use` of a private item: stage-0 reports `E-USE-VIS` with
+`` `plus` is private, so importing it into module `facade` is not allowed ``
+(and `module `<nova root>`` when the import is written in the root), a message
+that needs the module display names, so the analyzer refuses by name instead of
+guessing it. A re-exported *module*: stage-0's `followReexport` looks it up as an
+item and reports `E-USE-UNRESOLVED`, so the analyzer refuses it too.
 
 The other boundary is a return value at a declared return type whose pair this
 slice cannot decide - a value whose type it cannot see, a declared type it cannot
@@ -242,6 +256,55 @@ container one stays refused by name, and two more
 fixtures that commit added, `test_rc_element_read_copy.kova` and
 `test_rc_vec_pop_transfer.kova`, are the difference, and both are refused by the
 analyzer.)
+
+The project-module `use` landing (a `nova`-rooted path resolved against the
+module tree, with `pub use` re-exports followed) is measured the same way, with
+`scripts/sema-corpus.py` on both sides of the change and the same stage-0
+driver, the only difference being `kfront`:
+
+```
+                    same  diverge  refuse-analyzer  refuse-parser
+before               125        0              730             17
+after                125        0              730             17
+```
+
+The totals do not move because no fixture is finished by the rule, but the arm
+it removes does: `a `use` path that is not rooted at `std`` held 11 fixtures
+and holds 7. Two of them now stop at `a struct literal whose type is not a
+struct this file declared` and two at `a `use` path whose item is not found`.
+`same` cannot increase while the next rule is missing, which is the recorded
+reason it does not.
+
+The imported-struct construction site is the next landing, measured the same
+way:
+
+```
+                    same  diverge  refuse-analyzer  refuse-parser
+before               125        0              730             17
+after                125        0              730             17
+```
+
+`a struct literal whose type is not a struct this file declared` held 2
+fixtures and holds 0. Both now stop at `a type name that names no declaration
+in the file`: the `W` annotation beside the literal in
+`tests/integration/use_tree/main.kova` and its acceptance twin, which
+`resolve_type` cannot read through a `use` yet. That is the recorded reason
+`same` does not grow - the literal is settled, the annotation beside it is not.
+
+The type-position landing is measured the same way (main had moved on, so the
+absolute counts differ from the block above; both sides are this tree):
+
+```
+                    same  diverge  refuse-analyzer  refuse-parser
+before               161        0              694             17
+after                161        0              694             17
+```
+
+`a type name that names no declaration in the file` held 14 fixtures and holds
+12; both moved to `a member of an imported module that this slice cannot
+resolve` (3 -> 5). `same` does not grow because the next construct in
+`tests/integration/use_tree/main.kova` is `utils::plus(..)`, a function of a
+project module, which the slice does not resolve yet.
 
 So the analyzer covers name resolution, the literal and builtin shape rules, the
 string-operand operator rules (`E-TYPE-007/009/010/012`), the compound

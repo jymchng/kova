@@ -718,6 +718,11 @@ struct Decls {
     // check_decl_types once the whole file's declarations are known.
     trnames: Vec[String],
     tftype: Vec[ast::Type],
+    // names a `use` binding brought in, and the origin (`file::Item`) each
+    // carries: a type written as an imported name resolves through them,
+    // following the same module tree and re-exports the use resolver did.
+    inames: Vec[String],
+    iorigin: Vec[String],
     // one entry per trait method, parallel to the signature types above: the
     // trait that declares it, its name, where its non-self parameters start in
     // tftype and how many there are, and where its return type sits (-1 when it
@@ -752,6 +757,8 @@ fn new_decls() -> Decls {
         modnames: Vec::new[String](),
         trnames: Vec::new[String](),
         tftype: Vec::new[ast::Type](),
+        inames: Vec::new[String](),
+        iorigin: Vec::new[String](),
         tmowner: Vec::new[String](),
         tmname: Vec::new[String](),
         tmpstart: Vec::new[i64](),
@@ -1098,6 +1105,35 @@ fn resolve_type(t: ast::Type, generics: Vec[String], d: Decls, depth: i64) -> Ty
             if k == dk_alias {
                 let at = alias_target(d, hn)
                 return resolve_type(at, generics, d, depth + 1)
+            }
+            // A name a `use` brought in: the binding carries the item's
+            // origin, so the declaration is read from the module file the
+            // same resolver followed (groups, aliases and re-exports
+            // included).
+            let oi = name_in(d.inames, hn)
+            if oi >= 0 {
+                let origin = origin_split(d.iorigin.get(oi))
+                if origin.len() == 2 {
+                    let mf = origin.get(0)
+                    let item = origin.get(1)
+                    let mm = parse_module(mf)
+                    let ok = mod_item_kind(mm.items, item[0..byte_len(item)])
+                    if ok == dk_struct || ok == dk_enum {
+                        return ty_make(ty_named, item)
+                    }
+                    if ok == dk_alias {
+                        let tgt = mod_alias_targets(mm.items,
+                                                    item[0..byte_len(item)])
+                        if tgt.len() != 1 {
+                            refuse("a `type` alias without a target type")
+                        }
+                        let mut md = collect_decls(mm.items)
+                        md.path = mm.path
+                        md.modnames = seed_modnames(mm.items)
+                        return resolve_type(tgt.get(0), generics, md, depth + 1)
+                    }
+                }
+                refuse("a `use` of something that is not a type")
             }
             refuse("a type name that names no declaration in the file")
         }
@@ -1811,6 +1847,18 @@ fn ty_of_expr(e: ast::Expr, sc: Scope, fns: Fns, d: Decls) -> Ty {
             let k = decl_kind(d, nm[0..byte_len(nm)])
             if k == dk_struct || k == dk_enum {
                 return ty_make(ty_named, nm)
+            }
+            // An imported struct is named by the module's declaration, which
+            // is what the annotated binding beside the literal is checked
+            // against.
+            let origin = import_origin(sc, nm[0..byte_len(nm)])
+            if origin.len() == 2 {
+                let mm = parse_module(origin.get(0))
+                let item = origin.get(1)
+                let ok = mod_item_kind(mm.items, item[0..byte_len(item)])
+                if ok == dk_struct || ok == dk_enum {
+                    return ty_make(ty_named, item)
+                }
             }
             return ty_none()
         }
@@ -3009,8 +3057,8 @@ fn mod_upto(parts: Vec[String], upto: i64) -> String {
 // is recorded in the returned scope (a module with ty_module, an item with
 // ty_import) so a later expression can resolve a path through it; the path
 // itself is resolved by the same rule an unaliased one is.
-fn resolve_use_member(sc: Scope, prefix: Vec[String],
-                      p: ast::UsePath) -> Scope {
+fn resolve_use_member(sc: Scope, prefix: Vec[String], p: ast::UsePath,
+                      root: String) -> Scope {
     if p.glob {
         refuse("a `use` glob")
     }
@@ -3019,7 +3067,7 @@ fn resolve_use_member(sc: Scope, prefix: Vec[String],
         let mut out = sc
         let mut i: i64 = 0
         while i < p.group.len() {
-            out = resolve_use_member(out, full, p.group.get(i))
+            out = resolve_use_member(out, full, p.group.get(i), root)
             i = i + 1
         }
         return out
@@ -3033,11 +3081,39 @@ fn resolve_use_member(sc: Scope, prefix: Vec[String],
             parts = prefix
         }
     }
-    let module = resolve_std_path(parts)
     let mut local: String = parts.get(parts.len() - 1)
     if byte_len(p.alias) > 0 {
         local = p.alias
     }
+    let head = parts.get(0)
+    if same(head[0..byte_len(head)], "nova") {
+        let ex = resolve_nova_path(root, parts, Vec::new[String]())
+        if ex.kind == mx_module {
+            let mn = parts.get(parts.len() - 1)
+            return bind(sc, local[0..byte_len(local)],
+                        Ty { cls: ty_module, name: mn })
+        }
+        if ex.kind == mx_item {
+            // The binding carries the item's origin (`file::Item`) so a
+            // construction site can find the declaration, not just the name.
+            let mut origin: String = ""
+            if ex.target.len() == 2 {
+                origin = ex.target.get(0)
+                origin = origin + "::"
+                origin = origin + ex.target.get(1)
+            }
+            return bind(sc, local[0..byte_len(local)],
+                        Ty { cls: ty_import, name: origin })
+        }
+        if ex.kind == mx_private {
+            refuse("a `use` of a private item")
+        }
+        if ex.kind == mx_cycle {
+            refuse("a `use` re-export cycle")
+        }
+        refuse("a `use` path whose item is not found")
+    }
+    let module = resolve_std_path(parts)
     let joined = mod_upto(parts, parts.len() as i64)
     if same(module[0..byte_len(module)], joined[0..byte_len(joined)]) {
         return bind(sc, local[0..byte_len(local)],
@@ -3084,6 +3160,272 @@ fn resolve_std_path(parts: Vec[String]) -> String {
         i = i - 1
     }
     refuse("a `use` of a standard-library module that is not there")
+}
+
+// ---- project modules in a `use` path ----
+//
+// The standard library is settled by generated tables (above).  A path rooted
+// at `nova` names this program's own modules, and the analyzer already reads
+// their files for qualified types (parse_module below), so the same file
+// system search resolves an import: `nova::utils` is `<root dir>/utils.kova`
+// and `nova::utils::plus` is the item `plus` in it.  A module can republish an
+// item with `pub use`, so an item lookup follows that chain to the original
+// declaration, with a seen list as the cycle guard.
+//
+// Only `nova`-rooted paths are followed: a relative path (`use utils::plus`
+// from a submodule) would have to walk the importing module's ancestors, and
+// a re-export whose target is relative needs the same.  Both stay refusals.
+
+const mx_none: i64 = 0
+const mx_item: i64 = 1
+const mx_private: i64 = 2
+const mx_module: i64 = 3
+const mx_cycle: i64 = 4
+
+struct ModExport {
+    kind: i64,
+    target: Vec[String],
+}
+
+struct FlatUse {
+    parts: Vec[String],
+    alias: String,
+    glob: bool,
+}
+
+fn mk_export(kind: i64, target: Vec[String]) -> ModExport {
+    return ModExport { kind: kind, target: target }
+}
+
+// expand_use flattens a use tree the way pkg/sema/use_tree.go's expandUseTree
+// does: a group member inherits the prefix, a nested group the concatenation.
+fn expand_use(prefix: Vec[String], p: ast::UsePath,
+              out: Vec[FlatUse]) -> Vec[FlatUse] {
+    let full = use_full(prefix, p)
+    if p.glob {
+        out.push(FlatUse { parts: full, alias: "", glob: true })
+        return out
+    }
+    if p.group.len() > 0 {
+        let mut i: i64 = 0
+        while i < p.group.len() {
+            out = expand_use(full, p.group.get(i), out)
+            i = i + 1
+        }
+        return out
+    }
+    out.push(FlatUse { parts: full, alias: p.alias, glob: false })
+    return out
+}
+
+fn expand_use_tree(paths: Vec[ast::UsePath]) -> Vec[FlatUse] {
+    let mut out: Vec[FlatUse] = Vec::new[FlatUse]()
+    let mut i: i64 = 0
+    while i < paths.len() {
+        out = expand_use(Vec::new[String](), paths.get(i), out)
+        i = i + 1
+    }
+    return out
+}
+
+// member_local is the name a use member binds: its alias, or the last segment
+// (the segment before a trailing `self`).
+fn member_local(mem: FlatUse) -> String {
+    if byte_len(mem.alias) > 0 {
+        return mem.alias
+    }
+    if mem.parts.len() == 0 {
+        return ""
+    }
+    let last = mem.parts.get(mem.parts.len() - 1)
+    if same(last[0..byte_len(last)], "self") && mem.parts.len() >= 2 {
+        return mem.parts.get(mem.parts.len() - 2)
+    }
+    return last
+}
+
+// item_vis is the visibility of the declaration named `name` in `items`, or -1
+// when the module declares no such item.  A submodule counts as public, as in
+// pkg/sema's lookupExport.
+fn item_vis(items: Vec[ast::Item], name: &str) -> i64 {
+    let mut i: i64 = 0
+    while i < items.len() {
+        let it = items.get(i)
+        match it {
+            ast::Item::FnDecl(n) => {
+                if same(n.name[0..byte_len(n.name)], name) {
+                    return n.visibility
+                }
+            }
+            ast::Item::StructDecl(n) => {
+                if same(n.name[0..byte_len(n.name)], name) {
+                    return n.visibility
+                }
+            }
+            ast::Item::EnumDecl(n) => {
+                if same(n.name[0..byte_len(n.name)], name) {
+                    return n.visibility
+                }
+            }
+            ast::Item::TraitDecl(n) => {
+                if same(n.name[0..byte_len(n.name)], name) {
+                    return n.visibility
+                }
+            }
+            ast::Item::ConstDecl(n) => {
+                if same(n.name[0..byte_len(n.name)], name) {
+                    return n.visibility
+                }
+            }
+            ast::Item::StaticDecl(n) => {
+                if same(n.name[0..byte_len(n.name)], name) {
+                    return n.visibility
+                }
+            }
+            ast::Item::TypeAliasDecl(n) => {
+                if same(n.name[0..byte_len(n.name)], name) {
+                    return n.visibility
+                }
+            }
+            ast::Item::ModDecl(n) => {
+                if same(n.name[0..byte_len(n.name)], name) {
+                    return ast::VisPub
+                }
+            }
+            _ => {
+            }
+        }
+        i = i + 1
+    }
+    return -1
+}
+
+// project_module_file is the file of the module named by parts[1..upto], rooted
+// at the program's root file (`nova::` is the root), or "" when there is no
+// such module.  find_module_file is the loader's own search.
+fn project_module_file(root: String, parts: Vec[String], upto: i64) -> String {
+    if upto <= 1 {
+        return root
+    }
+    // The tree is the one the `mod` declarations describe, not the directory
+    // listing: a file beside another is not its submodule unless it declares
+    // it, which is the distinction stage-0's loader makes.
+    let rf = parse_module(root)
+    let mut declared: Vec[String] = seed_modnames(rf.items)
+    let mut dir: String = dir_of(root)
+    let mut file: String = root
+    let mut i: i64 = 1
+    while i < upto {
+        let name = parts.get(i)
+        if !str_in(declared, name[0..byte_len(name)]) {
+            return ""
+        }
+        file = find_module_file(dir, name)
+        if byte_len(file) == 0 {
+            return ""
+        }
+        dir = dir_of(file)
+        let mf = parse_module(file)
+        declared = seed_modnames(mf.items)
+        i = i + 1
+    }
+    return file
+}
+
+// resolve_nova_path resolves a `nova::...` path to what its last segment names
+// in the module before it, following `pub use` re-exports (`seen` is the cycle
+// guard).
+fn resolve_nova_path(root: String, parts: Vec[String],
+                     seen: Vec[String]) -> ModExport {
+    if parts.len() == 0 {
+        return mk_export(mx_none, Vec::new[String]())
+    }
+    let head = parts.get(0)
+    if !same(head[0..byte_len(head)], "nova") {
+        return mk_export(mx_none, Vec::new[String]())
+    }
+    let mut upto: i64 = parts.len() as i64
+    while upto >= 2 {
+        let mf = project_module_file(root, parts, upto)
+        if byte_len(mf) > 0 {
+            if upto == parts.len() as i64 {
+                return mk_export(mx_module, Vec::new[String]())
+            }
+            let item = parts.get(upto)
+            let mm = parse_module(mf)
+            let ex = mod_export_of(mm.items, item[0..byte_len(item)], root,
+                                   seen)
+            if ex.kind == mx_item && ex.target.len() == 0 {
+                // The origin of a direct declaration: the module file and the
+                // declared name.  A re-export already carries its own.
+                let mut target: Vec[String] = Vec::new[String]()
+                target.push(mf)
+                target.push(item)
+                return mk_export(mx_item, target)
+            }
+            return ex
+        }
+        upto = upto - 1
+    }
+    return mk_export(mx_none, Vec::new[String]())
+}
+
+// mod_export_of finds what a module exports under `name`: a declaration (with
+// its visibility), or the target of a `pub use` re-export.
+fn mod_export_of(items: Vec[ast::Item], name: &str, root: String,
+                 seen: Vec[String]) -> ModExport {
+    let vis = item_vis(items, name)
+    if vis == ast::VisPub {
+        return mk_export(mx_item, Vec::new[String]())
+    }
+    if vis == ast::VisPrivate {
+        return mk_export(mx_private, Vec::new[String]())
+    }
+    let mut i: i64 = 0
+    while i < items.len() {
+        let it = items.get(i)
+        match it {
+            ast::Item::UseDecl(n) => {
+                if n.visibility == ast::VisPub {
+                    let members = expand_use_tree(n.paths)
+                    let mut k: i64 = 0
+                    while k < members.len() {
+                        let mem = members.get(k)
+                        if mem.glob {
+                            // A glob republishes names this slice does not
+                            // track; pkg/sema skips it here too.
+                            k = k + 1
+                            continue
+                        }
+                        let local = member_local(mem)
+                        if same(local[0..byte_len(local)], name) {
+                            let key = qualified_name(mem.parts)
+                            if str_in(seen, key[0..byte_len(key)]) {
+                                return mk_export(mx_cycle,
+                                                 Vec::new[String]())
+                            }
+                            seen.push(key)
+                            let ex = resolve_nova_path(root, mem.parts, seen)
+                            if ex.kind == mx_module {
+                                // A re-exported *module*: stage-0's
+                                // followReexport looks it up as an item and
+                                // reports E-USE-UNRESOLVED (measured), so
+                                // refusing is the honest side of it.
+                                return mk_export(mx_none,
+                                                 Vec::new[String]())
+                            }
+                            return ex
+                        }
+                        k = k + 1
+                    }
+                }
+            }
+            _ => {
+            }
+        }
+        i = i + 1
+    }
+    return mk_export(mx_none, Vec::new[String]())
 }
 
 // ---- the walk ----
@@ -3448,7 +3790,77 @@ fn walk_struct_variant_lit(n: ast::StructLit, names: Scope, fns: Fns, d: Decls, 
     }
 }
 
+// import_origin splits an imported item's binding into [module file, item]:
+// resolve_use_member binds a `nova` item as `file::Item` in Ty.name.  Empty
+// when the name is not such a binding.
+fn import_origin(names: Scope, n: &str) -> Vec[String] {
+    let i = name_index(names, n)
+    if i < 0 {
+        return Vec::new[String]()
+    }
+    if names.tcls.get(i) != ty_import {
+        return Vec::new[String]()
+    }
+    return origin_split(names.tname.get(i))
+}
+
+// origin_split splits an imported item's origin `file::Item` into its two
+// parts (the last `::` is the separator; a file path holds none).  Empty when
+// the binding carries no origin.
+fn origin_split(target: String) -> Vec[String] {
+    let mut k: i64 = byte_len(target) - 3
+    while k >= 0 {
+        if (byte_at(target, k) as i64) == 58 && (byte_at(target, k + 1) as i64) == 58 {
+            let mut out: Vec[String] = Vec::new[String]()
+            out.push(target[0..k])
+            out.push(target[k + 2..byte_len(target)])
+            return out
+        }
+        k = k - 1
+    }
+    return Vec::new[String]()
+}
+
+// record_imports copies the imported names of `sc` into `d`, so a type
+// written as an imported name resolves through the same origin a struct
+// literal does.  A name already recorded is left alone (the first binding is
+// the visible one).
+fn record_imports(d: Decls, sc: Scope) -> Decls {
+    let mut i: i64 = 0
+    while i < sc.names.len() {
+        if sc.tcls.get(i) == ty_import {
+            let n = sc.names.get(i)
+            if name_in(d.inames, n[0..byte_len(n)]) < 0 {
+                d.inames.push(n)
+                d.iorigin.push(sc.tname.get(i))
+            }
+        }
+        i = i + 1
+    }
+    return d
+}
+
+// name_in is str_in's index: the position of `s` in `v`, or -1.
+fn name_in(v: Vec[String], s: &str) -> i64 {
+    let mut i: i64 = 0
+    while i < v.len() {
+        let cand = v.get(i)
+        if same(cand[0..byte_len(cand)], s) {
+            return i
+        }
+        i = i + 1
+    }
+    return -1
+}
+
 // walk_struct_lit checks one struct literal and walks its field values.
+//
+// The type may be declared here or in a module a `use` reached: the binding
+// carries the item's origin, so the declaration is read from that module's
+// file and the same field rules (unknown E-ARCH-FIELD, duplicate
+// E-ARCH-FIELD, missing E-ARCH-MISSING) apply to it.  A name that resolves to
+// something that is no struct is stage-0's E-CALL-002 (`<name> is not a
+// struct`); anything the slice cannot name refuses instead.
 fn walk_struct_lit(n: ast::StructLit, names: Scope, fns: Fns, d: Decls, ret: i64) {
     if n.path.len() == 2 {
         walk_struct_variant_lit(n, names, fns, d, ret)
@@ -3465,8 +3877,36 @@ fn walk_struct_lit(n: ast::StructLit, names: Scope, fns: Fns, d: Decls, ret: i64
     if n.turbofish_type_args.len() > 0 || n.turbofish_args.len() > 0 {
         refuse("a type-argument list on a struct literal")
     }
+    let mut sd = d
+    let mut owner: String = sname
     if decl_kind(d, sname) != dk_struct {
-        refuse("a struct literal whose type is not a struct this file declared")
+        let origin = import_origin(names, sname)
+        if origin.len() != 2 {
+            refuse("a struct literal whose type is not a struct this file declared")
+        }
+        let mf = origin.get(0)
+        let item = origin.get(1)
+        let mm = parse_module(mf)
+        let md = collect_decls(mm.items)
+        md.path = mm.path
+        md.modnames = seed_modnames(mm.items)
+        let k = mod_item_kind(mm.items, item[0..byte_len(item)])
+        if k == dk_struct {
+            sd = md
+            owner = item
+        } else if k == dk_enum || k == dk_alias {
+            // stage-0's lookupNamedType finds a named type here and the
+            // literal rule reports it as not a struct; measured as
+            // `E-CALL-002 "<written name> is not a struct"`.
+            let mut m: String = sname
+            m = m + " is not a struct"
+            emit(ast::ECall002, n.base.s, m)
+            return
+        } else {
+            // A function, constant or unknown type: stage-0 reports
+            // E-CALL-118, whose message this slice does not model.
+            refuse("a struct literal through an imported name this slice cannot resolve")
+        }
     }
     let mut seen: Vec[String] = Vec::new[String]()
     let mut malformed: bool = false
@@ -3474,15 +3914,15 @@ fn walk_struct_lit(n: ast::StructLit, names: Scope, fns: Fns, d: Decls, ret: i64
     while i < n.fields.len() {
         let f = n.fields.get(i)
         if str_in(seen, f.name) {
-            emit_dup_field(f.name, sname, f.span_)
+            emit_dup_field(f.name, owner, f.span_)
             malformed = true
             i = i + 1
             continue
         }
         seen.push(f.name)
-        let fi = struct_field_at(d, sname, f.name)
+        let fi = struct_field_at(sd, owner, f.name)
         if fi < 0 {
-            emit_no_field(f.name, sname, f.span_)
+            emit_no_field(f.name, owner, f.span_)
             malformed = true
             i = i + 1
             continue
@@ -3492,8 +3932,8 @@ fn walk_struct_lit(n: ast::StructLit, names: Scope, fns: Fns, d: Decls, ret: i64
         }
         let val = f.value.get(0)
         walk_expr(val, names, fns, d, ret)
-        let fty = resolve_type(d.ftype.get(fi), new_generics(), d, 1)
-        check_struct_field_value(sname, f.span_, f.name, fty, val, names, fns, d)
+        let fty = resolve_type(sd.ftype.get(fi), new_generics(), sd, 1)
+        check_struct_field_value(owner, f.span_, f.name, fty, val, names, fns, d)
         i = i + 1
     }
     if malformed {
@@ -3504,16 +3944,16 @@ fn walk_struct_lit(n: ast::StructLit, names: Scope, fns: Fns, d: Decls, ret: i64
     // Every field the literal left out must have a default. This slice refuses
     // a declaration with a default, so every omitted field here is required.
     i = 0
-    while i < d.flabel.len() {
-        let fo = d.fowner.get(i)
-        if same(fo[0..byte_len(fo)], sname) {
-            let label = d.flabel.get(i)
+    while i < sd.flabel.len() {
+        let fo = sd.fowner.get(i)
+        if same(fo[0..byte_len(fo)], owner) {
+            let label = sd.flabel.get(i)
             let off = byte_len(fo) + 1
             let fname = label[off..byte_len(label)]
             if !str_in(seen, fname) {
-                let fty = resolve_type(d.ftype.get(i), new_generics(), d, 1)
+                let fty = resolve_type(sd.ftype.get(i), new_generics(), sd, 1)
                 let ftn = ty_name(fty)
-                emit_missing_field(sname, fname, ftn[0..byte_len(ftn)], n.base.s)
+                emit_missing_field(owner, fname, ftn[0..byte_len(ftn)], n.base.s)
             }
         }
         i = i + 1
@@ -7522,6 +7962,9 @@ struct ModCtx {
     // resolved through a name in here, so a qualified type cannot be accepted
     // for a module the program never declared.
     modnames: Vec[String],
+    // the root file of the program: `nova::` in a `use` path is resolved from
+    // its directory, the way pkg/sema's lookupUseModule reads that prefix.
+    root: String,
 }
 
 fn new_modctx() -> ModCtx {
@@ -7529,6 +7972,7 @@ fn new_modctx() -> ModCtx {
         seen: Vec::new[String](),
         done: Vec::new[String](),
         modnames: Vec::new[String](),
+        root: "",
     }
 }
 
@@ -7783,9 +8227,12 @@ fn analyze_items(items: Vec[ast::Item], path: String, ctx: ModCtx) {
                 let mut k: i64 = 0
                 while k < n.paths.len() {
                     uses = resolve_use_member(uses, Vec::new[String](),
-                                              n.paths.get(k))
+                                              n.paths.get(k), ctx.root)
                     k = k + 1
                 }
+                // The type resolver reads the same bindings, so a name
+                // imported here resolves in a type written below it.
+                d = record_imports(d, uses)
             }
             ast::Item::StructDecl(n) => {
                 // Resolved and size-checked by check_decl_types.
@@ -7860,6 +8307,7 @@ fn analyze_items(items: Vec[ast::Item], path: String, ctx: ModCtx) {
 // appends its diagnostics to dumpio's buffer.
 pub fn analyze(f: ast::File) {
     let ctx = new_modctx()
+    ctx.root = f.path
     ctx.modnames = seed_modnames(f.items)
     ctx.seen.push(f.path)
     analyze_items(f.items, f.path, ctx)

@@ -382,3 +382,289 @@ func writeSemaUseTreeFixture(t *testing.T, name, src string) string {
 	}
 	return path
 }
+
+// TestSemaUseTreeFollowsProjectReexports pins the `pub use` half of a use
+// path: a module republishes an item, and importing it through the façade
+// resolves to the original declaration. The analyzer reads the module files
+// the loader would read (as it already does for qualified types), so the
+// re-export chain is followed instead of refused.
+func TestSemaUseTreeFollowsProjectReexports(t *testing.T) {
+	root := repoRoot(t)
+	driver := frontendDriver(t)
+
+	dir := t.TempDir()
+	write := func(name, src string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(src), 0o644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+	}
+	write("utils.kova", "pub fn plus(a: i32, b: i32) -> i32 {\n    return a + b;\n}\n")
+	write("facade.kova", "pub use nova::utils::plus as increment;\n")
+	path := filepath.Join(dir, "main.kova")
+	write("main.kova", `mod facade;
+mod utils;
+
+use nova::facade::increment;
+
+fn main() {
+    let t = increment(1, 2);
+    println(t);
+}
+`)
+
+	reference, err := semadump.Block(path)
+	if err != nil {
+		t.Fatalf("stage-0 cannot analyze the re-export fixture: %v", err)
+	}
+	wantBody, ok := semaDiagBody(reference, path)
+	if !ok {
+		t.Fatalf("stage-0's block for the re-export fixture is not @@FILE/@DIAG/@@END around a body:\n%s", reference)
+	}
+
+	drive := runSemaDriver(root, driver, path)
+	if drive.err != nil {
+		t.Fatalf("the re-export fixture did not analyze: %v\nstderr:\n%s", drive.err, drive.stderr)
+	}
+	gotBody, ok := semaDiagBody(drive.stdout, path)
+	if !ok {
+		t.Fatalf("the driver exited 0 without a well-formed @@FILE/@DIAG/@@END block:\n%s", drive.stdout)
+	}
+	if !semaLinesEqual(wantBody, gotBody) {
+		failSemaDivergence(t, "pub use re-export", wantBody, gotBody)
+	}
+}
+
+// TestSemaUseTreeRefusesPrivateReexport pins the measured boundary: stage-0
+// reports E-USE-VIS ("`plus` is private, so importing it into module `facade`
+// is not allowed"), and the analyzer refuses the same shape by name rather
+// than binding a name it is not allowed to bind.
+func TestSemaUseTreeRefusesPrivateReexport(t *testing.T) {
+	root := repoRoot(t)
+	driver := frontendDriver(t)
+
+	dir := t.TempDir()
+	write := func(name, src string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(src), 0o644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+	}
+	write("utils.kova", "fn plus(a: i32, b: i32) -> i32 {\n    return a + b;\n}\n")
+	write("facade.kova", "pub use nova::utils::plus as increment;\n")
+	path := filepath.Join(dir, "main.kova")
+	write("main.kova", `mod facade;
+mod utils;
+
+use nova::facade::increment;
+
+fn main() {
+    let t = increment(1, 2);
+    println(t);
+}
+`)
+
+	reference, err := semadump.Block(path)
+	if err != nil {
+		t.Fatalf("stage-0 cannot analyze the private re-export fixture: %v", err)
+	}
+	if !strings.Contains(reference, "E-USE-VIS") {
+		t.Fatalf("stage-0 was expected to report E-USE-VIS for a private re-export, its block does not:\n%s", reference)
+	}
+
+	drive := runSemaDriver(root, driver, path)
+	var exitErr *exec.ExitError
+	if !errors.As(drive.err, &exitErr) || exitErr.ExitCode() != 2 {
+		t.Fatalf("a private re-export must refuse with exit 2, got %v (stdout: %s)", drive.err, drive.stdout)
+	}
+	if strings.TrimSpace(drive.stdout) != "" {
+		t.Fatalf("a refusal must print no block on stdout, got:\n%s", drive.stdout)
+	}
+	for _, want := range []string{"compiler/PARITY-SEMA.md", "a `use` of a private item"} {
+		if !strings.Contains(drive.stderr, want) {
+			t.Fatalf("the refusal should name %q, got stderr:\n%s", want, drive.stderr)
+		}
+	}
+}
+
+// writeSemaProject writes a multi-file project and returns main.kova's path.
+func writeSemaProject(t *testing.T, files map[string]string) string {
+	t.Helper()
+	dir := t.TempDir()
+	if base := os.Getenv("KOVA_TEST_TMPDIR"); base != "" {
+		if err := os.MkdirAll(base, 0o777); err != nil {
+			t.Fatalf("create KOVA_TEST_TMPDIR=%q: %v", base, err)
+		}
+		var err error
+		dir, err = os.MkdirTemp(base, "sema-project-")
+		if err != nil {
+			t.Fatalf("create a scratch directory under KOVA_TEST_TMPDIR=%q: %v", base, err)
+		}
+		t.Cleanup(func() { os.RemoveAll(dir) })
+	}
+	for name, src := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(src), 0o644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+	}
+	return filepath.Join(dir, "main.kova")
+}
+
+// TestSemaUseTreeChecksImportedStructLiterals pins the construction site of an
+// imported struct: the literal's type is reached through a resolved `use`, so
+// the declaration is read from that module's file and the local field rules
+// (unknown, duplicate, missing) apply to it unchanged. A name that resolves to
+// something that is no struct is stage-0's own E-CALL-002, message included.
+func TestSemaUseTreeChecksImportedStructLiterals(t *testing.T) {
+	root := repoRoot(t)
+	driver := frontendDriver(t)
+
+	utils := `pub struct Widget {
+    pub w: i32,
+}
+
+pub enum Color {
+    Red,
+}
+
+pub type Alias = Widget;
+
+pub fn helper() -> i32 {
+    return 1;
+}
+`
+	cases := []struct {
+		name string
+		main string
+	}{
+		{
+			name: "accepted",
+			main: `mod utils;
+
+use nova::utils::Widget;
+
+fn main() {
+    let a = Widget { w: 1 };
+    println(1);
+}
+`,
+		},
+		{
+			name: "fields",
+			main: `mod utils;
+
+use nova::utils::Widget;
+
+fn main() {
+    let a = Widget { nope: 1 };
+    let b = Widget { w: 1, w: 2 };
+    let c = Widget {};
+    println(1);
+}
+`,
+		},
+		{
+			name: "not_a_struct",
+			main: `mod utils;
+
+use nova::utils::{Color, Alias};
+
+fn main() {
+    let a = Color { w: 1 };
+    let b = Alias { w: 2 };
+    println(1);
+}
+`,
+		},
+		{
+			name: "typed_direct",
+			main: `mod utils;
+
+use nova::utils::Widget;
+
+fn main() {
+    let a: Widget = Widget { w: 1 };
+    println(1);
+}
+`,
+		},
+		{
+			name: "typed_reexport",
+			main: `mod facade;
+mod utils;
+
+use nova::facade::W;
+
+fn main() {
+    let a: W = W { w: 1 };
+    println(1);
+}
+`,
+		},
+	}
+
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			checkSemaProject(t, root, driver, tc.name, map[string]string{
+				"utils.kova":  utils,
+				"facade.kova": "pub use nova::utils::Widget as W;\n",
+				"main.kova":   tc.main,
+			})
+		})
+	}
+
+	// A `use` of something that is no type is stage-0's E-TYPE-039 in type
+	// position; its message carries the type-environment depth, which this
+	// slice does not model, so the analyzer refuses by name.
+	t.Run("not_a_type", func(t *testing.T) {
+		path := writeSemaProject(t, map[string]string{
+			"utils.kova": utils,
+			"main.kova": `mod utils;
+
+use nova::utils::helper;
+
+fn main() {
+    let a: helper = 1;
+    println(1);
+}
+`,
+		})
+		drive := runSemaDriver(root, driver, path)
+		var exitErr *exec.ExitError
+		if !errors.As(drive.err, &exitErr) || exitErr.ExitCode() != 2 {
+			t.Fatalf("a non-type in type position must refuse with exit 2, got %v (stdout: %s)", drive.err, drive.stdout)
+		}
+		for _, want := range []string{"compiler/PARITY-SEMA.md", "a `use` of something that is not a type"} {
+			if !strings.Contains(drive.stderr, want) {
+				t.Fatalf("the refusal should name %q, got stderr:\n%s", want, drive.stderr)
+			}
+		}
+	})
+}
+
+// checkSemaProject writes files, analyzes main.kova with stage-0 and with the
+// driver and compares the two `@DIAG` bodies byte for byte.
+func checkSemaProject(t *testing.T, root, driver, label string, files map[string]string) {
+	t.Helper()
+	path := writeSemaProject(t, files)
+	reference, err := semadump.Block(path)
+	if err != nil {
+		t.Fatalf("stage-0 cannot analyze the %s fixture: %v", label, err)
+	}
+	wantBody, ok := semaDiagBody(reference, path)
+	if !ok {
+		t.Fatalf("stage-0's block for %s is not @@FILE/@DIAG/@@END around a body:\n%s", label, reference)
+	}
+	drive := runSemaDriver(root, driver, path)
+	if drive.err != nil {
+		t.Fatalf("%s did not analyze: %v\nstderr:\n%s", label, drive.err, drive.stderr)
+	}
+	gotBody, ok := semaDiagBody(drive.stdout, path)
+	if !ok {
+		t.Fatalf("the driver exited 0 without a well-formed block for %s:\n%s", label, drive.stdout)
+	}
+	if !semaLinesEqual(wantBody, gotBody) {
+		failSemaDivergence(t, label, wantBody, gotBody)
+	}
+}
