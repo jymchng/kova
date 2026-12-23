@@ -3083,3 +3083,42 @@ alias and whose enum patterns are `E-ENUM-012`), and
 `test_if_let_pattern_mismatch` moves from `this pattern` to `an enum pattern for
 a type this slice cannot resolve` (its `Some` is the builtin `Option` variant,
 which this slice does not model). `diverge` is 0 before and after.
+
+### An or-pattern in a `match` arm
+
+`bind_match_pattern` bound every alternative of `(0, y) | (y, 0)` into one scope
+and refused if any name was added (`an or-pattern that binds a name`). The rule
+is pkg/sema's `unifyOrAlternatives` (`checker_pattern_structural.go`): each
+alternative binds in its own scope, and the arm body sees the names every
+alternative binds, at the first alternative's types. A disagreement is
+`E-PAT-OR`, whose message describes both alternatives' bindings, so it is
+reproduced rather than approximated. A single-alternative or-pattern is the
+pattern itself. The tuple patterns the alternatives are usually made of landed
+with it (`checkTuplePattern`'s `E-CALL-106`/`107`/`108`).
+
+Two details are part of the rule because the measurement found them. The
+alternative number is the one stage-0 prints (the second alternative is
+"alternative 2"), and the diagnostic is printed **once**: `match_ty` also binds
+an arm's pattern to compute the arm's value type, so `bind_match_pattern` takes a
+`report` flag and `match_ty`'s pass is quiet - it answers unknown, never a
+diagnostic, exactly as its own docstring promises. Without that, an or-pattern in
+an expression `match` printed the same `E-PAT-OR` twice.
+
+Measured on this merged tree, both sides rebuilt:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=686, refuse-parser=16, same=170
+         positives: same=105 diverge=0 refused=439
+         negatives: same=65 diverge=0 refused=263
+         arm `this pattern`: 3 pos + 3 neg
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=685, refuse-parser=16, same=171
+         positives: same=105 diverge=0 refused=439
+         negatives: same=66 diverge=0 refused=262
+         arm `this pattern`: 3 pos + 2 neg
+```
+
+`test_match_or_divergent_bindings` now agrees (its `E-PAT-OR` is byte-identical),
+and `test_match_or_patterns` still refuses: its or-pattern alternatives are
+struct patterns, which is a different arm. `diverge` is 0 before and after.

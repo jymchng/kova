@@ -4995,7 +4995,227 @@ fn check_match_lit(e: ast::Expr, ty: Ty, names: Scope, fns: Fns, d: Decls) {
 // bind_match_pattern collects an arm pattern's bindings into the arm's scope.
 // Only the forms whose bindings this slice can name are carried; every other
 // pattern keeps its own refusal.
-fn bind_match_pattern(p: ast::Pattern, names: Scope, ty: Ty, fns: Fns, d: Decls) -> Scope {
+// pattern_span is a pattern's own span, the place stage-0 reports a pattern
+// rule at.
+fn pattern_span(p: ast::Pattern) -> ast::Span {
+    match p {
+        ast::Pattern::IdentPattern(n) => { return n.base.s }
+        ast::Pattern::LitPattern(n) => { return n.base.s }
+        ast::Pattern::TuplePattern(n) => { return n.base.s }
+        ast::Pattern::ArrayPattern(n) => { return n.base.s }
+        ast::Pattern::StructPattern(n) => { return n.base.s }
+        ast::Pattern::EnumPattern(n) => { return n.base.s }
+        ast::Pattern::WildPattern(n) => { return n.base.s }
+        ast::Pattern::OrPattern(n) => { return n.base.s }
+        ast::Pattern::RangePattern(n) => { return n.base.s }
+    }
+}
+
+// insertion_sort is a stable sort of a small string list, ascending.
+fn insertion_sort(v: Vec[String]) -> Vec[String] {
+    let mut out: Vec[String] = Vec::new[String]()
+    let mut i: i64 = 0
+    while i < v.len() {
+        let cur = v.get(i)
+        let mut placed = false
+        let mut next: Vec[String] = Vec::new[String]()
+        let mut j: i64 = 0
+        while j < out.len() {
+            let cand = out.get(j)
+            if !placed && byte_order(cur[0..byte_len(cur)], cand[0..byte_len(cand)]) < 0 {
+                next.push(cur)
+                placed = true
+            }
+            next.push(cand)
+            j = j + 1
+        }
+        if !placed {
+            next.push(cur)
+        }
+        out = next
+        i = i + 1
+    }
+    return out
+}
+
+// byte_order compares two strings lexicographically by byte, like Go's sort on
+// strings.
+fn byte_order(a: &str, b: &str) -> i64 {
+    let an = byte_len(a)
+    let bn = byte_len(b)
+    let mut i: i64 = 0
+    while i < an && i < bn {
+        let x = byte_at(a, i) as i64
+        let y = byte_at(b, i) as i64
+        if x < y {
+            return -1
+        }
+        if x > y {
+            return 1
+        }
+        i = i + 1
+    }
+    if an < bn {
+        return -1
+    }
+    if an > bn {
+        return 1
+    }
+    return 0
+}
+
+// backtick_join renders a name list as `a`, `b`.
+fn backtick_join(v: Vec[String]) -> String {
+    let mut s: String = ""
+    let mut i: i64 = 0
+    while i < v.len() {
+        if i > 0 {
+            s = s + ", "
+        }
+        s = s + "`"
+        s = s + v.get(i)
+        s = s + "`"
+        i = i + 1
+    }
+    return s
+}
+
+// scope_find_from finds a binding's index in sc[from..], or -1.
+fn scope_find_from(sc: Scope, from: i64, n: &str) -> i64 {
+    let mut i: i64 = from
+    while i < sc.names.len() {
+        let cand = sc.names.get(i)
+        if same(cand[0..byte_len(cand)], n) {
+            return i
+        }
+        i = i + 1
+    }
+    return -1
+}
+
+// describe_bindings renders one alternative's bindings as stage-0 does:
+// `a: i32, b: i32`, or `no names`.
+fn describe_bindings(sc: Scope, from: i64) -> String {
+    let mut s: String = ""
+    let mut i: i64 = from
+    while i < sc.names.len() {
+        if i > from {
+            s = s + ", "
+        }
+        s = s + sc.names.get(i)
+        s = s + ": "
+        s = s + sc.tname.get(i)
+        i = i + 1
+    }
+    if byte_len(s) == 0 {
+        return "no names"
+    }
+    return s
+}
+
+// compare_or_bindings is stage-0's compareBindings: the reason the alternatives
+// disagree, or "" when they agree.
+fn compare_or_bindings(want: Scope, wfrom: i64, got: Scope, gfrom: i64,
+                       alt: i64) -> String {
+    if (want.names.len() as i64) == wfrom && (got.names.len() as i64) == gfrom {
+        return ""
+    }
+    let here: String = "alternative " + itoa_len(alt)
+    let mut extra: Vec[String] = Vec::new[String]()
+    let mut i: i64 = gfrom
+    while i < got.names.len() {
+        let nm = got.names.get(i)
+        if scope_find_from(want, wfrom, nm[0..byte_len(nm)]) < 0 {
+            extra.push(nm)
+        }
+        i = i + 1
+    }
+    let mut missing: Vec[String] = Vec::new[String]()
+    let mut mismatched: Vec[String] = Vec::new[String]()
+    i = wfrom
+    while i < want.names.len() {
+        let nm = want.names.get(i)
+        let at = scope_find_from(got, gfrom, nm[0..byte_len(nm)])
+        if at < 0 {
+            missing.push(nm)
+        } else {
+            let wt = want.tname.get(i)
+            let gt = got.tname.get(at)
+            if !same(wt[0..byte_len(wt)], gt[0..byte_len(gt)]) {
+                let mut m: String = "`"
+                m = m + nm
+                m = m + "` is "
+                m = m + wt
+                m = m + " in alternative 1 and "
+                m = m + gt
+                m = m + " in "
+                m = m + here
+                mismatched.push(m)
+            }
+        }
+        i = i + 1
+    }
+    let mut parts: String = ""
+    if missing.len() > 0 {
+        missing = insertion_sort(missing)
+        parts = here + " does not bind " + backtick_join(missing)
+    }
+    if extra.len() > 0 {
+        extra = insertion_sort(extra)
+        if byte_len(parts) > 0 {
+            parts = parts + "; "
+        }
+        parts = parts + "it binds " + backtick_join(extra) + ", which alternative 1 does not"
+    }
+    if mismatched.len() > 0 {
+        mismatched = insertion_sort(mismatched)
+        if byte_len(parts) > 0 {
+            parts = parts + "; "
+        }
+        parts = parts + join_types(mismatched)
+    }
+    return parts
+}
+
+// unify_or checks one alternative against the first and returns the arm's
+// scope: the first alternative's bindings plus the names only this alternative
+// binds (stage-0 defines those too, so the body is not reported twice for one
+// mistake).
+fn unify_or(names: Scope, first: Scope, alt: Scope, ap: ast::Pattern,
+            alt_no: i64, report: i64) -> Scope {
+    let wfrom: i64 = names.names.len() as i64
+    let gfrom: i64 = names.names.len() as i64
+    let problem = compare_or_bindings(first, wfrom, alt, gfrom, alt_no)
+    if byte_len(problem) == 0 {
+        return first
+    }
+    let mut m: String = "or-pattern alternative "
+    m = m + itoa_len(alt_no)
+    m = m + " binds "
+    m = m + describe_bindings(alt, gfrom)
+    m = m + ", but alternative 1 binds "
+    m = m + describe_bindings(first, wfrom)
+    m = m + ": "
+    m = m + problem
+    m = m + ", so the arm body has no single value to read"
+    if report == 1 {
+        emit(ast::EPatOr, pattern_span(ap), m)
+    }
+    let mut out = first
+    let mut i: i64 = gfrom
+    while i < alt.names.len() {
+        let nm = alt.names.get(i)
+        if scope_find_from(first, wfrom, nm[0..byte_len(nm)]) < 0 {
+            out = bind(out, nm[0..byte_len(nm)],
+                       Ty { cls: alt.tcls.get(i), name: alt.tname.get(i) })
+        }
+        i = i + 1
+    }
+    return out
+}
+
+fn bind_match_pattern(p: ast::Pattern, names: Scope, ty: Ty, fns: Fns,
+                       d: Decls, report: i64) -> Scope {
     match p {
         ast::Pattern::WildPattern(_) => {
             return names
@@ -5013,21 +5233,81 @@ fn bind_match_pattern(p: ast::Pattern, names: Scope, ty: Ty, fns: Fns, d: Decls)
             if n.value.len() != 1 {
                 refuse("an empty literal pattern")
             }
-            check_match_lit(n.value.get(0), ty, names, fns, d)
+            if report == 1 {
+                check_match_lit(n.value.get(0), ty, names, fns, d)
+            }
             return names
         }
-        ast::Pattern::OrPattern(n) => {
+        ast::Pattern::TuplePattern(n) => {
+            // pkg/sema's checkTuplePattern: a tuple scrutinee decides each
+            // member by position, and the three rejects are E-CALL-108 (not a
+            // tuple), E-CALL-106 (rest and too many) and E-CALL-107 (no rest
+            // and the wrong count), all at the pattern.
+            let rn = ty_name(ty)
+            let base = ty_deref(rn[0..byte_len(rn)])
+            if byte_len(base) == 0 || (byte_at(base, 0) as i64) != 40 {
+                let mut m: String = "tuple pattern requires a tuple scrutinee, got "
+                m = m + rn
+                if report == 1 { emit(ast::ECall108, n.base.s, m) }
+                return names
+            }
+            let members = tuple_members(base[0..byte_len(base)])
+            if n.has_rest {
+                if (n.subs.len() as i64) - 1 > (members.len() as i64) {
+                    let mut m: String = "tuple pattern binds "
+                    m = m + itoa_len((n.subs.len() as i64) - 1)
+                    m = m + " element(s), but the scrutinee is a "
+                    m = m + itoa_len(members.len() as i64)
+                    m = m + "-tuple (the `..` stands for the remaining element(s))"
+                    if report == 1 { emit(ast::ECall106, n.base.s, m) }
+                    return names
+                }
+            } else if n.subs.len() != members.len() {
+                let mut m: String = "tuple pattern binds "
+                m = m + itoa_len(n.subs.len() as i64)
+                m = m + " element(s), but the scrutinee is a "
+                m = m + itoa_len(members.len() as i64)
+                m = m + "-tuple (use `..` to ignore the tail)"
+                if report == 1 { emit(ast::ECall107, n.base.s, m) }
+                return names
+            }
             let mut out = names
             let mut i: i64 = 0
-            while i < n.alts.len() {
-                out = bind_match_pattern(n.alts.get(i), out, ty, fns, d)
+            while i < n.subs.len() {
+                let mut fi = i
+                if n.has_rest {
+                    if i >= n.rest_index {
+                        fi = (members.len() as i64) - ((n.subs.len() as i64) - i)
+                    }
+                }
+                let mut mt = ty_make(ty_unit, "()")
+                if fi >= 0 && fi < (members.len() as i64) {
+                    let mn = members.get(fi)
+                    mt = ty_from_rendered(mn[0..byte_len(mn)])
+                }
+                out = bind_match_pattern(n.subs.get(i), out, mt, fns, d, report)
                 i = i + 1
             }
-            // stage-0 requires every alternative to bind the same names; the
-            // scope is a flat list here, so an or-pattern that binds anything
-            // is refused rather than guessed at.
-            if out.names.len() != names.names.len() {
-                refuse("an or-pattern that binds a name")
+            return out
+        }
+        ast::Pattern::OrPattern(n) => {
+            // pkg/sema/checker_pattern_structural.go unifyOrAlternatives: each
+            // alternative binds in its own scope, and the arm body sees the
+            // names every alternative binds, with the first alternative's
+            // types. A disagreement is E-PAT-OR (the alternatives must agree,
+            // because the body is compiled once).
+            if n.alts.len() == 0 {
+                refuse("an or-pattern with no alternatives")
+            }
+            if n.alts.len() == 1 {
+                return bind_match_pattern(n.alts.get(0), names, ty, fns, d, report)
+            }
+            let mut out = bind_match_pattern(n.alts.get(0), names, ty, fns, d, report)
+            let mut i: i64 = 1
+            while i < n.alts.len() {
+                let alt = bind_match_pattern(n.alts.get(i), names, ty, fns, d, report)
+                out = unify_or(names, out, alt, n.alts.get(i), i + 1, report)
+                i = i + 1
             }
             return out
         }
@@ -5067,7 +5347,7 @@ fn bind_match_pattern(p: ast::Pattern, names: Scope, ty: Ty, fns: Fns, d: Decls)
                     m = m + vn
                     m = m + "` is an enum variant, but the scrutinee has type "
                     m = m + ty_name(ty)
-                    emit(ast::EEnum012, n.base.s, m)
+                    if report == 1 { emit(ast::EEnum012, n.base.s, m) }
                     return names
                 }
             }
@@ -5076,7 +5356,7 @@ fn bind_match_pattern(p: ast::Pattern, names: Scope, ty: Ty, fns: Fns, d: Decls)
                 m = m + owner
                 m = m + " has no variant "
                 m = m + vn
-                emit(ast::ECall083, n.base.s, m)
+                if report == 1 { emit(ast::ECall083, n.base.s, m) }
                 return names
             }
             let ar = variant_arity(d, owner, vn)
@@ -5089,7 +5369,7 @@ fn bind_match_pattern(p: ast::Pattern, names: Scope, ty: Ty, fns: Fns, d: Decls)
                 m = m + itoa_len(ar)
                 m = m + " field(s), but the pattern has "
                 m = m + itoa_len(n.subs.len())
-                emit(ast::ECall085, n.base.s, m)
+                if report == 1 { emit(ast::ECall085, n.base.s, m) }
                 return names
             }
             let mut out = names
@@ -5106,7 +5386,7 @@ fn bind_match_pattern(p: ast::Pattern, names: Scope, ty: Ty, fns: Fns, d: Decls)
                     ft = resolve_type(variant_field_type(d, owner, vn, fi),
                                       new_generics(), d, 1)
                 }
-                out = bind_match_pattern(n.subs.get(i), out, ft, fns, d)
+                out = bind_match_pattern(n.subs.get(i), out, ft, fns, d, report)
                 i = i + 1
             }
             return out
@@ -5354,7 +5634,7 @@ fn walk_match(scrutinee: Vec[ast::Expr], arms: Vec[ast::MatchArm], names: Scope,
         if a.pattern.len() != 1 {
             refuse("a match arm without one pattern")
         }
-        let ascope = bind_match_pattern(a.pattern.get(0), names, sty, fns, d)
+        let ascope = bind_match_pattern(a.pattern.get(0), names, sty, fns, d, 1)
         if a.guard.len() > 0 {
             walk_guard(a.guard.get(0), ascope, fns, d, ret)
         }
@@ -5404,7 +5684,7 @@ fn walk_match_stmt(n: ast::MatchStmt, names: Scope, fns: Fns, d: Decls, ret: i64
         if arm.pattern.len() != 1 {
             refuse("a `match` arm without a pattern")
         }
-        let mut sc = bind_match_pattern(arm.pattern.get(0), names, st, fns, d)
+        let mut sc = bind_match_pattern(arm.pattern.get(0), names, st, fns, d, 1)
         if arm.guard.len() > 1 {
             refuse("a `match` arm with two guards")
         }
@@ -6586,7 +6866,7 @@ fn match_ty(n: ast::MatchExpr, sc: Scope, fns: Fns, d: Decls) -> Ty {
         if a.pattern.len() != 1 || a.body.len() != 1 {
             return ty_none()
         }
-        let ascope = bind_match_pattern(a.pattern.get(0), sc, sty, fns, d)
+        let ascope = bind_match_pattern(a.pattern.get(0), sc, sty, fns, d, 0)
         let t = block_value_ty(a.body.get(0), ascope, fns, d)
         if t.cls == ty_unknown {
             return ty_none()
