@@ -2702,6 +2702,24 @@ fn is_std(n: &str) -> bool {
     return sema_names::is_std(n)
 }
 
+// meta_type names the types the compiler's meta surface puts in scope inside a
+// macro function (pkg/meta/tokentree.go): the `TokenStream` a macro builds, the
+// `DeriveInput` it inspects and their parts. They are not in the std tree, so
+// no generated table holds them; this list is hand-written, and a name it
+// misses refuses rather than being accepted, which is how drift shows up.
+fn meta_type(n: &str) -> bool {
+    if same(n, "TokenStream") || same(n, "Token") {
+        return true
+    }
+    if same(n, "DeriveInput") || same(n, "DeriveField") {
+        return true
+    }
+    if same(n, "DeriveVariant") || same(n, "MacroContext") {
+        return true
+    }
+    return false
+}
+
 // arity_of is the declared parameter count of a function in this file, or -1
 // when the name is not one of them (a builtin, a std function, or unknown).
 fn arity_of(fns: Vec[String], ars: Vec[i64], n: &str) -> i64 {
@@ -3694,6 +3712,15 @@ fn walk_call(c: ast::CallExpr, names: Scope, fns: Fns, d: Decls, ret: i64) {
                     }
                     walk_call_args(c, names, fns, d, ret)
                     return
+                }
+                if meta_type(h[0..byte_len(h)]) {
+                    // `TokenStream::new()`, `Token::ident(..)`: the head is a
+                    // compiler meta type, not a module or a declared type of
+                    // this file. Its associated functions are the macro
+                    // builder API, whose argument and return rules this slice
+                    // does not model, so the call refuses by its own name
+                    // rather than as a generic qualified call.
+                    refuse("an associated call on a meta type")
                 }
             }
             if !single_path(id) {
