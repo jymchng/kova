@@ -132,6 +132,13 @@ fn refuse(what: &str) {
 // could have made the analyzer's answer differ from stage-0's.
 static q_depth: i64 = 0
 
+// glob_seen records that a `use` glob was reported. stage-0 rejects a glob
+// (`E-USE-GLOB`) and binds nothing, so a name that appears afterwards may or
+// may not resolve through the nova-wide fallback the checker also has - a
+// scope this slice does not model. Rather than answer, a later unknown name
+// refuses.
+static glob_seen: bool = false
+
 fn emit(code: ast::Code, sp: ast::Span, msg: String) {
     if q_depth > 0 {
         refuse("a diagnostic in a module this slice loaded")
@@ -146,12 +153,18 @@ fn emit(code: ast::Code, sp: ast::Span, msg: String) {
 }
 
 fn undef(name: &str, sp: ast::Span) {
+    if glob_seen {
+        refuse("a name after a rejected `use` glob")
+    }
     let mut m: String = "undefined name "
     m = m + name
     emit(ast::EType035, sp, m)
 }
 
 fn unknown_fn(name: &str, sp: ast::Span) {
+    if glob_seen {
+        refuse("a name after a rejected `use` glob")
+    }
     let mut m: String = "unknown function "
     m = m + name
     emit(ast::ECall114, sp, m)
@@ -3182,10 +3195,35 @@ fn mod_upto(parts: Vec[String], upto: i64) -> String {
 // is recorded in the returned scope (a module with ty_module, an item with
 // ty_import) so a later expression can resolve a path through it; the path
 // itself is resolved by the same rule an unaliased one is.
+// use_written joins a use member's own segments the way stage-0 spells them in
+// its diagnostics: the member as written, without the prefix it inherits.
+fn use_written(parts: Vec[String]) -> String {
+    let mut s: String = ""
+    let mut i: i64 = 0
+    while i < parts.len() {
+        if i > 0 {
+            s = s + "::"
+        }
+        s = s + parts.get(i)
+        i = i + 1
+    }
+    return s
+}
+
 fn resolve_use_member(sc: Scope, prefix: Vec[String],
                       p: ast::UsePath) -> Scope {
     if p.glob {
-        refuse("a `use` glob")
+        // `use a::*;` is not an expansion in stage-0: pkg/sema's bindUse reports
+        // E-USE-GLOB and binds nothing (prds/p2-01: glob imports are not
+        // enabled in this version), so reproducing that line is the rule.
+        // Expanding the glob and binding the module's items would be a silent
+        // accept of a program stage-0 rejects.
+        glob_seen = true
+        let mut m: String = "glob import `"
+        m = m + use_written(p.parts)
+        m = m + "::*` is not enabled; name the imported items explicitly"
+        emit(ast::EUseGlob, p.span_, m)
+        return sc
     }
     let full = use_full(prefix, p)
     if p.group.len() > 0 {
