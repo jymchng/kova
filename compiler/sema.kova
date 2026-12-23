@@ -4499,7 +4499,21 @@ fn lenient_arg(from: Ty, to: Ty) -> i64 {
     if is_int_ty(from) && is_int_ty(to) {
         return 1
     }
-    return assign_verdict(from, to)
+    let v = assign_verdict(from, to)
+    if v >= 0 {
+        return v
+    }
+    // A declared type at a parameter that is not a container is a mismatch
+    // stage-0 reports (E-CALL-112): its argument matrix has no conversion from
+    // a struct or enum to a scalar or to another declared type - the coercions
+    // it does have (a closure to `fn`, a concrete type to `dyn Trait`, the
+    // Option/Result rebuilds) all have a `ty_other` parameter, which is left
+    // undecided below.  The corpus pairs this decides are `P` at `i64` and `B`
+    // at `A`.
+    if from.cls == ty_named && to.cls != ty_other {
+        return 0
+    }
+    return -1
 }
 
 // local_call checks a call through a local binding of a closure. The binding's
