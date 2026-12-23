@@ -42,6 +42,7 @@ import (
 	"flag"
 	"fmt"
 	goast "go/ast"
+	"go/format"
 	goparser "go/parser"
 	"go/token"
 	"io/fs"
@@ -421,6 +422,167 @@ func moduleNames(root string, paths []string) ([]string, error) {
 	return sorted(set), nil
 }
 
+// ---------------------------------------------------------------------------
+// stage-0's builtin-container methods
+// ---------------------------------------------------------------------------
+
+// containerMethodSurface is the method table stage-0's checkMethodCall gives
+// the five builtin containers, as `container -> method -> marker`.
+//
+// The markers are the result shapes the Kova side can render from a receiver's
+// element types: "unit", "usize", "bool", "i64", "string", "elem" (the
+// container's element), "value" (a map's value / a Result's error),
+// "option-elem" (`Option<elem>`), and "ambiguous" for a method stage-0 declares
+// whose result this extraction cannot state from one spelling (an error path
+// and a success path with different types, a closure's return type, ...).  An
+// "ambiguous" method is one the analyzer must refuse rather than answer.
+type containerMethodSurface struct {
+	Methods map[string]map[string]string
+	// Unclassified is every `Ty:` spelling the extractor did not recognise,
+	// so a test can pin them instead of letting them silently become
+	// "ambiguous".
+	Unclassified []string
+}
+
+// containerPredicates maps stage-0's receiver test to the container name.
+var containerPredicates = map[string]string{
+	"IsVec": "Vec", "IsHashMap": "HashMap", "IsSet": "Set",
+	"IsOption": "Option", "IsResult": "Result",
+}
+
+// containerMethodsFrom extracts the method table from stage-0's call checker.
+func containerMethodsFrom(path string) (*containerMethodSurface, error) {
+	fset := token.NewFileSet()
+	f, err := goparser.ParseFile(fset, path, nil, 0)
+	if err != nil {
+		return nil, err
+	}
+	render := func(e goast.Expr) string {
+		var sb strings.Builder
+		if err := format.Node(&sb, fset, e); err != nil {
+			return ""
+		}
+		return sb.String()
+	}
+
+	out := &containerMethodSurface{Methods: map[string]map[string]string{}}
+	var problems []string
+	goast.Inspect(f, func(n goast.Node) bool {
+		ifStmt, ok := n.(*goast.IfStmt)
+		if !ok {
+			return true
+		}
+		container := ""
+		goast.Inspect(ifStmt.Cond, func(m goast.Node) bool {
+			call, ok := m.(*goast.CallExpr)
+			if !ok {
+				return true
+			}
+			sel, ok := call.Fun.(*goast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			if name, known := containerPredicates[sel.Sel.Name]; known {
+				container = name
+				return false
+			}
+			return true
+		})
+		if container == "" {
+			return true
+		}
+		for _, stmt := range ifStmt.Body.List {
+			sw, ok := stmt.(*goast.SwitchStmt)
+			if !ok {
+				continue
+			}
+			table := out.Methods[container]
+			if table == nil {
+				table = map[string]string{}
+				out.Methods[container] = table
+			}
+			for _, clause := range sw.Body.List {
+				cc := clause.(*goast.CaseClause)
+				markers := map[string]bool{}
+				markersOf(cc.Body, render, markers, &out.Unclassified)
+				marker := ""
+				switch len(markers) {
+				case 1:
+					for m := range markers {
+						marker = m
+					}
+				default:
+					marker = "ambiguous"
+				}
+				for _, label := range cc.List {
+					method, ok := stringLit(label)
+					if !ok {
+						problems = append(problems, container+": a case label that is not a string literal")
+						continue
+					}
+					if prev, seen := table[method]; seen && prev != marker {
+						marker = "ambiguous"
+					}
+					table[method] = marker
+				}
+			}
+		}
+		return true
+	})
+	if len(out.Methods) == 0 {
+		problems = append(problems, "no container method block found in "+path)
+	}
+	for _, container := range []string{"Vec", "HashMap", "Set", "Option", "Result"} {
+		if out.Methods[container] == nil {
+			problems = append(problems, "stage-0 declares no methods for "+container+"; the dispatch moved")
+		}
+	}
+	if len(problems) > 0 {
+		return nil, fmt.Errorf("%s", strings.Join(problems, "; "))
+	}
+	sort.Strings(out.Unclassified)
+	return out, nil
+}
+
+// markersOf collects the classified `Ty:` fields of the MethodCallExpr literals
+// in one case body.
+func markersOf(stmts []goast.Stmt, render func(goast.Expr) string,
+	markers map[string]bool, unclassified *[]string) {
+	goast.Inspect(&goast.BlockStmt{List: stmts}, func(n goast.Node) bool {
+		kv, ok := n.(*goast.KeyValueExpr)
+		if !ok {
+			return true
+		}
+		key, ok := kv.Key.(*goast.Ident)
+		if !ok || key.Name != "Ty" {
+			return true
+		}
+		text := render(kv.Value)
+		switch text {
+		case "c.prog.Types.Unit":
+			markers["unit"] = true
+		case "c.prog.Types.USize":
+			markers["usize"] = true
+		case "c.prog.Types.Bool":
+			markers["bool"] = true
+		case "c.prog.Types.I64":
+			markers["i64"] = true
+		case "c.prog.Types.String":
+			markers["string"] = true
+		case "recv.Type().Elem":
+			markers["elem"] = true
+		case "recv.Type().Output":
+			markers["value"] = true
+		case "c.prog.Types.makeOption(recv.Type().Elem)":
+			markers["option-elem"] = true
+		default:
+			markers["ambiguous"] = true
+			*unclassified = append(*unclassified, text)
+		}
+		return true
+	})
+}
+
 // sorted returns the keys of set in order.
 func sorted(set map[string]bool) []string {
 	out := make([]string, 0, len(set))
@@ -436,7 +598,7 @@ func sorted(set map[string]bool) []string {
 // ---------------------------------------------------------------------------
 
 // generate renders compiler/sema_names.kova.
-func generate(b *builtinSurface, s *stdSurface) string {
+func generate(b *builtinSurface, s *stdSurface, c *containerMethodSurface) string {
 	var sb strings.Builder
 
 	sb.WriteString("// Code generated by cmd/semagen. DO NOT EDIT.\n")
@@ -503,8 +665,37 @@ func generate(b *builtinSurface, s *stdSurface) string {
 	sb.WriteString("// tree, e.g. `io` or `net/tcp` - names a standard-library module, so a `use`\n")
 	sb.WriteString("// declaration reaching it can be resolved instead of refused.\n")
 	writeNames(&sb, "std_module_exists", s.Modules)
+	sb.WriteString("\n")
+	sb.WriteString("// The builtin containers' methods, from pkg/sema/checker_calls.go's\n")
+	sb.WriteString("// per-container `switch v.Method`. Each answers a marker for the result the\n")
+	sb.WriteString("// receiver's element types can render (see compiler/sema.kova), \"\" for a\n")
+	sb.WriteString("// method stage-0 does not declare on that container, and \"ambiguous\" for\n")
+	sb.WriteString("// one it declares but whose result this table cannot state - the analyzer\n")
+	sb.WriteString("// refuses the latter rather than guessing.\n")
+	for _, container := range []string{"Vec", "HashMap", "Set", "Option", "Result"} {
+		writeContainerMethods(&sb, container, c.Methods[container])
+	}
 
 	return sb.String()
+}
+
+// writeContainerMethods writes one container's method table.
+func writeContainerMethods(sb *strings.Builder, container string, methods map[string]string) {
+	fn := strings.ToLower(container) + "_method"
+	names := make([]string, 0, len(methods))
+	for name := range methods {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	fmt.Fprintf(sb, "pub fn %s(m: &str) -> &str {\n", fn)
+	for _, name := range names {
+		fmt.Fprintf(sb, "    if same(m, %q) {\n", name)
+		fmt.Fprintf(sb, "        return %q\n", methods[name])
+		sb.WriteString("    }\n")
+	}
+	sb.WriteString("    return \"\"\n")
+	sb.WriteString("}\n")
+	sb.WriteString("\n")
 }
 
 // writeNames writes one table function.
@@ -544,13 +735,17 @@ func outputFiles() (map[string]string, []string, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	containers, err := containerMethodsFrom(builtinSource)
+	if err != nil {
+		return nil, nil, err
+	}
 	var warnings []string
 	for _, g := range builtins.Guarded {
 		warnings = append(warnings, fmt.Sprintf(
 			"`name == %q` is guarded by another condition, so it is not in is_builtin", g))
 	}
 	return map[string]string{
-		generatedFile: generate(builtins, std),
+		generatedFile: generate(builtins, std, containers),
 	}, warnings, nil
 }
 

@@ -2918,3 +2918,259 @@ move: five of the seven iterate a range (`a range expression`) and two iterate a
 
 `pkg/harness/sema_for_test.go` pins the accepting program and the two refusals
 that replaced the statement arm.
+### The self-sema ratchet (measured)
+
+The self-hosting milestone - the Kova analyzer checking its own source tree -
+had no measurement: each card advanced past one refusal and the distance lived
+only in a report.  `pkg/harness/sema_self_ratchet_test.go` measures it: the
+driver runs `MODE sema` over every `compiler/*.kova` source, one process per
+file (a refusal ends the process, so a batch could only report the first), and
+counts the files that complete with a block.
+
+Measured 2026-12-23 at `96be078`:
+
+```
+self-sema: 2 of 15 compiler sources complete (13 refused), 25.6s
+the first refusal is compiler/ast_selftest.kova: kfront: the analyzer does
+not cover a struct literal for a module-qualified type; see
+compiler/PARITY-SEMA.md
+```
+
+The floor is 2 (`semaSelfMinCompleted`), and it is a ratchet: raise it when a
+card makes another file complete, never lower it.  A completing file must also
+agree with stage-0 byte for byte - the test fails a file that now diverges, not
+just a count that fell - and the failure message names the first non-completing
+file and its refusal reason, so the next card is obvious.  The sweep is held to
+`semaParityBudget` (four minutes) and takes about half a minute today.
+### A struct literal for a module-qualified type
+
+`ast::Span { start: .., end: .. }` refused with `a struct literal for a
+module-qualified type`: the two-segment literal path was assumed to be an enum
+variant, and anything else stopped there. The path is now read the way
+`resolve_type` reads a qualified type - the head names a module of the crate -
+and the literal is checked against that module's declaration: its `Decls` are
+collected from the module file (or from an inline `mod name { .. }` body in the
+same file), each field is looked up there, its declared type is resolved in
+that module, and the value is walked in the current file's scope. An unknown
+field, a duplicate and a missing one are stage-0's own `E-CALL-095`,
+`E-ARCH-FIELD` and `E-ARCH-MISSING`, at the same spans.
+
+Measured with `scripts/sema-corpus.py`, both sides rebuilt:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=694, refuse-parser=16, same=162
+         positives: same=103 diverge=0 refused=441
+         negatives: same=59 diverge=0 refused=269
+         arm `a struct literal for a module-qualified type`: 2 pos
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=693, refuse-parser=16, same=163
+         positives: same=104 diverge=0 refused=440
+         negatives: same=59 diverge=0 refused=269
+         arm `a struct literal for a module-qualified type`: 1 pos
+```
+
+One fixture changes class: `tests/integration/test_short_name_type_modules/a.kova`
+(`wrap::P { v: 4 }`, an inline module) becomes `same`. The one left at the arm is
+`main.kova` of the same fixture, which names a module it never declares, so the
+refusal is the honest one.
+
+The self-sema ratchet does **not** rise: `2 of 16 compiler sources complete`,
+the same as before this change. `compiler/ast_selftest.kova` gets past the
+qualified literal now and stops at the next arm, `a declared return type the
+slice cannot resolve` (its helpers return `ast::Position`, `ast::Span`,
+`ast::Expr`, and the return boundary only knows the primitive ids `ret_id`
+maps). The floor stays 2, because the rule is to raise it only when a file
+completes, and none did.
+
+`pkg/harness/sema_qualified_struct_lit_test.go` pins both directions: a
+qualified literal with the module's field analyzes clean on both sides, and an
+unknown field prints stage-0's `E-CALL-095` line.
+### A declared return type of a module-qualified type
+
+The return boundary knew only the scalar ids `ret_id` maps: a function
+declared `-> ast::Position` was `sn_ret_unknown`, so the first `return` of a
+value refused with `a declared return type the slice cannot resolve` even
+though `resolve_type` had long since resolved the qualified type.
+
+`Fns` now carries the rendered declared type beside the id (`retnm`), and a
+declared type that resolves to a struct or enum - of this file or of a module
+the path names - gets `sn_ret_named`. A returned value of the same named type
+is accepted; `call_ty` also answers a call to such a function with that type,
+which is what a nested literal (`start: pos(line)`) needs. Any other value at
+a named boundary refuses by name: stage-0 renders a cross-module type as
+`module::Type` while this slice knows the short name, so its `E-TYPE-015`
+message is not reproduced where the two spellings could differ.
+
+The bound is checked by nesting rather than `q_fnidx >= 0 && ...`: Kova's
+`&&` does not short-circuit (`spec/04-expressions.md`), and the flat spelling
+indexed a vector at -1 and crashed three `Self` fixtures before the nesting.
+
+Measured with `scripts/sema-corpus.py`, both sides rebuilt:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=693, refuse-parser=16, same=163
+         positives: same=104 diverge=0 refused=440
+         negatives: same=59 diverge=0 refused=269
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=691, refuse-parser=16, same=165
+         positives: same=106 diverge=0 refused=438
+         negatives: same=59 diverge=0 refused=269
+```
+
+Two fixtures change class, both `refuse-analyzer -> same`:
+`tests/integration/private_type_xmod/types.kova` and
+`tests/integration/test_ref_usable_after_return_arg.kova`. `diverge` stays 0.
+
+The self-sema ratchet does **not** rise: `2 of 16 compiler sources complete`,
+the same count as before this change (the two complete ones are `ast.kova` and
+`kinds.kova`). `compiler/ast_selftest.kova` now gets past every return type and
+stops at the next arm, `a call through a qualified name or a type-argument
+list` (`ast::Expr::Ident(n)`, `Vec::new[ast::Type]()`). The floor stays 2,
+because the rule is to raise it only when a file completes.
+### A builtin container constructor (`Vec::new[T]()`)
+
+The measured construct: the first refusal in `compiler/ast_selftest.kova` was
+`Vec::new[String]()` at line 27 - a call through a qualified name with a
+written type-argument list. `walk_call` refused every multi-segment callee that
+was not an enum variant or a module-bound import, and `call_ty` had no type for
+it, so the annotated `let path: Vec[String] = Vec::new[String]()` would have
+refused at the binding even if the call itself had been walked.
+
+The slice now models exactly the constructors stage-0 has
+(`pkg/sema/checker_calls.go`): `Vec::new[T]()`, `Set::new[T]()` and
+`HashMap::new[K, V]()`. The written type arguments are resolved and the call is
+typed as the container, rendered the way `resolve_type` renders it
+(`Vec<String>`), so the annotation and the initialiser agree. `Option::new` and
+`Result::new` are deliberately *not* in the list - stage-0 answers them with
+`E-CALL-114 unknown function new`, and accepting them would be a silent accept.
+A container constructor without type arguments, with the wrong arity, or with a
+value argument still refuses by name.
+
+Measured with `scripts/sema-corpus.py`, both sides rebuilt:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=691, refuse-parser=16, same=165
+         positives: same=106 diverge=0 refused=438
+         negatives: same=59 diverge=0 refused=269
+         arm `a call through a qualified name or a type-argument list`: 89
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=691, refuse-parser=16, same=165
+         positives: same=106 diverge=0 refused=438
+         negatives: same=59 diverge=0 refused=269
+         arm `a call through a qualified name or a type-argument list`: 55
+```
+
+No fixture changes class (`same` does not increase): the 34 that moved past the
+arm meet another unmodelled construct immediately - a method call, a return
+value, a field access - so modelling one call shape only moves the refusal one
+arm deeper in a program that uses many.
+
+The self-sema ratchet does **not** rise either: `2 of 16 compiler sources
+complete` (`ast.kova` and `kinds.kova`), the same count as before. The next
+refusal of `compiler/ast_selftest.kova` is `a method call this slice does not
+model` - `path.push(name)` at line 28 - and the floor stays 2, because the rule
+is to raise it only when a file completes.
+
+`pkg/harness/sema_container_new_test.go` pins the three modelled constructors
+against stage-0.
+### A method call on a builtin container
+
+`method_result` knew String methods and two generic fallbacks, so
+`path.push(name)` on a `Vec<String>` refused as `a method call this slice does
+not model` - the self-sema ratchet's stop in `compiler/ast_selftest.kova`.
+
+Stage-0's dispatch for the five builtin containers is a per-container
+`switch v.Method` in `pkg/sema/checker_calls.go`, and `cmd/semagen` now
+transcribes it into `sema_names`' `vec_method`, `hashmap_method`, `set_method`,
+`option_method` and `result_method`. Each entry is a *result marker* - `unit`,
+`usize`, `bool`, `i64`, `string`, `elem`, `value`, `option-elem` - or
+`ambiguous` for a method stage-0 declares whose result one spelling cannot
+state (a closure's return type, two return shapes in one case). The Kova side
+(`container_of`, `container_arg`, `container_marker_ty`) renders a marker
+against the receiver's own element types, read out of its name (`Vec<String>`,
+`HashMap<i32, bool>`). An `ambiguous` method refuses by name.
+
+The parameter half is a signature table in `compiler/sema.kova`
+(`container_param_count`/`container_param_ty`), transcribed from the same Go
+cases rather than generated: stage-0's if-chain has no declarative signature
+to extract, and the first version that answered `HashMap.insert` without
+checking its argument turned `test_hashmap_key_type_mismatch.kova` into a
+silent accept. With the check, a `HashMap`/`Set` argument of the wrong type
+reproduces stage-0's `E-CALL-112` line byte for byte, a `Vec` argument stays
+lenient (stage-0 only coerces there), an `Option`/`Result` mismatch refuses
+(the message differs and is not reproduced), an unknown argument type refuses,
+and an argument count the table does not model refuses.
+
+An unknown method on a container is stage-0's `E-CALL-116` at the call, and it
+is reproduced: `unknown method nope on type Vec<i32>` agrees byte for byte.
+That line is only attempted when the receiver is a plain name, since stage-0
+renders `recvWritten.Type()` and this slice has the short name only.
+
+Measured with `scripts/sema-corpus.py`, both sides rebuilt:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=691, refuse-parser=16, same=165
+         positives: same=106 diverge=0 refused=438
+         negatives: same=59 diverge=0 refused=269
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=678, refuse-parser=16, same=178
+         positives: same=118 diverge=0 refused=426
+         negatives: same=60 diverge=0 refused=268
+```
+
+Thirteen fixtures change class, all `refuse-analyzer -> same` (six `Vec`/rc,
+five `HashMap`, two `Set`), and the arm `a method call this slice does not
+model` goes from 44 to 11. `diverge` stays 0.
+
+The self-sema ratchet does **not** rise: `2 of 16 compiler sources complete`
+(`ast.kova`, `kinds.kova`), the same count as before, so the floor stays 2.
+The next refusal of `compiler/ast_selftest.kova` is `a struct field value this
+slice cannot type`: the field is `Vec[Type]` (short name resolved inside the
+module) while the value `Vec::new[ast::Type]()` renders `Vec<ast::Type>` - the
+same type under two spellings, which the slice compares as strings.
+
+`pkg/harness/sema_container_method_test.go` pins the three outcomes: modelled
+methods agree, an unknown method is E-CALL-116, and an ambiguous one refuses.
+### One type, two spellings
+
+The self-sema ratchet stopped at `a struct field value this slice cannot
+type`: a field declared `Vec[Type]` - resolved inside module `ast`, so the name
+is short - received a value of `Vec<ast::Type>`, resolved in the importing file.
+That is one declaration under two spellings, compared as strings.
+
+`ty_same(a, da, b, db)` now compares structurally: the head, then every
+argument recursively (each side through its own `Decls`), and a leaf by the
+declaration it names. A short name against a module-qualified one is equal only
+when that module declares the item and the short name does not mean another
+module's declaration; two qualified names compare the module files they
+resolve to. `assign_verdict` (and the two-context `assign_verdict_ctx` the
+struct-field check uses, passing the declaring module's `Decls` for the field
+side) decide assignability with it. A qualified struct literal now carries its
+qualified spelling as its type, and a field access resolves a qualified owner
+through the module tree, so the identity is available at both ends.
+
+The three comparisons `pkg/harness/sema_type_identity_test.go` pins:
+
+```
+Vec[Item]      (field, in ast)  vs  Vec<ast::Item>  (value, in main)  -> equal, accepted
+T              (field, in a)    vs  b::T            (value, in main)  -> not equal, refused
+Vec[Item]      (field, in ast)  vs  Vec<i32>        (value, in main)  -> not equal, refused
+```
+
+The corpus is unchanged (no fixture was waiting on this pair alone):
+
+```
+classification: refuse-analyzer=678, refuse-parser=16, same=178
+positives: same=118 diverge=0 refused=426
+negatives: same=60 diverge=0 refused=268
+```
+
+The self-sema ratchet does **not** rise: `2 of 16 compiler sources complete`
+(`ast.kova`, `kinds.kova`), so the floor stays 2. The next refusal of
+`compiler/ast_selftest.kova` is `a return value at a declared named type this
+slice cannot compare` - the named-return boundary refuses instead of comparing
+an enum-variant constructor call.
