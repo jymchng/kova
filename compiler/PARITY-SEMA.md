@@ -3029,3 +3029,50 @@ the same count as before this change (the two complete ones are `ast.kova` and
 stops at the next arm, `a call through a qualified name or a type-argument
 list` (`ast::Expr::Ident(n)`, `Vec::new[ast::Type]()`). The floor stays 2,
 because the rule is to raise it only when a file completes.
+### A builtin container constructor (`Vec::new[T]()`)
+
+The measured construct: the first refusal in `compiler/ast_selftest.kova` was
+`Vec::new[String]()` at line 27 - a call through a qualified name with a
+written type-argument list. `walk_call` refused every multi-segment callee that
+was not an enum variant or a module-bound import, and `call_ty` had no type for
+it, so the annotated `let path: Vec[String] = Vec::new[String]()` would have
+refused at the binding even if the call itself had been walked.
+
+The slice now models exactly the constructors stage-0 has
+(`pkg/sema/checker_calls.go`): `Vec::new[T]()`, `Set::new[T]()` and
+`HashMap::new[K, V]()`. The written type arguments are resolved and the call is
+typed as the container, rendered the way `resolve_type` renders it
+(`Vec<String>`), so the annotation and the initialiser agree. `Option::new` and
+`Result::new` are deliberately *not* in the list - stage-0 answers them with
+`E-CALL-114 unknown function new`, and accepting them would be a silent accept.
+A container constructor without type arguments, with the wrong arity, or with a
+value argument still refuses by name.
+
+Measured with `scripts/sema-corpus.py`, both sides rebuilt:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=691, refuse-parser=16, same=165
+         positives: same=106 diverge=0 refused=438
+         negatives: same=59 diverge=0 refused=269
+         arm `a call through a qualified name or a type-argument list`: 89
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=691, refuse-parser=16, same=165
+         positives: same=106 diverge=0 refused=438
+         negatives: same=59 diverge=0 refused=269
+         arm `a call through a qualified name or a type-argument list`: 55
+```
+
+No fixture changes class (`same` does not increase): the 34 that moved past the
+arm meet another unmodelled construct immediately - a method call, a return
+value, a field access - so modelling one call shape only moves the refusal one
+arm deeper in a program that uses many.
+
+The self-sema ratchet does **not** rise either: `2 of 16 compiler sources
+complete` (`ast.kova` and `kinds.kova`), the same count as before. The next
+refusal of `compiler/ast_selftest.kova` is `a method call this slice does not
+model` - `path.push(name)` at line 28 - and the floor stays 2, because the rule
+is to raise it only when a file completes.
+
+`pkg/harness/sema_container_new_test.go` pins the three modelled constructors
+against stage-0.
