@@ -2112,3 +2112,56 @@ permitted to differ, 777 refused by the analyzer, 23 refused by the parser,
 `pkg/harness/sema_field_test.go` pins both directions: a struct field read by
 value and through a reference analyzes clean on both sides, and a field the
 struct does not declare refuses with the arm named and no block on stdout.
+### An `if` expression
+
+`if` in value position was a blanket refusal in `walk_expr`, and `ty_of_expr`
+had no arm for it at all, so a program as ordinary as
+`let x: i32 = if c { 1 } else { 2 }` stopped at its first if.
+
+The slice now models it as the statement form plus a result type:
+
+* the condition is walked, and checked with stage-0's own rule: its type must
+  be `bool`, and a non-bool one is `E-TYPE-021` at the condition's span -
+  `if condition must be bool, got i32`. A condition whose type the slice
+  cannot see refuses rather than being assumed bool.
+* both branches are walked as blocks in their own scope (the `if` statement's
+  rule); `if_expr_ty` joins the branches' trailing values with stage-0's
+  arm-result join when both are one type this slice can render, and refuses
+  (`an `if` expression whose branch types the slice cannot join`) when the
+  join is not decidable - a mismatch is stage-0's `E-TYPE-023`, which this slice
+  does not reproduce.
+* an `else`-less `if` refuses by name (`an `if` expression without an `else``).
+  stage-0 types it as `()` and only rejects it where the value is consumed
+  (`cannot assign () to i32` for an annotated binding), but the slice cannot
+  tell a consumed value from a discarded one at the expression, and `()` is a
+  pair its assignment matrix accepts - so refusing is the only outcome that
+  cannot become a silent accept.
+
+Measured with `scripts/sema-corpus.py`, both sides rebuilt:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=730, refuse-parser=17, same=125
+         positives: same=80 diverge=0 refused=464
+         negatives: same=45 diverge=0 refused=283
+         arm `an `if` expression`: 3 pos, 2 neg
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=729, refuse-parser=17, same=126
+         positives: same=81 diverge=0 refused=463
+         negatives: same=45 diverge=0 refused=283
+         arm `an `if` expression`: 0
+         arm `an `if` expression whose branch types the slice cannot join`: 2
+         arm `an `if` expression without an `else``: 1
+```
+
+The 5 fixtures are accounted for: 1 becomes `same`
+(`tests/integration/test_if_value_int.kova`), 1 stops at an array literal, 2
+at the branch join (`test_if_value_literal_fit.kova`, where stage-0 reports the
+literal-fit `E-TYPE-001` at a branch literal, and
+`tests/acceptance/ergonomics_expression_control_flow/main.kova`), and 1 at the
+`else`-less rule (`test_if_value_no_else.kova`). Exactly one fixture changes
+class, in the direction the contract wants, and nothing moves to `diverge`.
+
+`pkg/harness/sema_if_expr_test.go` pins all three outcomes against stage-0: a
+plain value if prints the empty body, `if 1 { 2 } else { 3 }` prints stage-0's
+one `E-TYPE-021` line, and the `else`-less value if refuses naming the arm.
