@@ -2199,6 +2199,22 @@ as does a filter it cannot type, a binding that is not a name, and a tuple
 comprehension whose arity rule goes beyond one unfiltered clause over a
 fixed-length array.
 
+### A `try` expression: the operand rule (measured)
+
+`ast::Expr::TryExpr` refused as `a `try` expression` - 2 fixtures at
+`5e41683`, both stage-0 rejects. `walk_try` now walks and types the operand the
+way `checker_exprs.go`'s `TryExpr` case does, and reproduces the one rule it can
+decide: an operand whose type is known and is not a `Result<T, E>` is
+`E-TYPE-002` at the whole `e?`, with stage-0's message
+(`? operator requires a Result<T, E> value, got i32`).
+
+The rules past that point - which enclosing `catch` clause an error type
+transfers to, and whether the function's declared `Result<_, E2>` accepts that
+error type - compare trait-level types this slice does not model. A `Result`
+operand therefore refuses by name
+(`a `?` on a Result, whose error transfer this slice cannot decide`), as does
+an operand the slice cannot type.
+
 Measured on the corpus, both sides rebuilt from the tree:
 
 ```
@@ -2325,6 +2341,11 @@ value this slice cannot type (1). `diverge` stays 0.
          positives: same=45 diverge=0 refused=499
          negatives: same=29 diverge=0 refused=299
          struct-attribute arm: 24 (18 of them `@derive`)
+
+         classification: refuse-analyzer=781, refuse-parser=17, same=74
+         positives: same=45 diverge=0 refused=499
+         negatives: same=29 diverge=0 refused=299
+         arm `a `try` expression`: 2 neg
 after    corpus=872 (stage-0 accepts 544, rejects 328)
          classification: refuse-analyzer=781, refuse-parser=17, same=74
          positives: same=45 diverge=0 refused=499
@@ -2384,6 +2405,17 @@ rather than by more. `diverge` stays 0.
 `pkg/harness/sema_comprehension_test.go` pins the accepting shapes (over a
 string, with and without a filter), the non-iterable domain and the non-bool
 filter, byte for byte against stage-0.
+
+         arm `a `try` expression`: 0
+```
+
+`same` does **not** increase, and the reason is measured: both fixtures go on
+to a call to a type or variant constructor (`Ok(10)?` and `return Ok(v)`), so
+neither can become byte-identical from this change alone - the `E-TYPE-002` line
+they now produce is discarded when the file refuses later. `diverge` stays 0.
+
+`pkg/harness/sema_try_test.go` pins the decidable case byte for byte against
+stage-0 (an `i32` operand), including the span that ends at the next token.
 
 The sweep:
 
@@ -2612,5 +2644,9 @@ byte-identical to stage-0, and a definition with a call is refused at the call.
 
 whole-corpus MODE sema: 75 of 872 fixtures byte-identical to stage-0, 0
 permitted to differ, 780 refused by the analyzer, 17 refused by the parser
+ok  github.com/kova/kova-compiler/pkg/harness
+```
+
+permitted to differ, 781 refused by the analyzer, 17 refused by the parser
 ok  github.com/kova/kova-compiler/pkg/harness
 ```
