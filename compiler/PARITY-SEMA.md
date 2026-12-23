@@ -1621,3 +1621,50 @@ ok  github.com/kova/kova-compiler/pkg/harness 179.492s
 `pkg/harness/sema_impl_test.go` pins both directions: an inherent impl whose
 method the slice checks end to end prints stage-0's empty body, and a trait impl
 refuses with the arm named and no block on stdout.
+### An attribute on a function: decided, never ignored (measured)
+
+`walk_fn` refused every attributed function (`an attributed function`, 10
+fixtures: 5 stage-0 accepts, 5 rejects). An attribute is not one construct:
+pkg/sema/decorators.go decides each one in order - a builtin attribute
+(pkg/meta.IsBuiltinAttr), an `@annotation` type's name and a macro's name are
+not decorators; a namespaced name is one only when it resolves to an impl
+method; anything else is a decorator, and a decorator that resolves to no
+function is `E-DEC-UNKNOWN`.
+
+The slice decides the last case and refuses the rest by name. `@nope` on a
+function is reproduced byte for byte from `ast::EDecUnknown` at the attribute's
+span, because the message names nothing the slice cannot see. A builtin
+attribute (`@func_macro`, `@inline`, ...) refuses as `a builtin attribute`, a
+resolved decorator (`@twice`, `@selfdec`) as `a decorator application` - the
+E-DEC-ARG, E-DEC-SIG and E-DEC-CYCLE rules behind it are not modelled - and a
+namespaced one as `a namespaced attribute`. The `@annotation`/macro guard is
+deliberate: an unknown name whose file declares a macro or an `@annotation` type
+refuses (`an annotation or macro attribute`) instead of printing an
+E-DEC-UNKNOWN stage-0 would not.
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=781, refuse-parser=17, same=74
+         positives: same=45 diverge=0 refused=499
+         negatives: same=29 diverge=0 refused=299
+         arm `an attributed function`: 5 pos + 5 neg = 10
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=780, refuse-parser=17, same=75
+         positives: same=45 diverge=0 refused=499
+         negatives: same=30 diverge=0 refused=298
+         arm `an attributed function`: 0
+```
+
+Nine of the ten move to `a builtin attribute` (6), `a decorator application`
+(2) and `a namespaced attribute` (1); the tenth, `test_decorator_unknown.kova`,
+now agrees with stage-0 - the one case the slice can decide, and the `same`
+74 -> 75. `diverge` stays 0. `pkg/harness/sema_attr_test.go` pins both
+directions: the E-DEC-UNKNOWN line equal to stage-0's, and `@inline` refused by
+name.
+
+```
+whole-corpus MODE sema: 75 of 872 fixtures byte-identical to stage-0, 0
+permitted to differ, 780 refused by the analyzer, 17 refused by the parser,
+2m52.406s; every listed name still diverges
+ok  github.com/kova/kova-compiler/pkg/harness 179.896s
+```
