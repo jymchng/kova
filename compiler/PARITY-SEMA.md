@@ -2918,3 +2918,343 @@ move: five of the seven iterate a range (`a range expression`) and two iterate a
 
 `pkg/harness/sema_for_test.go` pins the accepting program and the two refusals
 that replaced the statement arm.
+### Unpack bindings: `let (a, b) = t` binds each tuple member
+
+`bind_pattern` handled a plain identifier only, so a tuple pattern refused
+("this pattern") and a destructuring `let` was never analysed past its own line
+- the arm held 11 fixtures at `96be078` (5 stage-0 accepts, 6 rejects).
+
+The rule is pkg/sema's (`checker_unpack.go` `collectUnpackBindings`): the
+initialiser's tuple type decides each member, a nested tuple pattern applies the
+same rule to a member, `_` discards a member and binds nothing, and an arity
+that cannot hold or a value that is not a tuple is `E-UNPACK-ARITY` at the
+pattern. Two recovery rules matter as much as the happy path, and both were
+measured rather than assumed: after a rejected pattern stage-0 binds
+placeholders for the names it wrote (so `test_unpack_arity.kova` reports one
+error, not the arity error plus `undefined name a`), and one name may be bound
+once per pattern (`E-UNPACK-DUP`, with the first binding's position in the
+message - `test_unpack_dup.kova`). A rest pattern (`..` or `..name`) stays a
+refusal by name.
+
+Measured on the corpus, both sides rebuilt:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=730, refuse-parser=17, same=125
+         positives: same=80 diverge=0 refused=464
+         negatives: same=45 diverge=0 refused=283
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=728, refuse-parser=17, same=127
+         positives: same=80 diverge=0 refused=464
+         negatives: same=47 diverge=0 refused=281
+```
+
+The `this pattern` arm falls 5 pos + 6 neg -> 4 pos + 4 neg. Two fixtures agree
+(`test_unpack_arity`, `test_unpack_dup`) and `test_unpack_wildcard` moves one
+step deeper (`an array literal`). `diverge` is 0 before and after; the first
+draft of this rule measured 2 (the arity fixture's cascade and the missing
+duplicate check), which is why both recovery rules are part of it.
+
+### Rest patterns in a binding: `let [first, ..rest] = xs` and `let (a, ..) = t`
+
+`bind_pattern` bound tuple members but refused every `..`: a tuple pattern with a
+rest was "an unpack binding with a rest pattern", and an array pattern was
+"this pattern". Both are pkg/sema's `collectUnpackBindings`:
+
+* in a **tuple**, `..` binds no name at all - stage-0 rejects `..name` there
+  with `E-UNPACK-REST` ("the remaining fields may have different types, so bind
+  them by position, or use a sequence pattern") and the parser refuses the name
+  before sema - it only ignores the members the pattern does not name. A sub
+  written after the rest binds one of the trailing members (stage-0's
+  `RestFieldIndex`), and `restArityOK` is its `nSubs-1` formula.
+* in an **array**, a fixed array's length decides the arity, while a slice or a
+  `Vec` has no compile-time length: it needs a rest, the rest must be last, and
+  the rest binds a `&[T]` view. `[a, b]` over a slice is `E-UNPACK-REST`, and
+  `[..tail, last]` too; `[a, b]` over a 3-array is `E-UNPACK-ARITY`.
+
+Measured on the merged tree (main `74fd578` plus the unpack binding of
+`card-265-unpack`), both sides rebuilt, before and after this rule:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=692, refuse-parser=17, same=163
+         positives: same=103 diverge=0 refused=441
+         negatives: same=60 diverge=0 refused=268
+         arm `this pattern`: 6 pos + 8 neg
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=690, refuse-parser=17, same=165
+         positives: same=104 diverge=0 refused=440
+         negatives: same=61 diverge=0 refused=267
+         arm `this pattern`: 5 pos + 7 neg
+```
+
+Two fixtures moved from refused to agreeing:
+`tests/integration/test_unpack_array_rest.kova` and
+`tests/integration/test_unpack_slice_no_rest.kova`. `diverge` is 0 before and
+after. The remaining `this pattern` fixtures are struct patterns, or-patterns
+and other pattern forms, not rest patterns.
+
+### The rest of the `this pattern` arm, grouped
+
+After the struct pattern of a `let` binding is bound (this landing), the arm
+holds 8 fixtures: 3 stage-0 accepts and 5 rejects. Every one refuses with the
+same message -
+`kfront: the analyzer does not cover this pattern; see compiler/PARITY-SEMA.md`
+(exit 2) - from one of the two generic arms (`bind_match_pattern` for a `match`
+arm, `bind_pattern` for a `let`), so the grouping is by the pattern shape that
+reaches it, read off the fixture:
+
+| group | fixtures | shape | generic arm |
+| --- | --- | --- | --- |
+| sequence pattern in a `match` arm | `ergonomics_structural_pattern_matching` (accept), `test_match_sequence_patterns` (accept), `test_match_sequence_arity` (reject) | `[a, b, ..rest] => ..` | `bind_match_pattern` (ArrayPattern) |
+| or-pattern in a `match` arm | `test_match_or_patterns` (accept), `test_match_or_divergent_bindings` (reject) | `(0, y) \| (y, 0) => y`, `(a, b) \| (c, d) => ..` | `bind_match_pattern` (OrPattern) |
+| enum pattern in a `match` arm | `test_type_alias_not_enum` (reject) | `Shape::Circle(r) => ..` | `bind_match_pattern` (EnumPattern) |
+| enum pattern from `if let` | `test_if_let_pattern_mismatch` (reject) | `if let Some(v) = 5 {` | `bind_match_pattern` (EnumPattern) |
+| literal pattern in a `let` | `test_unpack_refutable` (reject) | `let 1 = x` | `bind_pattern` (LitPattern) |
+
+Why `same` cannot increase for these, per group: each needs a capability this
+slice does not model, and modelling the shape without its rule would turn a
+clean refusal into a silent accept. Or-patterns need binding unification across
+alternatives (`E-PAT-OR` is what `test_match_or_divergent_bindings` pins);
+sequence patterns in an arm need a run-time length test and element binding
+over an array, a slice or a `Vec` (`E-UNPACK-ARITY` is what
+`test_match_sequence_arity` pins); enum patterns need the scrutinee's payload
+typing (`E-ENUM-012`, and `E-CALL-053` for the `if let` spelling); and a literal
+pattern in a `let` needs the irrefutability rule (`E-TYPE-001`).
+
+Measured on this merged tree (main plus the unpack/rest bindings), both sides
+rebuilt:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=690, refuse-parser=16, same=166
+         positives: same=104 diverge=0 refused=440
+         negatives: same=62 diverge=0 refused=266
+         arm `this pattern`: 5 pos + 7 neg
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=687, refuse-parser=16, same=169
+         positives: same=105 diverge=0 refused=439
+         negatives: same=64 diverge=0 refused=264
+         arm `this pattern`: 3 pos + 5 neg
+```
+
+The implemented group is the struct pattern in a `let` binding
+(`checker_unpack.go`, StructPattern): each named field binds against its
+declared type, an unknown field is `E-UNPACK-FIELD` at the field, and a field
+omitted without `..` is `E-UNPACK-FIELD` at the pattern. Three fixtures moved
+from refused to agreeing - `test_unpack_struct`, `test_unpack_field` and
+`test_unpack_fields_omitted` - and `test_unpack_wildcard` moved one step
+deeper (`an assignment to a place this slice cannot resolve`). `diverge` is 0
+before and after.
+
+### An enum pattern in a `match` arm
+
+`bind_match_pattern` refused `Shape::Circle(r)` as `this pattern`. The rule is
+pkg/sema's (the `EnumPattern` case of `checkPattern` plus
+`resolveEnumScrutinee`): a variant's payload fields bind by position, a unit
+variant binds nothing, a pattern whose enum is not the scrutinee's type is
+`E-ENUM-012` at the pattern (stage-0 reports it and keeps checking, so the arm
+body's use of the unbound payload name is reported too), an unknown variant is
+`E-CALL-083` and a wrong sub-pattern count `E-CALL-085`, both at the pattern.
+
+What the corpus can reach today is the enum-vs-scrutinee half: a `match` whose
+scrutinee *is* a file-declared enum refuses earlier, at the scrutinee rule
+(`a `match` whose exhaustiveness this slice cannot decide`), before any arm
+pattern is bound. The binding half is implemented, and this measurement is why
+it cannot be exercised by a fixture yet - recorded rather than hidden.
+
+Measured on this merged tree, both sides rebuilt:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=687, refuse-parser=16, same=169
+         positives: same=105 diverge=0 refused=439
+         negatives: same=64 diverge=0 refused=264
+         arm `this pattern`: 3 pos + 5 neg
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=686, refuse-parser=16, same=170
+         positives: same=105 diverge=0 refused=439
+         negatives: same=65 diverge=0 refused=263
+         arm `this pattern`: 3 pos + 3 neg
+```
+
+One fixture agrees (`test_type_alias_not_enum`, whose scrutinee is an `i32`
+alias and whose enum patterns are `E-ENUM-012`), and
+`test_if_let_pattern_mismatch` moves from `this pattern` to `an enum pattern for
+a type this slice cannot resolve` (its `Some` is the builtin `Option` variant,
+which this slice does not model). `diverge` is 0 before and after.
+
+### An or-pattern in a `match` arm
+
+`bind_match_pattern` bound every alternative of `(0, y) | (y, 0)` into one scope
+and refused if any name was added (`an or-pattern that binds a name`). The rule
+is pkg/sema's `unifyOrAlternatives` (`checker_pattern_structural.go`): each
+alternative binds in its own scope, and the arm body sees the names every
+alternative binds, at the first alternative's types. A disagreement is
+`E-PAT-OR`, whose message describes both alternatives' bindings, so it is
+reproduced rather than approximated. A single-alternative or-pattern is the
+pattern itself. The tuple patterns the alternatives are usually made of landed
+with it (`checkTuplePattern`'s `E-CALL-106`/`107`/`108`).
+
+Two details are part of the rule because the measurement found them. The
+alternative number is the one stage-0 prints (the second alternative is
+"alternative 2"), and the diagnostic is printed **once**: `match_ty` also binds
+an arm's pattern to compute the arm's value type, so `bind_match_pattern` takes a
+`report` flag and `match_ty`'s pass is quiet - it answers unknown, never a
+diagnostic, exactly as its own docstring promises. Without that, an or-pattern in
+an expression `match` printed the same `E-PAT-OR` twice.
+
+Measured on this merged tree, both sides rebuilt:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=686, refuse-parser=16, same=170
+         positives: same=105 diverge=0 refused=439
+         negatives: same=65 diverge=0 refused=263
+         arm `this pattern`: 3 pos + 3 neg
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=685, refuse-parser=16, same=171
+         positives: same=105 diverge=0 refused=439
+         negatives: same=66 diverge=0 refused=262
+         arm `this pattern`: 3 pos + 2 neg
+```
+
+`test_match_or_divergent_bindings` now agrees (its `E-PAT-OR` is byte-identical),
+and `test_match_or_patterns` still refuses: its or-pattern alternatives are
+struct patterns, which is a different arm. `diverge` is 0 before and after.
+
+### Struct and sequence patterns as or-pattern alternatives
+
+Unifying or-patterns left `test_match_or_patterns` refusing: one alternative
+was a struct pattern (`Reply { status: 500, body }`), and the arm binder had no
+rule for struct or sequence patterns. Both bind in an arm now:
+
+* a **struct pattern** binds each named field against its declared type. The
+  rejects are pkg/sema's StructPattern arm of `checkPattern`: an unknown field
+  is `E-UNPACK-FIELD` at the field, a short pattern without `..` is
+  `E-CALL-102`, a long one with `..` is `E-CALL-103`, both at the pattern.
+* a **sequence pattern** binds each element against the sequence's element
+  type and a `..name` rest as a `&[T]` view. An arm is refutable, so the arity
+  is normally the run-time length test; a fixed array's static length is a
+  compile-time fact, so an impossible arity is `E-UNPACK-ARITY` (the message
+  says the arm can never match).
+
+Measured on this merged tree, both sides rebuilt:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=685, refuse-parser=16, same=171
+         positives: same=105 diverge=0 refused=439
+         negatives: same=66 diverge=0 refused=262
+         arm `this pattern`: 3 pos + 2 neg
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=685, refuse-parser=16, same=171
+         positives: same=105 diverge=0 refused=439
+         negatives: same=66 diverge=0 refused=262
+         arm `this pattern`: 1 neg
+```
+
+The arm falls from 5 to 1 (only `test_unpack_refutable`'s literal `let`
+pattern remains), `diverge` is 0, and **`same` does not increase**: the four
+fixtures that leave the arm stop at other unmodelled rules -
+`test_match_or_patterns` and `ergonomics_structural_pattern_matching` at
+`a cast whose source type the slice cannot see`, `test_match_sequence_patterns`
+and `test_match_sequence_arity` at `a match arm whose result type the slice
+cannot see`. Each is its own arm, so the count cannot move until one of them
+lands; the shrink is recorded here rather than presented as parity.
+
+### A match arm's result type: the rejected arm does not constrain the join
+
+The arm-result machinery already existed (`block_value_ty` takes a block's
+trailing expression type, `join_arm_ty` joins the arms, and `match_ty` carries
+the join to the enclosing rule), and the card was written against the four
+fixtures #324 left at *a match arm whose result type the slice cannot see*.
+What was missing is the piece stage-0 spells `WildPat{Rejected: true}`: an arm
+whose pattern was rejected still has its body walked, but it constrains no
+result type. This slice kept the arm's body type, so a rejected `[a, b]` arm
+(whose placeholders are `()`) made the join `() vs i32` fail and turned the one
+real diagnostic - the sequence arity - into an arm-result refusal.
+
+`bind_match_pattern` now records that it rejected a pattern (a static flag,
+reset per arm), and both `walk_match` and `match_ty` type such an arm as never,
+which the join skips.
+
+Measured on this merged tree, both sides rebuilt:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=685, refuse-parser=16, same=171
+         positives: same=105 diverge=0 refused=439
+         negatives: same=66 diverge=0 refused=262
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=684, refuse-parser=16, same=172
+         positives: same=105 diverge=0 refused=439
+         negatives: same=67 diverge=0 refused=261
+```
+
+`test_match_sequence_arity` now agrees: stage-0 prints only the arity error,
+and so does the driver. `diverge` is 0.
+
+The other three fixtures #324 named are still refused for rules of their own:
+`test_match_or_patterns` and `ergonomics_structural_pattern_matching` at
+`a cast whose source type the slice cannot see`, and
+`test_match_sequence_patterns` at an arm body whose arithmetic mixes `i32` and
+`usize` (`a * 100 + b + len(rest)`), which `binary_ty` cannot type. The two
+`test_match_arm_*_value` and `test_match_arm_type_mismatch` fixtures are still
+refused at `match arms whose result types differ` rather than printing
+stage-0's `E-MATCH-001`/`002`: that message is a rule this slice does not
+model.
+
+### A cast's source type, and the element types an index hands back
+
+The cast rule already refused by name when its source type was unknown
+(`a cast whose source type the slice cannot see`), so the fixtures stopped there
+whenever the source was a call the slice could not type or an index into a
+sequence. Two expression rules were the gap:
+
+* `call_ty` answered only for functions declared in the file. `len(..)` and
+  `byte_len(..)` are builtins whose result type is fixed by stage-0's own rule
+  (`usize` for `len`, `i64` for the byte counter), so they are answered instead
+  of left unknown - and only those two; any other builtin stays unknown rather
+  than being guessed.
+* `index_ty` knew an array or slice was indexable but returned an unknown for
+  its element. The sequence's element type is in its rendered name now, so the
+  index is that element (a string still indexes to `char`).
+
+With both, the cast's source is a real type for the shapes the card names
+(literal, name, call to a declared function, container index) and the existing
+`cast_verdict` decides the pair; a source still outside those rules refuses by
+name, never with a guessed type.
+
+Two rules behind this were measured rather than assumed, and both come from the
+same fixture family:
+
+* integer arithmetic promotes the way stage-0's `operandType` does - a lossless
+  common type when there is one (same signedness, wider wins), otherwise the
+  **left** operand's type. `i32 + i64` is `i64` (so assigning it to an `i32`
+  target is `E-TYPE-014`), while `i32 + usize` is `i32` (the std-shaped counter
+  the corpus writes assigns it back without a complaint);
+* an assignment to an integer target now reports `E-TYPE-014` when the value's
+  type is visible and does not fit - the same "cannot assign X to Y" the `let`
+  annotation prints. An invisible value is left alone; refusing it rejected
+  four programs stage-0 accepts.
+
+Measured on this merged tree, both sides rebuilt:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=684, refuse-parser=16, same=172
+         positives: same=105 diverge=0 refused=439
+         negatives: same=67 diverge=0 refused=261
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=672, refuse-parser=16, same=184
+         positives: same=114 diverge=0 refused=430
+         negatives: same=70 diverge=0 refused=258
+```
+
+Twelve fixtures moved from refused to agreeing, none backwards:
+`test_annotated_int_expr_literal_operand_mismatch` (and `_reversed`),
+`test_array_index_i32`, `test_array_literal_nested`, `test_assign_narrowing_int`,
+`test_declared_boundary_literals_ok`, `test_match_or_patterns`,
+`test_mixed_width_arith`, `test_rc_free_at_zero`, `test_return_int_coercion`,
+`test_string_index` and `test_string_index_out_of_range`. `diverge` is 0.
