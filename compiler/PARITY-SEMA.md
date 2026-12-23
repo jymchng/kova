@@ -3122,3 +3122,43 @@ after    corpus=872 (stage-0 accepts 544, rejects 328)
 `test_match_or_divergent_bindings` now agrees (its `E-PAT-OR` is byte-identical),
 and `test_match_or_patterns` still refuses: its or-pattern alternatives are
 struct patterns, which is a different arm. `diverge` is 0 before and after.
+
+### Struct and sequence patterns as or-pattern alternatives
+
+Unifying or-patterns left `test_match_or_patterns` refusing: one alternative
+was a struct pattern (`Reply { status: 500, body }`), and the arm binder had no
+rule for struct or sequence patterns. Both bind in an arm now:
+
+* a **struct pattern** binds each named field against its declared type. The
+  rejects are pkg/sema's StructPattern arm of `checkPattern`: an unknown field
+  is `E-UNPACK-FIELD` at the field, a short pattern without `..` is
+  `E-CALL-102`, a long one with `..` is `E-CALL-103`, both at the pattern.
+* a **sequence pattern** binds each element against the sequence's element
+  type and a `..name` rest as a `&[T]` view. An arm is refutable, so the arity
+  is normally the run-time length test; a fixed array's static length is a
+  compile-time fact, so an impossible arity is `E-UNPACK-ARITY` (the message
+  says the arm can never match).
+
+Measured on this merged tree, both sides rebuilt:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=685, refuse-parser=16, same=171
+         positives: same=105 diverge=0 refused=439
+         negatives: same=66 diverge=0 refused=262
+         arm `this pattern`: 3 pos + 2 neg
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=685, refuse-parser=16, same=171
+         positives: same=105 diverge=0 refused=439
+         negatives: same=66 diverge=0 refused=262
+         arm `this pattern`: 1 neg
+```
+
+The arm falls from 5 to 1 (only `test_unpack_refutable`'s literal `let`
+pattern remains), `diverge` is 0, and **`same` does not increase**: the four
+fixtures that leave the arm stop at other unmodelled rules -
+`test_match_or_patterns` and `ergonomics_structural_pattern_matching` at
+`a cast whose source type the slice cannot see`, `test_match_sequence_patterns`
+and `test_match_sequence_arity` at `a match arm whose result type the slice
+cannot see`. Each is its own arm, so the count cannot move until one of them
+lands; the shrink is recorded here rather than presented as parity.

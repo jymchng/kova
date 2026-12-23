@@ -5214,6 +5214,56 @@ fn unify_or(names: Scope, first: Scope, alt: Scope, ap: ast::Pattern,
     return out
 }
 
+// struct_field_names lists a struct's declared field names, in declaration
+// order, for the message that names them.
+fn struct_field_names(d: Decls, owner: &str) -> Vec[String] {
+    let mut out: Vec[String] = Vec::new[String]()
+    let mut i: i64 = 0
+    while i < d.fowner.len() {
+        let o = d.fowner.get(i)
+        if same(o[0..byte_len(o)], owner) {
+            let l = d.flabel.get(i)
+            let dot = last_dot(l[0..byte_len(l)])
+            out.push(l[dot + 1..byte_len(l)])
+        }
+        i = i + 1
+    }
+    return out
+}
+
+// last_dot is the index of the last '.' in a field label "Owner.field".
+fn last_dot(s: &str) -> i64 {
+    let mut i: i64 = byte_len(s) - 1
+    while i >= 0 {
+        if (byte_at(s, i) as i64) == 46 {
+            return i
+        }
+        i = i - 1
+    }
+    return -1
+}
+
+// bind_match_struct_placeholders binds the fields a rejected struct pattern
+// wrote, the way stage-0's defineStructPatternPlaceholders does, so the arm
+// body does not report each of them again as undefined.
+fn bind_match_struct_placeholders(n: ast::StructPattern, names: Scope,
+                                  d: Decls) -> Scope {
+    let mut out = names
+    let owner = n.path.get(0)
+    let mut i: i64 = 0
+    while i < n.fields.len() {
+        let f = n.fields.get(i)
+        let ft = field_type(d, owner, f.name[0..byte_len(f.name)])
+        let mut fty = ty_make(ty_unit, "()")
+        if ft.len() == 1 {
+            fty = resolve_type(ft.get(0), new_generics(), d, 1)
+        }
+        out = bind(out, f.name[0..byte_len(f.name)], fty)
+        i = i + 1
+    }
+    return out
+}
+
 fn bind_match_pattern(p: ast::Pattern, names: Scope, ty: Ty, fns: Fns,
                        d: Decls, report: i64) -> Scope {
     match p {
@@ -5388,6 +5438,135 @@ fn bind_match_pattern(p: ast::Pattern, names: Scope, ty: Ty, fns: Fns,
                 }
                 out = bind_match_pattern(n.subs.get(i), out, ft, fns, d, report)
                 i = i + 1
+            }
+            return out
+        }
+        ast::Pattern::StructPattern(n) => {
+            // pkg/sema's StructPattern arm of checkPattern: a field the type
+            // does not declare is E-UNPACK-FIELD at the field, a short
+            // pattern without `..` is E-CALL-102 and a long one with `..` is
+            // E-CALL-103, both at the pattern.
+            if n.path.len() != 1 {
+                refuse("a struct pattern for a module-qualified type")
+            }
+            let owner = n.path.get(0)
+            if decl_kind(d, owner[0..byte_len(owner)]) != dk_struct {
+                refuse("a struct pattern for a type this slice cannot resolve")
+            }
+            let mut i: i64 = 0
+            while i < n.fields.len() {
+                let f = n.fields.get(i)
+                if field_type(d, owner, f.name[0..byte_len(f.name)]).len() != 1 {
+                    if report == 1 {
+                        let mut m: String = "struct pattern "
+                        m = m + owner
+                        m = m + " names no field called `"
+                        m = m + f.name
+                        m = m + "`; its fields are "
+                        m = m + join_types(struct_field_names(d, owner))
+                        emit(ast::EUnpackField, f.span_, m)
+                    }
+                    return bind_match_struct_placeholders(n, names, d)
+                }
+                i = i + 1
+            }
+            if !n.has_rest && n.fields.len() != struct_field_count(d, owner) {
+                if report == 1 {
+                    let mut m: String = "struct pattern "
+                    m = m + owner
+                    m = m + " binds "
+                    m = m + itoa_len(n.fields.len() as i64)
+                    m = m + " field(s), but "
+                    m = m + owner
+                    m = m + " has "
+                    m = m + itoa_len(struct_field_count(d, owner))
+                    m = m + " (use `..` to ignore the rest)"
+                    emit(ast::ECall102, n.base.s, m)
+                }
+                return names
+            }
+            if n.has_rest && (n.fields.len() as i64) > struct_field_count(d, owner) {
+                if report == 1 {
+                    let mut m: String = "struct pattern "
+                    m = m + owner
+                    m = m + " binds "
+                    m = m + itoa_len(n.fields.len() as i64)
+                    m = m + " field(s), but "
+                    m = m + owner
+                    m = m + " has only "
+                    m = m + itoa_len(struct_field_count(d, owner))
+                    emit(ast::ECall103, n.base.s, m)
+                }
+                return names
+            }
+            let mut out = names
+            i = 0
+            while i < n.fields.len() {
+                let f = n.fields.get(i)
+                let ft = field_type(d, owner, f.name[0..byte_len(f.name)])
+                let fty = resolve_type(ft.get(0), new_generics(), d, 1)
+                if f.is_shorthand {
+                    out = bind(out, f.name[0..byte_len(f.name)], fty)
+                } else if f.sub.len() == 1 {
+                    out = bind_match_pattern(f.sub.get(0), out, fty, fns, d, report)
+                } else {
+                    refuse("a struct pattern field without a pattern")
+                }
+                i = i + 1
+            }
+            return out
+        }
+        ast::Pattern::ArrayPattern(n) => {
+            // pkg/sema's checkSeqPattern for an arm: an arm is refutable, so
+            // the arity is normally the run-time length test; a fixed array's
+            // length is a compile-time fact, so an impossible arity is still
+            // reported. The rest binds a `&[T]` view.
+            let sh = seq_shape(ty)
+            if sh.kind == 0 {
+                if report == 1 {
+                    let mut m: String = "array pattern requires an array, a slice or a `Vec`, but this is "
+                    m = m + ty_name(ty)
+                    emit(ast::EUnpackArity, n.base.s, m)
+                }
+                return names
+            }
+            if sh.kind == 1 {
+                if n.has_rest {
+                    if (n.subs.len() as i64) - 1 > sh.len {
+                        if report == 1 {
+                            let mut m: String = "sequence pattern binds "
+                            m = m + itoa_len((n.subs.len() as i64) - 1)
+                            m = m + " element(s) plus a rest, but the array has "
+                            m = m + itoa_len(sh.len)
+                            emit(ast::EUnpackArity, n.base.s, m)
+                        }
+                        return names
+                    }
+                } else if (n.subs.len() as i64) != sh.len {
+                    if report == 1 {
+                        let mut m: String = "sequence pattern binds "
+                        m = m + itoa_len(n.subs.len() as i64)
+                        m = m + " element(s), but the array has "
+                        m = m + itoa_len(sh.len)
+                        m = m + ": this arm can never match (write `..` to ignore the element(s) it does not name)"
+                        emit(ast::EUnpackArity, n.base.s, m)
+                    }
+                    return names
+                }
+            }
+            let elem = ty_from_rendered(sh.elem[0..byte_len(sh.elem)])
+            let mut out = names
+            let mut i: i64 = 0
+            while i < n.subs.len() {
+                out = bind_match_pattern(n.subs.get(i), out, elem, fns, d, report)
+                i = i + 1
+            }
+            if n.has_rest && byte_len(n.rest_name) > 0 {
+                let mut rn: String = "&["
+                rn = rn + sh.elem
+                rn = rn + "]"
+                out = bind(out, n.rest_name,
+                           ty_from_rendered(rn[0..byte_len(rn)]))
             }
             return out
         }
