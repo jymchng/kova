@@ -3076,3 +3076,62 @@ is to raise it only when a file completes.
 
 `pkg/harness/sema_container_new_test.go` pins the three modelled constructors
 against stage-0.
+### A method call on a builtin container
+
+`method_result` knew String methods and two generic fallbacks, so
+`path.push(name)` on a `Vec<String>` refused as `a method call this slice does
+not model` - the self-sema ratchet's stop in `compiler/ast_selftest.kova`.
+
+Stage-0's dispatch for the five builtin containers is a per-container
+`switch v.Method` in `pkg/sema/checker_calls.go`, and `cmd/semagen` now
+transcribes it into `sema_names`' `vec_method`, `hashmap_method`, `set_method`,
+`option_method` and `result_method`. Each entry is a *result marker* - `unit`,
+`usize`, `bool`, `i64`, `string`, `elem`, `value`, `option-elem` - or
+`ambiguous` for a method stage-0 declares whose result one spelling cannot
+state (a closure's return type, two return shapes in one case). The Kova side
+(`container_of`, `container_arg`, `container_marker_ty`) renders a marker
+against the receiver's own element types, read out of its name (`Vec<String>`,
+`HashMap<i32, bool>`). An `ambiguous` method refuses by name.
+
+The parameter half is a signature table in `compiler/sema.kova`
+(`container_param_count`/`container_param_ty`), transcribed from the same Go
+cases rather than generated: stage-0's if-chain has no declarative signature
+to extract, and the first version that answered `HashMap.insert` without
+checking its argument turned `test_hashmap_key_type_mismatch.kova` into a
+silent accept. With the check, a `HashMap`/`Set` argument of the wrong type
+reproduces stage-0's `E-CALL-112` line byte for byte, a `Vec` argument stays
+lenient (stage-0 only coerces there), an `Option`/`Result` mismatch refuses
+(the message differs and is not reproduced), an unknown argument type refuses,
+and an argument count the table does not model refuses.
+
+An unknown method on a container is stage-0's `E-CALL-116` at the call, and it
+is reproduced: `unknown method nope on type Vec<i32>` agrees byte for byte.
+That line is only attempted when the receiver is a plain name, since stage-0
+renders `recvWritten.Type()` and this slice has the short name only.
+
+Measured with `scripts/sema-corpus.py`, both sides rebuilt:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=691, refuse-parser=16, same=165
+         positives: same=106 diverge=0 refused=438
+         negatives: same=59 diverge=0 refused=269
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=678, refuse-parser=16, same=178
+         positives: same=118 diverge=0 refused=426
+         negatives: same=60 diverge=0 refused=268
+```
+
+Thirteen fixtures change class, all `refuse-analyzer -> same` (six `Vec`/rc,
+five `HashMap`, two `Set`), and the arm `a method call this slice does not
+model` goes from 44 to 11. `diverge` stays 0.
+
+The self-sema ratchet does **not** rise: `2 of 16 compiler sources complete`
+(`ast.kova`, `kinds.kova`), the same count as before, so the floor stays 2.
+The next refusal of `compiler/ast_selftest.kova` is `a struct field value this
+slice cannot type`: the field is `Vec[Type]` (short name resolved inside the
+module) while the value `Vec::new[ast::Type]()` renders `Vec<ast::Type>` - the
+same type under two spellings, which the slice compares as strings.
+
+`pkg/harness/sema_container_method_test.go` pins the three outcomes: modelled
+methods agree, an unknown method is E-CALL-116, and an ambiguous one refuses.
