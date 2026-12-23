@@ -299,6 +299,24 @@ after                162        0              693             17
 The arm is 3 -> 1 and `a reference expression` is 9 -> 10: the slice fixture is
 the one left, and the composite-mismatch fixture now stops at `&y`.
 
+The reference-expression landing is measured the same way:
+
+```
+                    same  diverge  refuse-analyzer  refuse-parser
+before               163        0              693             16
+after                166        0              690             16
+```
+
+`a reference expression` held 10 fixtures and holds 0. Three now agree byte for
+byte (`test_index_ref_non_indexable.kova`, `test_ref_multiple_shared_ok.kova`,
+`test_ref_mut_in_nested_block.kova`); the other seven move on to the next rule
+(an annotated binding initialiser, an f-string format spec, a field access, a
+method call, a call argument), so no other count moved. `&e`/`&mut e` has the
+type `&T`/`&mut T` for e's type, which is the spelling a written reference
+resolves to: a shared reborrow at a `&T` parameter agrees, a reference at a
+value parameter is stage-0's `E-CALL-112` mismatch, and `&mut T` at `&T` is a
+coercion this slice does not model, so it refuses by name.
+
 So the analyzer covers name resolution, the literal and builtin shape rules, the
 string-operand operator rules (`E-TYPE-007/009/010/012`), the compound
 assignment rule (`E-TYPE-044`), the constructor's ambiguity rule (`E-CTOR-002`),

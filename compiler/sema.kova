@@ -1826,6 +1826,23 @@ fn ty_of_expr(e: ast::Expr, sc: Scope, fns: Fns, d: Decls) -> Ty {
         ast::Expr::SliceExpr(n) => {
             return slice_ty(n, sc, fns, false, d)
         }
+        ast::Expr::RefExpr(n) => {
+            // `&e` / `&mut e` is a reference to e's type, the same spelling
+            // resolve_type gives a written `&T` / `&mut T`.
+            if n.inner.len() != 1 {
+                return ty_none()
+            }
+            let it = ty_of_expr(n.inner.get(0), sc, fns, d)
+            if it.cls == ty_unknown {
+                return ty_none()
+            }
+            let mut s: String = "&"
+            if n.is_mut {
+                s = s + "mut "
+            }
+            s = s + ty_name(it)
+            return ty_make(ty_other, s)
+        }
         _ => {
             return ty_none()
         }
@@ -4351,7 +4368,10 @@ fn walk_expr(e: ast::Expr, names: Scope, fns: Fns, d: Decls, ret: i64) {
             walk_array(n, names, fns, d, ret)
         }
         ast::Expr::RefExpr(n) => {
-            refuse("a reference expression")
+            if n.inner.len() != 1 {
+                refuse("a reference without an operand")
+            }
+            walk_expr(n.inner.get(0), names, fns, d, ret)
         }
         ast::Expr::DerefExpr(n) => {
             refuse("a dereference")
