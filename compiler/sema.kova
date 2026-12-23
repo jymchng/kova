@@ -672,6 +672,7 @@ fn index_ty(recv: Ty, idx: Ty) -> Ty {
 const dk_struct: i64 = 1
 const dk_enum: i64 = 2
 const dk_alias: i64 = 3
+const dk_trait: i64 = 4
 
 struct Decls {
     names: Vec[String],
@@ -887,6 +888,65 @@ fn join_types(parts: Vec[String]) -> String {
     return s
 }
 
+// resolve_dyn_type resolves `dyn Trait` - a trait object - to the type stage-0
+// prints for it, `dyn <Trait>`, or refuses the spellings this slice cannot
+// decide.
+//
+// stage-0 looks the trait up by the LAST path segment, program-wide
+// (pkg/sema/checker_types.go), so `dyn Shape` and `dyn shape::Shape` name the
+// same trait object; a name it does not find is E-TYPE-038 "unknown trait %s
+// for dyn" at the type. This slice knows the traits a file declares
+// (`Decls.trnames`) and the traits a module file declares, but not a trait that
+// reached the file through a `use` - the import bindings are walked after the
+// declaration types are resolved - so it resolves the two spellings it can see
+// and refuses the rest rather than printing E-TYPE-038 for an imported trait
+// stage-0 resolves.
+//
+// Object safety (E-TRAIT-OBJECT) and associated types (E-ASSOC-OBJECT) are not
+// modelled, and both are excluded at the declaration instead: a generic trait
+// method and an associated type in a trait are refused by decl_add_trait, so a
+// trait this slice accepted cannot reach either diagnostic through `dyn`.
+fn resolve_dyn_type(n: ast::NamedType, d: Decls) -> Ty {
+    if n.path.len() < 2 {
+        refuse("a `dyn` type without a trait name")
+    }
+    if n.args.len() > 0 {
+        // `dyn Fn(i32) -> i32` is a function trait, whose call rules are their
+        // own slice.
+        refuse("a `dyn` type with type arguments")
+    }
+    let tn = n.path.get(n.path.len() - 1)
+    let mut nm: String = "dyn "
+    nm = nm + tn
+    if n.path.len() == 2 {
+        if str_in(d.trnames, tn[0..byte_len(tn)]) {
+            return ty_make(ty_named, nm)
+        }
+        refuse("a `dyn` type that names no trait this slice can see")
+    }
+    // `dyn module::Trait`: the module path is everything between `dyn` and the
+    // trait's name, so the tail is handed to module_of_path without the `dyn`.
+    let mut tail: Vec[String] = Vec::new[String]()
+    let mut i: i64 = 1
+    while i < n.path.len() {
+        tail.push(n.path.get(i))
+        i = i + 1
+    }
+    let head = n.path.get(1)
+    if !str_in(d.modnames, head[0..byte_len(head)]) {
+        refuse("a qualified type that names no module")
+    }
+    let mf = module_of_path(d.path, tail)
+    if byte_len(mf) == 0 {
+        refuse("a qualified type that names no module")
+    }
+    let mm = parse_module(mf)
+    if mod_item_kind(mm.items, tn[0..byte_len(tn)]) == dk_trait {
+        return ty_make(ty_named, nm)
+    }
+    refuse("a `dyn` type that names no trait in the module")
+}
+
 // resolve_type turns a written type into the type stage-0 would print, or
 // refuses. The accepted set is deliberately the *whole* slice: every primitive
 // name stage-0's isPrimitiveTypeName lists, the five builtin containers with
@@ -895,10 +955,11 @@ fn join_types(parts: Vec[String]) -> String {
 // file declares.
 //
 // Everything else refuses rather than resolving to something plausible: a
-// module-qualified path (the project loader decides what it names), `dyn`, a
+// module-qualified path (the project loader decides what it names), a
 // function-trait type (`Fn(..) -> ..`), `Self`, an associated-type projection, a
 // bare `str`, `f128` (which stage-0 resolves to `()`), a comptime argument, and
-// a name that declares nothing. A name that resolves to the wrong type is worse
+// a name that declares nothing. `dyn Trait` has its own resolver
+// (resolve_dyn_type). A name that resolves to the wrong type is worse
 // than a refusal: it would produce a diagnostic stage-0 never prints.
 fn resolve_type(t: ast::Type, generics: Vec[String], d: Decls, depth: i64) -> Ty {
     if depth > 16 {
@@ -939,10 +1000,10 @@ fn resolve_type(t: ast::Type, generics: Vec[String], d: Decls, depth: i64) -> Ty
             if n.path.len() == 0 {
                 refuse("a named type with an empty path")
             }
+            if same(n.path.get(0)[0..byte_len(n.path.get(0))], "dyn") {
+                return resolve_dyn_type(n, d);
+            }
             if n.path.len() > 1 {
-                if same(n.path.get(0)[0..byte_len(n.path.get(0))], "dyn") {
-                    refuse("a `dyn` type")
-                }
                 // A module-qualified type (`ast::Expr`) is resolved through the
                 // module tree, not refused. The head segment has to name a
                 // module this crate declares - a path whose first segment is a
@@ -6049,7 +6110,7 @@ fn qualified_name(parts: Vec[String]) -> String {
 }
 
 // mod_item_kind finds a type item in a module's items: dk_struct, dk_enum,
-// dk_alias, or 0 when the module declares no such type.
+// dk_alias, dk_trait, or 0 when the module declares no such type.
 fn mod_item_kind(items: Vec[ast::Item], name: &str) -> i64 {
     let mut i: i64 = 0
     while i < items.len() {
@@ -6068,6 +6129,11 @@ fn mod_item_kind(items: Vec[ast::Item], name: &str) -> i64 {
             ast::Item::TypeAliasDecl(n) => {
                 if same(n.name[0..byte_len(n.name)], name) {
                     return dk_alias
+                }
+            }
+            ast::Item::TraitDecl(n) => {
+                if same(n.name[0..byte_len(n.name)], name) {
+                    return dk_trait
                 }
             }
             _ => {

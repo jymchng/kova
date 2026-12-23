@@ -2261,6 +2261,30 @@ body` - stage-0 checks that body as an ordinary function body, and the slice doe
 not model the pair yet. An attributed, generic or where-claused function refuses
 as before.
 
+### A `dyn` type: the trait object is resolved (measured)
+
+`resolve_type` refused every `dyn` spelling with `a `dyn` type`. stage-0 resolves
+`dyn Trait` by the trait's **last** path segment, program-wide, renders it
+`dyn Trait`, and reports E-TYPE-038 `unknown trait %s for dyn` at the type when
+the name is no trait (`pkg/sema/checker_types.go`, `pkg/sema/types.go`).
+
+`resolve_dyn_type` now resolves the two spellings this slice can see: an
+unqualified `dyn Trait` whose trait the file declares (`Decls.trnames`), and a
+module-qualified `dyn module::Trait` looked up in that module's file (`dk_trait`).
+Both become a named `Ty` (`dyn Trait`), so `dyn T` against `dyn T` assigns and a
+concrete type against a trait object stays a measured refusal (`assign_verdict`
+returns -1 for a named pair) instead of a wrong `cannot assign` line.
+
+What still refuses, by name: `a `dyn` type that names no trait this slice can
+see` - a trait imported with `use` is not visible where declaration types are
+resolved, and printing E-TYPE-038 for it would be a divergence on a program
+stage-0 accepts; `a `dyn` type with type arguments` (a function trait);
+`a `dyn` type without a trait name`; and a qualified spelling whose module
+declares no such trait. Object safety (E-TRAIT-OBJECT) and associated types
+(E-ASSOC-OBJECT) are unreachable through a trait this slice accepted, because a
+generic trait method and an associated type in a trait are refused at the
+declaration.
+
 Measured with `scripts/sema-corpus.py`, both sides rebuilt from the tree:
 
 ```
@@ -2301,3 +2325,26 @@ whole-corpus MODE sema: 78 of 872 fixtures byte-identical to stage-0, 0
 permitted to differ, 771 refused by the analyzer, 23 refused by the parser
 ok  github.com/kova/kova-compiler/pkg/harness
 ```
+
+before  classification: refuse-analyzer=781, refuse-parser=17, same=74
+        positives: same=45 diverge=0 refused=499
+        negatives: same=29 diverge=0 refused=299
+after   classification: refuse-analyzer=781, refuse-parser=17, same=74
+        positives: same=45 diverge=0 refused=499
+        negatives: same=29 diverge=0 refused=299
+```
+
+The `a `dyn` type` row goes from nine fixtures to none, and `same` does **not**
+move: eight of the nine stop at the next unmodelled construct (`an `impl` block
+for a trait`, the arm the trait declaration slice leaves) and the ninth,
+`test_dyn_trait_xmod/main.kova`, stops at the imported-trait spelling above.
+`test_dyn_unknown_trait.kova` is the one negative fixture in the group; it is
+refused, never silently accepted. The nine are
+`test_assign_dyn_trait`, `test_call_arg_composite_ok`,
+`test_dyn_trait_ref_mut_self`, `test_dyn_trait_ref_param`, `test_dyn_trait_xmod`,
+`test_dyn_unknown_trait`, `test_if_value_dyn_trait`, `test_match_arm_trait_object`
+and `test_trait_param_dispatch`.
+
+`pkg/harness/sema_dyn_test.go` pins the accepting program (a `dyn` parameter, a
+`&dyn` parameter and a `dyn` struct field, byte-identical to stage-0) and the
+refusal for `dyn Nope`, which stage-0 rejects with E-TYPE-038.
