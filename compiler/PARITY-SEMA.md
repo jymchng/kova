@@ -2928,3 +2928,70 @@ move: five of the seven iterate a range (`a range expression`) and two iterate a
 
 `pkg/harness/sema_for_test.go` pins the accepting program and the two refusals
 that replaced the statement arm.
+
+### A call to a generic function: inference from the argument types (measured)
+
+`walk_fn` refused every generic function (`a generic function`, 9 fixtures) and
+`collect_fns` resolved parameters with an empty generic list, so a parameter
+written as `T` refused one step earlier (`a type name that names no declaration
+in the file`, 31 fixtures). Both are modelled now:
+
+- a function's type parameters are checked and recorded (`fn_generic_names`:
+  bounds, defaults, comptime, infer-only and variadic parameters each keep a
+  named refusal), and each is bound in the body's scope as an opaque named type,
+  so `x: T` resolves to `T`;
+- a return type that mentions a parameter is bound as `#ret` - a name no source
+  identifier can spell, the same idiom the closure bindings use - and
+  `check_return_value` accepts only a value of exactly that type, refusing
+  anything else instead of printing a message with an unsubstituted `T`;
+- a call to a generic function infers each parameter written as a bare `T` from
+  the argument's type, refuses when one parameter receives two different types,
+  and refuses when a parameter is not determined at all. It then substitutes
+  into the parameter and return types, so arity, assignability and the call's
+  value type are checked as for a plain function;
+- an explicit turbofish (`id[i32](1)`) still refuses, as `a call through a
+  qualified name or a type-argument list`.
+
+Inference is exact-match on purpose. stage-0's `unifyTypes` binds a
+`TypeTypeParam` only where the parameter *is* that parameter (it descends into
+references, pointers, arrays, slices, tuples, struct fields and function types,
+but not into `Vec`/`Option`/`Result`). A parameter nested in `Vec[T]` therefore
+refuses here (`a generic argument this slice cannot infer`) rather than being
+inferred: stage-0's own inference does not descend into `Vec` either, but it
+would for `&T`, where refusing is the honest answer instead of printing an
+E-CALL-080 stage-0 would not print.
+
+Measured with both sides rebuilt:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=730, refuse-parser=17, same=125
+         positives: same=80 diverge=0 refused=464
+         negatives: same=45 diverge=0 refused=283
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=728, refuse-parser=17, same=127
+         positives: same=82 diverge=0 refused=462
+         negatives: same=45 diverge=0 refused=283
+```
+
+The two new agreements are `tests/integration/test_generic_fn_basic.kova` and
+`tests/integration/test_generic_two_instances.kova`. The arms move as follows
+(before -> after): `a generic function` 9 -> 0, `a type name that names no
+declaration in the file` 31 -> 12, `a comptime generic parameter` 2 -> 14,
+`a where clause` 0 -> 4, `a generic parameter with a bound` 0 -> 3, `a call
+through a qualified name or a type-argument list` 76 -> 79, `a type argument
+list on a declared type` 5 -> 7, `a return value whose type the slice cannot
+see` 53 -> 54, `an `impl` block for a trait` 25 -> 26, `a call with a named
+argument` 10 -> 11, `a generic parameter with a default` 4 -> 5, and `an array
+length that is not an integer literal` 2 -> 0. `diverge` stays 0.
+
+`pkg/harness/sema_generic_fn_test.go` pins the three outcomes: `id(42)`,
+`id("s")` and `add(10, 20)` agreeing; `id[i32](1)` refused by the turbofish arm;
+and `each(v)` on `Vec[T]` refused by the inference arm.
+
+```
+whole-corpus MODE sema: 127 of 872 fixtures byte-identical to stage-0, 0
+permitted to differ, 728 refused by the analyzer, 17 refused by the parser,
+3m2.403s; every listed name still diverges
+ok  github.com/kova/kova-compiler/pkg/harness 194.398s
+```
