@@ -57,6 +57,7 @@ import (
 	"bufio"
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -105,8 +106,8 @@ const (
 	// quotes), and 23 after the parse-diagnostic landing in `MODE sema`:
 	// tests/integration/test_const_item_local.kova now parses, so its refusal
 	// is gone (compiler/PARITY-SEMA.md records the sweep). On the merged
-	// eleven-branch tree the same sweep measures 17 refused by the parser (125
-	// agree, 0 differ, 730 analyzer refusals), and the ceiling sits at that
+	// twenty-branch tree the same sweep measures 17 refused by the parser (161
+	// agree, 0 differ, 694 analyzer refusals), and the ceiling sits at that
 	// measured count instead of above it.
 	semaParityMaxParserRefused = 17
 
@@ -114,16 +115,21 @@ const (
 	// claims but reports differently from stage-0. See this file's header.
 	semaDivergenceList = "testdata/sema_parity_divergences.txt"
 
-	// semaParityBudget is the ceiling the sweep is held to. The reference side
-	// loads each fixture's module through pkg/modloader and runs sema over it, so
-	// the sweep is bound by stage-0's own analysis cost, not by the driver.
-	//
-	// It was four minutes. The merged twenty-branch slice analyzes 161
-	// fixtures instead of 125, and on the shared machine the measured sweeps
-	// were 4m3.689s and 4m47.342s - the first over the old ceiling, both with 0
-	// divergences - so the ceiling now trails the measurement rather than
-	// deciding the result.
-	semaParityBudget = 6 * time.Minute
+	// semaParityPerFixtureAllowance and semaParityMinBudget are what the sweep's
+	// wall-clock ceiling is computed from (semaParityBudgetFor): the reference
+	// side loads each fixture's module through pkg/modloader and runs sema over
+	// it, so the sweep is bound by stage-0's own analysis cost, not by the
+	// driver. Measured on the shared machine the sweep costs ~0.27s per fixture
+	// (3m51s for 872), so the allowance is a bit under twice that and a loaded
+	// run still fits. The number is a guard against a *hung* driver - a sweep
+	// that never finishes - and not a performance assertion: a machine under
+	// load is not a failure, and a budget that treats it as one only flakes.
+	semaParityPerFixtureAllowance = 500 * time.Millisecond
+	semaParityMinBudget           = 2 * time.Minute
+
+	// semaParityBudgetEnv overrides the computed ceiling with a Go duration
+	// ("10m", "600s") for a corpus or a machine the allowance does not fit.
+	semaParityBudgetEnv = "KOVA_SEMA_PARITY_BUDGET"
 
 	// semaParityWorkers is how many driver processes run at once. The driver
 	// side is a process spawn per fixture and the reference side is serial
@@ -132,6 +138,29 @@ const (
 	// exists only to hide the spawn cost behind the analysis.
 	semaParityWorkers = 8
 )
+
+// semaParityBudgetFor is the wall-clock ceiling for a sweep over n fixtures:
+// n * semaParityPerFixtureAllowance, floored at semaParityMinBudget, unless
+// KOVA_SEMA_PARITY_BUDGET names a positive duration instead. The ceiling
+// guards against a hung driver, not a slow machine (see the constant).
+func semaParityBudgetFor(n int) (time.Duration, error) {
+	if raw := os.Getenv(semaParityBudgetEnv); raw != "" {
+		d, err := time.ParseDuration(raw)
+		if err != nil {
+			return 0, fmt.Errorf("%s=%q is not a duration (write e.g. \"10m\" or \"600s\"): %w",
+				semaParityBudgetEnv, raw, err)
+		}
+		if d <= 0 {
+			return 0, fmt.Errorf("%s=%q must be positive", semaParityBudgetEnv, raw)
+		}
+		return d, nil
+	}
+	budget := time.Duration(n) * semaParityPerFixtureAllowance
+	if budget < semaParityMinBudget {
+		return semaParityMinBudget, nil
+	}
+	return budget, nil
+}
 
 // semaDrive is the driver's half of one comparison.
 type semaDrive struct {
@@ -151,6 +180,10 @@ func TestSemaParityWholeCorpus(t *testing.T) {
 		t.Fatalf("corpus shrank to %d files; this sweep is meant to cover the whole fixture tree", len(rels))
 	}
 	permitted := semaDivergences(t)
+	budget, err := semaParityBudgetFor(len(rels))
+	if err != nil {
+		t.Fatalf("%v", err)
+	}
 
 	// Absolute paths, because both sides print the path in their @@FILE header
 	// and the driver is not run from the repository root: a relative path would
@@ -189,7 +222,7 @@ func TestSemaParityWholeCorpus(t *testing.T) {
 	}
 	wg.Wait()
 
-	classifySemaSweep(t, root, rels, abs, wants, wantErrs, drives, permitted, started)
+	classifySemaSweep(t, root, rels, abs, wants, wantErrs, drives, permitted, started, budget)
 }
 
 // runSemaDriver feeds one path to the driver in `MODE sema`.
@@ -212,7 +245,7 @@ func runSemaDriver(root, driver, abs string) semaDrive {
 // classifySemaSweep does the accounting and reports the first real divergence.
 // It takes the collected raw strings so a failure here is a statement about the
 // analyzer, never about the goroutine that happened to run it.
-func classifySemaSweep(t *testing.T, root string, rels, abs []string, wants []string, wantErrs []error, drives []semaDrive, permitted map[string]bool, started time.Time) {
+func classifySemaSweep(t *testing.T, root string, rels, abs []string, wants []string, wantErrs []error, drives []semaDrive, permitted map[string]bool, started time.Time, budget time.Duration) {
 	t.Helper()
 
 	var compared, diverged, refused, parserRefused int
@@ -323,9 +356,13 @@ func classifySemaSweep(t *testing.T, root string, rels, abs []string, wants []st
 	}
 
 	elapsed := time.Since(started)
-	if elapsed > semaParityBudget {
-		t.Fatalf("the %s sweep took %s, over the %s ceiling (%d compared, %d permitted divergences, %d refused)",
-			semaDivergenceList, elapsed.Round(time.Millisecond), semaParityBudget, compared, diverged, refused)
+	if elapsed > budget {
+		// This is a wall-clock guard, not a correctness assertion: say so, and
+		// say how to raise it, so a loaded machine does not read as a bug.
+		raise := (2 * elapsed).Round(time.Second)
+		t.Fatalf("BUDGET EXCEEDED (not a divergence): the %s sweep took %s, over the %s budget for %d fixtures (%d compared, %d permitted divergences, %d refused). The budget guards against a hung driver, not a slow machine; raise it with %s=%q and re-run.",
+			semaDivergenceList, elapsed.Round(time.Millisecond), budget.Round(time.Second),
+			len(rels), compared, diverged, refused, semaParityBudgetEnv, raise.String())
 	}
 	t.Logf("whole-corpus MODE sema: %d of %d fixtures byte-identical to stage-0, %d permitted to differ, %d refused by the analyzer, %d refused by the parser, %s; %s",
 		compared, len(rels), diverged, refused, parserRefused, elapsed.Round(time.Millisecond),
