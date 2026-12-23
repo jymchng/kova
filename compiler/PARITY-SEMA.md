@@ -901,6 +901,56 @@ through expected-type checking, which this slice does not model.
 | `refuse-analyzer` | 730 | 726 |
 | `refuse-parser` | 17 | 17 |
 
+### An annotated `let` whose initialiser is a known call (measured)
+
+`let x: T = v` resolves T and applies stage-0's assignment rule to v
+(`check_let_type`), and the rule that was missing was v's type: a call bound an
+unknown unless its callee was a function declared in the same file, so the arm
+`an annotated binding whose initialiser type the slice cannot see` held every
+annotated binding initialised by a std function, a builtin or a constructor.
+With the generated result tables above, `call_ty` answers the first two, and the
+annotation is checked for them exactly as for a declared function:
+`let x: i32 = len("abc")` now reports stage-0's `E-TYPE-014 cannot assign usize
+to i32` at the whole binding instead of refusing. An initialiser whose type is
+still unknown - a constructor call, whose result needs inference - keeps the
+named refusal, so the arm stays honest rather than shrinking to a guess.
+
+Measured with `scripts/sema-corpus.py`, both sides rebuilt, on top of the
+builtin-result landing:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=730, refuse-parser=17, same=125
+         positives: same=80 diverge=0 refused=464
+         negatives: same=45 diverge=0 refused=283
+         arm `an annotated binding whose initialiser type the slice cannot see`: 16 (4 pos, 12 neg)
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=726, refuse-parser=17, same=129
+         positives: same=82 diverge=0 refused=462
+         negatives: same=47 diverge=0 refused=281
+         arm `an annotated binding whose initialiser type the slice cannot see`: 13 (2 pos, 11 neg)
+```
+
+The two `test_annotated_int_expr_literal_operand_mismatch` fixtures are the two
+that become byte-identical: `let v: u8 = 1 + y` with a real `i64` sibling now
+reports the same `E-TYPE-014` stage-0 does, in both operand orders. Three more
+leave the arm for a different refusal (`test_assign_through_deref`,
+`test_compound_assign_deref` at `an assignment to a place other than a name`;
+`test_int_lit_narrow_sibling_order` at `a folded constant whose declared type it
+does not fit`), and two enter it (`test_annotated_int_expr_literal_operand`, at
+its annotated array literal, and `test_indirect_call_arg_mismatch`, at a closure
+initialiser) because the rule in front of them now resolves.
+
+The thirteen left are behind constructs other cards own rather than this arm:
+ten are `match`/`if let` rules (`E-MATCH-*`, `W-MATCH-001`, `W-LET-EXHAUST`,
+`E-TYPE-035` after an `if let`), one is the `f16` float-literal suffix, one an
+annotated array literal, and one a closure initialiser.
+
+`pkg/harness/sema_annotated_let_test.go` pins the four outcomes: a declared
+call that agrees, the declared-call mismatch, the builtin-call mismatch
+(`len` -> usize against an `i32` annotation), and the constructor refusal held
+to exit 2 naming this document with no block printed.
+
 ### The prelude constructors: one rule modelled, the rest refused
 
 That refusal was the honest answer for a rule the slice did not have, not a
