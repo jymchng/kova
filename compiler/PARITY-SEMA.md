@@ -3258,3 +3258,37 @@ Twelve fixtures moved from refused to agreeing, none backwards:
 `test_declared_boundary_literals_ok`, `test_match_or_patterns`,
 `test_mixed_width_arith`, `test_rc_free_at_zero`, `test_return_int_coercion`,
 `test_string_index` and `test_string_index_out_of_range`. `diverge` is 0.
+
+### `if let` / `while let`: the sugar walked as the match it is
+
+The desugared arms were refused (`a `match` arm from `if let`/`while let`
+sugar`), so no `if let` was analyzed. The parser already desugars
+`if let PAT = e { A } else { B }` into `match e { PAT => A, _ => B }`, with the
+`else` arm's origin `ArmLetElse`, so the analyzer now walks those arms with the
+ordinary match rules and adds the one rule that is about the sugar: an
+irrefutable pattern makes the `else` dead, which stage-0 reports as
+`W-LET-EXHAUST` whatever the scrutinee's type is (`irrefutable_pattern` decides
+it for the shapes this slice binds).
+
+Two consequences of the sugar being a match are explicit. Its fallback arm
+makes it exhaustive by construction, so the scrutinee-type refusal is skipped
+for a sugar match and kept for a written one. And `while let` stays a refusal by
+name: its desugared body needs `break`, which this slice's match walk does not
+model.
+
+Measured on this merged tree, both sides rebuilt:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=672, refuse-parser=16, same=184
+         positives: same=114 diverge=0 refused=430
+         negatives: same=70 diverge=0 refused=258
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=671, refuse-parser=16, same=185
+         positives: same=114 diverge=0 refused=430
+         negatives: same=71 diverge=0 refused=257
+```
+
+One fixture agrees, `test_if_let_else_unreachable_scalar` (both of its
+`W-LET-EXHAUST` lines), and two move deeper: `test_if_let` (to an annotated
+binding) and the acceptance program (to a return boundary). `diverge` is 0.

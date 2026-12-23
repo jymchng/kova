@@ -5898,6 +5898,90 @@ fn walk_match(scrutinee: Vec[ast::Expr], arms: Vec[ast::MatchArm], names: Scope,
     }
 }
 
+// emit_warn is emit for a warning: stage-0's bag holds warnings too, and the
+// parity protocol prints their severity.
+fn emit_warn(code: ast::Code, sp: ast::Span, msg: String) {
+    if q_depth > 0 {
+        refuse("a diagnostic in a module this slice loaded")
+    }
+    dumpio::put("d warning ")
+    dumpio::put(code)
+    dumpio::put(" ")
+    dumpio::span(sp)
+    dumpio::put(" ")
+    dumpio::desc(msg[0..byte_len(msg)])
+    dumpio::put("\n")
+}
+
+// irrefutable_pattern reports whether a pattern always matches, which is what
+// makes the else of an `if let` dead (stage-0's W-LET-EXHAUST). It is decided
+// for the shapes this slice binds: a wildcard, a plain name that is not a bare
+// enum variant, a tuple whose members are all irrefutable, and a struct
+// pattern that names every field it has (or says `..`) with irrefutable
+// sub-patterns.
+fn irrefutable_pattern(p: ast::Pattern, ty: Ty, d: Decls) -> bool {
+    match p {
+        ast::Pattern::WildPattern(_) => {
+            return true
+        }
+        ast::Pattern::IdentPattern(n) => {
+            if n.is_ref || n.is_mut {
+                return false
+            }
+            let nm = n.name[0..byte_len(n.name)]
+            return byte_len(variant_owner_of(d, nm)) == 0
+        }
+        ast::Pattern::TuplePattern(n) => {
+            let tn = ty_name(ty)
+            let members = tuple_members(tn[0..byte_len(tn)])
+            if n.subs.len() != members.len() {
+                return false
+            }
+            let mut i: i64 = 0
+            while i < n.subs.len() {
+                let mn = members.get(i)
+                if !irrefutable_pattern(n.subs.get(i),
+                                        ty_from_rendered(mn[0..byte_len(mn)]), d) {
+                    return false
+                }
+                i = i + 1
+            }
+            return true
+        }
+        ast::Pattern::StructPattern(n) => {
+            if n.path.len() != 1 {
+                return false
+            }
+            let owner = n.path.get(0)
+            let mut i: i64 = 0
+            while i < n.fields.len() {
+                let f = n.fields.get(i)
+                if !f.is_shorthand {
+                    if f.sub.len() != 1 {
+                        return false
+                    }
+                    let ft = field_type(d, owner, f.name[0..byte_len(f.name)])
+                    if ft.len() != 1 {
+                        return false
+                    }
+                    if !irrefutable_pattern(f.sub.get(0),
+                                            resolve_type(ft.get(0), new_generics(), d, 1), d) {
+                        return false
+                    }
+                }
+                i = i + 1
+            }
+            if !n.has_rest && (n.fields.len() as i64) != struct_field_count(d, owner) {
+                return false
+            }
+            return true
+        }
+        _ => {
+            return false
+        }
+    }
+}
+
 fn walk_match_stmt(n: ast::MatchStmt, names: Scope, fns: Fns, d: Decls, ret: i64) {
     if n.scrutinee.len() != 1 {
         refuse("a `match` without a scrutinee")
@@ -5908,13 +5992,38 @@ fn walk_match_stmt(n: ast::MatchStmt, names: Scope, fns: Fns, d: Decls, ret: i64
     if st.cls == ty_unknown {
         refuse("a `match` on a scrutinee this slice cannot type")
     }
-    if st.cls == ty_named || st.cls == ty_other {
+    // An `if let`/`while let` sugar match always carries its fallback arm, so
+    // its exhaustiveness is decided by construction even when the scrutinee's
+    // type is one this slice cannot enumerate. A hand-written match keeps the
+    // refusal.
+    let mut sugar = false
+    let mut k: i64 = 0
+    while k < n.arms.len() {
+        if n.arms.get(k).origin != ast::ArmWritten {
+            sugar = true
+        }
+        k = k + 1
+    }
+    if (st.cls == ty_named || st.cls == ty_other) && !sugar {
         refuse("a `match` whose exhaustiveness this slice cannot decide")
     }
     let mut i: i64 = 0
     while i < n.arms.len() {
         let arm = n.arms.get(i)
-        if arm.origin != ast::ArmWritten {
+        if arm.origin == ast::ArmLetElse {
+            // The else arm of an `if let`. It is dead when the arm before it
+            // cannot fail - stage-0 reports that as W-LET-EXHAUST, whatever
+            // the scrutinee's type is.
+            if i > 0 {
+                let prev = n.arms.get(i - 1)
+                if prev.pattern.len() == 1 && arm.body.len() == 1 {
+                    if irrefutable_pattern(prev.pattern.get(0), st, d) {
+                        emit_warn(ast::WLetExhaust, arm.body.get(0).base.s,
+                                  "the `else` branch of this `if let` can never run: the pattern always matches")
+                    }
+                }
+            }
+        } else if arm.origin != ast::ArmWritten {
             refuse("a `match` arm from `if let`/`while let` sugar")
         }
         if arm.pattern.len() != 1 {
