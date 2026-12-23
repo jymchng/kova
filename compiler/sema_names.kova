@@ -727,3 +727,168 @@ pub fn std_module_exists(n: &str) -> bool {
     }
     return false
 }
+
+// The builtin containers' methods, from pkg/sema/checker_calls.go's
+// per-container `switch v.Method`. Each answers a marker for the result the
+// receiver's element types can render (see compiler/sema.kova), "" for a
+// method stage-0 does not declare on that container, and "ambiguous" for
+// one it declares but whose result this table cannot state - the analyzer
+// refuses the latter rather than guessing.
+pub fn vec_method(m: &str) -> &str {
+    if same(m, "contains") {
+        return "ambiguous"
+    }
+    if same(m, "filter") {
+        return "ambiguous"
+    }
+    if same(m, "first") {
+        return "option-elem"
+    }
+    if same(m, "fold") {
+        return "ambiguous"
+    }
+    if same(m, "get") {
+        return "elem"
+    }
+    if same(m, "index_of") {
+        return "ambiguous"
+    }
+    if same(m, "is_empty") {
+        return "bool"
+    }
+    if same(m, "last") {
+        return "option-elem"
+    }
+    if same(m, "len") {
+        return "usize"
+    }
+    if same(m, "map") {
+        return "ambiguous"
+    }
+    if same(m, "pop") {
+        return "elem"
+    }
+    if same(m, "push") {
+        return "unit"
+    }
+    return ""
+}
+
+pub fn hashmap_method(m: &str) -> &str {
+    if same(m, "contains") {
+        return "bool"
+    }
+    if same(m, "get") {
+        return "value"
+    }
+    if same(m, "insert") {
+        return "unit"
+    }
+    if same(m, "is_empty") {
+        return "bool"
+    }
+    if same(m, "len") {
+        return "usize"
+    }
+    if same(m, "remove") {
+        return "bool"
+    }
+    return ""
+}
+
+pub fn set_method(m: &str) -> &str {
+    if same(m, "contains") {
+        return "bool"
+    }
+    if same(m, "insert") {
+        return "unit"
+    }
+    if same(m, "is_empty") {
+        return "bool"
+    }
+    if same(m, "len") {
+        return "usize"
+    }
+    if same(m, "remove") {
+        return "bool"
+    }
+    return ""
+}
+
+pub fn option_method(m: &str) -> &str {
+    if same(m, "and_then") {
+        return "ambiguous"
+    }
+    if same(m, "expect") {
+        return "elem"
+    }
+    if same(m, "is_none") {
+        return "bool"
+    }
+    if same(m, "is_some") {
+        return "bool"
+    }
+    if same(m, "map") {
+        return "ambiguous"
+    }
+    if same(m, "or_else") {
+        return "ambiguous"
+    }
+    if same(m, "unwrap") {
+        return "elem"
+    }
+    if same(m, "unwrap_or") {
+        return "elem"
+    }
+    if same(m, "unwrap_or_else") {
+        return "elem"
+    }
+    return ""
+}
+
+pub fn result_method(m: &str) -> &str {
+    if same(m, "and_then") {
+        return "ambiguous"
+    }
+    if same(m, "err") {
+        return "ambiguous"
+    }
+    if same(m, "expect") {
+        return "elem"
+    }
+    if same(m, "inspect") {
+        return "ambiguous"
+    }
+    if same(m, "inspect_err") {
+        return "ambiguous"
+    }
+    if same(m, "is_err") {
+        return "bool"
+    }
+    if same(m, "is_ok") {
+        return "bool"
+    }
+    if same(m, "map") {
+        return "ambiguous"
+    }
+    if same(m, "map_err") {
+        return "ambiguous"
+    }
+    if same(m, "ok") {
+        return "option-elem"
+    }
+    if same(m, "or_else") {
+        return "ambiguous"
+    }
+    if same(m, "unwrap") {
+        return "elem"
+    }
+    if same(m, "unwrap_or") {
+        return "elem"
+    }
+    if same(m, "unwrap_or_else") {
+        return "elem"
+    }
+    return ""
+}
+

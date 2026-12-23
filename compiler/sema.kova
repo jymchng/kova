@@ -542,6 +542,167 @@ fn same_ty(a: Ty, b: Ty) -> bool {
     return same(an[0..byte_len(an)], bn[0..byte_len(bn)])
 }
 
+// ---- structural type identity ----
+//
+// A rendered name is not an identity: the same declaration is `Type` when it
+// is resolved inside its own module and `ast::Type` when it is named from
+// outside, so comparing strings refuses a pair stage-0 accepts. ty_same
+// compares the *structure* instead - the head, then each argument recursively,
+// then the declaration a leaf names, resolved through each side's own Decls.
+
+// type_head is a rendered name without its argument list.
+fn type_head(nm: &str) -> String {
+    let mut i: i64 = 0
+    while i < byte_len(nm) {
+        if (byte_at(nm, i) as i64) == 60 {
+            return nm[0..i]
+        }
+        i = i + 1
+    }
+    return nm
+}
+
+// type_arg_count is the number of top-level arguments in a rendered name.
+fn type_arg_count(nm: &str) -> i64 {
+    let mut open: i64 = -1
+    let mut i: i64 = 0
+    while i < byte_len(nm) {
+        if (byte_at(nm, i) as i64) == 60 {
+            open = i
+            i = byte_len(nm)
+        } else {
+            i = i + 1
+        }
+    }
+    if open < 0 {
+        return 0
+    }
+    let mut depth: i64 = 0
+    let mut count: i64 = 1
+    i = open
+    while i < byte_len(nm) {
+        let ch = byte_at(nm, i) as i64
+        if ch == 60 {
+            depth = depth + 1
+        } else if ch == 62 {
+            depth = depth - 1
+            if depth == 0 {
+                return count
+            }
+        } else if ch == 44 {
+            if depth == 1 {
+                count = count + 1
+            }
+        }
+        i = i + 1
+    }
+    return count
+}
+
+// path_segments splits a `::`-separated type name.
+fn path_segments(n: &str) -> Vec[String] {
+    let mut out: Vec[String] = Vec::new[String]()
+    let mut start: i64 = 0
+    let mut i: i64 = 0
+    while i < byte_len(n) {
+        if (byte_at(n, i) as i64) == 58 && i + 1 < byte_len(n) {
+            if (byte_at(n, i + 1) as i64) == 58 {
+                out.push(n[start..i])
+                i = i + 1
+                start = i + 1
+            }
+        }
+        i = i + 1
+    }
+    out.push(n[start..byte_len(n)])
+    return out
+}
+
+// short_names_module compares a short type name resolved in `dshort` with a
+// module-qualified one resolved in `dqual`: they name the same declaration
+// only when the module declares that item and the short name does not mean a
+// different module's declaration.
+fn short_names_module(dshort: Decls, short: &str, dqual: Decls,
+                      parts: Vec[String]) -> bool {
+    let md = module_decls(dqual, parts)
+    let item = parts.get(parts.len() - 1)
+    if decl_kind(md, item[0..byte_len(item)]) == 0 {
+        return false
+    }
+    if decl_kind(dshort, short) != 0 {
+        return same(dshort.path, md.path)
+    }
+    return true
+}
+
+// leaf_same is ty_same for two names with no argument list.
+fn leaf_same(an: &str, da: Decls, bn: &str, db: Decls) -> bool {
+    if same(an, bn) {
+        return true
+    }
+    let ap = path_segments(an)
+    let bp = path_segments(bn)
+    if ap.len() == 1 && bp.len() == 2 {
+        return short_names_module(da, an, db, bp)
+    }
+    if ap.len() == 2 && bp.len() == 1 {
+        return short_names_module(db, bn, da, ap)
+    }
+    if ap.len() != bp.len() {
+        return false
+    }
+    if ap.len() != 2 {
+        return false
+    }
+    let ai = ap.get(1)
+    let bi = bp.get(1)
+    if !same(ai[0..byte_len(ai)], bi[0..byte_len(bi)]) {
+        return false
+    }
+    let ma = module_decls(da, ap)
+    let mb = module_decls(db, bp)
+    if decl_kind(ma, ai[0..byte_len(ai)]) == 0 || decl_kind(mb, bi[0..byte_len(bi)]) == 0 {
+        return false
+    }
+    let pa = ma.path
+    let pb = mb.path
+    return same(pa[0..byte_len(pa)], pb[0..byte_len(pb)])
+}
+
+// ty_same compares two types structurally, each name resolved through the
+// Decls it was resolved in.
+fn ty_same(a: Ty, da: Decls, b: Ty, db: Decls) -> bool {
+    let an = ty_name(a)
+    let bn = ty_name(b)
+    if same(an[0..byte_len(an)], bn[0..byte_len(bn)]) {
+        return true
+    }
+    let ac = type_arg_count(an)
+    let bc = type_arg_count(bn)
+    if ac > 0 || bc > 0 {
+        let ah = type_head(an)
+        let bh = type_head(bn)
+        if !same(ah[0..byte_len(ah)], bh[0..byte_len(bh)]) {
+            return false
+        }
+        if ac != bc {
+            return false
+        }
+        let mut i: i64 = 0
+        while i < ac {
+            let aa = container_arg(an, i)
+            let ba = container_arg(bn, i)
+            if !ty_same(ty_of_rendered(aa[0..byte_len(aa)]), da,
+                        ty_of_rendered(ba[0..byte_len(ba)]), db) {
+                return false
+            }
+            i = i + 1
+        }
+        return true
+    }
+    return leaf_same(an[0..byte_len(an)], da, bn[0..byte_len(bn)], db)
+}
+
 fn is_string_ty(t: Ty) -> bool {
     if t.cls == ty_str || t.cls == ty_string {
         return true
@@ -706,6 +867,10 @@ struct Decls {
     // variant".
     vowners: Vec[String],
     vnames: Vec[String],
+    // inline `mod name { .. }` bodies of this file, so a literal for a type
+    // they declare (`wrap::P { .. }`) resolves without a file to read.
+    inl_owner: Vec[String],
+    inl_items: Vec[Vec[ast::Item]],
     // the file these declarations come from, so a `mod::Type` path is looked
     // up beside it (the loader's rule), and the module names the crate
     // declares, so a qualified type is only resolved through a module that
@@ -748,6 +913,8 @@ fn new_decls() -> Decls {
         vfspan: Vec::new[ast::Span](),
         vowners: Vec::new[String](),
         vnames: Vec::new[String](),
+        inl_owner: Vec::new[String](),
+        inl_items: Vec::new[Vec[ast::Item]](),
         path: "",
         modnames: Vec::new[String](),
         trnames: Vec::new[String](),
@@ -758,6 +925,21 @@ fn new_decls() -> Decls {
         tmpcount: Vec::new[i64](),
         tmret: Vec::new[i64](),
     }
+}
+
+// inline_items is the body of an inline module named `name` in this file, or
+// an empty list. Only one level is recorded: a nested `outer::inner::T` is a
+// three-segment path, which the literal walk refuses anyway.
+fn inline_items(d: Decls, name: &str) -> Vec[ast::Item] {
+    let mut i: i64 = 0
+    while i < d.inl_owner.len() {
+        let cand = d.inl_owner.get(i)
+        if same(cand[0..byte_len(cand)], name) {
+            return d.inl_items.get(i)
+        }
+        i = i + 1
+    }
+    return Vec::new[ast::Item]()
 }
 
 fn new_generics() -> Vec[String] {
@@ -1274,14 +1456,22 @@ fn itoa_len(v: i64) -> String {
 // both directions take (`let s: &str = owned`, `fn take(a: &str)` called with a
 // String). A unit value is the absence of a value, and stage-0 returns before
 // comparing it.
-fn assign_verdict(from: Ty, to: Ty) -> i64 {
+fn assign_verdict(from: Ty, to: Ty, d: Decls) -> i64 {
+    return assign_verdict_ctx(from, d, to, d)
+}
+
+// assign_verdict_ctx is assign_verdict when the two types were resolved in
+// different declaration tables - a struct literal'"'"'s field type comes from the
+// module that declares the struct, its value from the file that writes the
+// literal - so structural identity is allowed to see both.
+fn assign_verdict_ctx(from: Ty, df: Decls, to: Ty, dt: Decls) -> i64 {
     if from.cls == ty_unknown || to.cls == ty_unknown {
         return -1
     }
     if from.cls == ty_unit || to.cls == ty_unit {
         return 1
     }
-    if same_ty(from, to) {
+    if ty_same(from, df, to, dt) {
         return 1
     }
     // A composite pair is where stage-0 has structural and coercing rules this
@@ -1381,6 +1571,9 @@ struct Fns {
     pname: Vec[String],
     pcls: Vec[i64],
     ret: Vec[i64],
+    // the rendered declared type when ret is sn_ret_named, "" otherwise: a
+    // call to a function returning `ast::Position` has that type.
+    retnm: Vec[String],
     // Each parameter's own name, its span and its default, parallel to pname:
     // a call site runs stage-0's validateParamDefaults over them (E-CALL-098
     // for a required parameter after a defaulted one, E-CALL-120 for a default
@@ -1408,6 +1601,7 @@ fn new_fns() -> Fns {
         pname: Vec::new[String](),
         pcls: Vec::new[i64](),
         ret: Vec::new[i64](),
+        retnm: Vec::new[String](),
         pnm: Vec::new[String](),
         pspan: Vec::new[ast::Span](),
         pdefat: Vec::new[i64](),
@@ -1571,24 +1765,85 @@ fn binary_ty(n: ast::BinaryExpr, sc: Scope, fns: Fns, d: Decls) -> Ty {
     return ty_none()
 }
 
+// container_arity is how many type arguments a builtin container constructor
+// takes, and 0 when the name has no `new` at all. Only the three containers
+// stage-0 gives one (pkg/sema/checker_calls.go: Vec, HashMap, Set) are listed:
+// `Option::new` and `Result::new` are unknown functions there, so accepting
+// them here would be a silent accept.
+fn container_arity(n: &str) -> i64 {
+    if same(n, "Vec") || same(n, "Set") {
+        return 1
+    }
+    if same(n, "HashMap") {
+        return 2
+    }
+    return 0
+}
+
+// container_new_ty is the type of `Vec::new[T]()` (and the other containers'
+// `new`): the container rendered with its written type arguments, or ty_none
+// when the expression is not that shape. A type argument the slice cannot
+// resolve refuses inside resolve_type, which is the honest answer here too.
+fn container_new_ty(id: ast::Ident, d: Decls) -> Ty {
+    if id.path.len() != 2 {
+        return ty_none()
+    }
+    let h = id.path.get(0)
+    let m = id.path.get(1)
+    if !same(m[0..byte_len(m)], "new") {
+        return ty_none()
+    }
+    let ar = container_arity(h[0..byte_len(h)])
+    if ar == 0 {
+        return ty_none()
+    }
+    if id.turbofish_type_args.len() as i64 != ar {
+        return ty_none()
+    }
+    let mut parts: Vec[String] = Vec::new[String]()
+    let mut i: i64 = 0
+    while i < id.turbofish_type_args.len() {
+        let t = resolve_type(id.turbofish_type_args.get(i), new_generics(), d, 1)
+        parts.push(ty_name(t))
+        i = i + 1
+    }
+    let mut nm: String = h
+    nm = nm + "<"
+    nm = nm + join_types(parts)
+    nm = nm + ">"
+    return ty_make(ty_other, nm)
+}
+
 // call_ty is the type of a call to a function in this file: its declared return
 // type, or `()` when it declares none. A builtin, a std function, a method or a
 // callee this slice cannot name is `ty_none`.
-fn call_ty(c: ast::CallExpr, sc: Scope, fns: Fns) -> Ty {
+fn call_ty(c: ast::CallExpr, sc: Scope, fns: Fns, d: Decls) -> Ty {
     if c.callee.len() != 1 {
         return ty_none()
     }
     match c.callee.get(0) {
         ast::Expr::Ident(id) => {
             if !single_path(id) {
-                return ty_none()
+                return container_new_ty(id, d)
             }
             let nm = id.path.get(0)
             let fi = fn_index(fns, nm[0..byte_len(nm)])
             if fi < 0 {
+                // An enum variant used as a constructor is a value of its
+                // enum's type: `Ident(n)` has type `ast::Expr`. The enum name
+                // is the short one; the return boundary compares it
+                // structurally against the declared spelling.
+                let owner = variant_owner_of(d, nm[0..byte_len(nm)])
+                if byte_len(owner) > 0 {
+                    return ty_make(ty_named, owner[0..byte_len(owner)])
+                }
                 return ty_none()
             }
-            return ret_ty(fns.ret.get(fi))
+            let rid = fns.ret.get(fi)
+            if rid == sn_ret_named {
+                return ty_make(ty_named, fns.retnm.get(fi))
+            }
+            return ret_ty(rid)
         }
         _ => {
             return ty_none()
@@ -1597,6 +1852,198 @@ fn call_ty(c: ast::CallExpr, sc: Scope, fns: Fns) -> Ty {
 }
 
 // ---- method calls ----
+//
+// A container's rendered type name carries its element types (`Vec<String>`,
+// `HashMap<i32, bool>`), and stage-0's dispatch for the five builtin
+// containers is a per-container if-chain (pkg/sema/checker_calls.go) that
+// cmd/semagen transcribes into sema_names' `<container>_method` tables. A
+// method is answered from both facts: the table says what the result is made
+// of, the receiver's name says what it is made of. A method the table does not
+// hold falls through to the generic fallbacks below (`to_string`, `len`,
+// `push`/`pop`/`insert`/`remove`), exactly the order stage-0 checks them in.
+
+// container_of names the builtin container a rendered type is, or "".
+fn container_of(nm: &str) -> &str {
+    if name_has_prefix(nm, "Vec<") {
+        return "Vec"
+    }
+    if name_has_prefix(nm, "HashMap<") {
+        return "HashMap"
+    }
+    if name_has_prefix(nm, "Set<") {
+        return "Set"
+    }
+    if name_has_prefix(nm, "Option<") {
+        return "Option"
+    }
+    if name_has_prefix(nm, "Result<") {
+        return "Result"
+    }
+    return ""
+}
+
+// container_method_marker reads the generated table for one container: the
+// result marker, "" when stage-0 declares no such method, "ambiguous" when it
+// declares one whose result the table cannot state.
+fn container_method_marker(cont: &str, m: &str) -> &str {
+    if same(cont, "Vec") {
+        return sema_names::vec_method(m)
+    }
+    if same(cont, "HashMap") {
+        return sema_names::hashmap_method(m)
+    }
+    if same(cont, "Set") {
+        return sema_names::set_method(m)
+    }
+    if same(cont, "Option") {
+        return sema_names::option_method(m)
+    }
+    if same(cont, "Result") {
+        return sema_names::result_method(m)
+    }
+    return ""
+}
+
+// trim_space drops the spaces around a type argument (`Vec<i32, bool>`'s
+// second is written ` bool`).
+fn trim_space(s: &str, from: i64, to: i64) -> String {
+    let mut a = from
+    let mut b = to
+    while a < b {
+        if (byte_at(s, a) as i64) == 32 {
+            a = a + 1
+        } else {
+            break
+        }
+    }
+    while b > a {
+        if (byte_at(s, b - 1) as i64) == 32 {
+            b = b - 1
+        } else {
+            break
+        }
+    }
+    return s[a..b]
+}
+
+// container_arg is the i-th type argument of a rendered container name, "" when
+// it has none. The angle brackets nest, so the walk counts depth.
+fn container_arg(nm: &str, at: i64) -> String {
+    let n = byte_len(nm)
+    let mut open: i64 = -1
+    let mut i: i64 = 0
+    while i < n {
+        if (byte_at(nm, i) as i64) == 60 {
+            open = i
+            i = n
+        } else {
+            i = i + 1
+        }
+    }
+    if open < 0 {
+        return ""
+    }
+    let mut depth: i64 = 0
+    let mut idx: i64 = 0
+    let mut start: i64 = open + 1
+    i = open
+    while i < n {
+        let ch = byte_at(nm, i) as i64
+        if ch == 60 {
+            depth = depth + 1
+        } else if ch == 62 {
+            depth = depth - 1
+            if depth == 0 {
+                if idx == at {
+                    return trim_space(nm, start, i)
+                }
+                return ""
+            }
+        } else if ch == 44 {
+            if depth == 1 {
+                if idx == at {
+                    return trim_space(nm, start, i)
+                }
+                idx = idx + 1
+                start = i + 1
+            }
+        }
+        i = i + 1
+    }
+    return ""
+}
+
+// ty_of_rendered gives a rendered type name the class the declaration behind
+// it would have: a primitive scalar, a String/&str, or an opaque `ty_other`
+// (a container, a tuple, a user type) whose name still compares.
+fn ty_of_rendered(nm: &str) -> Ty {
+    if same(nm, "bool") {
+        return ty_make(ty_bool, nm)
+    }
+    if same(nm, "char") {
+        return ty_make(ty_char, nm)
+    }
+    if same(nm, "String") {
+        return ty_make(ty_string, nm)
+    }
+    if same(nm, "&str") {
+        return ty_make(ty_str, nm)
+    }
+    if int_bits(nm) > 0 {
+        return ty_make(ty_int, nm)
+    }
+    if same(nm, "f32") || same(nm, "f64") {
+        return ty_make(ty_float, nm)
+    }
+    return ty_make(ty_other, nm)
+}
+
+// container_marker_ty renders one generated marker against the receiver's
+// element types. "ambiguous" and anything unlisted are ty_none: the method
+// exists but its result is not decidable here.
+fn container_marker_ty(marker: &str, nm: &str) -> Ty {
+    if same(marker, "unit") {
+        return ty_make(ty_unit, "()")
+    }
+    if same(marker, "usize") {
+        return ty_make(ty_int, "usize")
+    }
+    if same(marker, "bool") {
+        return ty_make(ty_bool, "bool")
+    }
+    if same(marker, "i64") {
+        return ty_make(ty_int, "i64")
+    }
+    if same(marker, "string") {
+        return ty_make(ty_string, "String")
+    }
+    if same(marker, "elem") {
+        let e = container_arg(nm, 0)
+        if byte_len(e) > 0 {
+            return ty_of_rendered(e)
+        }
+        return ty_none()
+    }
+    if same(marker, "value") {
+        let v = container_arg(nm, 1)
+        if byte_len(v) > 0 {
+            return ty_of_rendered(v)
+        }
+        return ty_none()
+    }
+    if same(marker, "option-elem") {
+        let e = container_arg(nm, 0)
+        if byte_len(e) > 0 {
+            let mut s: String = "Option<"
+            s = s + e
+            s = s + ">"
+            return ty_make(ty_other, s)
+        }
+        return ty_none()
+    }
+    return ty_none()
+}
+
 //
 // stage-0 resolves a method call against the receiver's type
 // (pkg/sema/checker_calls.go checkMethodCall): the methods a declared type's
@@ -1677,6 +2124,15 @@ fn string_method(rt: Ty, m: &str) -> Ty {
 fn method_result(rt: Ty, m: &str) -> Ty {
     if is_string_ty(rt) {
         return string_method(rt, m)
+    }
+    let rn = ty_name(rt)
+    let cont = container_of(rn[0..byte_len(rn)])
+    if byte_len(cont) > 0 {
+        let marker = container_method_marker(cont, m)
+        if byte_len(marker) > 0 {
+            return container_marker_ty(marker, rn)
+        }
+        // no container case: stage-0 falls through to the generic set below
     }
     // The type-independent fallbacks. A declared struct is left out on purpose:
     // stage-0 looks its impl methods up first, and this slice refuses an impl
@@ -1777,7 +2233,7 @@ fn ty_of_expr(e: ast::Expr, sc: Scope, fns: Fns, d: Decls) -> Ty {
             return binary_ty(n, sc, fns, d)
         }
         ast::Expr::CallExpr(n) => {
-            return call_ty(n, sc, fns)
+            return call_ty(n, sc, fns, d)
         }
         ast::Expr::MatchExpr(n) => {
             return match_ty(n, sc, fns, d)
@@ -1801,6 +2257,24 @@ fn ty_of_expr(e: ast::Expr, sc: Scope, fns: Fns, d: Decls) -> Ty {
             // A struct literal's type is the struct it names; without this a
             // `let p = Point { .. }` bound an unknown and every rule reading
             // `p` (a field access, an f-string's displayability) gave up.
+            // A module-qualified type is looked up in its module the way
+            // walk_struct_lit checks it, and named by its short name (the
+            // name stage-0's field messages use).
+            if n.path.len() == 2 {
+                let head = n.path.get(0)
+                let hn = head[0..byte_len(head)]
+                if decl_kind(d, hn) == dk_enum || !str_in(d.modnames, hn) {
+                    return ty_none()
+                }
+                let md = module_decls(d, n.path)
+                let tn = n.path.get(1)
+                if decl_kind(md, tn[0..byte_len(tn)]) == dk_struct {
+                    // the qualified spelling, so a comparison can tell
+                    // `a::T` from `b::T` (ty_same resolves it)
+                    return ty_make(ty_named, qualified_name(n.path))
+                }
+                return ty_none()
+            }
             if n.path.len() != 1 {
                 return ty_none()
             }
@@ -2063,10 +2537,26 @@ fn field_expr_ty(n: ast::FieldExpr, sc: Scope, fns: Fns, d: Decls) -> Ty {
         refuse("a field access on a type this slice cannot resolve")
     }
     let owner = field_owner(rt)
+    let fname = n.field[0..byte_len(n.field)]
     if decl_kind(d, owner[0..byte_len(owner)]) != dk_struct {
-        refuse("a field access on a type this slice does not model")
+        // a module-qualified owner: read its declaration from that module,
+        // the way a qualified struct literal is checked
+        let parts = path_segments(owner[0..byte_len(owner)])
+        if parts.len() != 2 {
+            refuse("a field access on a type this slice does not model")
+        }
+        let md = module_decls(d, parts)
+        let item = parts.get(1)
+        if decl_kind(md, item[0..byte_len(item)]) != dk_struct {
+            refuse("a field access on a type this slice does not model")
+        }
+        let ft = field_type(md, item, fname)
+        if ft.len() != 1 {
+            refuse("a field the type does not declare")
+        }
+        return resolve_type(ft.get(0), new_generics(), md, 1)
     }
-    let ft = field_type(d, owner, n.field[0..byte_len(n.field)])
+    let ft = field_type(d, owner, fname)
     if ft.len() != 1 {
         refuse("a field the type does not declare")
     }
@@ -2116,6 +2606,11 @@ const sn_ret_unit: i64 = 31
 // indistinguishable from no declaration - so `fn f() -> S { return 1 }` was
 // accepted without a boundary check.
 const sn_ret_unknown: i64 = 99
+// A declared return type that is a named type the slice resolved (a struct or
+// enum of this file or of a module). Its rendered name is q_retname, set by
+// walk_fn around the body it walks: the id alone cannot carry a string, and
+// every consumer of it is inside that walk.
+const sn_ret_named: i64 = 32
 
 // ret_name spells the declared type the way stage-0's E-TYPE-015 message does.
 fn ret_name(id: i64) -> &str {
@@ -2481,6 +2976,11 @@ fn emit_not_fit(sp: ast::Span, mag: i64, neg: bool, tname: &str) {
 // says "function" or "closure", and q_closure is non-zero while a closure body
 // is being walked (the walker is single-threaded, so a counter is enough).
 static q_closure: i64 = 0
+// the index in Fns of the function being walked, or -1. `ret` is
+// sn_ret_named for a named declared return type and Fns.retnm holds its
+// rendered name; an id cannot carry a string and a static cannot own one, so
+// the id names the function and the name is read back from Fns.
+static q_fnidx: i64 = -1
 
 fn what_returns() -> &str {
     if q_closure > 0 {
@@ -2513,6 +3013,24 @@ fn check_return_value(e: ast::Expr, sp: ast::Span, names: Scope, fns: Fns, ret: 
     }
     if ret == sn_ret_unknown {
         refuse("a declared return type the slice cannot resolve")
+    }
+    if ret == sn_ret_named {
+        // The declared type is a struct/enum the slice resolved. A value of
+        // the same named type is accepted; anything else is a mismatch whose
+        // E-TYPE-015 rendering (short name here, `module::Type` in stage-0)
+        // this slice cannot vouch for, so it refuses by name.
+        if q_fnidx >= 0 {
+            if vt.cls == ty_named {
+                // The short name a value carries and the `module::Type` a
+                // declaration names are the same type when they name the same
+                // declaration, which is what ty_same decides.
+                let dn = fns.retnm.get(q_fnidx)
+                if ty_same(vt, d, ty_make(ty_named, dn[0..byte_len(dn)]), d) {
+                    return
+                }
+            }
+        }
+        refuse("a return value at a declared named type this slice cannot compare")
     }
     if is_int_ty(vt) {
         if ret_is_int(ret) {
@@ -3363,6 +3881,129 @@ fn mod_export_of(items: Vec[ast::Item], name: &str, root: String,
     return mk_export(mx_none, Vec::new[String]())
 }
 
+// container_param_count is how many arguments stage-0's container method takes,
+// and -1 when this slice does not model that method's parameter list. It is the
+// signature half beside the generated result table: the table says what the
+// method returns, this says what it takes, transcribed from the same
+// `pkg/sema/checker_calls.go` cases.
+fn container_param_count(cont: &str, m: &str) -> i64 {
+    if same(cont, "Vec") {
+        if same(m, "push") || same(m, "get") {
+            return 1
+        }
+        if same(m, "pop") || same(m, "len") || same(m, "is_empty") || same(m, "first") || same(m, "last") {
+            return 0
+        }
+        return -1
+    }
+    if same(cont, "HashMap") {
+        if same(m, "insert") {
+            return 2
+        }
+        if same(m, "get") || same(m, "contains") || same(m, "remove") {
+            return 1
+        }
+        if same(m, "len") || same(m, "is_empty") {
+            return 0
+        }
+        return -1
+    }
+    if same(cont, "Set") {
+        if same(m, "insert") || same(m, "contains") || same(m, "remove") {
+            return 1
+        }
+        if same(m, "len") || same(m, "is_empty") {
+            return 0
+        }
+        return -1
+    }
+    if same(cont, "Option") {
+        if same(m, "unwrap_or") {
+            return 1
+        }
+        if same(m, "unwrap") || same(m, "is_some") || same(m, "is_none") {
+            return 0
+        }
+        return -1
+    }
+    if same(cont, "Result") {
+        if same(m, "unwrap_or") {
+            return 1
+        }
+        if same(m, "unwrap") || same(m, "is_ok") || same(m, "is_err") || same(m, "ok") {
+            return 0
+        }
+        return -1
+    }
+    return -1
+}
+
+// container_param_ty is the rendered type of argument `at` of a container
+// method: the container's own element types, read from the receiver's name.
+fn container_param_ty(cont: &str, m: &str, at: i64, nm: &str) -> String {
+    if same(cont, "HashMap") {
+        if same(m, "insert") && at == 1 {
+            return container_arg(nm, 1)
+        }
+        return container_arg(nm, 0)
+    }
+    if same(cont, "Vec") || same(cont, "Set") || same(cont, "Option") || same(cont, "Result") {
+        return container_arg(nm, 0)
+    }
+    return ""
+}
+
+// check_container_args checks a container method's arguments the way stage-0's
+// case does. A Vec method only *coerces* its argument (push/contains accept a
+// mismatched element deliberately), so a mismatch there is not an error; a
+// HashMap/Set method checks the argument against the key/element type and
+// reports E-CALL-112, which is reproduced; Option/Result's `unwrap_or` has a
+// message of its own that this slice does not spell, so a mismatch refuses.
+fn check_container_args(cont: &str, m: &str, nm: &str, n: ast::MethodCallExpr,
+                        names: Scope, fns: Fns, d: Decls) {
+    let count = container_param_count(cont, m)
+    if count < 0 {
+        refuse("a container method whose parameters this slice does not model")
+    }
+    if n.args.len() as i64 != count {
+        refuse("a container method with an unexpected argument count")
+    }
+    let mut i: i64 = 0
+    while i < n.args.len() {
+        let arg = n.args.get(i)
+        let want = container_param_ty(cont, m, i, nm)
+        let wt = ty_of_rendered(want[0..byte_len(want)])
+        let at = ty_of_expr(arg, names, fns, d)
+        if at.cls == ty_unknown {
+            refuse("a container method argument whose type the slice cannot see")
+        }
+        let v = assign_verdict(at, wt, d)
+        if v < 0 {
+            refuse("a container method argument this slice has not measured")
+        }
+        if v == 0 {
+            if same(cont, "HashMap") || same(cont, "Set") {
+                let mut call: String = cont
+                call = call + "."
+                call = call + m
+                let mut msg: String = "type mismatch in call to `"
+                msg = msg + call
+                msg = msg + "`: "
+                msg = msg + "argument "
+                msg = msg + arg_word(i + 1)
+                msg = msg + " has type "
+                msg = msg + ty_name(at)
+                msg = msg + ", but the parameter has type "
+                msg = msg + want
+                emit(ast::ECall112, span_of_expr(arg), msg)
+            } else if same(cont, "Option") || same(cont, "Result") {
+                refuse("a mismatched container method argument")
+            }
+        }
+        i = i + 1
+    }
+}
+
 // ---- the walk ----
 
 // ---- struct literals ----
@@ -3578,7 +4219,7 @@ fn emit_field_mismatch(sname: &str, fname: &str, ftype: &str, vtype: &str, sp: a
 
 // check_struct_field_value is checkStructFieldValue for one initialiser: the
 // literal-fit rule of the annotated position, then the assignment verdict.
-fn check_struct_field_value(sname: &str, fs: ast::Span, fname: &str, fty: Ty, val: ast::Expr, names: Scope, fns: Fns, d: Decls) {
+fn check_struct_field_value(sname: &str, fs: ast::Span, fname: &str, fty: Ty, val: ast::Expr, names: Scope, fns: Fns, d: Decls, sd: Decls) {
     let fnam = ty_name(fty)
     if is_int_ty(fty) && int_lit_no_suffix(val) {
         let mag = lit_mag(val)
@@ -3602,7 +4243,7 @@ fn check_struct_field_value(sname: &str, fs: ast::Span, fname: &str, fty: Ty, va
         }
     }
     let vt = ty_of_expr(val, names, fns, d)
-    let verdict = assign_verdict(vt, fty)
+    let verdict = assign_verdict_ctx(vt, d, fty, sd)
     if verdict == -1 {
         refuse("a struct field value this slice cannot type")
     }
@@ -3702,7 +4343,7 @@ fn walk_struct_variant_lit(n: ast::StructLit, names: Scope, fns: Fns, d: Decls, 
         let val = f.value.get(0)
         walk_expr(val, names, fns, d, ret)
         let fty = resolve_type(d.vftype.get(fi), new_generics(), d, 1)
-        check_struct_field_value(name[0..byte_len(name)], f.span_, f.name, fty, val, names, fns, d)
+        check_struct_field_value(name[0..byte_len(name)], f.span_, f.name, fty, val, names, fns, d, d)
         i = i + 1
     }
     // Every payload field must be initialised, in declaration order.
@@ -3725,10 +4366,95 @@ fn walk_struct_variant_lit(n: ast::StructLit, names: Scope, fns: Fns, d: Decls, 
     }
 }
 
+// named_type_name resolves a named type in a declaration to the short name
+// stage-0's messages use, or "" when this slice cannot name it: a struct or
+// enum of this file, or one of a module the path names. An instantiated type
+// (`P[i32]`) is not named here - its arguments are a separate slice.
+fn named_type_name(t: ast::Type, d: Decls) -> String {
+    match t {
+        ast::Type::NamedType(n) => {
+            if n.args.len() > 0 {
+                return ""
+            }
+            if n.path.len() == 1 {
+                let nm = n.path.get(0)
+                let k = decl_kind(d, nm[0..byte_len(nm)])
+                if k == dk_struct || k == dk_enum {
+                    return nm
+                }
+                return ""
+            }
+            if n.path.len() == 2 {
+                let head = n.path.get(0)
+                if !str_in(d.modnames, head[0..byte_len(head)]) {
+                    return ""
+                }
+                let md = module_decls(d, n.path)
+                let last = n.path.get(1)
+                let k = decl_kind(md, last[0..byte_len(last)])
+                if k == dk_struct || k == dk_enum {
+                    return last
+                }
+                return ""
+            }
+            return ""
+        }
+        _ => {
+            return ""
+        }
+    }
+}
+
+// module_decls is the declaration table of the module a qualified path names:
+// the file the loader would read for it, or the body of an inline module of
+// this file. An empty table (decl_kind of anything is 0) means the module is
+// not in the crate.
+fn module_decls(d: Decls, parts: Vec[String]) -> Decls {
+    let mf = module_of_path(d.path, parts)
+    if byte_len(mf) > 0 {
+        let mm = parse_module(mf)
+        let mut md = collect_decls(mm.items)
+        md.path = mm.path
+        md.modnames = d.modnames
+        return md
+    }
+    let head = parts.get(0)
+    let items = inline_items(d, head[0..byte_len(head)])
+    let mut md = collect_decls(items)
+    md.path = d.path
+    md.modnames = d.modnames
+    return md
+}
+
 // walk_struct_lit checks one struct literal and walks its field values.
+//
+// A two-segment path is either an enum variant (`Color::Red { .. }`, whose
+// head is a declared enum) or a module-qualified type (`ast::Span { .. }`,
+// whose head is a module of the crate). The second reads the declaration from
+// that module's file - the same file resolve_type loads for a qualified type -
+// and checks the literal against it, so the fields are the fields the module
+// declares rather than the current file's.
 fn walk_struct_lit(n: ast::StructLit, names: Scope, fns: Fns, d: Decls, ret: i64) {
     if n.path.len() == 2 {
-        walk_struct_variant_lit(n, names, fns, d, ret)
+        let head = n.path.get(0)
+        let hn = head[0..byte_len(head)]
+        if decl_kind(d, hn) == dk_enum {
+            walk_struct_variant_lit(n, names, fns, d, ret)
+            return
+        }
+        if !str_in(d.modnames, hn) {
+            refuse("a struct literal for a module-qualified type")
+        }
+        let md = module_decls(d, n.path)
+        let tn = n.path.get(1)
+        let tname = tn[0..byte_len(tn)]
+        if decl_kind(md, tname) != dk_struct {
+            refuse("a struct literal whose type is not a struct the module declares")
+        }
+        if n.turbofish_type_args.len() > 0 || n.turbofish_args.len() > 0 {
+            refuse("a type-argument list on a struct literal")
+        }
+        struct_lit_fields(n, tname, md, names, fns, d, ret)
         return
     }
     if n.path.len() != 1 {
@@ -3745,6 +4471,15 @@ fn walk_struct_lit(n: ast::StructLit, names: Scope, fns: Fns, d: Decls, ret: i64
     if decl_kind(d, sname) != dk_struct {
         refuse("a struct literal whose type is not a struct this file declared")
     }
+    struct_lit_fields(n, sname, d, names, fns, d, ret)
+}
+
+// struct_lit_fields checks a struct literal's fields against `sname` as
+// declared in `sd` - the current file's Decls, or the Decls of the module a
+// qualified literal names - while the field *values* are walked in the current
+// file's scope (`names`, `fns`, `d`).
+fn struct_lit_fields(n: ast::StructLit, sname: &str, sd: Decls,
+                     names: Scope, fns: Fns, d: Decls, ret: i64) {
     let mut seen: Vec[String] = Vec::new[String]()
     let mut malformed: bool = false
     let mut i: i64 = 0
@@ -3757,7 +4492,7 @@ fn walk_struct_lit(n: ast::StructLit, names: Scope, fns: Fns, d: Decls, ret: i64
             continue
         }
         seen.push(f.name)
-        let fi = struct_field_at(d, sname, f.name)
+        let fi = struct_field_at(sd, sname, f.name)
         if fi < 0 {
             emit_no_field(f.name, sname, f.span_)
             malformed = true
@@ -3769,8 +4504,8 @@ fn walk_struct_lit(n: ast::StructLit, names: Scope, fns: Fns, d: Decls, ret: i64
         }
         let val = f.value.get(0)
         walk_expr(val, names, fns, d, ret)
-        let fty = resolve_type(d.ftype.get(fi), new_generics(), d, 1)
-        check_struct_field_value(sname, f.span_, f.name, fty, val, names, fns, d)
+        let fty = resolve_type(sd.ftype.get(fi), new_generics(), sd, 1)
+        check_struct_field_value(sname, f.span_, f.name, fty, val, names, fns, d, sd)
         i = i + 1
     }
     if malformed {
@@ -3781,14 +4516,14 @@ fn walk_struct_lit(n: ast::StructLit, names: Scope, fns: Fns, d: Decls, ret: i64
     // Every field the literal left out must have a default. This slice refuses
     // a declaration with a default, so every omitted field here is required.
     i = 0
-    while i < d.flabel.len() {
-        let fo = d.fowner.get(i)
+    while i < sd.flabel.len() {
+        let fo = sd.fowner.get(i)
         if same(fo[0..byte_len(fo)], sname) {
-            let label = d.flabel.get(i)
+            let label = sd.flabel.get(i)
             let off = byte_len(fo) + 1
             let fname = label[off..byte_len(label)]
             if !str_in(seen, fname) {
-                let fty = resolve_type(d.ftype.get(i), new_generics(), d, 1)
+                let fty = resolve_type(sd.ftype.get(i), new_generics(), sd, 1)
                 let ftn = ty_name(fty)
                 emit_missing_field(sname, fname, ftn[0..byte_len(ftn)], n.base.s)
             }
@@ -4002,8 +4737,39 @@ fn walk_method_call(n: ast::MethodCallExpr, names: Scope, fns: Fns, d: Decls, re
     if rt.cls == ty_unknown {
         refuse("a method call on a receiver whose type the slice cannot see")
     }
-    let res = method_result(rt, n.method[0..byte_len(n.method)])
+    let m = n.method[0..byte_len(n.method)]
+    let rn = ty_name(rt)
+    let cont = container_of(rn[0..byte_len(rn)])
+    if byte_len(cont) > 0 {
+        if byte_len(container_method_marker(cont, m)) > 0 {
+            check_container_args(cont, m, rn, n, names, fns, d)
+        }
+    }
+    let res = method_result(rt, m)
     if res.cls == ty_unknown {
+        let rn = ty_name(rt)
+        let cont = container_of(rn[0..byte_len(rn)])
+        if byte_len(cont) > 0 {
+            match n.recv.get(0) {
+                ast::Expr::Ident(_) => {
+                    // A method neither the container's table nor the generic
+                    // set declares: stage-0 reports E-CALL-116 at the call and
+                    // returns a unit. An "ambiguous" method is one it does
+                    // declare, so that refuses instead.
+                    if byte_len(container_method_marker(cont, m)) == 0 {
+                        let mut msg: String = "unknown method "
+                        msg = msg + m
+                        msg = msg + " on type "
+                        msg = msg + rn
+                        emit(ast::ECall116, n.base.s, msg)
+                        return
+                    }
+                }
+                _ => {
+                }
+            }
+            refuse("a container method whose result type this slice cannot see")
+        }
         refuse("a method call this slice does not model")
     }
 }
@@ -4495,11 +5261,11 @@ fn argv_index_type(a: ast::Expr, sp: ast::Span) {
 // binding does not: stage-0's `intLitDoesNotFit`/`bothIntegerLike` accept a
 // literal or an integer-like value at any integer parameter, so a call is
 // checked with the same measured matrix plus that leniency.
-fn lenient_arg(from: Ty, to: Ty) -> i64 {
+fn lenient_arg(from: Ty, to: Ty, d: Decls) -> i64 {
     if is_int_ty(from) && is_int_ty(to) {
         return 1
     }
-    return assign_verdict(from, to)
+    return assign_verdict(from, to, d)
 }
 
 // local_call checks a call through a local binding of a closure. The binding's
@@ -4535,7 +5301,7 @@ fn local_call(c: ast::CallExpr, s: &str, names: Scope, fns: Fns, d: Decls, ret: 
         if at.cls == ty_unknown || pt.cls == ty_unknown {
             refuse("a call argument this slice has not measured")
         }
-        let v = lenient_arg(at, pt)
+        let v = lenient_arg(at, pt, d)
         if v < 0 {
             refuse("a call argument this slice has not measured")
         }
@@ -4592,7 +5358,7 @@ fn check_call_defaults(fi: i64, fns: Fns, d: Decls) {
         if di >= 0 {
             let dv = fns.pdef.get(di)
             let at = ty_of_expr(dv, sc, fns, d)
-            let v = lenient_arg(at, pt)
+            let v = lenient_arg(at, pt, d)
             if v < 0 {
                 refuse("a default parameter value this slice cannot type")
             }
@@ -4679,6 +5445,18 @@ fn walk_call(c: ast::CallExpr, names: Scope, fns: Fns, d: Decls, ret: i64) {
             }
             if id.path.len() == 2 {
                 let h = id.path.get(0)
+                if decl_kind(d, h[0..byte_len(h)]) != dk_enum {
+                    // `Vec::new[T]()`: the builtin container constructors take
+                    // their element type as a written type argument and no
+                    // value arguments, so there is nothing else to check here.
+                    let ct = container_new_ty(id, d)
+                    if ct.cls != ty_unknown {
+                        if c.args.len() != 0 {
+                            refuse("a container constructor with an argument")
+                        }
+                        return
+                    }
+                }
                 if decl_kind(d, h[0..byte_len(h)]) == dk_enum {
                     // `E::A(..)`: a variant constructor. Its field count is
                     // declared, so it is checked here; a variant that does not
@@ -4816,7 +5594,7 @@ fn walk_call(c: ast::CallExpr, names: Scope, fns: Fns, d: Decls, ret: i64) {
         if fi >= 0 {
             let at = ty_of_expr(c.args.get(i), names, fns, d)
             let pt = fn_param(fns, fi, i)
-            let v = lenient_arg(at, pt)
+            let v = lenient_arg(at, pt, d)
             if v < 0 {
                 refuse("a call argument this slice has not measured")
             }
@@ -6091,7 +6869,7 @@ fn check_let_type(n: ast::LetStmt, names: Scope, fns: Fns, declared: Ty, d: Decl
     if vt.cls == ty_unknown {
         refuse("an annotated binding whose initialiser type the slice cannot see")
     }
-    let v = assign_verdict(vt, declared)
+    let v = assign_verdict(vt, declared, d)
     if v < 0 {
         refuse("an assignment this slice has not measured")
     }
@@ -6315,7 +7093,7 @@ fn walk_stmt(s: ast::Stmt, names: Scope, fns: Fns, d: Decls, ret: i64) -> Scope 
                         if vt.cls == ty_unknown {
                             refuse("an assignment whose value type the slice cannot see")
                         }
-                        let v = assign_verdict(vt, pt)
+                        let v = assign_verdict(vt, pt, d)
                         if v < 0 {
                             refuse("an assignment this slice has not measured")
                         }
@@ -6521,13 +7299,22 @@ fn walk_fn(f: ast::FnDecl, fns: Fns, d: Decls, uses: Scope, self_ty: Vec[Ty], it
     // cannot resolve is `sn_ret_unknown`, which refuses the moment a value
     // crosses it - see check_return_value.
     let mut ret = sn_ret_none
+    q_fnidx = fn_index(fns, f.name[0..byte_len(f.name)])
     if f.ret_type.len() > 0 {
         ret = ret_id(f.ret_type.get(0))
         if ret == sn_ret_none {
             ret = sn_ret_unknown
+            // `&&` does not short-circuit in Kova: the index is checked
+            // by nesting, not by `q_fnidx >= 0 &&` on the same line.
+            if q_fnidx >= 0 {
+                if byte_len(fns.retnm.get(q_fnidx)) > 0 {
+                    ret = sn_ret_named
+                }
+            }
         }
     }
     walk_body(f.body.get(0), scope, fns, d, ret)
+    q_fnidx = -1
 }
 
 // walk_impl analyzes one inherent `impl` block: its target type is resolved
@@ -7175,6 +7962,12 @@ fn collect_decls(items: Vec[ast::Item]) -> Decls {
             ast::Item::TraitDecl(n) => {
                 d = decl_add_trait(d, n)
             }
+            ast::Item::ModDecl(n) => {
+                if n.inline {
+                    d.inl_owner.push(n.name)
+                    d.inl_items.push(n.items)
+                }
+            }
             _ => {
             }
         }
@@ -7580,6 +8373,7 @@ fn collect_fns(items: Vec[ast::Item], d: Decls) -> Fns {
                     k = k + 1
                 }
                 let mut rid = sn_ret_none
+                let mut rnm: String = ""
                 if n.ret_type.len() > 0 {
                     if n.ret_type.len() != 1 {
                         refuse("a declared return type the slice cannot resolve")
@@ -7587,9 +8381,14 @@ fn collect_fns(items: Vec[ast::Item], d: Decls) -> Fns {
                     rid = ret_id(n.ret_type.get(0))
                     if rid == sn_ret_none {
                         rid = sn_ret_unknown
+                        rnm = named_type_name(n.ret_type.get(0), d)
+                        if byte_len(rnm) > 0 {
+                            rid = sn_ret_named
+                        }
                     }
                 }
                 out.ret.push(rid)
+                out.retnm.push(rnm)
             }
             _ => {
             }
