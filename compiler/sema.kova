@@ -3043,8 +3043,88 @@ fn resolve_use_member(sc: Scope, prefix: Vec[String],
         return bind(sc, local[0..byte_len(local)],
                     Ty { cls: ty_module, name: module })
     }
+    // The path names an item inside `module`, and the generated item table
+    // says whether that module declares it: absent is stage-0's
+    // E-USE-UNRESOLVED, private is its E-USE-VIS (whose message embeds the
+    // importing module, so it refuses here instead).
+    let used = std_module_segments(module) + 1
+    if (parts.len() - used) > 1 {
+        // Two or more names past the module is stage-0's E-NAME-007, whose
+        // message embeds the nova root path.
+        refuse("a `use` path with more than one name after its module")
+    }
+    let item = parts.get(parts.len() - 1)
+    let kind = sema_names::std_item_kind(module[0..byte_len(module)],
+                                        item[0..byte_len(item)])
+    if kind == 2 {
+        refuse("a `use` of a private standard-library item")
+    }
+    if kind == 0 {
+        emit_use_unresolved(p, module, item)
+    }
     return bind(sc, local[0..byte_len(local)],
                 Ty { cls: ty_import, name: module })
+}
+
+// std_module_segments is how many `/`-separated segments a module path has.
+fn std_module_segments(module: String) -> i64 {
+    let mut n: i64 = 1
+    let mut i: i64 = 0
+    while i < byte_len(module) {
+        if (byte_at(module, i) as i64) == 47 {
+            n = n + 1
+        }
+        i = i + 1
+    }
+    return n
+}
+
+// std_path_text renders a module path the way stage-0's message spells it:
+// `std::net::tcp`.
+fn std_path_text(module: String) -> String {
+    let mut s: String = "std::"
+    let mut start: i64 = 0
+    let mut i: i64 = 0
+    while i < byte_len(module) {
+        if (byte_at(module, i) as i64) == 47 {
+            s = s + module[start..i]
+            s = s + "::"
+            start = i + 1
+        }
+        i = i + 1
+    }
+    s = s + module[start..byte_len(module)]
+    return s
+}
+
+// emit_use_unresolved writes stage-0's E-USE-UNRESOLVED for a `use` path whose
+// module exists but declares no such item:
+//
+//	d error E-USE-UNRESOLVED <member head> "use path `<member>` does not
+//	resolve: module `std::io` declares no item `missing` and does not
+//	re-export one"
+//
+// The span is the member's own head token (UsePath's span), the path text is
+// the member as written - a group member does not repeat its prefix - and the
+// module is the one the loader resolved, by its `std::` spelling.
+fn emit_use_unresolved(p: ast::UsePath, module: String, item: String) {
+    let mut path_text: String = ""
+    let mut i: i64 = 0
+    while i < p.parts.len() {
+        if i > 0 {
+            path_text = path_text + "::"
+        }
+        path_text = path_text + p.parts.get(i)
+        i = i + 1
+    }
+    let mut m: String = "use path `"
+    m = m + path_text
+    m = m + "` does not resolve: module `"
+    m = m + std_path_text(module)
+    m = m + "` declares no item `"
+    m = m + item
+    m = m + "` and does not re-export one"
+    emit(ast::EUseUnresolved, p.span_, m)
 }
 
 // use_full joins a member's written segments onto the prefix it inherits.

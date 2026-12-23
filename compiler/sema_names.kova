@@ -33,6 +33,7 @@
 // the std tree.
 // 18 module paths, from the same file list (one entry per file, so a
 // directory that holds no `mod.kova` is not a module and does not appear).
+// 293 item names across those modules, from std_item_kind.
 //
 // Regenerate with `go run ./cmd/semagen`; `go test ./cmd/semagen` fails when
 // this file is not what the tree produces.
@@ -726,4 +727,943 @@ pub fn std_module_exists(n: &str) -> bool {
         return true
     }
     return false
+}
+
+// std_item_kind reports what module m declares under the name n: 1 for a
+// public item (a declaration or a `pub use` re-export), 2 for a private one,
+// and 0 when the module does not declare it. m is a `/`-separated path below
+// the std tree, as in std_module_exists. A `use` path that names an item
+// consults this: absent is E-USE-UNRESOLVED, private is E-USE-VIS.
+pub fn std_item_kind(m: &str, n: &str) -> i64 {
+    if same(m, "collections") {
+        if same(n, "max") {
+            return 1
+        }
+        if same(n, "min") {
+            return 1
+        }
+        if same(n, "reverse_i32") {
+            return 1
+        }
+        if same(n, "sum") {
+            return 1
+        }
+        return 0
+    }
+    if same(m, "context") {
+        if same(n, "ContextManager") {
+            return 1
+        }
+        return 0
+    }
+    if same(m, "convert") {
+        if same(n, "From") {
+            return 1
+        }
+        return 0
+    }
+    if same(m, "crypto/hash/sha256") {
+        if same(n, "block_size") {
+            return 1
+        }
+        if same(n, "output_size") {
+            return 1
+        }
+        return 0
+    }
+    if same(m, "fs") {
+        if same(n, "append_string") {
+            return 1
+        }
+        if same(n, "append_string_legacy") {
+            return 1
+        }
+        if same(n, "exists") {
+            return 1
+        }
+        if same(n, "file_size") {
+            return 1
+        }
+        if same(n, "mkdir") {
+            return 1
+        }
+        if same(n, "read_to_string") {
+            return 1
+        }
+        if same(n, "read_to_string_legacy") {
+            return 1
+        }
+        if same(n, "remove") {
+            return 1
+        }
+        if same(n, "rename") {
+            return 1
+        }
+        if same(n, "write_string") {
+            return 1
+        }
+        if same(n, "write_string_legacy") {
+            return 1
+        }
+        return 0
+    }
+    if same(m, "io") {
+        if same(n, "eof") {
+            return 1
+        }
+        if same(n, "eprint") {
+            return 1
+        }
+        if same(n, "eprintln") {
+            return 1
+        }
+        if same(n, "print") {
+            return 1
+        }
+        if same(n, "println") {
+            return 1
+        }
+        if same(n, "read_all") {
+            return 1
+        }
+        if same(n, "read_line") {
+            return 1
+        }
+        if same(n, "read_line_result") {
+            return 1
+        }
+        if same(n, "write_bytes") {
+            return 1
+        }
+        return 0
+    }
+    if same(m, "net/tcp") {
+        if same(n, "default_port") {
+            return 1
+        }
+        if same(n, "describe") {
+            return 1
+        }
+        return 0
+    }
+    if same(m, "primitives") {
+        if same(n, "Primitive") {
+            return 1
+        }
+        if same(n, "primitive_is_numeric") {
+            return 1
+        }
+        if same(n, "primitive_name") {
+            return 1
+        }
+        if same(n, "primitive_size") {
+            return 1
+        }
+        return 0
+    }
+    if same(m, "runtime/args") {
+        if same(n, "kova_arg") {
+            return 1
+        }
+        if same(n, "kova_arg_count") {
+            return 1
+        }
+        if same(n, "kova_arg_strlen") {
+            return 2
+        }
+        if same(n, "kova_saved_argc") {
+            return 2
+        }
+        if same(n, "kova_saved_argv") {
+            return 2
+        }
+        if same(n, "kova_set_args") {
+            return 1
+        }
+        return 0
+    }
+    if same(m, "runtime/collections") {
+        if same(n, "kova_hash") {
+            return 2
+        }
+        if same(n, "kova_hashmap_contains") {
+            return 1
+        }
+        if same(n, "kova_hashmap_contains_str") {
+            return 1
+        }
+        if same(n, "kova_hashmap_get") {
+            return 1
+        }
+        if same(n, "kova_hashmap_get_str") {
+            return 1
+        }
+        if same(n, "kova_hashmap_insert") {
+            return 1
+        }
+        if same(n, "kova_hashmap_insert_str") {
+            return 1
+        }
+        if same(n, "kova_hashmap_is_empty") {
+            return 2
+        }
+        if same(n, "kova_hashmap_len") {
+            return 2
+        }
+        if same(n, "kova_hashmap_new") {
+            return 2
+        }
+        if same(n, "kova_hashmap_remove") {
+            return 1
+        }
+        if same(n, "kova_hashmap_remove_str") {
+            return 1
+        }
+        if same(n, "kova_key_eq") {
+            return 2
+        }
+        if same(n, "kova_key_hash") {
+            return 2
+        }
+        if same(n, "kova_map_contains") {
+            return 2
+        }
+        if same(n, "kova_map_get") {
+            return 2
+        }
+        if same(n, "kova_map_insert") {
+            return 2
+        }
+        if same(n, "kova_map_remove") {
+            return 2
+        }
+        if same(n, "kova_set_contains") {
+            return 1
+        }
+        if same(n, "kova_set_contains_str") {
+            return 1
+        }
+        if same(n, "kova_set_insert") {
+            return 1
+        }
+        if same(n, "kova_set_insert_str") {
+            return 1
+        }
+        if same(n, "kova_set_new") {
+            return 2
+        }
+        if same(n, "kova_set_remove") {
+            return 1
+        }
+        if same(n, "kova_set_remove_str") {
+            return 1
+        }
+        if same(n, "kova_vec_contains") {
+            return 1
+        }
+        if same(n, "kova_vec_contains_str") {
+            return 1
+        }
+        if same(n, "kova_vec_get") {
+            return 1
+        }
+        if same(n, "kova_vec_index_of") {
+            return 1
+        }
+        if same(n, "kova_vec_index_of_str") {
+            return 1
+        }
+        if same(n, "kova_vec_is_empty") {
+            return 2
+        }
+        if same(n, "kova_vec_len") {
+            return 2
+        }
+        if same(n, "kova_vec_new") {
+            return 2
+        }
+        if same(n, "kova_vec_pop") {
+            return 1
+        }
+        if same(n, "kova_vec_push") {
+            return 1
+        }
+        return 0
+    }
+    if same(m, "runtime/format") {
+        if same(n, "__write") {
+            return 1
+        }
+        if same(n, "abort") {
+            return 1
+        }
+        if same(n, "exit") {
+            return 1
+        }
+        if same(n, "fmt_body_cap") {
+            return 2
+        }
+        if same(n, "fmt_body_off") {
+            return 2
+        }
+        if same(n, "fmt_cstr_len") {
+            return 2
+        }
+        if same(n, "fmt_digits_off") {
+            return 2
+        }
+        if same(n, "fmt_float_spec") {
+            return 2
+        }
+        if same(n, "fmt_hex_letter") {
+            return 2
+        }
+        if same(n, "fmt_int_body") {
+            return 2
+        }
+        if same(n, "fmt_is_prefix_letter") {
+            return 2
+        }
+        if same(n, "fmt_newline") {
+            return 2
+        }
+        if same(n, "fmt_panic_in_progress") {
+            return 2
+        }
+        if same(n, "fmt_print_char") {
+            return 2
+        }
+        if same(n, "fmt_print_float") {
+            return 2
+        }
+        if same(n, "fmt_print_int") {
+            return 2
+        }
+        if same(n, "fmt_print_off") {
+            return 2
+        }
+        if same(n, "fmt_print_str") {
+            return 2
+        }
+        if same(n, "fmt_print_u64") {
+            return 2
+        }
+        if same(n, "fmt_print_word") {
+            return 2
+        }
+        if same(n, "fmt_scratch") {
+            return 2
+        }
+        if same(n, "fmt_scratch_base") {
+            return 2
+        }
+        if same(n, "fmt_scratch_bytes") {
+            return 2
+        }
+        if same(n, "fmt_spec_off") {
+            return 2
+        }
+        if same(n, "fmt_text_double_panic") {
+            return 2
+        }
+        if same(n, "fmt_text_kova_prefix") {
+            return 2
+        }
+        if same(n, "fmt_text_no_message") {
+            return 2
+        }
+        if same(n, "fmt_text_off") {
+            return 2
+        }
+        if same(n, "fmt_text_panic_prefix") {
+            return 2
+        }
+        if same(n, "fmt_write_all") {
+            return 2
+        }
+        if same(n, "kova_abort_with_msg") {
+            return 2
+        }
+        if same(n, "kova_eprint_bool") {
+            return 1
+        }
+        if same(n, "kova_eprint_char") {
+            return 1
+        }
+        if same(n, "kova_eprint_float") {
+            return 1
+        }
+        if same(n, "kova_eprint_int") {
+            return 1
+        }
+        if same(n, "kova_eprint_str") {
+            return 1
+        }
+        if same(n, "kova_eprint_u64") {
+            return 1
+        }
+        if same(n, "kova_eprintln_str") {
+            return 2
+        }
+        if same(n, "kova_fmt_f64") {
+            return 1
+        }
+        if same(n, "kova_fmt_int") {
+            return 1
+        }
+        if same(n, "kova_fmt_magnitude") {
+            return 2
+        }
+        if same(n, "kova_fmt_pad") {
+            return 2
+        }
+        if same(n, "kova_fmt_str") {
+            return 1
+        }
+        if same(n, "kova_fmt_uint") {
+            return 1
+        }
+        if same(n, "kova_io_write_bytes") {
+            return 1
+        }
+        if same(n, "kova_panic") {
+            return 1
+        }
+        if same(n, "kova_print_bool") {
+            return 1
+        }
+        if same(n, "kova_print_bool_int") {
+            return 2
+        }
+        if same(n, "kova_print_char") {
+            return 1
+        }
+        if same(n, "kova_print_float") {
+            return 1
+        }
+        if same(n, "kova_print_int") {
+            return 1
+        }
+        if same(n, "kova_print_str") {
+            return 1
+        }
+        if same(n, "kova_print_u64") {
+            return 1
+        }
+        if same(n, "kova_println_str") {
+            return 1
+        }
+        if same(n, "malloc") {
+            return 1
+        }
+        if same(n, "strfromd") {
+            return 2
+        }
+        return 0
+    }
+    if same(m, "runtime/fs") {
+        if same(n, "__close") {
+            return 2
+        }
+        if same(n, "__errno_location") {
+            return 1
+        }
+        if same(n, "__lseek") {
+            return 2
+        }
+        if same(n, "__open") {
+            return 2
+        }
+        if same(n, "__read") {
+            return 1
+        }
+        if same(n, "__write") {
+            return 1
+        }
+        if same(n, "at_fdcwd") {
+            return 2
+        }
+        if same(n, "at_removedir") {
+            return 2
+        }
+        if same(n, "f_ok") {
+            return 2
+        }
+        if same(n, "faccessat") {
+            return 2
+        }
+        if same(n, "fs_cstr") {
+            return 2
+        }
+        if same(n, "fs_read_to_end") {
+            return 2
+        }
+        if same(n, "fs_write_all") {
+            return 2
+        }
+        if same(n, "io_err_bad_path") {
+            return 2
+        }
+        if same(n, "io_err_io") {
+            return 2
+        }
+        if same(n, "io_err_nomem") {
+            return 2
+        }
+        if same(n, "io_err_none") {
+            return 2
+        }
+        if same(n, "io_err_not_found") {
+            return 2
+        }
+        if same(n, "io_err_permission") {
+            return 2
+        }
+        if same(n, "kova_fs_append_file") {
+            return 1
+        }
+        if same(n, "kova_fs_append_string") {
+            return 1
+        }
+        if same(n, "kova_fs_exists") {
+            return 1
+        }
+        if same(n, "kova_fs_file_size") {
+            return 1
+        }
+        if same(n, "kova_fs_mkdir") {
+            return 1
+        }
+        if same(n, "kova_fs_read_file") {
+            return 1
+        }
+        if same(n, "kova_fs_read_to_string") {
+            return 1
+        }
+        if same(n, "kova_fs_remove") {
+            return 1
+        }
+        if same(n, "kova_fs_rename") {
+            return 1
+        }
+        if same(n, "kova_fs_write_file") {
+            return 1
+        }
+        if same(n, "kova_fs_write_string") {
+            return 1
+        }
+        if same(n, "map_errno_to_io_err") {
+            return 1
+        }
+        if same(n, "mkdirat") {
+            return 1
+        }
+        if same(n, "mode_dir") {
+            return 2
+        }
+        if same(n, "mode_file") {
+            return 2
+        }
+        if same(n, "o_read") {
+            return 2
+        }
+        if same(n, "o_write_append") {
+            return 2
+        }
+        if same(n, "o_write_trunc") {
+            return 2
+        }
+        if same(n, "renameat") {
+            return 1
+        }
+        if same(n, "seek_end") {
+            return 2
+        }
+        if same(n, "seek_set") {
+            return 2
+        }
+        if same(n, "unlinkat") {
+            return 1
+        }
+        return 0
+    }
+    if same(m, "runtime/gc") {
+        if same(n, "GcObject") {
+            return 1
+        }
+        if same(n, "GcSlot") {
+            return 1
+        }
+        if same(n, "abort") {
+            return 1
+        }
+        if same(n, "calloc") {
+            return 1
+        }
+        if same(n, "free") {
+            return 1
+        }
+        if same(n, "gc_alloc") {
+            return 1
+        }
+        if same(n, "gc_alloc_owned") {
+            return 1
+        }
+        if same(n, "gc_alloc_owned_strided") {
+            return 2
+        }
+        if same(n, "gc_allocations") {
+            return 2
+        }
+        if same(n, "gc_child") {
+            return 2
+        }
+        if same(n, "gc_child_count") {
+            return 2
+        }
+        if same(n, "gc_collections") {
+            return 2
+        }
+        if same(n, "gc_free_object") {
+            return 2
+        }
+        if same(n, "gc_freed_bytes_total") {
+            return 2
+        }
+        if same(n, "gc_frees") {
+            return 2
+        }
+        if same(n, "gc_head") {
+            return 2
+        }
+        if same(n, "gc_header_bytes") {
+            return 2
+        }
+        if same(n, "gc_kind_none") {
+            return 2
+        }
+        if same(n, "gc_kind_stride") {
+            return 2
+        }
+        if same(n, "gc_live_bytes_total") {
+            return 2
+        }
+        if same(n, "gc_lookup") {
+            return 2
+        }
+        if same(n, "gc_mark_candidate") {
+            return 2
+        }
+        if same(n, "gc_mark_dead") {
+            return 2
+        }
+        if same(n, "gc_mark_live") {
+            return 2
+        }
+        if same(n, "gc_mark_live_from") {
+            return 2
+        }
+        if same(n, "gc_mark_unowned") {
+            return 2
+        }
+        if same(n, "gc_object_of") {
+            return 2
+        }
+        if same(n, "gc_payload") {
+            return 2
+        }
+        if same(n, "gc_ptr_hash") {
+            return 2
+        }
+        if same(n, "gc_release_memory") {
+            return 2
+        }
+        if same(n, "gc_slot_at") {
+            return 2
+        }
+        if same(n, "gc_slot_bytes") {
+            return 2
+        }
+        if same(n, "gc_table") {
+            return 2
+        }
+        if same(n, "gc_table_cap") {
+            return 2
+        }
+        if same(n, "gc_table_grow") {
+            return 2
+        }
+        if same(n, "gc_table_len") {
+            return 2
+        }
+        if same(n, "gc_table_put") {
+            return 2
+        }
+        if same(n, "gc_table_remove") {
+            return 2
+        }
+        if same(n, "gc_table_used") {
+            return 2
+        }
+        if same(n, "gc_threshold") {
+            return 2
+        }
+        if same(n, "gc_tombstone") {
+            return 2
+        }
+        if same(n, "gc_unlink") {
+            return 1
+        }
+        if same(n, "gc_unlink_dead_for_collect") {
+            return 2
+        }
+        if same(n, "kova_gc_alloc") {
+            return 1
+        }
+        if same(n, "kova_gc_alloc_count") {
+            return 2
+        }
+        if same(n, "kova_gc_alloc_owned") {
+            return 1
+        }
+        if same(n, "kova_gc_alloc_owned_strided") {
+            return 1
+        }
+        if same(n, "kova_gc_alloc_strided") {
+            return 2
+        }
+        if same(n, "kova_gc_collect") {
+            return 1
+        }
+        if same(n, "kova_gc_collect_count") {
+            return 2
+        }
+        if same(n, "kova_gc_free_count") {
+            return 2
+        }
+        if same(n, "kova_gc_freed_bytes") {
+            return 2
+        }
+        if same(n, "kova_gc_live_bytes") {
+            return 2
+        }
+        if same(n, "kova_gc_rc") {
+            return 2
+        }
+        if same(n, "kova_gc_set_children") {
+            return 1
+        }
+        if same(n, "kova_gc_set_children_at") {
+            return 1
+        }
+        if same(n, "kova_gc_stride_of") {
+            return 1
+        }
+        if same(n, "kova_release") {
+            return 1
+        }
+        if same(n, "kova_retain") {
+            return 1
+        }
+        if same(n, "malloc") {
+            return 1
+        }
+        return 0
+    }
+    if same(m, "runtime/io") {
+        if same(n, "__errno_location") {
+            return 1
+        }
+        if same(n, "__read") {
+            return 1
+        }
+        if same(n, "free") {
+            return 1
+        }
+        if same(n, "in_buf") {
+            return 2
+        }
+        if same(n, "in_cap") {
+            return 2
+        }
+        if same(n, "in_err") {
+            return 2
+        }
+        if same(n, "in_len") {
+            return 2
+        }
+        if same(n, "in_pos") {
+            return 2
+        }
+        if same(n, "in_state") {
+            return 2
+        }
+        if same(n, "io_fill") {
+            return 2
+        }
+        if same(n, "io_read_line_raw") {
+            return 2
+        }
+        if same(n, "io_strip_newline") {
+            return 2
+        }
+        if same(n, "kova_io_eof") {
+            return 1
+        }
+        if same(n, "kova_io_read_all") {
+            return 1
+        }
+        if same(n, "kova_io_read_line") {
+            return 1
+        }
+        if same(n, "kova_io_read_line_result") {
+            return 1
+        }
+        if same(n, "malloc") {
+            return 1
+        }
+        if same(n, "realloc") {
+            return 1
+        }
+        return 0
+    }
+    if same(m, "runtime/runtime") {
+        if same(n, "__ready_poll") {
+            return 1
+        }
+        if same(n, "is_space_byte") {
+            return 2
+        }
+        if same(n, "kova_bytes_cmp") {
+            return 1
+        }
+        if same(n, "kova_bytes_copy") {
+            return 1
+        }
+        if same(n, "kova_bytes_count_byte") {
+            return 1
+        }
+        if same(n, "kova_bytes_eq") {
+            return 1
+        }
+        if same(n, "kova_bytes_fill") {
+            return 1
+        }
+        if same(n, "kova_bytes_find_byte") {
+            return 1
+        }
+        if same(n, "kova_char_to_utf8") {
+            return 1
+        }
+        if same(n, "kova_is_valid_utf8") {
+            return 1
+        }
+        if same(n, "kova_str_cmp") {
+            return 1
+        }
+        if same(n, "kova_str_is_ascii") {
+            return 1
+        }
+        if same(n, "kova_str_len") {
+            return 1
+        }
+        if same(n, "kova_str_trim_end") {
+            return 1
+        }
+        if same(n, "kova_str_trim_start") {
+            return 1
+        }
+        if same(n, "kova_utf8_char_count") {
+            return 1
+        }
+        if same(n, "kova_utf8_decode_at") {
+            return 1
+        }
+        return 0
+    }
+    if same(m, "runtime/strings") {
+        if same(n, "KovaSplitResult") {
+            return 1
+        }
+        if same(n, "KovaStrSlice") {
+            return 1
+        }
+        if same(n, "free") {
+            return 1
+        }
+        if same(n, "kova_int_to_str") {
+            return 1
+        }
+        if same(n, "kova_put_u64") {
+            return 2
+        }
+        if same(n, "kova_split_part") {
+            return 2
+        }
+        if same(n, "kova_str_concat") {
+            return 1
+        }
+        if same(n, "kova_str_contains") {
+            return 1
+        }
+        if same(n, "kova_str_ends_with") {
+            return 1
+        }
+        if same(n, "kova_str_eq") {
+            return 1
+        }
+        if same(n, "kova_str_find") {
+            return 1
+        }
+        if same(n, "kova_str_repeat") {
+            return 1
+        }
+        if same(n, "kova_str_replace") {
+            return 1
+        }
+        if same(n, "kova_str_split") {
+            return 1
+        }
+        if same(n, "kova_str_starts_with") {
+            return 1
+        }
+        if same(n, "kova_str_to_int") {
+            return 1
+        }
+        if same(n, "kova_str_to_lower") {
+            return 1
+        }
+        if same(n, "kova_str_to_upper") {
+            return 1
+        }
+        if same(n, "kova_string_from_utf8") {
+            return 1
+        }
+        if same(n, "kova_u64_to_str") {
+            return 1
+        }
+        if same(n, "malloc") {
+            return 1
+        }
+        if same(n, "strtoll") {
+            return 2
+        }
+        return 0
+    }
+    if same(m, "string") {
+        if same(n, "bytes_to_string") {
+            return 1
+        }
+        if same(n, "is_ascii") {
+            return 1
+        }
+        if same(n, "is_valid_utf8") {
+            return 1
+        }
+        if same(n, "utf8_char_count") {
+            return 1
+        }
+        return 0
+    }
+    return 0
 }
