@@ -219,6 +219,26 @@ whole-corpus MODE sema: 73 of 872 fixtures byte-identical to stage-0,
 2m15.805s; every listed name still diverges
 ```
 
+The `Self` struct literal is the next landing, measured at `96be078` with
+`scripts/sema-corpus.py` before and after:
+
+```
+same=125 diverge=0 refuse-analyzer=730 refuse-parser=17
+same=125 diverge=0 refuse-analyzer=730 refuse-parser=17
+```
+
+The totals do not move, and that is a measured result rather than a missing
+measurement. `Self` now resolves to the impl's target type, both in type
+position and as the path of a struct literal, so the `a `Self` struct literal`
+arm is empty - but each of its three fixtures refuses on the next construct.
+`test_self_literal_outside_impl.kova` now says `a `Self` struct literal outside
+an `impl``, and the two positive fixtures (`test_self_struct_literal.kova`,
+`test_zero_sized_return.kova`) stop at `a return value whose type the slice
+cannot see`: a method's `-> Self` return is a declared type this slice cannot
+express on its return boundary, and the struct literal it returns has no type
+here either. No fixture became byte-identical and none diverged, which is why
+the classification line is the same on both sides.
+
 (The corpus was 870 files for every measurement before `fbd1f9c`; the two
 fixtures that commit added, `test_rc_element_read_copy.kova` and
 `test_rc_vec_pop_transfer.kova`, are the difference, and both are refused by the
