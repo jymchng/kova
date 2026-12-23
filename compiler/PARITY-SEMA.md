@@ -2112,3 +2112,67 @@ permitted to differ, 777 refused by the analyzer, 23 refused by the parser,
 `pkg/harness/sema_field_test.go` pins both directions: a struct field read by
 value and through a reference analyzes clean on both sides, and a field the
 struct does not declare refuses with the arm named and no block on stdout.
+### A `use` path into a sibling module (measured)
+
+`resolve_std_path` refused every use path not rooted at `std`
+(`a `use` path that is not rooted at `std``) - 11 fixtures at `96be078`.
+
+`resolve_local_use` now resolves the same path through the module tree the
+`mod` declarations load, with the loader's search (each segment looked for
+beside the previous module's file, `name.kova` before `name/mod.kova`):
+
+- `nova::` starts at the crate root's directory, `self::` at the current
+  module's, `super::` at the parent's (a `name/mod.kova` file's directory *is*
+  the module, so its parent is one level up), and a bare `a::T` at the current
+  module's, since `a` is a module of it;
+- a segment only counts as a module when something declares it
+  (`ModCtx.modnames`, seeded from the root file and grown by the tree), so a
+  use cannot resolve off the file system for a module the program never loads;
+- the leftover segment must name a declaration in the module file - a top-level
+  item or a `use` re-export (aliases and groups included) - read by parsing
+  that file;
+- groups are expanded with their prefix and aliases bind the name after `as`,
+  exactly as the `std` half did.
+
+`crate::` is not part of this: the *parser* already rejects the retired prefix
+with `E-NAME-008`, so `MODE sema` prints that diagnostic and never reaches the
+analyzer. What the walk cannot settle refuses by name: a `self`/`super` path
+inside an inline module (the inline module is not a directory), a `super` path
+whose parent file cannot be named, more than one name after the module, a name
+the module does not declare, and a glob re-export to look through. A path that
+names a module nothing declares does not print `E-MOD-NOTFOUND`: its message
+embeds the loader's search list, which this slice cannot reproduce.
+
+Measured on the corpus, both sides rebuilt from the tree (the baseline in a
+detached worktree at the same commit, so no edit could leak into it):
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=730, refuse-parser=17, same=125
+         positives: same=80 diverge=0 refused=464
+         negatives: same=45 diverge=0 refused=283
+         arm `a `use` path that is not rooted at `std``: 11
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=730, refuse-parser=17, same=125
+         positives: same=80 diverge=0 refused=464
+         negatives: same=45 diverge=0 refused=283
+         arm `a `use` path that is not rooted at `std``: 0
+```
+
+`same` does **not** increase, and the reason is measured: each of the 11 files
+reaches another unmodelled production after the use - a struct literal whose
+type arrived through an alias (5), `self`/`super` inside an inline module (1),
+more than one name after the module (3), and a trait `impl` (2). `diverge`
+stays 0.
+
+`pkg/harness/sema_use_nonstd_test.go` pins the resolving half (`nova::` item,
+`self::` group with aliases, bare module) byte for byte against stage-0, and the
+refusing half (an undeclared module, a name the module does not declare).
+
+The sweep:
+
+```
+whole-corpus MODE sema: 125 of 872 fixtures byte-identical to stage-0, 0
+permitted to differ, 730 refused by the analyzer, 17 refused by the parser
+ok  github.com/kova/kova-compiler/pkg/harness
+```

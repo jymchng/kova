@@ -2775,7 +2775,7 @@ fn mod_upto(parts: Vec[String], upto: i64) -> String {
 // ty_import) so a later expression can resolve a path through it; the path
 // itself is resolved by the same rule an unaliased one is.
 fn resolve_use_member(sc: Scope, prefix: Vec[String],
-                      p: ast::UsePath) -> Scope {
+                      p: ast::UsePath, path: String, ctx: ModCtx) -> Scope {
     if p.glob {
         refuse("a `use` glob")
     }
@@ -2784,7 +2784,7 @@ fn resolve_use_member(sc: Scope, prefix: Vec[String],
         let mut out = sc
         let mut i: i64 = 0
         while i < p.group.len() {
-            out = resolve_use_member(out, full, p.group.get(i))
+            out = resolve_use_member(out, full, p.group.get(i), path, ctx)
             i = i + 1
         }
         return out
@@ -2798,18 +2798,239 @@ fn resolve_use_member(sc: Scope, prefix: Vec[String],
             parts = prefix
         }
     }
-    let module = resolve_std_path(parts)
     let mut local: String = parts.get(parts.len() - 1)
     if byte_len(p.alias) > 0 {
         local = p.alias
     }
-    let joined = mod_upto(parts, parts.len() as i64)
-    if same(module[0..byte_len(module)], joined[0..byte_len(joined)]) {
+    let head = parts.get(0)
+    if same(head[0..byte_len(head)], "std") {
+        let module = resolve_std_path(parts)
+        let joined = mod_upto(parts, parts.len() as i64)
+        if same(module[0..byte_len(module)], joined[0..byte_len(joined)]) {
+            return bind(sc, local[0..byte_len(local)],
+                        Ty { cls: ty_module, name: module })
+        }
         return bind(sc, local[0..byte_len(local)],
-                    Ty { cls: ty_module, name: module })
+                    Ty { cls: ty_import, name: module })
+    }
+    let kind = resolve_local_use(parts, path, ctx)
+    let full_name = qualified_name(parts)
+    if kind == 1 {
+        return bind(sc, local[0..byte_len(local)],
+                    Ty { cls: ty_module, name: full_name })
     }
     return bind(sc, local[0..byte_len(local)],
-                Ty { cls: ty_import, name: module })
+                Ty { cls: ty_import, name: full_name })
+}
+
+// ends_with_path is strings.HasSuffix for the file names the loader produces.
+fn ends_with_path(s: String, suf: &str) -> bool {
+    let sn = byte_len(s)
+    let pn = byte_len(suf)
+    if pn > sn {
+        return false
+    }
+    return same(s[sn - pn..sn], suf)
+}
+
+// parent_module_dir is the directory of the module enclosing `path`: a
+// `name/mod.kova` file's directory *is* its module, so its parent is one level
+// up, while a `name.kova` file already sits in its parent's directory.
+fn parent_module_dir(path: String) -> String {
+    let d = dir_of(path)
+    if ends_with_path(path, "mod.kova") {
+        return dir_of(d)
+    }
+    return d
+}
+
+// resolve_local_use resolves a use path rooted at `nova`, `self` or `super`
+// through the module tree the `mod` declarations load, and returns 1 when the
+// path names a module and 2 when it names a declaration inside one.
+//
+// It is the loader's search, the same one module_of_path uses for a qualified
+// type: each segment is looked for beside the previous module's file
+// (`name.kova` before `name/mod.kova`). Whatever the walk cannot settle
+// refuses - a name that no module declares, more than one segment after the
+// module, a glob re-export to look through - rather than binding a name that
+// might not exist, which would be the silent accept the contract forbids.
+fn resolve_local_use(parts: Vec[String], path: String, ctx: ModCtx) -> i64 {
+    if parts.len() < 2 {
+        refuse("a `use` of a module root without a name")
+    }
+    let head = parts.get(0)
+    let hn = head[0..byte_len(head)]
+    if same(hn, "crate") {
+        // The retired root prefix is a *parser* diagnostic (E-NAME-008), so
+        // MODE sema never reaches the analyzer with one.
+        refuse("a `use` path with the retired `crate` prefix")
+    }
+    if ctx.inline_depth > 0 {
+        // Inside an inline module `self` is that module and `super` is its
+        // parent module, neither of which is a directory this slice can name
+        // from the file path alone.
+        if same(hn, "self") || same(hn, "super") {
+            refuse("a `use` path rooted at `self`/`super` inside an inline module")
+        }
+    }
+    let mut cur_dir: String = ""
+    let mut cur_file: String = ""
+    let mut i: i64 = 1
+    if same(hn, "nova") {
+        cur_dir = dir_of(ctx.rootfile)
+        cur_file = ctx.rootfile
+    } else if same(hn, "self") {
+        cur_dir = dir_of(path)
+        cur_file = path
+    } else if same(hn, "super") {
+        cur_dir = parent_module_dir(path)
+        // `super` names the parent module. Its file is only known when the
+        // parent is the crate root: the loader's search order hides whether a
+        // module is a file or a directory.
+        let rootdir = dir_of(ctx.rootfile)
+        if !same(cur_dir[0..byte_len(cur_dir)], rootdir[0..byte_len(rootdir)]) {
+            refuse("a `use super::` path from a module whose parent file this slice cannot name")
+        }
+        cur_file = ctx.rootfile
+    } else {
+        // A bare path (`use a::T;`) starts at a module of the current one, so
+        // its first segment is a module name and the walk starts there.
+        cur_dir = dir_of(path)
+        i = 0
+    }
+    while i < parts.len() {
+        // A module exists for this program only when something declares it:
+        // the tree is what the `mod` items load, not every file lying beside
+        // them. A name declared so far is in ctx.modnames (the root file's are
+        // seeded before the walk), so a use of an undeclared sibling stops
+        // here instead of resolving off the file system.
+        if !str_in(ctx.modnames, parts.get(i)) {
+            break
+        }
+        let mf = find_module_file(cur_dir, parts.get(i))
+        if byte_len(mf) == 0 {
+            break
+        }
+        cur_dir = dir_of(mf)
+        cur_file = mf
+        i = i + 1
+    }
+    if i == parts.len() {
+        return 1
+    }
+    if parts.len() - i > 1 {
+        refuse("a `use` path with more than one name after its module")
+    }
+    let st = module_item_state(cur_file, parts.get(i))
+    if st < 0 {
+        refuse("a `use` through a glob re-export this slice cannot follow")
+    }
+    if st == 0 {
+        refuse("a `use` path that names no declaration in its module")
+    }
+    return 2
+}
+
+// module_item_state reports whether a module file declares (or re-exports) a
+// top-level name: 1 when it does, 0 when it does not, and -1 when the module has
+// a glob re-export, which could provide any name and so cannot be decided.
+fn module_item_state(mf: String, name: &str) -> i64 {
+    let m = parse_module(mf)
+    return items_item_state(m.items, name, Vec::new[String]())
+}
+
+fn items_item_state(items: Vec[ast::Item], name: &str, prefix: Vec[String]) -> i64 {
+    let mut state: i64 = 0
+    let mut i: i64 = 0
+    while i < items.len() {
+        let it = items.get(i)
+        match it {
+            ast::Item::FnDecl(n) => {
+                if same(n.name[0..byte_len(n.name)], name) {
+                    return 1
+                }
+            }
+            ast::Item::StructDecl(n) => {
+                if same(n.name[0..byte_len(n.name)], name) {
+                    return 1
+                }
+            }
+            ast::Item::EnumDecl(n) => {
+                if same(n.name[0..byte_len(n.name)], name) {
+                    return 1
+                }
+            }
+            ast::Item::TypeAliasDecl(n) => {
+                if same(n.name[0..byte_len(n.name)], name) {
+                    return 1
+                }
+            }
+            ast::Item::ConstDecl(n) => {
+                if same(n.name[0..byte_len(n.name)], name) {
+                    return 1
+                }
+            }
+            ast::Item::StaticDecl(n) => {
+                if same(n.name[0..byte_len(n.name)], name) {
+                    return 1
+                }
+            }
+            ast::Item::TraitDecl(n) => {
+                if same(n.name[0..byte_len(n.name)], name) {
+                    return 1
+                }
+            }
+            ast::Item::ModDecl(n) => {
+                if same(n.name[0..byte_len(n.name)], name) {
+                    return 1
+                }
+            }
+            ast::Item::UseDecl(n) => {
+                let mut k: i64 = 0
+                while k < n.paths.len() {
+                    let st = use_path_state(n.paths.get(k), prefix, name)
+                    if st > state {
+                        state = st
+                    }
+                    k = k + 1
+                }
+            }
+            _ => {
+            }
+        }
+        i = i + 1
+    }
+    return state
+}
+
+// use_path_state is what one `use` member contributes to items_item_state: 1 for
+// an exported name that matches, -1 for a glob (which exports names this slice
+// cannot list), 0 otherwise.
+fn use_path_state(p: ast::UsePath, prefix: Vec[String], name: &str) -> i64 {
+    let full = use_full(prefix, p)
+    if p.group.len() > 0 {
+        let mut state: i64 = 0
+        let mut i: i64 = 0
+        while i < p.group.len() {
+            let st = use_path_state(p.group.get(i), full, name)
+            if st > state {
+                state = st
+            }
+            i = i + 1
+        }
+        return state
+    }
+    if p.glob {
+        return 0 - 1
+    }
+    let mut local: String = p.parts.get(p.parts.len() - 1)
+    if byte_len(p.alias) > 0 {
+        local = p.alias
+    }
+    if same(local[0..byte_len(local)], name) {
+        return 1
+    }
+    return 0
 }
 
 // use_full joins a member's written segments onto the prefix it inherits.
@@ -5348,6 +5569,12 @@ struct ModCtx {
     // resolved through a name in here, so a qualified type cannot be accepted
     // for a module the program never declared.
     modnames: Vec[String],
+    // the crate root's file, so a `use nova::x` path resolves from the root
+    // module rather than from the file that writes it, and
+    // inline_depth counts the inline `mod` bodies being analyzed, where
+    // `self`/`super` name the inline module rather than a directory.
+    rootfile: String,
+    inline_depth: i64,
 }
 
 fn new_modctx() -> ModCtx {
@@ -5355,6 +5582,8 @@ fn new_modctx() -> ModCtx {
         seen: Vec::new[String](),
         done: Vec::new[String](),
         modnames: Vec::new[String](),
+        rootfile: "",
+        inline_depth: 0,
     }
 }
 
@@ -5603,7 +5832,7 @@ fn analyze_items(items: Vec[ast::Item], path: String, ctx: ModCtx) {
                 let mut k: i64 = 0
                 while k < n.paths.len() {
                     uses = resolve_use_member(uses, Vec::new[String](),
-                                              n.paths.get(k))
+                                              n.paths.get(k), path, ctx)
                     k = k + 1
                 }
             }
@@ -5644,7 +5873,9 @@ fn analyze_items(items: Vec[ast::Item], path: String, ctx: ModCtx) {
                     // same quiet scope as a loaded file, and its `mod`
                     // declarations resolve relative to this same file.
                     q_depth = q_depth + 1
+                    ctx.inline_depth = ctx.inline_depth + 1
                     analyze_items(n.items, path, ctx)
+                    ctx.inline_depth = ctx.inline_depth - 1
                     q_depth = q_depth - 1
                 } else {
                     visit_module(module_file(dir_of(path), n.name), ctx)
@@ -5666,6 +5897,7 @@ fn analyze_items(items: Vec[ast::Item], path: String, ctx: ModCtx) {
 pub fn analyze(f: ast::File) {
     let ctx = new_modctx()
     ctx.modnames = seed_modnames(f.items)
+    ctx.rootfile = f.path
     ctx.seen.push(f.path)
     analyze_items(f.items, f.path, ctx)
     ctx.done.push(f.path)
