@@ -219,6 +219,33 @@ whole-corpus MODE sema: 73 of 872 fixtures byte-identical to stage-0,
 2m15.805s; every listed name still diverges
 ```
 
+The generic `impl` block is the next landing, measured at `96be078` with
+`scripts/sema-corpus.py` before and after:
+
+```
+same=125 diverge=0 refuse-analyzer=730 refuse-parser=17
+same=125 diverge=0 refuse-analyzer=730 refuse-parser=17
+```
+
+An impl's own generic parameters are now bound for its target type and for
+every method (`impl[T] Wrapper[T]`), and a method returning one of them is
+checked at the return boundary: the value's opaque type is accepted, a concrete
+one refuses by name (`a value returned at a generic return type`). The
+`a generic `impl` block` arm went from 3 fixtures to 0, but the totals do not
+move: each fixture refuses on the next construct - `a type-argument list on a
+struct literal`, or `a declared return type the slice cannot resolve` for a
+`-> Wrapper[T]` return - so no fixture became byte-identical. Three more
+fixtures moved from `a type argument list on a declared type` to `a type name
+that names no declaration in the file`: `impl Stack[T]` names a `T` the block
+does not declare, and that implicit parameter is not modelled. No fixture
+diverged. The whole-corpus test prints:
+
+```
+whole-corpus MODE sema: 125 of 872 fixtures byte-identical to stage-0,
+0 permitted to differ, 730 refused by the analyzer, 17 refused by the parser,
+3m22.384s; every listed name still diverges
+```
+
 (The corpus was 870 files for every measurement before `fbd1f9c`; the two
 fixtures that commit added, `test_rc_element_read_copy.kova` and
 `test_rc_vec_pop_transfer.kova`, are the difference, and both are refused by the
