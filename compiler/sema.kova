@@ -1688,6 +1688,9 @@ fn ty_of_expr(e: ast::Expr, sc: Scope, fns: Fns, d: Decls) -> Ty {
         ast::Expr::FieldExpr(n) => {
             return field_expr_ty(n, sc, fns, d)
         }
+        ast::Expr::TupleFieldExpr(n) => {
+            return tuple_field_ty(n, sc, fns, d)
+        }
         ast::Expr::StructLit(n) => {
             // A struct literal's type is the struct it names; without this a
             // `let p = Point { .. }` bound an unknown and every rule reading
@@ -1950,6 +1953,110 @@ fn field_expr_ty(n: ast::FieldExpr, sc: Scope, fns: Fns, d: Decls) -> Ty {
         refuse("a field the type does not declare")
     }
     return resolve_type(ft.get(0), new_generics(), d, 1)
+}
+
+// ---- tuple field access ----
+//
+// `t.0` is a FieldExpr with a numeric index in stage-0 (pkg/sema/checker_exprs.go
+// TupleFieldExpr): the receiver is dereferenced, an index inside a tuple type
+// is that member, an index outside it is E-TYPE-028 "tuple index out of range",
+// and a receiver that is not a tuple at all is E-TYPE-030 "type X is not a
+// tuple, so it has no field N". Both diagnostics sit at the access's own span.
+//
+// The tuple's members are recovered from its rendered type name, which
+// resolve_type builds from the resolved members ("(i32, (bool, &str))"). That is
+// the only structure this slice carries for a tuple today; a name is split at
+// its top-level commas, so a comma inside a nested type (a tuple, a HashMap's
+// two arguments) does not end a member.
+
+// tuple_members splits a rendered tuple type into its member names.
+fn tuple_members(nm: &str) -> Vec[String] {
+    let mut out: Vec[String] = Vec::new[String]()
+    let n = byte_len(nm)
+    if n < 2 || (byte_at(nm, 0) as i64) != 40 {
+        return out
+    }
+    let mut depth: i64 = 0
+    let mut start: i64 = 1
+    let mut i: i64 = 1
+    while i < n - 1 {
+        let b = byte_at(nm, i) as i64
+        if b == 40 || b == 91 || b == 123 || b == 60 {
+            depth = depth + 1
+        } else if b == 41 || b == 93 || b == 125 || b == 62 {
+            // a `->` of a function type closes nothing; never go below zero
+            if depth > 0 {
+                depth = depth - 1
+            }
+        } else if b == 44 && depth == 0 {
+            let part: String = nm[start..i]
+            out.push(part)
+            start = i + 1
+            if start < n - 1 && (byte_at(nm, start) as i64) == 32 {
+                start = start + 1
+            }
+        }
+        i = i + 1
+    }
+    let last: String = nm[start..n - 1]
+    out.push(last)
+    return out
+}
+
+// ty_from_rendered gives a rendered type name back its class. It is the price
+// of a tuple whose members are stored as names: the class decides which rule
+// can read the member, and a name alone would make every member `ty_other`.
+fn ty_from_rendered(nm: &str) -> Ty {
+    if same(nm, "bool") {
+        return ty_make(ty_bool, nm)
+    }
+    if same(nm, "char") {
+        return ty_make(ty_char, nm)
+    }
+    if same(nm, "String") {
+        return ty_make(ty_string, nm)
+    }
+    if same(nm, "&str") {
+        return ty_make(ty_str, nm)
+    }
+    if same(nm, "()") {
+        return ty_make(ty_unit, nm)
+    }
+    if int_bits(nm) > 0 {
+        return ty_make(ty_int, nm)
+    }
+    if same(nm, "f16") || same(nm, "f32") || same(nm, "f64") {
+        return ty_make(ty_float, nm)
+    }
+    return ty_make(ty_other, nm)
+}
+
+fn tuple_field_ty(n: ast::TupleFieldExpr, sc: Scope, fns: Fns,
+                  d: Decls) -> Ty {
+    if n.recv.len() != 1 {
+        refuse("a tuple-field access without a receiver")
+    }
+    let rt = ty_of_expr(n.recv.get(0), sc, fns, d)
+    if rt.cls == ty_unknown {
+        refuse("a tuple-field access on a type this slice cannot resolve")
+    }
+    let rn = ty_name(rt)
+    let base = ty_deref(rn[0..byte_len(rn)])
+    if byte_len(base) == 0 || (byte_at(base, 0) as i64) != 40 {
+        let mut m: String = "type "
+        m = m + base
+        m = m + " is not a tuple, so it has no field "
+        m = m + itoa_len(n.idx)
+        emit(ast::EType030, n.base.s, m)
+        return ty_make(ty_unit, "()")
+    }
+    let members = tuple_members(base)
+    if n.idx < 0 || n.idx >= members.len() {
+        emit(ast::EType028, n.base.s, "tuple index out of range")
+        return ty_make(ty_unit, "()")
+    }
+    let member = members.get(n.idx)
+    return ty_from_rendered(member[0..byte_len(member)])
 }
 
 // ---- a declared return type ----
@@ -3438,7 +3545,10 @@ fn walk_expr(e: ast::Expr, names: Scope, fns: Fns, d: Decls, ret: i64) {
             refuse("a range expression")
         }
         ast::Expr::TupleFieldExpr(n) => {
-            refuse("a tuple-field access")
+            if n.recv.len() == 1 {
+                walk_expr(n.recv.get(0), names, fns, d, ret)
+            }
+            let _ = tuple_field_ty(n, names, fns, d)
         }
         ast::Expr::IfExpr(n) => {
             refuse("an `if` expression")
