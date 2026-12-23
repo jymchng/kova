@@ -1804,19 +1804,17 @@ fn ty_of_expr(e: ast::Expr, sc: Scope, fns: Fns, d: Decls) -> Ty {
 // value, and this slice does not infer), and a declared return type it cannot
 // resolve once a value crosses it.
 
-// closure_ret is the return-type id of a closure's `-> T`, if it has one.
-fn closure_ret(c: ast::ClosureExpr) -> i64 {
+// closure_ret is the declared return type of a closure's `-> T`, if it has
+// one. It is the written type rather than an id, so a tuple return keeps its
+// element types at the boundary that checks them.
+fn closure_ret(c: ast::ClosureExpr) -> Vec[ast::Type] {
     if c.ret.len() == 0 {
-        return sn_ret_none
+        return Vec::new[ast::Type]()
     }
     if c.ret.len() != 1 {
         refuse("a closure with more than one return type")
     }
-    let r = ret_id(c.ret.get(0))
-    if r == sn_ret_none {
-        return sn_ret_unknown
-    }
-    return r
+    return c.ret
 }
 
 fn walk_closure(c: ast::ClosureExpr, names: Scope, fns: Fns, d: Decls) {
@@ -1851,7 +1849,7 @@ fn walk_closure(c: ast::ClosureExpr, names: Scope, fns: Fns, d: Decls) {
     let b = c.body.get(0)
     match b {
         ast::Expr::BlockExpr(be) => {
-            if ret == sn_ret_none {
+            if ret.len() == 0 {
                 refuse("an unannotated closure with a block body")
             }
             if be.block.len() != 1 {
@@ -1864,7 +1862,7 @@ fn walk_closure(c: ast::ClosureExpr, names: Scope, fns: Fns, d: Decls) {
             // trailing expression inside it - measured on
             // test_closure_annotation_mismatch.kova, where the E-TYPE-015
             // underlines `{ "hi" }` and not the literal.
-            if ret != sn_ret_none && blk.stmts.len() > 0 {
+            if ret.len() > 0 && blk.stmts.len() > 0 {
                 match blk.stmts.get(blk.stmts.len() - 1) {
                     ast::Stmt::ExprStmt(es) => {
                         if !es.semi && es.x.len() == 1 {
@@ -1880,7 +1878,7 @@ fn walk_closure(c: ast::ClosureExpr, names: Scope, fns: Fns, d: Decls) {
             q_closure = q_closure - 1
         }
         _ => {
-            if ret != sn_ret_none {
+            if ret.len() > 0 {
                 q_closure = q_closure + 1
                 check_return_value(b, span_of_expr(b), inner, fns, ret, d)
                 q_closure = q_closure - 1
@@ -1913,9 +1911,12 @@ fn bind_closure(c: ast::ClosureExpr, names: Scope, target: ast::Pattern, d: Decl
     s = s + join_types(parts)
     s = s + ")"
     let rt = closure_ret(c)
-    if rt != sn_ret_none && rt != sn_ret_unknown {
-        s = s + " -> "
-        s = s + ret_name(rt)
+    if rt.len() == 1 {
+        let rid = ret_id(rt.get(0))
+        if rid != sn_ret_none && rid != sn_ret_unknown {
+            s = s + " -> "
+            s = s + ret_name(rid)
+        }
     }
     let mut sc = bind_pattern(target, names, ty_make(ty_other, s[0..byte_len(s)]), d)
     match target {
@@ -2459,7 +2460,7 @@ fn cannot_return(sp: ast::Span, vname: &str, dname: &str) {
 // check_return_value decides one value at a declared return boundary. The
 // accept list is the measured one; anything else either reports the code
 // stage-0 reports or refuses.
-fn check_return_value(e: ast::Expr, sp: ast::Span, names: Scope, fns: Fns, ret: i64, d: Decls) {
+fn check_return_value(e: ast::Expr, sp: ast::Span, names: Scope, fns: Fns, ret: Vec[ast::Type], d: Decls) {
     let vt = ty_of_expr(e, names, fns, d)
     if vt.cls == ty_unit {
         // stage-0 returns early on a unit value: () is the absence of a value.
@@ -2468,67 +2469,127 @@ fn check_return_value(e: ast::Expr, sp: ast::Span, names: Scope, fns: Fns, ret: 
     if vt.cls == ty_unknown {
         refuse("a return value whose type the slice cannot see")
     }
-    if ret == sn_ret_unknown {
+    let mut rid = sn_ret_none
+    if ret.len() == 1 {
+        match ret.get(0) {
+            ast::Type::TupleType(tt) => {
+                // A tuple return keeps its element types instead of collapsing
+                // to one id, so it is checked against the written members.
+                check_tuple_return(e, sp, names, fns, tt, vt, d)
+                return
+            }
+            _ => {
+                rid = ret_id(ret.get(0))
+                if rid == sn_ret_none {
+                    rid = sn_ret_unknown
+                }
+            }
+        }
+    }
+    if rid == sn_ret_unknown {
         refuse("a declared return type the slice cannot resolve")
     }
     if is_int_ty(vt) {
-        if ret_is_int(ret) {
+        if ret_is_int(rid) {
             let m = lit_mag(e)
             if m >= 0 {
                 let neg = lit_neg(e)
-                if !int_fits(m, neg, ret) {
+                if !int_fits(m, neg, rid) {
                     if neg {
                         // stage-0 reports the fit failure at the literal; a
                         // negated one has two spans to choose from, so this
                         // slice refuses rather than guess.
                         refuse("a negated return literal that does not fit")
                     }
-                    emit_not_fit(span_of_expr(e), m, false, ret_name(ret))
+                    emit_not_fit(span_of_expr(e), m, false, ret_name(rid))
                 }
             }
             return
         }
-        if ret == sn_ret_char {
+        if rid == sn_ret_char {
             let vn = ty_name(vt)
             if same(vn[0..byte_len(vn)], "i32") {
                 // char and i32 are one register: stage-0 accepts the pair.
                 return
             }
         }
-        cannot_return(sp, ty_name(vt), ret_name(ret))
+        cannot_return(sp, ty_name(vt), ret_name(rid))
         return
     }
     if vt.cls == ty_float {
-        if ret == sn_ret_f64 {
+        if rid == sn_ret_f64 {
             return
         }
-        cannot_return(sp, ty_name(vt), ret_name(ret))
+        cannot_return(sp, ty_name(vt), ret_name(rid))
         return
     }
     if is_string_ty(vt) {
-        if ret == sn_ret_string || ret == sn_ret_str {
+        if rid == sn_ret_string || rid == sn_ret_str {
             // &str -> String allocates a copy, String -> &str drops the
             // capacity: both are coercions stage-0 accepts.
             return
         }
-        cannot_return(sp, ty_name(vt), ret_name(ret))
+        cannot_return(sp, ty_name(vt), ret_name(rid))
         return
     }
     if vt.cls == ty_bool {
-        if ret == sn_ret_bool {
+        if rid == sn_ret_bool {
             return
         }
-        cannot_return(sp, ty_name(vt), ret_name(ret))
+        cannot_return(sp, ty_name(vt), ret_name(rid))
         return
     }
     if vt.cls == ty_char {
-        if ret == sn_ret_char || ret == sn_ret_i32 {
+        if rid == sn_ret_char || rid == sn_ret_i32 {
             return
         }
-        cannot_return(sp, ty_name(vt), ret_name(ret))
+        cannot_return(sp, ty_name(vt), ret_name(rid))
         return
     }
     refuse("a return value whose type the slice cannot see")
+}
+
+// check_tuple_return is stage-0's assignability of a returned value to a
+// declared tuple return type, member by member. A tuple literal is compared
+// element-wise (the rule the annotation uses); any other value is compared as
+// one type. A mismatch is E-TYPE-015 at the return with both whole tuple types
+// rendered, which is the message stage-0 prints.
+fn check_tuple_return(e: ast::Expr, sp: ast::Span, names: Scope, fns: Fns,
+                      tt: ast::TupleType, vt: Ty, d: Decls) {
+    let mut want: Vec[Ty] = Vec::new[Ty]()
+    let mut i: i64 = 0
+    while i < tt.members.len() {
+        want.push(resolve_type(tt.members.get(i), new_generics(), d, 1))
+        i = i + 1
+    }
+    let dt = resolve_type(ast::Type::TupleType(tt), new_generics(), d, 1)
+    match e {
+        ast::Expr::TupleLit(n) => {
+            if n.elems.len() != want.len() {
+                cannot_return(sp, ty_name(vt), ty_name(dt))
+                return
+            }
+            let mut k: i64 = 0
+            while k < n.elems.len() {
+                let et = ty_of_expr(n.elems.get(k), names, fns, d)
+                let wt = want.get(k)
+                let v = assign_verdict(et, wt)
+                if v < 0 {
+                    refuse("a tuple return element this slice has not measured")
+                }
+                if v == 0 {
+                    cannot_return(sp, ty_name(vt), ty_name(dt))
+                    return
+                }
+                k = k + 1
+            }
+        }
+        _ => {
+            if !same_ty(vt, dt) {
+                cannot_return(sp, ty_name(vt), ty_name(dt))
+            }
+        }
+    }
 }
 
 // check_binary applies stage-0's string rules to a binary expression whose
@@ -3087,7 +3148,7 @@ fn variant_field_count(d: Decls, ename: &str, vname: &str) -> i64 {
 // checkStructVariantLit: an unknown field is E-ENUM-014, a repeated one
 // E-ENUM-015, an omitted one E-ENUM-016, and each value is checked against the
 // declared payload field exactly as a struct's is.
-fn walk_struct_variant_lit(n: ast::StructLit, names: Scope, fns: Fns, d: Decls, ret: i64) {
+fn walk_struct_variant_lit(n: ast::StructLit, names: Scope, fns: Fns, d: Decls, ret: Vec[ast::Type]) {
     let en = n.path.get(0)
     let vn = n.path.get(1)
     let sname = en[0..byte_len(en)]
@@ -3160,7 +3221,7 @@ fn walk_struct_variant_lit(n: ast::StructLit, names: Scope, fns: Fns, d: Decls, 
 }
 
 // walk_struct_lit checks one struct literal and walks its field values.
-fn walk_struct_lit(n: ast::StructLit, names: Scope, fns: Fns, d: Decls, ret: i64) {
+fn walk_struct_lit(n: ast::StructLit, names: Scope, fns: Fns, d: Decls, ret: Vec[ast::Type]) {
     if n.path.len() == 2 {
         walk_struct_variant_lit(n, names, fns, d, ret)
         return
@@ -3336,7 +3397,7 @@ fn qualified_member(id: ast::Ident, names: Scope) -> bool {
 // one whose result type feeds a later rule, so an answer invented here would be
 // a divergence - the one outcome the contract forbids - while a refusal is
 // always a smaller answer.
-fn walk_method_call(n: ast::MethodCallExpr, names: Scope, fns: Fns, d: Decls, ret: i64) {
+fn walk_method_call(n: ast::MethodCallExpr, names: Scope, fns: Fns, d: Decls, ret: Vec[ast::Type]) {
     if n.recv.len() != 1 {
         refuse("a method call without a receiver")
     }
@@ -3369,7 +3430,7 @@ fn walk_method_call(n: ast::MethodCallExpr, names: Scope, fns: Fns, d: Decls, re
     }
 }
 
-fn walk_expr(e: ast::Expr, names: Scope, fns: Fns, d: Decls, ret: i64) {
+fn walk_expr(e: ast::Expr, names: Scope, fns: Fns, d: Decls, ret: Vec[ast::Type]) {
     match e {
         ast::Expr::Ident(n) => {
             if qualified_member(n, names) {
@@ -3682,7 +3743,7 @@ fn lenient_arg(from: Ty, to: Ty) -> i64 {
 // The argument comparison is the declared-function one - the same lenient
 // matrix, the same E-CALL-112 message and at the argument's own span - so the
 // two call shapes cannot disagree about a pair of types.
-fn local_call(c: ast::CallExpr, s: &str, names: Scope, fns: Fns, d: Decls, ret: i64) {
+fn local_call(c: ast::CallExpr, s: &str, names: Scope, fns: Fns, d: Decls, ret: Vec[ast::Type]) {
     let mut kn: String = s
     kn = kn + "#n"
     if !has(names, kn) {
@@ -3729,7 +3790,7 @@ fn local_call(c: ast::CallExpr, s: &str, names: Scope, fns: Fns, d: Decls, ret: 
 // the calls this slice accepts without owning their arity rules (a std or
 // imported name, a variant constructor).
 fn walk_call_args(c: ast::CallExpr, names: Scope, fns: Fns, d: Decls,
-                  ret: i64) {
+                  ret: Vec[ast::Type]) {
     let mut k: i64 = 0
     while k < c.args.len() {
         walk_expr(c.args.get(k), names, fns, d, ret)
@@ -3741,7 +3802,7 @@ fn walk_call_args(c: ast::CallExpr, names: Scope, fns: Fns, d: Decls,
 // checkBuiltinCtor does: the payload arity is declared, and a call with no
 // payload has nothing to infer its generic parameters from.
 fn ctor_call(name: &str, c: ast::CallExpr, names: Scope, fns: Fns,
-             d: Decls, ret: i64) {
+             d: Decls, ret: Vec[ast::Type]) {
     let want = ctor_payloads(name)
     let got = c.args.len()
     if got != want {
@@ -3755,7 +3816,7 @@ fn ctor_call(name: &str, c: ast::CallExpr, names: Scope, fns: Fns,
     walk_call_args(c, names, fns, d, ret)
 }
 
-fn walk_call(c: ast::CallExpr, names: Scope, fns: Fns, d: Decls, ret: i64) {
+fn walk_call(c: ast::CallExpr, names: Scope, fns: Fns, d: Decls, ret: Vec[ast::Type]) {
     if c.callee.len() != 1 {
         refuse("a call without a callee")
     }
@@ -4094,7 +4155,7 @@ fn bind_match_pattern(p: ast::Pattern, names: Scope, ty: Ty, fns: Fns, d: Decls)
 // walk_guard walks an arm's guard and reports a non-bool one. stage-0 reports
 // E-MATCH-004 at the guard's own span and then keeps checking the arm, which is
 // what happens here too.
-fn walk_guard(g: ast::Expr, names: Scope, fns: Fns, d: Decls, ret: i64) {
+fn walk_guard(g: ast::Expr, names: Scope, fns: Fns, d: Decls, ret: Vec[ast::Type]) {
     walk_expr(g, names, fns, d, ret)
     let gt = ty_of_expr(g, names, fns, d)
     if gt.cls == ty_unknown {
@@ -4140,7 +4201,7 @@ fn join_arm_ty(a: Ty, b: Ty) -> Ty {
 // The arms' result types are joined by join_arm_ty, and a pair it cannot join is
 // refused - that is the join rule (E-MATCH-001/E-MATCH-002) this slice does not
 // model, so the file gets no answer rather than one of the two.
-fn walk_match(scrutinee: Vec[ast::Expr], arms: Vec[ast::MatchArm], names: Scope, fns: Fns, d: Decls, ret: i64) {
+fn walk_match(scrutinee: Vec[ast::Expr], arms: Vec[ast::MatchArm], names: Scope, fns: Fns, d: Decls, ret: Vec[ast::Type]) {
     if scrutinee.len() != 1 {
         refuse("a match without one subject")
     }
@@ -4415,7 +4476,7 @@ fn check_let_type(n: ast::LetStmt, names: Scope, fns: Fns, declared: Ty, d: Decl
     }
 }
 
-fn walk_block(b: ast::Block, names: Scope, fns: Fns, d: Decls, ret: i64) {
+fn walk_block(b: ast::Block, names: Scope, fns: Fns, d: Decls, ret: Vec[ast::Type]) {
     let mut cur = names
     let mut i: i64 = 0
     while i < b.stmts.len() {
@@ -4428,8 +4489,8 @@ fn walk_block(b: ast::Block, names: Scope, fns: Fns, d: Decls, ret: i64) {
 // carries no `;` is the function's value, so it is the value a declared return
 // type has to accept. A nested block is walked without that rule, because its
 // value is an ordinary expression of the enclosing body.
-fn walk_body(b: ast::Block, names: Scope, fns: Fns, d: Decls, ret: i64) {
-    if ret != sn_ret_none && b.stmts.len() > 0 {
+fn walk_body(b: ast::Block, names: Scope, fns: Fns, d: Decls, ret: Vec[ast::Type]) {
+    if ret.len() > 0 && b.stmts.len() > 0 {
         match b.stmts.get(b.stmts.len() - 1) {
             ast::Stmt::ExprStmt(n) => {
                 if !n.semi && n.x.len() == 1 {
@@ -4443,7 +4504,7 @@ fn walk_body(b: ast::Block, names: Scope, fns: Fns, d: Decls, ret: i64) {
     walk_block(b, names, fns, d, ret)
 }
 
-fn walk_stmt(s: ast::Stmt, names: Scope, fns: Fns, d: Decls, ret: i64) -> Scope {
+fn walk_stmt(s: ast::Stmt, names: Scope, fns: Fns, d: Decls, ret: Vec[ast::Type]) -> Scope {
     match s {
         ast::Stmt::Block(n) => {
             walk_block(n, names, fns, d, ret)
@@ -4491,7 +4552,7 @@ fn walk_stmt(s: ast::Stmt, names: Scope, fns: Fns, d: Decls, ret: i64) -> Scope 
         ast::Stmt::ReturnStmt(n) => {
             if n.value.len() == 1 {
                 walk_expr(n.value.get(0), names, fns, d, ret)
-                if ret != sn_ret_none {
+                if ret.len() > 0 {
                     check_return_value(n.value.get(0), n.base.s, names, fns, ret, d)
                 }
             }
@@ -4658,12 +4719,12 @@ fn walk_fn(f: ast::FnDecl, fns: Fns, d: Decls, uses: Scope, self_ty: Vec[Ty], ge
     // The declared return type is the value boundary the slice checks; a type it
     // cannot resolve is `sn_ret_unknown`, which refuses the moment a value
     // crosses it - see check_return_value.
-    let mut ret = sn_ret_none
+    // The declared return type travels as the written type: ret_id still
+    // decides the scalar boundary, and a tuple keeps its element types for the
+    // element-wise rule.
+    let mut ret: Vec[ast::Type] = Vec::new[ast::Type]()
     if f.ret_type.len() > 0 {
-        ret = ret_id(f.ret_type.get(0))
-        if ret == sn_ret_none {
-            ret = sn_ret_unknown
-        }
+        ret = f.ret_type
     }
     walk_body(f.body.get(0), scope, fns, d, ret)
 }
