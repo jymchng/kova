@@ -129,6 +129,22 @@ fn emit(code: ast::Code, sp: ast::Span, msg: String) {
     dumpio::put("\n")
 }
 
+// emit_warn is emit for the two unreachable-arm warnings: the protocol carries
+// the severity word, so a warning is `d warning <code> ...` and stage-0's note
+// lines (which have no code) are not confused with it.
+fn emit_warn(code: ast::Code, sp: ast::Span, msg: String) {
+    if q_depth > 0 {
+        refuse("a diagnostic in a module this slice loaded")
+    }
+    dumpio::put("d warning ")
+    dumpio::put(code)
+    dumpio::put(" ")
+    dumpio::span(sp)
+    dumpio::put(" ")
+    dumpio::desc(msg[0..byte_len(msg)])
+    dumpio::put("\n")
+}
+
 fn undef(name: &str, sp: ast::Span) {
     let mut m: String = "undefined name "
     m = m + name
@@ -3356,7 +3372,7 @@ fn walk_expr(e: ast::Expr, names: Scope, fns: Fns, d: Decls, ret: i64) {
             walk_call(n, names, fns, d, ret)
         }
         ast::Expr::MatchExpr(n) => {
-            walk_match(n.scrutinee, n.arms, names, fns, d, ret)
+            walk_match(n.base.s, n.scrutinee, n.arms, names, fns, d, ret)
         }
         // Every remaining expression kind names itself in the refusal, so
         // `scripts/sema-corpus.py`'s histogram says which production to write
@@ -3833,8 +3849,101 @@ fn name_has_prefix(s: &str, pre: &str) -> bool {
     return lexer::span_eq_text(s, 0, n, pre)
 }
 
-// match_subject_ty is the scrutinee's type as far as this slice can see it,
-// refusing the subjects whose match stage-0 checks for exhaustiveness.
+// container_args splits a rendered container type into its top-level
+// arguments: "Option<i32>" -> ["i32"], "Result<i32, String>" -> ["i32",
+// "String"], "Option<Vec<i32>>" -> ["Vec<i32>"]. Nested angle brackets are
+// followed so a comma inside an inner argument does not split it, and the space
+// stage-0 prints after a comma is dropped. A name without arguments is empty.
+fn container_args(tn: &str) -> Vec[String] {
+    let mut out: Vec[String] = Vec::new[String]()
+    let n = byte_len(tn)
+    let mut i: i64 = 0
+    while i < n {
+        if same(tn[i..i + 1], "<") {
+            break
+        }
+        i = i + 1
+    }
+    if i >= n {
+        return out
+    }
+    i = i + 1
+    let mut depth: i64 = 0
+    let mut seg: i64 = i
+    while i < n {
+        let ch = tn[i..i + 1]
+        if same(ch, "<") {
+            depth = depth + 1
+        } else if same(ch, ">") {
+            if depth == 0 {
+                out.push(tn[seg..i])
+                return out
+            }
+            depth = depth - 1
+        } else if same(ch, ",") && depth == 0 {
+            out.push(tn[seg..i])
+            seg = i + 1
+            while seg < n && same(tn[seg..seg + 1], " ") {
+                seg = seg + 1
+            }
+        }
+        i = i + 1
+    }
+    return out
+}
+
+// ty_from_name classifies a type already spelled the way stage-0 prints it (a
+// container argument such as `i32` or `String`). It is the same classification
+// resolve_type makes from the AST; a composite keeps its rendered name and the
+// ty_other class.
+fn ty_from_name(nm: &str) -> Ty {
+    if same(nm, "()") {
+        return ty_make(ty_unit, "()")
+    }
+    if same(nm, "String") {
+        return ty_make(ty_string, "String")
+    }
+    if same(nm, "&str") {
+        return ty_make(ty_str, "&str")
+    }
+    if same(nm, "bool") {
+        return ty_make(ty_bool, "bool")
+    }
+    if same(nm, "char") {
+        return ty_make(ty_char, "char")
+    }
+    if same(nm, "f32") || same(nm, "f64") {
+        return ty_make(ty_float, nm)
+    }
+    if int_bits(nm) > 0 {
+        return ty_make(ty_int, nm)
+    }
+    return ty_make(ty_other, nm)
+}
+
+// builtin_domain is the container a subject names when its variants are
+// enumerable here ("Option" or "Result"), or "" for any other subject. It
+// returns an owned String because a &str sliced out of the local name would
+// dangle.
+fn builtin_domain(t: Ty) -> String {
+    if t.cls != ty_other {
+        return ""
+    }
+    let tn = ty_name(t)
+    if name_has_prefix(tn[0..byte_len(tn)], "Option<") {
+        return "Option"
+    }
+    if name_has_prefix(tn[0..byte_len(tn)], "Result<") {
+        return "Result"
+    }
+    return ""
+}
+
+// match_subject_ty is the scrutinee's type as far as this slice can see it. An
+// `Option`/`Result` subject is answered now: its variants are finite and
+// declared, so the match rules (payload binding, exhaustiveness, unreachable
+// arms) can be decided for it. A declared type that may be an `enum` still
+// refuses, because the variant set of a user enum is not modelled here.
 fn match_subject_ty(e: ast::Expr, names: Scope, fns: Fns, d: Decls) -> Ty {
     let t = ty_of_expr(e, names, fns, d)
     if t.cls == ty_unknown {
@@ -3844,12 +3953,6 @@ fn match_subject_ty(e: ast::Expr, names: Scope, fns: Fns, d: Decls) -> Ty {
         let tn = t.name
         if decl_kind(d, tn[0..byte_len(tn)]) != dk_struct {
             refuse("a match on a declared type that may be an `enum`")
-        }
-    }
-    if t.cls == ty_other {
-        let tn = t.name
-        if name_has_prefix(tn, "Option<") || name_has_prefix(tn, "Result<") {
-            refuse("a match on an `Option` or `Result` subject")
         }
     }
     return t
@@ -3943,7 +4046,13 @@ fn bind_match_pattern(p: ast::Pattern, names: Scope, ty: Ty, fns: Fns, d: Decls)
             if n.is_ref {
                 refuse("a `ref` binding")
             }
-            return bind(names, n.name[0..byte_len(n.name)], ty)
+            let nm = n.name
+            let dom = builtin_domain(ty)
+            if is_variant_name(dom[0..byte_len(dom)], nm[0..byte_len(nm)]) {
+                // A bare variant name matches the variant and binds nothing.
+                return names
+            }
+            return bind(names, nm[0..byte_len(nm)], ty)
         }
         ast::Pattern::LitPattern(n) => {
             if n.value.len() != 1 {
@@ -3964,6 +4073,60 @@ fn bind_match_pattern(p: ast::Pattern, names: Scope, ty: Ty, fns: Fns, d: Decls)
             // is refused rather than guessed at.
             if out.names.len() != names.names.len() {
                 refuse("an or-pattern that binds a name")
+            }
+            return out
+        }
+        ast::Pattern::EnumPattern(n) => {
+            if n.turbofish_type_args.len() > 0 || n.turbofish_args.len() > 0 {
+                refuse("a variant pattern with a type-argument list")
+            }
+            if n.has_rest {
+                refuse("a variant pattern with `..`")
+            }
+            if n.path.len() == 0 {
+                refuse("a variant pattern without a name")
+            }
+            let vn = n.path.get(n.path.len() - 1)
+            let sn = ty_name(ty)
+            let dom = builtin_domain(ty)
+            if same(dom[0..byte_len(dom)], "Option") {
+                if !same(vn[0..byte_len(vn)], "Some") && !same(vn[0..byte_len(vn)], "None") {
+                    refuse("a variant pattern this slice does not model")
+                }
+            } else if same(dom[0..byte_len(dom)], "Result") {
+                if !same(vn[0..byte_len(vn)], "Ok") && !same(vn[0..byte_len(vn)], "Err") {
+                    refuse("a variant pattern this slice does not model")
+                }
+            } else {
+                refuse("a variant pattern on a subject type the slice cannot see")
+            }
+            // A bare variant name (`Some` / `None`) matches the variant and
+            // binds nothing, which is what stage-0 does with a unit-style
+            // pattern on a payload variant.
+            if n.subs.len() == 0 && !n.has_paren {
+                return names
+            }
+            let args = container_args(sn[0..byte_len(sn)])
+            let mut ptys: Vec[Ty] = Vec::new[Ty]()
+            if same(vn[0..byte_len(vn)], "Some") || same(vn[0..byte_len(vn)], "Ok") {
+                if args.len() < 1 {
+                    refuse("a payload pattern of a type the slice cannot see")
+                }
+                ptys.push(ty_from_name(args.get(0)))
+            } else if same(vn[0..byte_len(vn)], "Err") {
+                if args.len() < 2 {
+                    refuse("a payload pattern of a type the slice cannot see")
+                }
+                ptys.push(ty_from_name(args.get(1)))
+            }
+            if n.subs.len() != ptys.len() {
+                refuse("a variant pattern with the wrong number of sub-patterns")
+            }
+            let mut out = names
+            let mut k: i64 = 0
+            while k < n.subs.len() {
+                out = bind_match_pattern(n.subs.get(k), out, ptys.get(k), fns, d)
+                k = k + 1
             }
             return out
         }
@@ -4019,11 +4182,273 @@ fn join_arm_ty(a: Ty, b: Ty) -> Ty {
     return ty_none()
 }
 
+// ArmCov is what one arm pattern covers, in the terms the Option/Result
+// exhaustiveness rule needs: the variants it names at all, the ones it matches
+// completely (every payload), and whether it is a catch-all.
+struct ArmCov {
+    variants: Vec[String],
+    full: Vec[String],
+    irrefutable: bool,
+}
+
+fn new_arm_cov() -> ArmCov {
+    return ArmCov {
+        variants: Vec::new[String](),
+        full: Vec::new[String](),
+        irrefutable: false,
+    }
+}
+
+// is_variant_name reports whether nm names a variant of the Option/Result
+// domain. A bare `Some`/`None`/`Ok`/`Err` in pattern position is a variant
+// pattern, not a binding: stage-0 resolves the capitalised name against the
+// subject's variants.
+fn is_variant_name(dom: &str, nm: &str) -> bool {
+    if same(dom, "Option") {
+        return same(nm, "Some") || same(nm, "None")
+    }
+    if same(dom, "Result") {
+        return same(nm, "Ok") || same(nm, "Err")
+    }
+    return false
+}
+
+// sub_irrefutable is whether a payload sub-pattern matches every value of its
+// own type. Only the two forms that bind or ignore unconditionally are
+// accepted; a literal or a nested variant is a *partial* match, which the
+// exhaustiveness rule below refuses rather than guesses at.
+fn sub_irrefutable(p: ast::Pattern) -> bool {
+    match p {
+        ast::Pattern::WildPattern(_) => {
+            return true
+        }
+        ast::Pattern::IdentPattern(n) => {
+            return !n.is_ref
+        }
+        ast::Pattern::OrPattern(n) => {
+            let mut i: i64 = 0
+            while i < n.alts.len() {
+                if !sub_irrefutable(n.alts.get(i)) {
+                    return false
+                }
+                i = i + 1
+            }
+            return n.alts.len() > 0
+        }
+        _ => {
+            return false
+        }
+    }
+}
+
+// pattern_cov computes one arm's coverage. A variant pattern is complete when
+// every payload sub-pattern is irrefutable; a literal or nested pattern leaves
+// it partial.
+fn pattern_cov(p: ast::Pattern, sty: Ty) -> ArmCov {
+    let mut cov = new_arm_cov()
+    match p {
+        ast::Pattern::WildPattern(_) => {
+            cov.irrefutable = true
+            return cov
+        }
+        ast::Pattern::IdentPattern(n) => {
+            if n.is_ref {
+                return cov
+            }
+            let nm = n.name
+            let dom = builtin_domain(sty)
+            if is_variant_name(dom[0..byte_len(dom)], nm[0..byte_len(nm)]) {
+                cov.variants.push(nm)
+                cov.full.push(nm)
+                return cov
+            }
+            cov.irrefutable = true
+            return cov
+        }
+        ast::Pattern::EnumPattern(n) => {
+            if n.path.len() == 0 {
+                return cov
+            }
+            let vn = n.path.get(n.path.len() - 1)
+            cov.variants.push(vn)
+            if n.subs.len() == 0 {
+                cov.full.push(vn)
+                return cov
+            }
+            let mut all = true
+            let mut i: i64 = 0
+            while i < n.subs.len() {
+                if !sub_irrefutable(n.subs.get(i)) {
+                    all = false
+                }
+                i = i + 1
+            }
+            if all {
+                cov.full.push(vn)
+            }
+            return cov
+        }
+        ast::Pattern::OrPattern(n) => {
+            let mut i: i64 = 0
+            while i < n.alts.len() {
+                let c = pattern_cov(n.alts.get(i), sty)
+                let mut j: i64 = 0
+                while j < c.variants.len() {
+                    let v = c.variants.get(j)
+                    if !str_in(cov.variants, v[0..byte_len(v)]) {
+                        cov.variants.push(v)
+                    }
+                    j = j + 1
+                }
+                j = 0
+                while j < c.full.len() {
+                    let v = c.full.get(j)
+                    if !str_in(cov.full, v[0..byte_len(v)]) {
+                        cov.full.push(v)
+                    }
+                    j = j + 1
+                }
+                if c.irrefutable {
+                    cov.irrefutable = true
+                }
+                i = i + 1
+            }
+            return cov
+        }
+        _ => {
+            return cov
+        }
+    }
+}
+
+// check_builtin_match is stage-0's checkMatchExhaustive for an Option/Result
+// subject, where the variant set is finite and known. It reports the two
+// unreachable-arm warnings and E-MATCH-003, and refuses where the answer needs
+// a nested payload analysis this slice does not model: a variant only partly
+// covered (e.g. `Ok(true)` and `Ok(false)` with no `Ok(_)`) is not guessed to
+// be exhaustive.
+fn check_builtin_match(sp: ast::Span, sty: Ty, arms: Vec[ast::MatchArm]) {
+    let dom = builtin_domain(sty)
+    if byte_len(dom[0..byte_len(dom)]) == 0 {
+        return
+    }
+    let mut order: Vec[String] = Vec::new[String]()
+    if same(dom[0..byte_len(dom)], "Option") {
+        order.push("Some")
+        order.push("None")
+    } else {
+        order.push("Ok")
+        order.push("Err")
+    }
+    let mut covered: Vec[String] = Vec::new[String]()
+    let mut fully: Vec[String] = Vec::new[String]()
+    let mut partial: Vec[String] = Vec::new[String]()
+    let mut catch_all = false
+    let mut i: i64 = 0
+    while i < arms.len() {
+        let a = arms.get(i)
+        // A guarded arm never makes a later arm unreachable and never covers a
+        // variant: the guard can fail for every value the pattern matches.
+        if a.guard.len() > 0 {
+            i = i + 1
+            continue
+        }
+        if a.pattern.len() != 1 {
+            refuse("a match arm without one pattern")
+        }
+        let cov = pattern_cov(a.pattern.get(0), sty)
+        if catch_all {
+            emit_warn(ast::WMatch001, a.span_,
+                "unreachable match arm: an earlier arm already matches every value")
+            i = i + 1
+            continue
+        }
+        if cov.irrefutable {
+            catch_all = true
+            i = i + 1
+            continue
+        }
+        let mut dup: String = ""
+        let mut k: i64 = 0
+        while k < cov.variants.len() {
+            let vn = cov.variants.get(k)
+            if byte_len(dup[0..byte_len(dup)]) == 0 && str_in(fully, vn[0..byte_len(vn)]) {
+                dup = vn
+            }
+            k = k + 1
+        }
+        if byte_len(dup[0..byte_len(dup)]) > 0 {
+            let mut m: String = "unreachable match arm: variant `"
+            m = m + dup
+            m = m + "` is already matched by an earlier arm"
+            emit_warn(ast::WMatch002, a.span_, m)
+            i = i + 1
+            continue
+        }
+        k = 0
+        while k < cov.variants.len() {
+            let vn = cov.variants.get(k)
+            if !str_in(covered, vn[0..byte_len(vn)]) {
+                covered.push(vn)
+            }
+            if str_in(cov.full, vn[0..byte_len(vn)]) {
+                if !str_in(fully, vn[0..byte_len(vn)]) {
+                    fully.push(vn)
+                }
+            } else if !str_in(fully, vn[0..byte_len(vn)]) &&
+                !str_in(partial, vn[0..byte_len(vn)]) {
+                partial.push(vn)
+            }
+            k = k + 1
+        }
+        i = i + 1
+    }
+    if catch_all {
+        return
+    }
+    let mut missing: Vec[String] = Vec::new[String]()
+    let mut i2: i64 = 0
+    while i2 < order.len() {
+        let vn = order.get(i2)
+        if !str_in(covered, vn[0..byte_len(vn)]) {
+            missing.push(vn)
+        } else if !str_in(fully, vn[0..byte_len(vn)]) {
+            refuse("a match whose exhaustiveness needs a nested pattern")
+        }
+        i2 = i2 + 1
+    }
+    if missing.len() == 0 {
+        return
+    }
+    let mut m: String = "non-exhaustive match on "
+    m = m + dom
+    m = m + ": "
+    if missing.len() == 1 {
+        m = m + "missing variant `"
+        m = m + missing.get(0)
+        m = m + "`"
+    } else {
+        m = m + "missing variants "
+        let mut j: i64 = 0
+        while j < missing.len() {
+            if j > 0 {
+                m = m + ", "
+            }
+            m = m + "`"
+            m = m + missing.get(j)
+            m = m + "`"
+            j = j + 1
+        }
+    }
+    m = m + "; add the missing arm(s) or a wildcard (`_`) arm"
+    emit(ast::EMatch003, sp, m)
+}
+
 // walk_match walks a match expression: subject, then each arm in its own scope.
 // The arms' result types are joined by join_arm_ty, and a pair it cannot join is
 // refused - that is the join rule (E-MATCH-001/E-MATCH-002) this slice does not
 // model, so the file gets no answer rather than one of the two.
-fn walk_match(scrutinee: Vec[ast::Expr], arms: Vec[ast::MatchArm], names: Scope, fns: Fns, d: Decls, ret: i64) {
+fn walk_match(sp: ast::Span, scrutinee: Vec[ast::Expr], arms: Vec[ast::MatchArm], names: Scope, fns: Fns, d: Decls, ret: i64) {
     if scrutinee.len() != 1 {
         refuse("a match without one subject")
     }
@@ -4067,6 +4492,7 @@ fn walk_match(scrutinee: Vec[ast::Expr], arms: Vec[ast::MatchArm], names: Scope,
         }
         i = i + 1
     }
+    check_builtin_match(sp, sty, arms)
 }
 
 fn bind_pattern(p: ast::Pattern, names: Scope, ty: Ty, d: Decls) -> Scope {
@@ -4099,12 +4525,6 @@ fn match_ty(n: ast::MatchExpr, sc: Scope, fns: Fns, d: Decls) -> Ty {
     }
     if sty.cls == ty_named {
         return ty_none()
-    }
-    if sty.cls == ty_other {
-        let sn = sty.name
-        if name_has_prefix(sn, "Option<") || name_has_prefix(sn, "Result<") {
-            return ty_none()
-        }
     }
     let mut out = ty_make(ty_never, "!")
     let mut seen = false

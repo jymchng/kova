@@ -1283,6 +1283,64 @@ moved with it (`65` against `69`). `pkg/harness/sema_match_expr_test.go` pins th
 three outcomes: an accepted match, the two E-MATCH-004 lines byte for byte, and
 the refusal of arms stage-0 rejects with E-MATCH-001.
 
+### A `match` on an `Option`/`Result` subject (measured)
+
+`match_subject_ty` refused every `Option<..>`/`Result<..>` subject (the arm
+reads `a match on an Option or Result subject`), because stage-0's
+exhaustiveness pass (`E-MATCH-003`, `W-MATCH-001/002`) was not modelled. Option
+and Result are the two builtin containers with a finite, declared variant set,
+so the pass is decidable for them, and it is now ported:
+
+* a variant pattern binds its payload in the arm's scope - `Some(x)` at the
+  first type argument, `Ok(v)` at the first, `Err(e)` at the second, `None`
+  binds nothing - and a bare `Some`/`None`/`Ok`/`Err` is a variant pattern too,
+  because stage-0 resolves the capitalised name against the subject's variants
+  rather than binding it. Payload sub-patterns recurse, so `Ok(Some(1))` and
+  `Ok("ok")` are checked against their payload types through the same literal
+  rule.
+* the arm result types are joined by the existing `join_arm_ty`.
+* `check_builtin_match` is `checkMatchExhaustive` for the finite domain:
+  `E-MATCH-003` for the variants no arm covers (stage-0's text, at the match's
+  own span), `W-MATCH-001` for an arm after a catch-all, and `W-MATCH-002` for
+  an arm whose variant an earlier arm already matched in full. The warnings are
+  emitted after the arms are walked, in arm order, which is where stage-0's
+  separate pass puts them.
+
+What refuses by name instead of being guessed: a payload pattern whose type
+the slice cannot see, a variant pattern with a type-argument list or `..`, a
+variant with the wrong number of sub-patterns, and a match whose exhaustiveness
+needs a nested pattern (`Ok(true)` and `Ok(false)` with no `Ok(_)`): stage-0
+decides that from the payload's own domain, this slice does not model it, and
+an `E-MATCH-003` naming `Ok` there would be a diagnostic stage-0 never prints.
+A declared `enum` subject keeps its own refusal, unchanged.
+
+Measured with `scripts/sema-corpus.py` on `90b7f87`, both sides rebuilt:
+
+```
+before   classification: refuse-analyzer=730, refuse-parser=17, same=125
+         arm `a match on an `Option` or `Result` subject`: 5 pos
+after    classification: refuse-analyzer=730, refuse-parser=17, same=125
+         arm `a match on an `Option` or `Result` subject`: 0
+```
+
+The arm is empty and `diverge` stays 0, but `same` does not move: all five
+fixtures are stage-0 accepts that need a construct this card does not own, so
+each is recorded where it stops now.
+
+| fixture | stops next at | why `same` cannot rise here |
+| --- | --- | --- |
+| `test_exhaustive_builtin_variants` | `a call argument this slice has not measured` | the `Some(1)`/`None` call arguments need the constructor's result type (card #240, open) |
+| `test_match_builtin_subpatterns` | `a match whose exhaustiveness needs a nested pattern` | `Ok(true)` + `Ok(false)` cover `bool`, which needs the payload analysis refused above |
+| `test_match_guard_order` | a match on a declared type that may be an enum | its second match is over the declared enum `Pair` |
+| `test_match_or_wildcards` | `this pattern` | a tuple pattern `(0, _) \| (_, 0)` |
+| `test_match_string_patterns` | a match on a declared type that may be an enum | a `Msg::Text(..)` arm on the declared enum `Msg` |
+
+`pkg/harness/sema_match_option_test.go` pins the deciding half against
+stage-0's own body (an exhaustive Option match and Result match, the missing
+variant, the wildcard-unreachable arm and the duplicate variant arm) and the
+refusal half (the nested `bool` exhaustiveness held to exit 2 naming this
+document, with no block printed).
+
 ### The item half of a `use` path
 
 `resolve_use_path` accepted a path as soon as the longest prefix that names a
