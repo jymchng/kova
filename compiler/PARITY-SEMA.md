@@ -2092,6 +2092,25 @@ slice cannot type - one naming a `const`, for instance - refuses by name
 (`a default parameter value this slice cannot type`) rather than answer
 nothing.
 
+### An attributed `struct` declaration: `@annotation` modelled (measured)
+
+`decl_add_struct` refused every struct carrying an attribute - `an attribute
+`struct`` when the attribute marked it as an annotation type, `an attributed
+`struct` declaration` otherwise - 24 fixtures at `5e41683` (16 stage-0 accepts,
+8 rejects; the card's 19 is this arm at `adbf3f2`).
+
+One attribute is now modelled and the rest refuse by name. `@annotation` marks
+the struct as an annotation schema: it generates no code and has no diagnostic
+of its own at the declaration (its schema *is* the struct's field list, which is
+recorded like any struct's), so accepting it silently ignores nothing. A
+`@derive` generates impls into the same file and those impls are checked like
+any code, so it refuses (`a `@derive` attribute`); a decorator on a struct is
+stage-0's E-DEC-SIG and refuses too (`a struct attribute other than
+`@annotation``). An annotation's *use* (`@Deprecated(since: 2025)` on a
+function) is validated by stage-0 against that schema (E-META-001), and is not
+modelled: an attributed item still refuses at its own arm (`an attributed
+function`).
+
 Measured on the corpus, both sides rebuilt from the tree:
 
 ```
@@ -2208,6 +2227,30 @@ Five fixtures now agree byte for byte:
 unmodelled arm: named arguments (3), f-strings (3), a qualified call (1), an
 `impl` block (1), a missing required argument at a call (1) and one default
 value this slice cannot type (1). `diverge` stays 0.
+
+         classification: refuse-analyzer=781, refuse-parser=17, same=74
+         positives: same=45 diverge=0 refused=499
+         negatives: same=29 diverge=0 refused=299
+         arm `an attribute `struct`` / `an attributed `struct` declaration`: 24
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=781, refuse-parser=17, same=74
+         positives: same=45 diverge=0 refused=499
+         negatives: same=29 diverge=0 refused=299
+         arm `an attribute `struct`` / `an attributed `struct` declaration`: 0
+```
+
+`same` does **not** increase, and the reason is measurable rather than a guess:
+every one of the 24 fixtures reaches another production this slice does not
+model, so none can become byte-identical from this change alone. The 24 stop at
+`an attributed function` (5: the annotation fixtures, whose `@Deprecated(..) fn`
+is next), `a `@derive` attribute` (18) and `a struct attribute other than
+`@annotation`` (1, the decorator). The totals are otherwise unchanged, and
+`diverge` stays 0.
+
+`pkg/harness/sema_attributed_struct_test.go` pins both halves: an annotation
+declaration whose file stage-0 accepts produces the empty body on both sides,
+and a `@derive` struct and a decorated one each refuse with exit 2, no block on
+stdout, and the arm named in stderr.
 
 The sweep:
 
@@ -2348,3 +2391,7 @@ and `test_trait_param_dispatch`.
 `pkg/harness/sema_dyn_test.go` pins the accepting program (a `dyn` parameter, a
 `&dyn` parameter and a `dyn` struct field, byte-identical to stage-0) and the
 refusal for `dyn Nope`, which stage-0 rejects with E-TYPE-038.
+
+permitted to differ, 781 refused by the analyzer, 17 refused by the parser
+ok  github.com/kova/kova-compiler/pkg/harness
+```
