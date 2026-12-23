@@ -2112,3 +2112,43 @@ permitted to differ, 777 refused by the analyzer, 23 refused by the parser,
 `pkg/harness/sema_field_test.go` pins both directions: a struct field read by
 value and through a reference analyzes clean on both sides, and a field the
 struct does not declare refuses with the arm named and no block on stdout.
+### A macro function's signature: the meta types are in scope (measured)
+
+`collect_fns` resolved every parameter type with an empty scope, so a macro
+function's `input: DeriveInput` refused as `a type name that names no
+declaration in the file`.  Inside a macro function stage-0 has the compiler's
+meta types in scope (`pkg/meta/tokentree.go`: `TokenStream`, `Token`,
+`DeriveInput`, `DeriveField`, `DeriveVariant`, `MacroContext`), so they are
+threaded through the generic-name list - "a name in scope that is not a
+declaration of this file" - whenever the function carries a macro marker.
+
+**Which body is checked.** The card calls this "a macro body", but the two
+constructs are different: an `ast::Item::MacroDef`'s body is a token tree, not
+typed expressions (the section above records that stage-0 registers the macro
+and the analyzer never sees it), while the body stage-0 *does* check is the one
+of an attributed `@proc_macro`/`@derive_macro` function.  Walking that body
+needs the attribute rules first - this slice still refuses `an attributed
+function` - so this landing is the signature half: the meta types resolve, and
+the refusal is the attribute rather than a name that declares nothing.
+
+The six fixtures that move are the macro library files:
+`user_derive/macros.kova`, `user_derive_priv/macros.kova`,
+`user_derive_struct_xmod/macros.kova`, `user_derive_xmod/macros.kova`,
+`test_attr_macro.kova` and `test_attr_macro_pass.kova`, all accepted by stage-0
+and all still refused here at the attribute.  The classification is unchanged:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=730, refuse-parser=17, same=125
+         positives: same=80 diverge=0 refused=464
+         negatives: same=45 diverge=0 refused=283
+         arm `a type name that names no declaration in the file`: 24 pos + 7 neg
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=730, refuse-parser=17, same=125
+         positives: same=80 diverge=0 refused=464
+         negatives: same=45 diverge=0 refused=283
+         arm `a type name that names no declaration in the file`: 18 pos + 7 neg
+```
+
+`pkg/harness/sema_macro_body_test.go` pins it: a `@derive_macro` function taking
+a `DeriveInput` refuses at the attribute, never at the type name.
