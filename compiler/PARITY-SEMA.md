@@ -193,6 +193,13 @@ tree at `same=64, refuse-analyzer=784`. The 62 here and the 64 there are the
 same kind of number at two trees, not a contradiction: the doc's blocks are
 measurements, and other arms landed between them.
 
+The container-constructor landing ("The container constructor, and the `const`
+it lets report") is measured on `96be078`: `same=125` -> `same=128`,
+`refuse-analyzer` 730 -> 727, `refuse-parser` stays 17, `diverge` stays 0. The
+three that became byte-identical are `test_const_vec_not_constant.kova` (whose
+`E-CONST-007` line is now reproduced) and the two
+`test_const_private_short_name_other_module` fixtures.
+
 The index subscript is the next landing, measured at `8041734` with
 `scripts/sema-corpus.py` before and after:
 
@@ -859,6 +866,41 @@ So the next fixture that can move `same` is behind one of those arms -- the
 tuple-field access, tuple patterns, the tuple return type or the annotated tuple
 assignment -- not behind another tuple-literal rule. This landing removes the
 arm; the refusal histogram now points at the real next slice.
+
+### The container constructor, and the `const` it lets report (measured)
+
+A prelude container's constructor -- `Vec::new[i32]()`, and the same shape for
+`Set` and `HashMap` -- was refused as `a call through a qualified name or a
+type-argument list`, because the turbofish made `qualified_member` decline the
+path. `container_new_shape` now recognises it (a two-segment path
+`C::new`, the container's own number of type arguments -- one for `Vec`/`Set`,
+two for `HashMap` -- and no value arguments), `walk_call` walks its (empty)
+argument list, and `call_ty` answers its result type as the resolved container
+spelling (`Vec<i32>`).
+
+That is what lets the `const` rule report rather than refuse: for
+`const V: Vec<i32> = Vec::new[i32]()` the declared type owns heap storage and
+the initializer is a call the slice has now decided, so `check_const` prints
+stage-0's own line:
+
+```
+d error E-CONST-007 8:38-10:1@489-493 "constant V of type `Vec<i32>` cannot be a compile-time constant: the type owns heap storage that is allocated at run time; build it at run time instead"
+```
+
+Any other initializer of a heap-owning container is refused by name
+(`a `const` of a container whose initialiser this slice cannot decide`), and a
+`const` now binds its name for the items below it, so the fixture's `V.len()`
+resolves through the method-call rule.
+
+Measured with both sides rebuilt from the tree, over the 872 fixtures:
+
+| | before | after |
+| --- | --- | --- |
+| `same` | 125 | 128 |
+| `diverge` | 0 | 0 |
+| `refuse-analyzer` | 730 | 727 |
+| `refuse-parser` | 17 | 17 |
+| `a `const` whose declared type allocates` arm | 3 | 2 |
 
 ### The prelude constructors: one rule modelled, the rest refused
 
