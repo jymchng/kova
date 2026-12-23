@@ -53,10 +53,11 @@
 // span is a divergence too.
 //
 // One thing is modelled without a diagnostic of its own: inside an `impl`,
-// `Self` is the impl's target type - in type position and as the path of a
-// struct literal (`Self { x: 1 }`) - so a method resolves against the type it
-// belongs to. Outside an impl it refuses by name, because there is nothing it
-// could denote.
+// `Self` is the impl's target type - in type position, as the path of a struct
+// literal (`Self { x: 1 }`) and on a declared return type (`-> Self`, where the
+// returned value is compared with the owner) - so a method resolves against the
+// type it belongs to. Outside an impl it refuses by name, because there is
+// nothing it could denote.
 //
 // Everything else is outside the slice and refuses: a `use` declaration whose
 // path the standard library alone cannot settle - one not rooted at `std` (a
@@ -1716,6 +1717,12 @@ fn ty_of_expr(e: ast::Expr, sc: Scope, fns: Fns, d: Decls) -> Ty {
                 return ty_none()
             }
             let nm = n.path.get(0)
+            if same(nm[0..byte_len(nm)], "Self") {
+                if d.selfty.len() == 1 {
+                    return d.selfty.get(0)
+                }
+                return ty_none()
+            }
             let k = decl_kind(d, nm[0..byte_len(nm)])
             if k == dk_struct || k == dk_enum {
                 return ty_make(ty_named, nm)
@@ -2006,6 +2013,10 @@ const sn_ret_char: i64 = 14
 const sn_ret_string: i64 = 15
 const sn_ret_str: i64 = 16
 const sn_ret_unit: i64 = 17
+// A declared return type of `Self` inside an `impl`: the type is the impl's
+// target, which no scalar id can name, so the boundary compares the returned
+// value's own resolved type with the owner carried on Decls.selfty instead.
+const sn_ret_self: i64 = 97
 // A declared return type this slice cannot resolve. It is not `sn_ret_none`,
 // which means "no declared type at all": a value crossing a declaration the
 // slice cannot resolve must refuse, and an unresolved declared type used to be
@@ -2403,6 +2414,22 @@ fn check_return_value(e: ast::Expr, sp: ast::Span, names: Scope, fns: Fns, ret: 
     if vt.cls == ty_unit {
         // stage-0 returns early on a unit value: () is the absence of a value.
         return
+    }
+    if ret == sn_ret_self {
+        // The declared type is `Self`, so the expected type is the impl's
+        // target. A value of exactly that type is what stage-0 accepts; a
+        // coercible one, or a value the slice cannot type, refuses rather
+        // than being compared with a name this boundary does not carry.
+        if d.selfty.len() != 1 {
+            refuse("a `Self` return outside an `impl`")
+        }
+        if vt.cls == ty_unknown {
+            refuse("a return value whose type the slice cannot see at a `Self` return")
+        }
+        if same_ty(vt, d.selfty.get(0)) {
+            return
+        }
+        refuse("a value returned at a `Self` return type")
     }
     if vt.cls == ty_unknown {
         refuse("a return value whose type the slice cannot see")
@@ -4571,6 +4598,18 @@ fn walk_fn(f: ast::FnDecl, fns: Fns, d: Decls, uses: Scope, self_ty: Vec[Ty]) {
         ret = ret_id(f.ret_type.get(0))
         if ret == sn_ret_none {
             ret = sn_ret_unknown
+            // `Self` is the impl's target type, which has no scalar id: the
+            // boundary gets its own marker and compares against selfty.
+            match f.ret_type.get(0) {
+                ast::Type::SelfType(n) => {
+                    if d.selfty.len() != 1 {
+                        refuse("a `Self` return type outside an `impl`")
+                    }
+                    ret = sn_ret_self
+                }
+                _ => {
+                }
+            }
         }
     }
     walk_body(f.body.get(0), scope, fns, d, ret)
