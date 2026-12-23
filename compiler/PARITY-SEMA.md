@@ -2112,3 +2112,40 @@ permitted to differ, 777 refused by the analyzer, 23 refused by the parser,
 `pkg/harness/sema_field_test.go` pins both directions: a struct field read by
 value and through a reference analyzes clean on both sides, and a field the
 struct does not declare refuses with the arm named and no block on stdout.
+
+### Unpack bindings: `let (a, b) = t` binds each tuple member
+
+`bind_pattern` handled a plain identifier only, so a tuple pattern refused
+("this pattern") and a destructuring `let` was never analysed past its own line
+- the arm held 11 fixtures at `96be078` (5 stage-0 accepts, 6 rejects).
+
+The rule is pkg/sema's (`checker_unpack.go` `collectUnpackBindings`): the
+initialiser's tuple type decides each member, a nested tuple pattern applies the
+same rule to a member, `_` discards a member and binds nothing, and an arity
+that cannot hold or a value that is not a tuple is `E-UNPACK-ARITY` at the
+pattern. Two recovery rules matter as much as the happy path, and both were
+measured rather than assumed: after a rejected pattern stage-0 binds
+placeholders for the names it wrote (so `test_unpack_arity.kova` reports one
+error, not the arity error plus `undefined name a`), and one name may be bound
+once per pattern (`E-UNPACK-DUP`, with the first binding's position in the
+message - `test_unpack_dup.kova`). A rest pattern (`..` or `..name`) stays a
+refusal by name.
+
+Measured on the corpus, both sides rebuilt:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=730, refuse-parser=17, same=125
+         positives: same=80 diverge=0 refused=464
+         negatives: same=45 diverge=0 refused=283
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=728, refuse-parser=17, same=127
+         positives: same=80 diverge=0 refused=464
+         negatives: same=47 diverge=0 refused=281
+```
+
+The `this pattern` arm falls 5 pos + 6 neg -> 4 pos + 4 neg. Two fixtures agree
+(`test_unpack_arity`, `test_unpack_dup`) and `test_unpack_wildcard` moves one
+step deeper (`an array literal`). `diverge` is 0 before and after; the first
+draft of this rule measured 2 (the arity fixture's cascade and the missing
+duplicate check), which is why both recovery rules are part of it.
