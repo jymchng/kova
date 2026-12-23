@@ -6613,7 +6613,9 @@ fn decl_add_struct(d: Decls, n: ast::StructDecl) -> Decls {
         } else if same(an, "derive") {
             check_derive(a, n, d)
         } else {
-            refuse("an attributed `struct` declaration")
+            // Both spellings the two struct-attribute landings named: the
+            // general shape and the reason, so the message says what to write.
+            refuse("an attributed `struct` declaration: a struct attribute other than `@annotation`")
         }
         ai = ai + 1
     }

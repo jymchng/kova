@@ -61,8 +61,11 @@ func TestSemaStructAttributeRefuses(t *testing.T) {
 		arm  string
 	}{
 		{
-			name: "derive_struct",
-			src: `@derive(Debug)
+			// `@derive` is modelled by the derive landing (pkg/harness/
+			// sema_derive_test.go pins it), so the unmodelled attribute this
+			// case guards is any other one.
+			name: "unknown_attribute",
+			src: `@unknown_attr
 struct Point {
     x: i32,
 }
@@ -71,7 +74,7 @@ fn main() {
     println(0);
 }
 `,
-			arm: "a `@derive` attribute",
+			arm: "a struct attribute other than `@annotation`",
 		},
 		{
 			name: "decorated_struct",
