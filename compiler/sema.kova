@@ -508,6 +508,36 @@ struct Ty {
     name: String,
 }
 
+// ty_of_rendered classifies a type name that is already spelled the way
+// stage-0 prints it (a std function's declared result). It is the same
+// classification resolve_type makes from the AST: the scalars get their own
+// class, `()` is unit, and everything else - a container, a reference, a
+// declared type - is ty_other carrying the name.
+fn ty_of_rendered(nm: &str) -> Ty {
+    if same(nm, "()") {
+        return ty_make(ty_unit, "()")
+    }
+    if same(nm, "String") {
+        return ty_make(ty_string, "String")
+    }
+    if same(nm, "&str") {
+        return ty_make(ty_str, "&str")
+    }
+    if same(nm, "bool") {
+        return ty_make(ty_bool, "bool")
+    }
+    if same(nm, "char") {
+        return ty_make(ty_char, "char")
+    }
+    if same(nm, "f16") || same(nm, "f32") || same(nm, "f64") {
+        return ty_make(ty_float, nm)
+    }
+    if int_bits(nm) > 0 {
+        return ty_make(ty_int, nm)
+    }
+    return ty_make(ty_other, nm)
+}
+
 fn ty_make(cls: i64, name: &str) -> Ty {
     let s: String = name
     return Ty { cls: cls, name: s }
@@ -1459,6 +1489,21 @@ fn binary_ty(n: ast::BinaryExpr, sc: Scope, fns: Fns, d: Decls) -> Ty {
     if same_ty(lt, rt) {
         return lt
     }
+    if is_int_ty(lt) && is_int_ty(rt) {
+        // stage-0 promotes a mixed-width integer pair to the wider one
+        // (goal #29). Equal widths of different signedness have no promotion
+        // this slice has measured, so they stay unknown.
+        let ln = ty_name(lt)
+        let rn = ty_name(rt)
+        let lb = int_bits(ln[0..byte_len(ln)])
+        let rb = int_bits(rn[0..byte_len(rn)])
+        if lb > rb {
+            return lt
+        }
+        if rb > lb {
+            return rt
+        }
+    }
     return ty_none()
 }
 
@@ -1477,6 +1522,22 @@ fn call_ty(c: ast::CallExpr, sc: Scope, fns: Fns) -> Ty {
             let nm = id.path.get(0)
             let fi = fn_index(fns, nm[0..byte_len(nm)])
             if fi < 0 {
+                // The result type of a builtin or a std function is generated
+                // from the Go dispatch and the std sources
+                // (sema_names.builtin_result / std_result); a name with none
+                // there is generic or overloaded and stays unknown.
+                if is_builtin(nm[0..byte_len(nm)]) {
+                    let br = sema_names::builtin_result(nm[0..byte_len(nm)])
+                    if byte_len(br[0..byte_len(br)]) > 0 {
+                        return ty_of_rendered(br[0..byte_len(br)])
+                    }
+                }
+                if is_std(nm[0..byte_len(nm)]) {
+                    let rt = sema_names::std_result(nm[0..byte_len(nm)])
+                    if byte_len(rt[0..byte_len(rt)]) > 0 {
+                        return ty_of_rendered(rt[0..byte_len(rt)])
+                    }
+                }
                 return ty_none()
             }
             return ret_ty(fns.ret.get(fi))
@@ -4419,23 +4480,58 @@ fn walk_stmt(s: ast::Stmt, names: Scope, fns: Fns, d: Decls, ret: i64) -> Scope 
                         }
                         undef(s, id.base.s)
                     }
-                    // An integer literal assigned to an integer binding is
-                    // compared with the binding's declared type by stage-0's
-                    // checkDeclaredValue and reported with E-TYPE-001 ("integer
-                    // literal 9000000000 does not fit in i32"). The `let`
-                    // annotation spelling of that rule is modelled here; the
-                    // assignment spelling is not, so it refuses instead of
-                    // accepting a program whose value the backend truncates.
                     let tty = ty_of_name(names, s)
-                    if is_int_ty(tty) {
-                        if n.value.len() == 1 {
-                            let v = n.value.get(0)
-                            if int_lit_no_suffix(v) {
-                                let mag = lit_mag(v)
-                                let tn = tty.name
-                                if mag >= 0 {
-                                    if !integer_fits_name(mag, false, tn[0..byte_len(tn)]) {
-                                        refuse("an assignment of an integer literal the target cannot hold")
+                    if n.value.len() == 1 {
+                        let v = n.value.get(0)
+                        // An integer literal assigned to an integer binding is
+                        // compared with the binding's declared type by stage-0's
+                        // checkDeclaredValue and reported with E-TYPE-001. The
+                        // literal is retyped by the annotation, so it does not
+                        // go through the assignability rule below.
+                        if is_int_ty(tty) && int_lit_no_suffix(v) {
+                            let mag = lit_mag(v)
+                            let tn = tty.name
+                            if mag >= 0 {
+                                if !integer_fits_name(mag, false, tn[0..byte_len(tn)]) {
+                                    refuse("an assignment of an integer literal the target cannot hold")
+                                }
+                            }
+                        } else {
+                            walk_expr(v, names, fns, d, ret)
+                            let op = n.op[0..byte_len(n.op)]
+                            if same(op, "=") {
+                                // The target is a declared binding, so a plain
+                                // assignment uses the same rule as a `let`
+                                // annotation (pkg/sema/checker_assign.go). A
+                                // pair the slice cannot decide is left alone
+                                // rather than reported as a mismatch it has
+                                // not measured.
+                                let vty = ty_of_expr(v, names, fns, d)
+                                if tty.cls != ty_unknown && vty.cls != ty_unknown {
+                                    if is_int_ty(vty) && is_int_ty(tty) {
+                                        let vn = ty_name(vty)
+                                        let tn = ty_name(tty)
+                                        if int_signed(vn[0..byte_len(vn)]) != int_signed(tn[0..byte_len(tn)]) {
+                                            // Mixed signedness is where
+                                            // stage-0's expected-type
+                                            // checking decides the result
+                                            // (len(t) in an i32 slot), and
+                                            // this slice does not model
+                                            // that, so it refuses rather
+                                            // than reports a mismatch.
+                                            refuse("an assignment between integer types of different signedness")
+                                        }
+                                    }
+                                    let vv = assign_verdict(vty, tty)
+                                    if vv < 0 {
+                                        refuse("an assignment this slice has not measured")
+                                    }
+                                    if vv == 0 {
+                                        let mut m: String = "cannot assign "
+                                        m = m + ty_name(vty)
+                                        m = m + " to "
+                                        m = m + ty_name(tty)
+                                        emit(ast::EType014, n.base.s, m)
                                     }
                                 }
                             }
@@ -4445,9 +4541,6 @@ fn walk_stmt(s: ast::Stmt, names: Scope, fns: Fns, d: Decls, ret: i64) -> Scope 
                 _ => {
                     refuse("an assignment to a place other than a name")
                 }
-            }
-            if n.value.len() == 1 {
-                walk_expr(n.value.get(0), names, fns, d, ret)
             }
             // `x op= v` means `x = x op v`, so the operator is applied to two
             // values of the target's own type and the pair is decidable from
