@@ -1283,6 +1283,91 @@ moved with it (`65` against `69`). `pkg/harness/sema_match_expr_test.go` pins th
 three outcomes: an accepted match, the two E-MATCH-004 lines byte for byte, and
 the refusal of arms stage-0 rejects with E-MATCH-001.
 
+### Measured: an `impl` target with type arguments
+
+`walk_impl` resolved its target with an empty generics list, so `impl
+Pair[i32, i64]` had nowhere to put its arguments and `impl Pair[T, U]` did not
+even have `T`/`U` in scope - the target refused at the type-argument list. The
+target's bare name arguments are now the impl's generics: they are in scope for
+the target and for every method signature, a written type argument (`i32`) is
+resolved as an ordinary type, and the list length is checked against the
+declaration's parameter count. A wrong count refuses by name
+(`a type argument list of the wrong length`); stage-0 reports a missing one as
+two E-TYPE-025 lines at a zero span, which this slice declines to print.
+
+Measured on the corpus, both sides rebuilt from the tree:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=730, refuse-parser=17, same=125
+         positives: same=80 diverge=0 refused=464
+         negatives: same=45 diverge=0 refused=283
+         arm `a type argument list on a declared type`: 5 (5 accepted)
+         arm `a type name that names no declaration in the file`: 31
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=730, refuse-parser=17, same=125
+         positives: same=80 diverge=0 refused=464
+         negatives: same=45 diverge=0 refused=283
+         arm `a type argument list on a declared type`: 0
+         arm `a type name that names no declaration in the file`: 36
+```
+
+`same` does not rise: all five fixtures move to `a type name that names no
+declaration in the file`, which is the next construct this slice does not carry -
+a struct literal whose field type is the struct's own parameter `T`
+(`walk_struct_lit` resolves a field with an empty generics list), or an imported
+type that is not in this file's declaration table (`use Shape`, then
+`Shape[i32]`). Past that they would reach a `match`, an f-string or a
+constructor call. `diverge` stays 0.
+
+### Measured: a struct literal of a generic struct
+
+The struct-literal rule resolved every field type in the current module's empty parameter scope, so `Pair { first: t }` on `struct Pair[T, U]` read `first: T` as a type name nothing declared. A field's type is now read in the declaration's own parameter scope (`fgenerics`), the one the struct's fields were recorded with.
+
+A field whose declared type is the bare parameter `T` infers that parameter from its value, and a second field of the same `T` must agree: `Pair { first: 1, second: "x" }` is accepted with `T = i32` and `U = &str`, while `Same { a: 1, b: "x" }` refuses by name (`a struct literal field that contradicts an inferred type argument`). stage-0 reports that one as E-CALL-110 with the inferred field type, which this slice does not print. A field of a *composite* type mentioning a parameter (`Vec<T>`) is still compared as text and refuses when the value's type differs, and a missing field whose type mentions a parameter refuses rather than printing the parameter where stage-0 prints the instantiated type. The turbofish spelling `Pair[i32] { .. }` keeps its own refusal.
+
+Measured on the corpus, both sides rebuilt from the tree. The "before" is this branch's parent, which carries the `impl`-target slice of card #208:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=730, refuse-parser=17, same=125
+         positives: same=80 diverge=0 refused=464
+         negatives: same=45 diverge=0 refused=283
+         arm `a type name that names no declaration in the file`: 36
+         arm `a declared return type the slice cannot resolve`: 12
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=730, refuse-parser=17, same=125
+         positives: same=80 diverge=0 refused=464
+         negatives: same=45 diverge=0 refused=283
+         arm `a type name that names no declaration in the file`: 33
+         arm `a declared return type the slice cannot resolve`: 15
+```
+
+`same` does not rise, and the measurement says why: three of the five fixtures move to `a declared return type the slice cannot resolve` - their methods return `Pair[T, U]`, a declared generic type this slice's return boundary does not name - and the other two still stop at a type name outside the file's table (the turbofish struct literal, and the imported `Shape`). `diverge` stays 0. `pkg/harness/sema_generic_struct_lit_test.go` pins the inferred-field accept and the contradiction refusal.
+
+### Measured: a generic type in declared return position
+
+The declared-return boundary carries the written type, but a `NamedType` with arguments still collapsed to one scalar id through `ret_id`, so `fn make(..) -> Pair[T, U]` was `a declared return type the slice cannot resolve`. `return_named_ty` now resolves such an application: a builtin container through `resolve_type`, or a declared struct/enum whose argument count is checked against the declaration and whose ordinary arguments are resolved. An argument written as a bare name the file does not declare is an `impl`'s type parameter (a generic function is refused), so it is counted but skipped - the return boundary has no generics list of its own.
+
+The returned value is then compared with the declaration's type (`check_named_return`): a scalar against a declared type reproduces stage-0's E-TYPE-015 with the declaration's own rendering (`cannot return i32 from a function declared to return Pair`), and a pair the slice has not measured refuses by name. A wrong argument count refuses by name too; stage-0 prints two E-TYPE-025 lines at a zero span.
+
+Measured on the corpus, both sides rebuilt from the tree:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=730, refuse-parser=17, same=125
+         positives: same=80 diverge=0 refused=464
+         negatives: same=45 diverge=0 refused=283
+         arm `a declared return type the slice cannot resolve`: 11 (8 accepted + 3 rejected)
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=730, refuse-parser=17, same=125
+         positives: same=80 diverge=0 refused=464
+         negatives: same=45 diverge=0 refused=283
+         arm `a declared return type the slice cannot resolve`: 8 (5 accepted + 3 rejected)
+```
+
+`same` does not rise: the three fixtures that move (the generic-struct method pair) stop at `a type name that names no declaration in the file`, which is the next construct this slice does not carry - a type argument in a turbofish call and a struct field of the struct's own parameter. The other eight in the arm are qualified types from another module and associated paths, which this slice does not resolve at the boundary either. `diverge` stays 0. `pkg/harness/sema_generic_return_test.go` pins the two accepting shapes, the exact E-TYPE-015 line and the by-name count refusal.
+
 ### The item half of a `use` path
 
 `resolve_use_path` accepted a path as soon as the longest prefix that names a
@@ -2112,3 +2197,38 @@ permitted to differ, 777 refused by the analyzer, 23 refused by the parser,
 `pkg/harness/sema_field_test.go` pins both directions: a struct field read by
 value and through a reference analyzes clean on both sides, and a field the
 struct does not declare refuses with the arm named and no block on stdout.
+
+### The tuple return boundary: the written type, checked member by member
+
+The declared-return boundary carried one scalar id (`sn_ret_*`), so a tuple type
+in return position was `a declared return type the slice cannot resolve`, and
+every body behind it refused. The boundary now carries the written type
+(`Vec[ast::Type]`) instead of only its id: `ret_id` still decides the scalar
+cases exactly as before, and a tuple is compared member by member. A tuple
+literal is checked element-wise against the declared members with the same
+assignability matrix an annotation uses (a pair it has not measured refuses by
+name); any other value is compared as one type. A mismatch prints stage-0's
+`E-TYPE-015` with both whole tuple types rendered, e.g. `cannot return
+(bool, i32) from a function declared to return (i32, bool)`.
+
+Measured on the corpus, both sides rebuilt from this tree:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=730, refuse-parser=17, same=125
+         positives: same=80 diverge=0 refused=464
+         negatives: same=45 diverge=0 refused=283
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=730, refuse-parser=17, same=125
+         positives: same=80 diverge=0 refused=464
+         negatives: same=45 diverge=0 refused=283
+```
+
+`diverge` is 0 before and after, and the `a declared return type the slice
+cannot resolve` arm falls from 9 pos to 5 pos (its 3 neg are unchanged). Four
+fixtures get past it - `test_tuple_nested_field` and `test_unit_in_aggregate`
+(now at `a tuple-field access`), `test_unpack_swap` (at `an assignment to a
+place other than a name`) and `test_unpack_tuple` (at `this pattern`) - and
+**`same` does not increase** because each of the four meets another arm this
+slice does not model. Each of those is its own card's arm, which is the
+recorded reason the count cannot move here.
