@@ -1625,6 +1625,18 @@ Two fixtures now agree with stage-0 byte for byte: the accepted
 
 `T[i32]` on a type this file declares was one refusal. The declaration table now records each declared type's type-parameter count (`gcount`, beside `names`/`kinds`, filled from a generic struct's own parameters), and `resolve_type` resolves every argument of the list - so a bad argument is reported on its own - before checking the count against it. A right count resolves to the declared type's plain name, which is what stage-0 prints: it monomorphizes the type but renders it by its declaration path (`Pair`, not `Pair<i32>`). A wrong count refuses by name (`a type argument list of the wrong length`); stage-0 is silent about too many arguments and reports a missing one as E-TYPE-025 at a zero span, which this slice declines to print.
 
+### Measured: an `impl` target with type arguments
+
+`walk_impl` resolved its target with an empty generics list, so `impl
+Pair[i32, i64]` had nowhere to put its arguments and `impl Pair[T, U]` did not
+even have `T`/`U` in scope - the target refused at the type-argument list. The
+target's bare name arguments are now the impl's generics: they are in scope for
+the target and for every method signature, a written type argument (`i32`) is
+resolved as an ordinary type, and the list length is checked against the
+declaration's parameter count. A wrong count refuses by name
+(`a type argument list of the wrong length`); stage-0 reports a missing one as
+two E-TYPE-025 lines at a zero span, which this slice declines to print.
+
 Measured on the corpus, both sides rebuilt from the tree:
 
 ```
@@ -1633,6 +1645,8 @@ before   corpus=872 (stage-0 accepts 544, rejects 328)
          positives: same=80 diverge=0 refused=464
          negatives: same=45 diverge=0 refused=283
          arm `a type argument list on a declared type`: 5 (5 accepted)
+
+         arm `a type name that names no declaration in the file`: 31
 after    corpus=872 (stage-0 accepts 544, rejects 328)
          classification: refuse-analyzer=730, refuse-parser=17, same=125
          positives: same=80 diverge=0 refused=464
@@ -1641,6 +1655,18 @@ after    corpus=872 (stage-0 accepts 544, rejects 328)
 ```
 
 `same` does not rise, and the measurement says why: the five fixtures are generic-heavy programs, and after the type-argument list four of them stop at `a type name that names no declaration in the file` - the `T`/`U` of an `impl Pair[T, U]` target are not in the analyzer's scope, and an imported type is not in the file's declaration table - while the fifth (`test_enum_payload_xmod_match_generic`, whose `Shape[i32]` comes from `use Shape`) still stops at this arm, because an imported type is not a declaration this file carries. Each would go on to a `match`, an f-string or a constructor call. `diverge` stays 0. `pkg/harness/sema_generic_type_args_test.go` pins the accepting shape and the by-name wrong-count refusal.
+
+         arm `a type argument list on a declared type`: 0
+         arm `a type name that names no declaration in the file`: 36
+```
+
+`same` does not rise: all five fixtures move to `a type name that names no
+declaration in the file`, which is the next construct this slice does not carry -
+a struct literal whose field type is the struct's own parameter `T`
+(`walk_struct_lit` resolves a field with an empty generics list), or an imported
+type that is not in this file's declaration table (`use Shape`, then
+`Shape[i32]`). Past that they would reach a `match`, an f-string or a
+constructor call. `diverge` stays 0.
 
 ### The item half of a `use` path
 

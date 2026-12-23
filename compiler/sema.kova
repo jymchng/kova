@@ -1427,6 +1427,7 @@ fn resolve_type(t: ast::Type, generics: Vec[String], d: Decls, depth: i64) -> Ty
                 // method or index rule reads `Vec`'s element type instead
                 // of slicing it back out of "Vec<i32>".
                 return ty_args_make(ty_other, nm, parts, clss)
+                return ty_make(ty_other, nm)
             }
             if in_generics(generics, hn) {
                 if n.args.len() > 0 {
@@ -1443,6 +1444,13 @@ fn resolve_type(t: ast::Type, generics: Vec[String], d: Decls, depth: i64) -> Ty
                 // stays the plain one; too many arguments are silently dropped
                 // there and a missing one is E-TYPE-025 at a zero span, which
                 // this slice refuses instead of printing.
+                // Every argument is resolved (its own errors come first) and
+                // the list is checked against the declaration's parameters.
+                // stage-0 monomorphizes the type but renders it by its
+                // declaration path ("Pair"), so the name stays the plain one;
+                // too many arguments are silently dropped there and a missing
+                // one is E-TYPE-025 at a zero span, which this slice refuses
+                // instead of printing.
                 let want = decl_generic_count(d, hn)
                 let mut i: i64 = 0
                 while i < n.args.len() {
@@ -7294,31 +7302,6 @@ fn walk_stmt(s: ast::Stmt, names: Scope, fns: Fns, d: Decls, ret: i64) -> Scope 
 // A type parameter makes the declaration a template whose body stage-0 checks
 // per instantiation; that is a separate card, so it stays `a generic function`.
 fn walk_generic_params(f: ast::FnDecl, d: Decls) {
-    if f.is_extern {
-        refuse("an extern declaration")
-    }
-    if f.attrs.len() > 0 {
-        // An attribute on a function is a decorator, and stage-0 decides it
-        // with E-DEC-UNKNOWN (no such function, builtin, `@annotation` type or
-        // macro), E-DEC-ARG (arguments the decorator does not take) and
-        // E-DEC-SIG (a last parameter that is not the function type it must
-        // receive). None of the three is modelled here, so an attributed
-        // function refuses instead of being analysed as a plain one.
-        refuse("an attributed function")
-    }
-    // Generic functions are analysed with their type parameters in scope: a
-    // `T` in a parameter or return type resolves to the opaque type carrying
-    // its name. Only plain type parameters are modelled - a comptime/const
-    // parameter is a value the body reads, and a bound or a default is a rule
-    // of its own - so each of those still refuses by name.
-    let mut gi: i64 = 0
-    while gi < f.generics.len() {
-        if !generic_param_is_plain(f.generics.get(gi)) {
-            refuse("a generic parameter that is not a plain type parameter")
-        }
-        gi = gi + 1
-    }
-    let gs = generic_names(f.generics)
     if f.where_clauses.len() > 0 {
         refuse("a where clause")
     }
@@ -7355,8 +7338,20 @@ fn walk_generic_params(f: ast::FnDecl, d: Decls) {
         i = i + 1
     }
 }
+fn walk_fn(f: ast::FnDecl, fns: Fns, d: Decls, uses: Scope, self_ty: Vec[Ty], items: Vec[ast::Item], generics: Vec[String]) {
+    if f.is_extern {
+        refuse("an extern declaration")
+    }
+    if f.attrs.len() > 0 {
+        // An attribute on a function is a decorator, and stage-0 decides it
+        // with E-DEC-UNKNOWN (no such function, builtin, `@annotation` type or
+        // macro), E-DEC-ARG (arguments the decorator does not take) and
+        // E-DEC-SIG (a last parameter that is not the function type it must
+        // receive). None of the three is modelled here, so an attributed
+        // function refuses instead of being analysed as a plain one.
+        refuse("an attributed function")
+    }
 
-fn walk_fn(f: ast::FnDecl, fns: Fns, d: Decls, uses: Scope, self_ty: Vec[Ty], items: Vec[ast::Item]) {
     // An attribute on a function is decided by stage-0's decorator pass; the
     // one case this slice can decide is an unresolved name (E-DEC-UNKNOWN),
     // and every other case refuses by name (see check_fn_attrs).
@@ -7404,10 +7399,23 @@ fn walk_fn(f: ast::FnDecl, fns: Fns, d: Decls, uses: Scope, self_ty: Vec[Ty], it
     // default itself is checked at the call site, which is where stage-0 checks
     // it (validateParamDefaults is called from the call rule, not from
     // resolution), so a function nobody calls reports nothing.
+    // The declaration's own parameters and the ones an `impl` target list
+    // contributes are both in scope in the body.
+    let mut allgens: Vec[String] = new_generics()
+    let mut ag: i64 = 0
+    while ag < gens.len() {
+        allgens.push(gens.get(ag))
+        ag = ag + 1
+    }
+    ag = 0
+    while ag < generics.len() {
+        allgens.push(generics.get(ag))
+        ag = ag + 1
+    }
     let mut scope = new_scope()
     let mut gi: i64 = 0
-    while gi < gens.len() {
-        let gn = gens.get(gi)
+    while gi < allgens.len() {
+        let gn = allgens.get(gi)
         scope = bind(scope, gn[0..byte_len(gn)], ty_make(ty_other, gn))
         gi = gi + 1
     }
@@ -7429,7 +7437,8 @@ fn walk_fn(f: ast::FnDecl, fns: Fns, d: Decls, uses: Scope, self_ty: Vec[Ty], it
         if p.type_.len() != 1 {
             refuse("a parameter without a declared type")
         }
-        let pt = resolve_type(p.type_.get(0), gens, d, 1)
+        let pt = resolve_type(p.type_.get(0), allgens, d, 1)
+        let pt = resolve_type(p.type_.get(0), generics, d, 1)
         scope = bind(scope, p.name[0..byte_len(p.name)], pt)
         i = i + 1
     }
@@ -7447,17 +7456,17 @@ fn walk_fn(f: ast::FnDecl, fns: Fns, d: Decls, uses: Scope, self_ty: Vec[Ty], it
         ret = ret_id(f.ret_type.get(0))
         if ret == sn_ret_none {
             ret = sn_ret_unknown
-            if type_is_generic(f.ret_type.get(0), gens) {
+            if type_is_generic(f.ret_type.get(0), allgens) {
                 ret = sn_ret_generic
             }
         }
-        if gens.len() > 0 {
+        if allgens.len() > 0 {
             // A return type that mentions a type parameter is not an id this
             // slice has: it is bound in the scope under a name no source
             // identifier can spell (`#ret`) and check_return_value compares
             // against it.
-            let rty = resolve_type(f.ret_type.get(0), gens, d, 1)
-            if mentions_generic(rty, gens) {
+            let rty = resolve_type(f.ret_type.get(0), allgens, d, 1)
+            if mentions_generic(rty, allgens) {
                 scope = bind(scope, "#ret", rty)
             }
         }
@@ -7473,6 +7482,60 @@ fn walk_fn(f: ast::FnDecl, fns: Fns, d: Decls, uses: Scope, self_ty: Vec[Ty], it
 // that is not declared), generic parameters and where clauses (method
 // signatures would need them in scope), attributes (the decorator rules) and
 // associated types (trait bindings).
+fn walk_impl(n: ast::ImplDecl, fns: Fns, d: Decls, uses: Scope, items: Vec[ast::Item]) {
+    if n.attrs.len() > 0 {
+        refuse("an attributed `impl` block")
+    }
+    if n.generics.len() > 0 {
+        refuse("a generic `impl` block")
+    }
+    if n.where_clauses.len() > 0 {
+        refuse("a where clause")
+    }
+    if n.assoc_types.len() > 0 {
+        refuse("an associated type in an `impl` block")
+    }
+    if n.type_.len() != 1 {
+        refuse("an `impl` block without a target type")
+    }
+    if n.trait_.len() > 0 {
+        let trname = impl_trait_name(n.trait_.get(0), d)
+        check_trait_impl(n, trname, d)
+    }
+    // The target's type-argument list is where an `impl Pair[T, U]` declares
+    // its parameters: a bare name argument is a type parameter in scope for the
+    // target and for every method signature, while a written type (`i32`) is an
+    // ordinary argument the target resolution checks.
+    let mut generics: Vec[String] = new_generics()
+    match n.type_.get(0) {
+        ast::Type::NamedType(tn) => {
+            let mut ai: i64 = 0
+            while ai < tn.args.len() {
+                match tn.args.get(ai) {
+                    ast::Type::NamedType(at) => {
+                        if at.path.len() == 1 && at.args.len() == 0 {
+                            generics.push(at.path.get(0))
+                        }
+                    }
+                    _ => {
+                    }
+                }
+                ai = ai + 1
+            }
+        }
+        _ => {
+        }
+    }
+    let owner = resolve_type(n.type_.get(0), generics, d, 1)
+    let mut self_ty: Vec[Ty] = Vec::new[Ty]()
+    self_ty.push(owner)
+    let mut i: i64 = 0
+    while i < n.methods.len() {
+        walk_fn(n.methods.get(i), fns, d, uses, self_ty, items, generics)
+        i = i + 1
+    }
+}
+
 // ---- trait impls ----
 
 // impl_trait_name resolves the trait an `impl` block names to one this file
@@ -7657,36 +7720,6 @@ fn check_impl_dups(items: Vec[ast::Item]) {
             _ => {
             }
         }
-        i = i + 1
-    }
-}
-
-fn walk_impl(n: ast::ImplDecl, fns: Fns, d: Decls, uses: Scope, items: Vec[ast::Item]) {
-    if n.attrs.len() > 0 {
-        refuse("an attributed `impl` block")
-    }
-    if n.generics.len() > 0 {
-        refuse("a generic `impl` block")
-    }
-    if n.where_clauses.len() > 0 {
-        refuse("a where clause")
-    }
-    if n.assoc_types.len() > 0 {
-        refuse("an associated type in an `impl` block")
-    }
-    if n.type_.len() != 1 {
-        refuse("an `impl` block without a target type")
-    }
-    let owner = resolve_type(n.type_.get(0), new_generics(), d, 1)
-    if n.trait_.len() > 0 {
-        let trname = impl_trait_name(n.trait_.get(0), d)
-        check_trait_impl(n, trname, d)
-    }
-    let mut self_ty: Vec[Ty] = Vec::new[Ty]()
-    self_ty.push(owner)
-    let mut i: i64 = 0
-    while i < n.methods.len() {
-        walk_fn(n.methods.get(i), fns, d, uses, self_ty, items)
         i = i + 1
     }
 }
@@ -9149,7 +9182,8 @@ fn analyze_items(items: Vec[ast::Item], path: String, ctx: ModCtx) {
         let it = items.get(i)
         match it {
             ast::Item::FnDecl(n) => {
-                walk_fn(n, fns, d, uses, Vec::new[Ty](), items)
+                walk_fn(n, fns, d, uses, Vec::new[Ty](), items, new_generics())
+                walk_fn(n, fns, d, uses, Vec::new[Ty](), items, new_generics())
             }
             ast::Item::UseDecl(n) => {
                 // An import is checked for existence, never accepted unchecked,
