@@ -6062,7 +6062,30 @@ fn walk_stmt(s: ast::Stmt, names: Scope, fns: Fns, d: Decls, ret: i64) -> Scope 
             return names
         }
         ast::Stmt::ForStmt(n) => {
-            refuse("a `for` loop")
+            // The iterable is an ordinary expression and is walked first, so a
+            // diagnostic inside it is reported where stage-0 reports it.
+            if n.iter.len() != 1 {
+                refuse("a `for` loop without an iterable")
+            }
+            if byte_len(n.label[0..byte_len(n.label)]) > 0 {
+                refuse("a labelled `for` loop")
+            }
+            walk_expr(n.iter.get(0), names, fns, d, ret)
+            if n.pattern.len() != 1 {
+                refuse("a `for` loop without a pattern")
+            }
+            // The element type is the iterator protocol's answer - an integer
+            // range yields the bound's type, a `Vec[T]` yields `T`, a `String`
+            // yields `char` - and this slice has no structured type for a
+            // container yet, so it binds the pattern as an unknown. That is the
+            // honest half: every later rule refuses on an unknown instead of
+            // inventing a type stage-0 would not print.
+            let body_scope = bind_pattern(n.pattern.get(0), names, ty_none(), d)
+            if n.body.len() != 1 {
+                refuse("a `for` loop without a body")
+            }
+            walk_block(n.body.get(0), body_scope, fns, d, ret)
+            return names
         }
         ast::Stmt::LoopStmt(n) => {
             // A `loop`'s body is a block, so it is walked in a nested scope

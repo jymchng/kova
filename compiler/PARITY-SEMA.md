@@ -2665,6 +2665,23 @@ infers const arguments and substitutes type parameters, and this slice does
 neither, so comparing an argument with the unsubstituted parameter type would
 invent diagnostics or miss them (stage-0's E-CONST-EVAL).
 
+### A `for` statement: iterable walked, pattern bound, body walked (measured)
+
+`ast::Stmt::ForStmt` was a blanket refusal - seven fixtures at this tree. The
+statement is now walked the way stage-0 walks it: the iterable as an ordinary
+expression, the loop pattern bound into a body scope, and the body with that
+scope. A `for` over an iterable the slice can name is therefore accepted exactly
+when stage-0 accepts it (the pinned program iterates a `&str` parameter and only
+reads the loop variable).
+
+The **element type is deliberately not invented**. An integer range yields the
+bound's type, a `Vec[T]` yields `T` and a `String` yields `char`, and this slice
+has no structured type for a container, so the pattern binds as an unknown; a
+later rule then refuses on the unknown instead of printing a diagnostic stage-0
+would not. Labeled loops refuse by name, and the iterable and the pattern keep
+their own arms (`a range expression`, `a wildcard binding`, ...), so the next
+missing production is named where it is missing.
+
 Measured with `scripts/sema-corpus.py`, both sides rebuilt from the tree:
 
 ```
@@ -2823,3 +2840,11 @@ whole-corpus MODE sema: 78 of 872 fixtures byte-identical to stage-0, 0
 permitted to differ, 777 refused by the analyzer, 17 refused by the parser
 ok  github.com/kova/kova-compiler/pkg/harness
 ```
+
+The `a `for` loop` row goes from seven fixtures to none, and `same` does **not**
+move: five of the seven iterate a range (`a range expression`) and two iterate a
+`.chars()` method call (`a method call`), both arms of their own. `diverge` stays
+0, and no fixture that agreed before refuses now.
+
+`pkg/harness/sema_for_test.go` pins the accepting program and the two refusals
+that replaced the statement arm.
