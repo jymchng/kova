@@ -219,6 +219,14 @@ whole-corpus MODE sema: 73 of 872 fixtures byte-identical to stage-0,
 2m15.805s; every listed name still diverges
 ```
 
+The builtin-result landing ("A builtin call's result type") is measured on
+`96be078`: `same` 125 -> 129, `refuse-analyzer` 730 -> 726, `refuse-parser`
+stays 17, `diverge` stays 0. The `a return value whose type the slice cannot
+see` arm goes from 53 (41 pos, 12 neg) to 42 (33 pos, 9 neg). Five fixtures
+become byte-identical and one (`test_gc_stress.kova`) moves from `same` to
+refused, because a mixed-signedness assignment is now refused instead of
+silently accepted -- the section records why.
+
 (The corpus was 870 files for every measurement before `fbd1f9c`; the two
 fixtures that commit added, `test_rc_element_read_copy.kova` and
 `test_rc_vec_pop_transfer.kova`, are the difference, and both are refused by the
@@ -859,6 +867,39 @@ So the next fixture that can move `same` is behind one of those arms -- the
 tuple-field access, tuple patterns, the tuple return type or the annotated tuple
 assignment -- not behind another tuple-literal rule. This landing removes the
 arm; the refusal histogram now points at the real next slice.
+
+### A builtin call's result type (measured)
+
+`cmd/semagen` wrote the name tables but no types, so `let xs = str_split(s,
+',')` or `return arg(i)` bound an unknown and every later rule refused with `a
+return value whose type the slice cannot see`. The generator now also writes
+the result of a call when the answer is static in the source it already reads:
+
+* `std_result`: each std `pub fn`'s declared return type, rendered by
+  `renderType` (primitives, `Vec<T>`-style arguments, `&T`/`*T`, tuples).
+* `builtin_result`: the `Ty:` field of each builtin dispatch arm, when every
+  return in the arm agrees and it is a static `c.prog.Types.X` or
+  `c.prog.Types.makeX(...)` (`I32`, `String`, `makeVec(c.prog.Types.Unit)`).
+
+An arm whose answer depends on its arguments (`recv.Type().Elem`, `spec.RetType`)
+is absent: that is the genuinely generic case, and `Vec::get` keeps refusing by
+name. `call_ty` returns the rendered type through `ty_of_rendered`, which is
+the same classification `resolve_type` makes from the AST.
+
+Two more rules were needed to keep the corpus at zero divergences once those
+types were known: a plain assignment to a typed binding is checked with
+`assign_verdict` (emitting `E-TYPE-014`), and a mixed-width integer pair in a
+binary expression promotes to the wider type. A pair of *different
+signedness* refuses instead of being reported, because stage-0 decides it
+through expected-type checking, which this slice does not model.
+
+| | before | after |
+| --- | --- | --- |
+| the `a return value whose type the slice cannot see` arm | 53 (41 pos, 12 neg) | 42 (33 pos, 9 neg) |
+| `same` | 125 | 129 |
+| `diverge` | 0 | 0 |
+| `refuse-analyzer` | 730 | 726 |
+| `refuse-parser` | 17 | 17 |
 
 ### The prelude constructors: one rule modelled, the rest refused
 
