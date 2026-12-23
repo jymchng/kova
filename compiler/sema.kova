@@ -663,6 +663,13 @@ fn index_ty(recv: Ty, idx: Ty) -> Ty {
     if same(base, "&str") || same(base, "String") {
         return ty_make(ty_char, "char")
     }
+    // An array or a slice carries its element type in the rendered name; the
+    // index is the element, which is what the cast rule and the value rules
+    // behind it need. A shape the slice cannot read stays unknown.
+    let sh = seq_shape(ty_make(ty_other, base))
+    if sh.kind == 1 || sh.kind == 2 {
+        return ty_from_rendered(sh.elem[0..byte_len(sh.elem)])
+    }
     return ty_none()
 }
 
@@ -1568,6 +1575,23 @@ fn binary_ty(n: ast::BinaryExpr, sc: Scope, fns: Fns, d: Decls) -> Ty {
     if same_ty(lt, rt) {
         return lt
     }
+    if is_int_ty(lt) && is_int_ty(rt) {
+        // stage-0's operandType for two integers: a lossless common type
+        // (same signedness, wider wins) when there is one, and otherwise the
+        // left operand's type - the emitter converts the right one into it,
+        // which is what the standard library relies on for `i32 + usize`.
+        let ln = ty_name(lt)
+        let rn = ty_name(rt)
+        let lb = int_bits(ln[0..byte_len(ln)])
+        let rb = int_bits(rn[0..byte_len(rn)])
+        if int_signed(ln[0..byte_len(ln)]) == int_signed(rn[0..byte_len(rn)]) {
+            if lb >= rb {
+                return lt
+            }
+            return rt
+        }
+        return lt
+    }
     return ty_none()
 }
 
@@ -1585,10 +1609,21 @@ fn call_ty(c: ast::CallExpr, sc: Scope, fns: Fns) -> Ty {
             }
             let nm = id.path.get(0)
             let fi = fn_index(fns, nm[0..byte_len(nm)])
-            if fi < 0 {
-                return ty_none()
+            if fi >= 0 {
+                return ret_ty(fns.ret.get(fi))
             }
-            return ret_ty(fns.ret.get(fi))
+            // A builtin's result type is fixed by its rule even though it
+            // has no declaration in the file: len() is usize
+            // (pkg/sema/checker_calls.go). Others stay unknown rather than
+            // being guessed.
+            if same(nm[0..byte_len(nm)], "len") {
+                return ty_make(ty_int, "usize")
+            }
+            if same(nm[0..byte_len(nm)], "byte_len") {
+                // pkg/sema/checker_calls.go: the byte counter is i64.
+                return ty_make(ty_int64, "i64")
+            }
+            return ty_none()
         }
         _ => {
             return ty_none()
@@ -7446,6 +7481,23 @@ fn walk_stmt(s: ast::Stmt, names: Scope, fns: Fns, d: Decls, ret: i64) -> Scope 
                                 if mag >= 0 {
                                     if !integer_fits_name(mag, false, tn[0..byte_len(tn)]) {
                                         refuse("an assignment of an integer literal the target cannot hold")
+                                    }
+                                }
+                            } else {
+                                // A non-literal value at an integer target:
+                                // when its type is visible and the pair is a
+                                // mismatch, print stage-0's E-TYPE-014. An
+                                // invisible value is left alone - refusing it
+                                // would reject programs stage-0 accepts.
+                                let vt = ty_of_expr(v, names, fns, d)
+                                if vt.cls != ty_unknown {
+                                    let verdict = assign_verdict(vt, tty)
+                                    if verdict == 0 {
+                                        let mut m: String = "cannot assign "
+                                        m = m + ty_name(vt)
+                                        m = m + " to "
+                                        m = m + ty_name(tty)
+                                        emit(ast::EType014, n.base.s, m)
                                     }
                                 }
                             }

@@ -3204,3 +3204,57 @@ The other three fixtures #324 named are still refused for rules of their own:
 refused at `match arms whose result types differ` rather than printing
 stage-0's `E-MATCH-001`/`002`: that message is a rule this slice does not
 model.
+
+### A cast's source type, and the element types an index hands back
+
+The cast rule already refused by name when its source type was unknown
+(`a cast whose source type the slice cannot see`), so the fixtures stopped there
+whenever the source was a call the slice could not type or an index into a
+sequence. Two expression rules were the gap:
+
+* `call_ty` answered only for functions declared in the file. `len(..)` and
+  `byte_len(..)` are builtins whose result type is fixed by stage-0's own rule
+  (`usize` for `len`, `i64` for the byte counter), so they are answered instead
+  of left unknown - and only those two; any other builtin stays unknown rather
+  than being guessed.
+* `index_ty` knew an array or slice was indexable but returned an unknown for
+  its element. The sequence's element type is in its rendered name now, so the
+  index is that element (a string still indexes to `char`).
+
+With both, the cast's source is a real type for the shapes the card names
+(literal, name, call to a declared function, container index) and the existing
+`cast_verdict` decides the pair; a source still outside those rules refuses by
+name, never with a guessed type.
+
+Two rules behind this were measured rather than assumed, and both come from the
+same fixture family:
+
+* integer arithmetic promotes the way stage-0's `operandType` does - a lossless
+  common type when there is one (same signedness, wider wins), otherwise the
+  **left** operand's type. `i32 + i64` is `i64` (so assigning it to an `i32`
+  target is `E-TYPE-014`), while `i32 + usize` is `i32` (the std-shaped counter
+  the corpus writes assigns it back without a complaint);
+* an assignment to an integer target now reports `E-TYPE-014` when the value's
+  type is visible and does not fit - the same "cannot assign X to Y" the `let`
+  annotation prints. An invisible value is left alone; refusing it rejected
+  four programs stage-0 accepts.
+
+Measured on this merged tree, both sides rebuilt:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=684, refuse-parser=16, same=172
+         positives: same=105 diverge=0 refused=439
+         negatives: same=67 diverge=0 refused=261
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=672, refuse-parser=16, same=184
+         positives: same=114 diverge=0 refused=430
+         negatives: same=70 diverge=0 refused=258
+```
+
+Twelve fixtures moved from refused to agreeing, none backwards:
+`test_annotated_int_expr_literal_operand_mismatch` (and `_reversed`),
+`test_array_index_i32`, `test_array_literal_nested`, `test_assign_narrowing_int`,
+`test_declared_boundary_literals_ok`, `test_match_or_patterns`,
+`test_mixed_width_arith`, `test_rc_free_at_zero`, `test_return_int_coercion`,
+`test_string_index` and `test_string_index_out_of_range`. `diverge` is 0.
