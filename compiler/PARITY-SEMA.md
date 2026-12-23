@@ -2918,3 +2918,64 @@ move: five of the seven iterate a range (`a range expression`) and two iterate a
 
 `pkg/harness/sema_for_test.go` pins the accepting program and the two refusals
 that replaced the statement arm.
+### A std `use` tail of more than one name (measured)
+
+`resolve_std_path` finds the longest standard-library module prefix of a `use`
+path, and everything after it was bound without being looked at. With exactly
+one name past the module that is the item case (which this slice cannot decide -
+it knows no per-module item table, see compiler/sema_names.kova's `is_std`). With
+two or more, stage-0 reports `E-NAME-007`:
+
+```
+$ printf 'MODE sema\n.../q1.kova\n' | semadump     # use std::io::a::b;
+d error E-NAME-007 1:5-1:8@4-7 "unresolved module path: std::io::a (member `std::io::a::b`, written in module <nova root>)"
+```
+
+That line is now reproduced. Its three variable parts were measured rather than
+assumed:
+
+- the **span** is the member's own head token (`UsePath`'s span: `std` for a
+  plain path, `io` for `use std::{io::a::b};`);
+- the **module path** is every segment but the last, prefixed with `std::` - it
+  does *not* stop at the longest module prefix: `use std::io::print::x;` names
+  `std::io::print` even though `print` is an item of `std::io`;
+- the **member** is the path as written, so a group member does not repeat its
+  prefix (`member `io::a::b``, not `std::io::a::b`).
+
+Is the message reproducible? At the root, yes, and that is the case that
+prints: `emit` refuses inside a module the tree loaded (`q_depth`), so the
+importing module is always the root here and `written in module <nova root>` is
+exactly stage-0's text. Inside a loaded module the message embeds that module's
+path, which this slice does not track - and the refusal there stands anyway.
+
+The longest-prefix half is `resolve_std_path`'s existing rule (`mod_upto` from
+the whole path down to two segments); the item half stays as it was, because the
+per-module item table is not in this tree.
+
+Measured on the corpus, both sides rebuilt from the tree (the baseline in a
+detached worktree at the same commit):
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=694, refuse-parser=16, same=162
+         positives: same=103 diverge=0 refused=441
+         negatives: same=59 diverge=0 refused=269
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=694, refuse-parser=16, same=162
+         positives: same=103 diverge=0 refused=441
+         negatives: same=59 diverge=0 refused=269
+```
+
+The counts are unchanged because no corpus fixture writes a multi-name std
+tail - the rule closes a silent accept on a shape the corpus does not spell -
+and `diverge` stays 0 on both halves.
+`pkg/harness/sema_std_use_tail_test.go` pins the four measured shapes byte for
+byte against stage-0.
+
+The sweep:
+
+```
+whole-corpus MODE sema: 162 of 872 fixtures byte-identical to stage-0, 0
+permitted to differ, 694 refused by the analyzer, 16 refused by the parser
+ok  github.com/kova/kova-compiler/pkg/harness
+```

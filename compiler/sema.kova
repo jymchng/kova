@@ -3063,8 +3063,67 @@ fn resolve_use_member(sc: Scope, prefix: Vec[String], p: ast::UsePath,
         return bind(sc, local[0..byte_len(local)],
                     Ty { cls: ty_module, name: module })
     }
+    // More than one name past the module: the first of them is no module and no
+    // item either, and stage-0 reports E-NAME-007 naming the path without its
+    // last segment. One name past the module is the item case, which this
+    // slice cannot decide (it knows no per-module item table), so it binds the
+    // name as before.
+    if (parts.len() - std_module_segments(module)) > 2 {
+        emit_unresolved_module_path(p, parts)
+    }
     return bind(sc, local[0..byte_len(local)],
                 Ty { cls: ty_import, name: module })
+}
+
+// std_module_segments is how many `/`-separated segments a module path has.
+fn std_module_segments(module: String) -> i64 {
+    let mut n: i64 = 1
+    let mut i: i64 = 0
+    while i < byte_len(module) {
+        if (byte_at(module, i) as i64) == 47 {
+            n = n + 1
+        }
+        i = i + 1
+    }
+    return n
+}
+
+// use_path_text joins a slice of a use path's segments with `::`.
+fn use_path_text(parts: Vec[String], from: i64, upto: i64) -> String {
+    let mut s: String = ""
+    let mut i: i64 = from
+    while i < upto {
+        if i > from {
+            s = s + "::"
+        }
+        s = s + parts.get(i)
+        i = i + 1
+    }
+    return s
+}
+
+// emit_unresolved_module_path writes stage-0's E-NAME-007 for a std use whose
+// path has more than one segment past the longest module prefix:
+//
+//	d error E-NAME-007 1:5-1:8@4-7 "unresolved module path: std::io::a
+//	(member `std::io::a::b`, written in module <nova root>)"
+//
+// The span is the member's own head token (UsePath's span), the "module path"
+// is every segment but the last (prefixed with `std::` - measured: it does not
+// stop at the longest module prefix, `std::io::print::x` names
+// `std::io::print`), and the member is the path as written, so a group member
+// does not repeat its prefix.
+//
+// "written in module <nova root>" is exact here because this line only prints
+// where the emitting module is the root: `emit` refuses inside a module the
+// tree loaded (q_depth), and the root's path is the literal `<nova root>`.
+fn emit_unresolved_module_path(p: ast::UsePath, parts: Vec[String]) {
+    let mut m: String = "unresolved module path: std::"
+    m = m + use_path_text(parts, 1, parts.len() - 1)
+    m = m + " (member `"
+    m = m + use_path_text(p.parts, 0, p.parts.len())
+    m = m + "`, written in module <nova root>)"
+    emit(ast::EName007, p.span_, m)
 }
 
 // use_full joins a member's written segments onto the prefix it inherits.
