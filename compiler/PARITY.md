@@ -1287,3 +1287,28 @@ could mean anything:
 
 A `.kova` entry that is a directory (`tests/integration/test_module_read_error/
 child.kova`) is skipped by the harness, not fed to either side.
+
+### A lone `}` in an f-string (measured)
+
+The f-string chapter above counted `f"a}b"` among the files still refused, and
+noted that stage-0 makes it `E-FMT-BRACE` - "a @DIAG the parser does not carry".
+The parser carries diagnostics now (`parser::diag`, the same sink that renders
+`E-PARSE-022` and the parse diagnostics `MODE sema` prints), so the case is
+reproduced rather than refused.
+
+Measured: stage-0 reports one `E-FMT-BRACE` at the whole f-string token
+(8:13-8:19@287-293 for the corpus fixture) and *drops* the brace from the
+literal run - the `InterpPart` text for `f"a}b"` is `"ab"`, not `"a}b"`, because
+the brace is neither text nor an interpolation. The scan flushes the run up to
+the brace and restarts after it, which is stage-0's own `i++; continue`.
+
+```
+before  refused: kfront: the parser does not cover a `}` outside an interpolation in an f-string; see compiler/PARITY.md
+after   same: tests/integration/test_interp_brace_neg.kova
+```
+
+`pkg/harness/frontend_parity_fstring_brace_test.go` pins the whole `MODE both`
+block against stage-0 for the corpus fixture and for a mixed program (a lone
+brace, a real interpolation and the escaped `}}`), and asserts the token is an
+`FSTRING` whose lone brace is gone from the text while `}}` still collapses to
+one brace.
