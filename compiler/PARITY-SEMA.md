@@ -111,7 +111,7 @@ own `E-USE-UNRESOLVED`.
 
 What stays a refusal is every import the standard library alone cannot settle: a
 path not rooted at `std` (a sibling module, `crate`, `self`, `super`, `nova` need
-the project loader), a glob (a name this slice does not track), a bare `use
+the project loader), a bare `use
 std;`, a `std` path with no module behind it, an
 item the module does not declare (a `pub use` re-export included: it is not in
 the table, so it stays a refusal), and a `std` path with two or more segments
@@ -2112,3 +2112,53 @@ permitted to differ, 777 refused by the analyzer, 23 refused by the parser,
 `pkg/harness/sema_field_test.go` pins both directions: a struct field read by
 value and through a reference analyzes clean on both sides, and a field the
 struct does not declare refuses with the arm named and no block on stdout.
+
+### A `use` glob
+
+The goal asked for glob *expansion* - "every public item of the module is
+bound". The tree does not do that: `pkg/sema/use_tree.go`'s `bindUse` reports
+`E-USE-GLOB` and binds nothing (`prds/p2-01`: "glob imports are not enabled in
+this version"), and `tests/integration/use_tree_glob` is a negative fixture.
+Expanding the glob would be a silent accept of a program stage-0 rejects, which
+this contract forbids, so the analyzer reproduces stage-0's line instead - for
+the corpus fixture and for a standalone `use std::io::*;`, byte for byte:
+
+```
+@@FILE tests/integration/use_tree_glob/main.kova
+@DIAG
+d error E-USE-GLOB 3:5-3:10@16-21 "glob import `utils::*` is not enabled; name the imported items explicitly"
+@@END
+```
+
+The message names the member as written (no inherited group prefix) and the
+span is the use path's, both read from `bindUse` rather than invented.
+
+After a glob stage-0 binds nothing, but its checker still resolves some names
+through a nova-wide short-name fallback this slice does not model. A name that
+appears after a rejected glob is therefore refused (`a name after a rejected
+`use` glob`) rather than answered - a wrong answer there would be a divergence
+dressed as a rule.
+
+Measured, both sides rebuilt:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=730, refuse-parser=17, same=125
+         positives: same=80 diverge=0 refused=464
+         negatives: same=45 diverge=0 refused=283
+         arm `a `use` glob`: 1 neg
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=730, refuse-parser=17, same=125
+         positives: same=80 diverge=0 refused=464
+         negatives: same=45 diverge=0 refused=283
+         arm `a `use` glob`: 0
+         arm `a name after a rejected `use` glob`: 1 neg
+```
+
+No fixture changes class, so `same` does not increase, and that is the reason
+recorded: the corpus's only glob is `use_tree_glob/main.kova`, which stage-0
+rejects, and whose body reads `add` from the globbed module through the
+fallback above - so the honest outcome is a refusal at that name, not an
+agreement. A program that uses a glob and then stays inside the slice does
+agree (the `std::io::*` probe above is exactly that, and
+`pkg/harness/sema_use_tree_test.go` pins it against stage-0).

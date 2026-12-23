@@ -105,7 +105,6 @@ func TestSemaUseTreeRefusesWhatItCannotSettle(t *testing.T) {
 		{"directory_is_not_a_module", "std::net", "a `use` of a standard-library module that is not there", "E-MOD-NOTFOUND"},
 		{"group_unknown_member", "std::{io, nope}", "a `use` of a standard-library module that is not there", "E-MOD-NOTFOUND"},
 		{"alias_unknown_module", "std::nope as x", "a `use` of a standard-library module that is not there", "E-MOD-NOTFOUND"},
-		{"glob", "std::io::*", "a `use` glob", "E-USE-GLOB"},
 		{"not_rooted_at_std", "super::x", "a `use` path that is not rooted at `std`", "E-NAME-007"},
 		{"bare_std", "std", "a `use` of the `std` module itself", "E-USE-UNRESOLVED"},
 	}
@@ -149,6 +148,53 @@ func TestSemaUseTreeRefusesWhatItCannotSettle(t *testing.T) {
 				t.Fatalf("the refusal should name the arm %q, got stderr:\n%s", tc.arm, drive.stderr)
 			}
 		})
+	}
+}
+
+// TestSemaUseGlobIsStageZerosRejection pins the glob rule. `use a::*;` is not
+// an expansion in stage-0: pkg/sema's bindUse reports E-USE-GLOB and binds
+// nothing (prds/p2-01: glob imports are not enabled in this version), so the
+// analyzer reproduces that line instead of refusing the import - and never
+// binds the module's items, which stage-0 does not bind either.
+func TestSemaUseGlobIsStageZerosRejection(t *testing.T) {
+	root := repoRoot(t)
+	driver := frontendDriver(t)
+
+	src := "use std::io::*;\n\nfn main() {\n    let y = 1;\n    println(y);\n}\n"
+	want, got := runSemaUseTreeFixture(t, root, driver, "glob", src)
+	if len(want) != 1 || !strings.Contains(want[0], "E-USE-GLOB") {
+		t.Fatalf("stage-0 was expected to report exactly one E-USE-GLOB for a glob, got:\n  %s",
+			strings.Join(want, "\n  "))
+	}
+	if !strings.Contains(want[0], "glob import `std::io::*` is not enabled") {
+		t.Fatalf("stage-0's glob message is not the one this rule reproduces:\n  %s", want[0])
+	}
+	if len(got) != 1 {
+		t.Fatalf("the analyzer reports %d diagnostic(s) for a glob, want stage-0's one:\n  %s",
+			len(got), strings.Join(got, "\n  "))
+	}
+}
+
+// TestSemaNameAfterGlobRefuses pins the conservative half: stage-0 binds
+// nothing for a glob, but its checker still resolves some names through a
+// nova-wide fallback this slice does not model, so an unknown name after a
+// rejected glob is refused rather than answered.
+func TestSemaNameAfterGlobRefuses(t *testing.T) {
+	root := repoRoot(t)
+	driver := frontendDriver(t)
+
+	src := "use std::io::*;\n\nfn main() {\n    mystery();\n}\n"
+	path := writeSemaUseTreeFixture(t, "use_glob_then_name.kova", src)
+	drive := runSemaDriver(root, driver, path)
+	if drive.err == nil {
+		t.Fatalf("an unknown name after a rejected glob must refuse, but the driver exited 0:\n%s",
+			drive.stdout)
+	}
+	if strings.TrimSpace(drive.stdout) != "" {
+		t.Fatalf("a refusal must print no block on stdout, got:\n%s", drive.stdout)
+	}
+	if !strings.Contains(drive.stderr, "a name after a rejected `use` glob") {
+		t.Fatalf("the refusal should name the arm, got stderr:\n%s", drive.stderr)
 	}
 }
 
