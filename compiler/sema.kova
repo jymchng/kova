@@ -742,6 +742,49 @@ fn new_generics() -> Vec[String] {
     return Vec::new[String]()
 }
 
+// text_has reports whether the rendered type `nm` mentions `part` anywhere.
+fn text_has(nm: &str, part: &str) -> bool {
+    let n = byte_len(nm)
+    let pn = byte_len(part)
+    if pn == 0 || pn > n {
+        return false
+    }
+    let mut i: i64 = 0
+    while i + pn <= n {
+        if lexer::span_eq_text(nm, i, i + pn, part) {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+// text_mentions_any reports whether `nm` mentions any of `parts`.
+fn text_mentions_any(nm: &str, parts: Vec[String]) -> bool {
+    let mut i: i64 = 0
+    while i < parts.len() {
+        let p = parts.get(i)
+        if text_has(nm, p[0..byte_len(p)]) {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+// list_index is the index of `n` in `xs`, or -1.
+fn list_index(xs: Vec[String], n: &str) -> i64 {
+    let mut i: i64 = 0
+    while i < xs.len() {
+        let cand = xs.get(i)
+        if same(cand[0..byte_len(cand)], n) {
+            return i
+        }
+        i = i + 1
+    }
+    return -1
+}
+
 // decl_generic_count is the type-parameter count of a declared type, or -1
 // when the name is not declared here.
 fn decl_generic_count(d: Decls, n: &str) -> i64 {
@@ -3138,6 +3181,12 @@ fn walk_struct_lit(n: ast::StructLit, names: Scope, fns: Fns, d: Decls, ret: i64
     }
     let mut seen: Vec[String] = Vec::new[String]()
     let mut malformed: bool = false
+    // The type arguments a generic struct literal's fields pin down, by the
+    // declaration's own parameter name. A field whose declared type is the
+    // parameter `T` gives T the value's type; a second field of the same `T`
+    // must agree, or the literal is one stage-0 reports.
+    let mut inferred_names: Vec[String] = Vec::new[String]()
+    let mut inferred_types: Vec[String] = Vec::new[String]()
     let mut i: i64 = 0
     while i < n.fields.len() {
         let f = n.fields.get(i)
@@ -3160,7 +3209,35 @@ fn walk_struct_lit(n: ast::StructLit, names: Scope, fns: Fns, d: Decls, ret: i64
         }
         let val = f.value.get(0)
         walk_expr(val, names, fns, d, ret)
-        let fty = resolve_type(d.ftype.get(fi), new_generics(), d, 1)
+        // The field's declared type is read in the declaration's own parameter
+        // scope, not in the current module's empty one: `first: T` on
+        // `struct Pair[T, U]` is the parameter, not a missing type name.
+        let fgens = d.fgenerics.get(fi)
+        let fty = resolve_type(d.ftype.get(fi), fgens, d, 1)
+        let ftn = ty_name(fty)
+        if in_generics(fgens, ftn[0..byte_len(ftn)]) {
+            // A field of the bare parameter type infers that parameter from
+            // its value. Two different values for one parameter is a
+            // diagnostic stage-0 prints and this slice does not model, so it
+            // refuses instead.
+            let vt = ty_of_expr(val, names, fns, d)
+            if vt.cls == ty_unknown {
+                refuse("a generic struct field value this slice cannot type")
+            }
+            let vtn = ty_name(vt)
+            let known = list_index(inferred_names, ftn)
+            if known >= 0 {
+                let prev = inferred_types.get(known)
+                if !same(prev[0..byte_len(prev)], vtn[0..byte_len(vtn)]) {
+                    refuse("a struct literal field that contradicts an inferred type argument")
+                }
+            } else {
+                inferred_names.push(ftn)
+                inferred_types.push(vtn)
+            }
+            i = i + 1
+            continue
+        }
         check_struct_field_value(sname, f.span_, f.name, fty, val, names, fns, d)
         i = i + 1
     }
@@ -3179,8 +3256,13 @@ fn walk_struct_lit(n: ast::StructLit, names: Scope, fns: Fns, d: Decls, ret: i64
             let off = byte_len(fo) + 1
             let fname = label[off..byte_len(label)]
             if !str_in(seen, fname) {
-                let fty = resolve_type(d.ftype.get(i), new_generics(), d, 1)
+                let fty = resolve_type(d.ftype.get(i), d.fgenerics.get(i), d, 1)
                 let ftn = ty_name(fty)
+                if text_mentions_any(ftn, d.fgenerics.get(i)) {
+                    // The message would print the parameter, not the
+                    // instantiated type stage-0 prints, so it is not emitted.
+                    refuse("a missing field whose type is a generic parameter")
+                }
                 emit_missing_field(sname, fname, ftn[0..byte_len(ftn)], n.base.s)
             }
         }

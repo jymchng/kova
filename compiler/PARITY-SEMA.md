@@ -1320,6 +1320,31 @@ type that is not in this file's declaration table (`use Shape`, then
 `Shape[i32]`). Past that they would reach a `match`, an f-string or a
 constructor call. `diverge` stays 0.
 
+### Measured: a struct literal of a generic struct
+
+The struct-literal rule resolved every field type in the current module's empty parameter scope, so `Pair { first: t }` on `struct Pair[T, U]` read `first: T` as a type name nothing declared. A field's type is now read in the declaration's own parameter scope (`fgenerics`), the one the struct's fields were recorded with.
+
+A field whose declared type is the bare parameter `T` infers that parameter from its value, and a second field of the same `T` must agree: `Pair { first: 1, second: "x" }` is accepted with `T = i32` and `U = &str`, while `Same { a: 1, b: "x" }` refuses by name (`a struct literal field that contradicts an inferred type argument`). stage-0 reports that one as E-CALL-110 with the inferred field type, which this slice does not print. A field of a *composite* type mentioning a parameter (`Vec<T>`) is still compared as text and refuses when the value's type differs, and a missing field whose type mentions a parameter refuses rather than printing the parameter where stage-0 prints the instantiated type. The turbofish spelling `Pair[i32] { .. }` keeps its own refusal.
+
+Measured on the corpus, both sides rebuilt from the tree. The "before" is this branch's parent, which carries the `impl`-target slice of card #208:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=730, refuse-parser=17, same=125
+         positives: same=80 diverge=0 refused=464
+         negatives: same=45 diverge=0 refused=283
+         arm `a type name that names no declaration in the file`: 36
+         arm `a declared return type the slice cannot resolve`: 12
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=730, refuse-parser=17, same=125
+         positives: same=80 diverge=0 refused=464
+         negatives: same=45 diverge=0 refused=283
+         arm `a type name that names no declaration in the file`: 33
+         arm `a declared return type the slice cannot resolve`: 15
+```
+
+`same` does not rise, and the measurement says why: three of the five fixtures move to `a declared return type the slice cannot resolve` - their methods return `Pair[T, U]`, a declared generic type this slice's return boundary does not name - and the other two still stop at a type name outside the file's table (the turbofish struct literal, and the imported `Shape`). `diverge` stays 0. `pkg/harness/sema_generic_struct_lit_test.go` pins the inferred-field accept and the contradiction refusal.
+
 ### The item half of a `use` path
 
 `resolve_use_path` accepted a path as soon as the longest prefix that names a
