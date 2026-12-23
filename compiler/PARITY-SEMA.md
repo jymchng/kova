@@ -243,6 +243,31 @@ fixtures that commit added, `test_rc_element_read_copy.kova` and
 `test_rc_vec_pop_transfer.kova`, are the difference, and both are refused by the
 analyzer.)
 
+The call-argument landing narrows the named refusal behind the composite
+arguments. The arm held three fixtures; each argument/parameter pair was
+measured by naming the two types in the refusal:
+
+| fixture | argument | parameter | why the pair was undecided | after |
+| --- | --- | --- | --- | --- |
+| `test_call_arg_composite_mismatch.kova` | `P` (struct) | `i64` | a declared type at a scalar parameter | `E-CALL-112` emitted, then the fixture stops at `&y` (`a reference expression`) |
+| `test_call_arg_composite_struct_mismatch.kova` | `B` (struct) | `A` (struct) | two declared types with different names | `E-CALL-112` emitted, byte-identical to stage-0 |
+| `test_slice_python_style.kova` | `&[32 ]` (a slice view) | `&&[i32]` | a slice reborrow / reference level the slice does not model | still refused |
+
+`lenient_arg` now decides a declared argument at a non-container parameter as
+the mismatch stage-0 reports: its argument matrix has no conversion between
+them, and the coercions it does have (a closure to `fn`, a concrete type to
+`dyn Trait`, the Option/Result rebuilds) all take a container parameter, which
+stays undecided. Measured with `scripts/sema-corpus.py`:
+
+```
+                    same  diverge  refuse-analyzer  refuse-parser
+before               161        0              694             17
+after                162        0              693             17
+```
+
+The arm is 3 -> 1 and `a reference expression` is 9 -> 10: the slice fixture is
+the one left, and the composite-mismatch fixture now stops at `&y`.
+
 So the analyzer covers name resolution, the literal and builtin shape rules, the
 string-operand operator rules (`E-TYPE-007/009/010/012`), the compound
 assignment rule (`E-TYPE-044`), the constructor's ambiguity rule (`E-CTOR-002`),
