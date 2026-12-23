@@ -506,15 +506,108 @@ const ty_never: i64 = 13
 struct Ty {
     cls: i64,
     name: String,
+    // The rendered type arguments, in source order: `Vec[i32]` carries
+    // ["i32"], `HashMap[&str, i32]` ["&str", "i32"], `[i32; 3]` and `&[i32]`
+    // ["i32"], `&T` and `*T` [T], a tuple each member. A rule that needs an
+    // element type reads it here instead of parsing the rendered name.
+    // Empty for a primitive or a plain named type.
+    args: Vec[String],
+    // The class of each argument, parallel to `args`: a rendered name alone
+    // cannot say whether "String" is an owned String or an unrooted named
+    // type, and a method that returns an element has to hand back the class
+    // the element was resolved with.
+    argcls: Vec[i64],
 }
 
 fn ty_make(cls: i64, name: &str) -> Ty {
     let s: String = name
-    return Ty { cls: cls, name: s }
+    return Ty { cls: cls, name: s, args: Vec::new[String](), argcls: Vec::new[i64]() }
+}
+
+// ty_args_make is ty_make plus the rendered type arguments a container,
+// array, slice, reference, pointer or tuple carries.
+fn ty_args_make(cls: i64, name: &str, args: Vec[String],
+                clss: Vec[i64]) -> Ty {
+    let s: String = name
+    return Ty { cls: cls, name: s, args: args, argcls: clss }
 }
 
 fn ty_none() -> Ty {
-    return Ty { cls: ty_unknown, name: "" }
+    return Ty { cls: ty_unknown, name: "", args: Vec::new[String](), argcls: Vec::new[i64]() }
+}
+
+// ty_arg is the i-th rendered type argument, or "" when the type carries none
+// at that position.
+fn ty_arg(t: Ty, i: i64) -> String {
+    if i < 0 || i >= t.args.len() {
+        return ""
+    }
+    return t.args.get(i)
+}
+
+// one_arg is the one-element argument list a reference, pointer, array or
+// slice carries.
+fn one_arg(n: String) -> Vec[String] {
+    let mut out: Vec[String] = Vec::new[String]()
+    out.push(n)
+    return out
+}
+
+// one_cls is the class list parallel to one_arg.
+fn one_cls(k: i64) -> Vec[i64] {
+    let mut out: Vec[i64] = Vec::new[i64]()
+    out.push(k)
+    return out
+}
+
+// ty_all_args is [t itself] plus t's own arguments, the flattened form a
+// reference, pointer, array or slice stores: `&Vec[i32]` keeps "Vec<i32>" and
+// "i32" so the inner container's arguments survive one level of indirection.
+fn ty_all_args(t: Ty) -> Vec[String] {
+    let mut out: Vec[String] = one_arg(ty_name(t))
+    let mut i: i64 = 0
+    while i < t.args.len() {
+        out.push(t.args.get(i))
+        i = i + 1
+    }
+    return out
+}
+
+fn ty_all_cls(t: Ty) -> Vec[i64] {
+    let mut out: Vec[i64] = one_cls(t.cls)
+    let mut i: i64 = 0
+    while i < t.argcls.len() {
+        out.push(t.argcls.get(i))
+        i = i + 1
+    }
+    return out
+}
+
+// ty_inner rebuilds the type a reference, array or slice carries: args[0] is
+// its rendered name and args[1..] its own arguments, so the rebuilt Ty keeps
+// them instead of losing the container shape.
+fn ty_inner(t: Ty) -> Ty {
+    if t.args.len() == 0 || t.argcls.len() == 0 {
+        return ty_none()
+    }
+    let mut rest: Vec[String] = Vec::new[String]()
+    let mut rc: Vec[i64] = Vec::new[i64]()
+    let mut i: i64 = 1
+    while i < t.args.len() {
+        rest.push(t.args.get(i))
+        rc.push(t.argcls.get(i))
+        i = i + 1
+    }
+    return Ty { cls: t.argcls.get(0), name: t.args.get(0), args: rest,
+                argcls: rc }
+}
+
+// ty_argcls is the class of the i-th type argument, or ty_unknown.
+fn ty_argcls(t: Ty, i: i64) -> i64 {
+    if i < 0 || i >= t.argcls.len() {
+        return ty_unknown
+    }
+    return t.argcls.get(i)
 }
 
 // ty_name is the rendered type, by value: a `&str` sliced out of a local String
@@ -601,41 +694,47 @@ fn int_signed(nm: &str) -> bool {
     return false
 }
 
-// ty_indexable reports whether a dereferenced type name is one stage-0 lets
-// `[i]` read: an array `[T; N]`, a slice `&[T]`, `&str` or `String`
+// ty_indexable reports whether a dereferenced type is one stage-0 lets `[i]`
+// read: an array `[T; N]`, a slice `&[T]`, `&str` or `String`
 // (pkg/sema/checker_calls.go checkIndex's switch on the receiver's kind).
-fn ty_indexable(nm: &str) -> bool {
-    if same(nm, "&str") || same(nm, "String") {
+// The array and slice cases read their element type from `args`, so the shape
+// is decided on the Ty and not on the rendered name's prefix.
+fn ty_indexable(t: Ty) -> bool {
+    let nm = ty_name(t)
+    if same(nm[0..byte_len(nm)], "&str") || same(nm[0..byte_len(nm)], "String") {
         return true
     }
-    if has_prefix(nm, "&[") || has_prefix(nm, "[") {
-        return true
+    if has_prefix(nm[0..byte_len(nm)], "&[") || has_prefix(nm[0..byte_len(nm)], "[") {
+        return t.args.len() > 0
     }
     return false
 }
 
 // ty_deref follows the reference levels stage-0's derefReceiver removes before
 // that switch: a `&T` is followed to `T`, one level at a time, while `&str`
-// (TypeStrRef) and a slice `&[T]` (TypeSlice) are indexed as they are.
-fn ty_deref(nm: &str) -> &str {
-    let mut s = nm
-    while has_prefix(s, "&") {
-        if same(s, "&str") || has_prefix(s, "&[") {
-            return s
+// (TypeStrRef) and a slice `&[T]` (TypeSlice) are indexed as they are. The
+// inner type comes from `args`; a reference to a nested container loses the
+// inner arguments (they are rendered into one string), which only makes a
+// later rule refuse.
+fn ty_deref(t: Ty) -> Ty {
+    let mut cur = t
+    while has_prefix(ty_name(cur)[0..byte_len(ty_name(cur))], "&") {
+        let nm = ty_name(cur)
+        if same(nm[0..byte_len(nm)], "&str") || has_prefix(nm[0..byte_len(nm)], "&[") {
+            return cur
         }
-        s = s[1..byte_len(s)]
-        if has_prefix(s, "mut ") {
-            s = s[4..byte_len(s)]
+        if cur.args.len() == 0 {
+            return cur
         }
+        cur = ty_inner(cur)
     }
-    return s
+    return cur
 }
 
-// index_ty is the type stage-0 gives `recv[idx]`: `char` for a string, `()`
+// index_ty is the type stage-0 gives `recv[idx]`: `char` for a string, the
+// element type for an array or a slice (both carry it in `args`), and `()`
 // once the expression has been reported (a non-integer index, or a receiver
-// that cannot be indexed), and unknown otherwise - an array or slice element
-// type is not parsed out of the rendered name, so indexing that result again
-// refuses by name instead of guessing.
+// that cannot be indexed).
 fn index_ty(recv: Ty, idx: Ty) -> Ty {
     if recv.cls == ty_unknown || idx.cls == ty_unknown {
         return ty_none()
@@ -643,15 +742,15 @@ fn index_ty(recv: Ty, idx: Ty) -> Ty {
     if !is_int_ty(idx) {
         return ty_make(ty_unit, "()")
     }
-    let rn = ty_name(recv)
-    let base = ty_deref(rn[0..byte_len(rn)])
+    let base = ty_deref(recv)
     if !ty_indexable(base) {
         return ty_make(ty_unit, "()")
     }
-    if same(base, "&str") || same(base, "String") {
+    let bn = ty_name(base)
+    if same(bn[0..byte_len(bn)], "&str") || same(bn[0..byte_len(bn)], "String") {
         return ty_make(ty_char, "char")
     }
-    return ty_none()
+    return ty_inner(base)
 }
 
 // ---- what a written type resolves to ----
@@ -979,17 +1078,22 @@ fn resolve_type(t: ast::Type, generics: Vec[String], d: Decls, depth: i64) -> Ty
                     refuse("a container type without its arguments")
                 }
                 let mut parts: Vec[String] = Vec::new[String]()
+                let mut clss: Vec[i64] = Vec::new[i64]()
                 let mut i: i64 = 0
                 while i < n.args.len() {
                     let a = resolve_type(n.args.get(i), generics, d, depth + 1)
                     parts.push(ty_name(a))
+                    clss.push(a.cls)
                     i = i + 1
                 }
                 let mut nm: String = head
                 nm = nm + "<"
                 nm = nm + join_types(parts)
                 nm = nm + ">"
-                return ty_make(ty_other, nm)
+                // The arguments are kept beside the rendered name, so a
+                // method or index rule reads `Vec`'s element type instead
+                // of slicing it back out of "Vec<i32>".
+                return ty_args_make(ty_other, nm, parts, clss)
             }
             if n.args.len() > 0 {
                 refuse("a type argument list on a declared type")
@@ -1034,7 +1138,7 @@ fn resolve_type(t: ast::Type, generics: Vec[String], d: Decls, depth: i64) -> Ty
                 s = s + "mut "
             }
             s = s + ty_name(inner)
-            return ty_make(ty_other, s)
+            return ty_args_make(ty_other, s, ty_all_args(inner), ty_all_cls(inner))
         }
         ast::Type::PtrType(n) => {
             if n.inner.len() != 1 {
@@ -1046,7 +1150,7 @@ fn resolve_type(t: ast::Type, generics: Vec[String], d: Decls, depth: i64) -> Ty
                 s = s + "mut "
             }
             s = s + ty_name(inner)
-            return ty_make(ty_other, s)
+            return ty_args_make(ty_other, s, ty_all_args(inner), ty_all_cls(inner))
         }
         ast::Type::ArrayType(n) => {
             if n.elem.len() != 1 || n.len.len() != 1 {
@@ -1062,7 +1166,7 @@ fn resolve_type(t: ast::Type, generics: Vec[String], d: Decls, depth: i64) -> Ty
             s = s + "; "
             s = s + itoa_len(count)
             s = s + "]"
-            return ty_make(ty_other, s)
+            return ty_args_make(ty_other, s, ty_all_args(elem), ty_all_cls(elem))
         }
         ast::Type::SliceType(n) => {
             if n.elem.len() != 1 {
@@ -1072,7 +1176,7 @@ fn resolve_type(t: ast::Type, generics: Vec[String], d: Decls, depth: i64) -> Ty
             let mut s: String = "&["
             s = s + ty_name(elem)
             s = s + "]"
-            return ty_make(ty_other, s)
+            return ty_args_make(ty_other, s, ty_all_args(elem), ty_all_cls(elem))
         }
         ast::Type::TupleType(n) => {
             if n.members.len() == 0 {
@@ -1082,16 +1186,18 @@ fn resolve_type(t: ast::Type, generics: Vec[String], d: Decls, depth: i64) -> Ty
                 refuse("a one-element tuple type")
             }
             let mut parts: Vec[String] = Vec::new[String]()
+            let mut clss: Vec[i64] = Vec::new[i64]()
             let mut i: i64 = 0
             while i < n.members.len() {
                 let m = resolve_type(n.members.get(i), generics, d, depth + 1)
                 parts.push(ty_name(m))
+                clss.push(m.cls)
                 i = i + 1
             }
             let mut s: String = "("
             s = s + join_types(parts)
             s = s + ")"
-            return ty_make(ty_other, s)
+            return ty_args_make(ty_other, s, parts, clss)
         }
         ast::Type::FnType(n) => {
             if n.is_async {
@@ -1322,7 +1428,7 @@ fn fn_index(fns: Fns, n: &str) -> i64 {
 fn fn_param(fns: Fns, fi: i64, k: i64) -> Ty {
     let at = fns.pstart.get(fi) + k
     let nm = fns.pname.get(at)
-    return Ty { cls: fns.pcls.get(at), name: nm }
+    return Ty { cls: fns.pcls.get(at), name: nm, args: Vec::new[String](), argcls: Vec::new[i64]() }
 }
 
 // arg_word names an argument position the way stage-0's message does. The slice
@@ -1350,6 +1456,12 @@ struct Scope {
     names: Vec[String],
     tname: Vec[String],
     tcls: Vec[i64],
+    // The type arguments of each binding's Ty, parallel to tname/tcls. They
+    // have to travel with the binding: `let v: Vec[i32] = ..` would otherwise
+    // lose the element type at the first `let`, and every method rule reading
+    // it would refuse again.
+    targs: Vec[Vec[String]],
+    targcls: Vec[Vec[i64]],
 }
 
 fn new_scope() -> Scope {
@@ -1357,6 +1469,8 @@ fn new_scope() -> Scope {
         names: Vec::new[String](),
         tname: Vec::new[String](),
         tcls: Vec::new[i64](),
+        targs: Vec::new[Vec[String]](),
+        targcls: Vec::new[Vec[i64]](),
     }
 }
 
@@ -1382,25 +1496,32 @@ fn ty_of_name(sc: Scope, n: &str) -> Ty {
         return ty_none()
     }
     let nm = sc.tname.get(i)
-    return Ty { cls: sc.tcls.get(i), name: nm }
+    return Ty { cls: sc.tcls.get(i), name: nm, args: sc.targs.get(i),
+                argcls: sc.targcls.get(i) }
 }
 
 fn bind(sc: Scope, n: &str, ty: Ty) -> Scope {
     let mut out: Vec[String] = Vec::new[String]()
     let mut ot: Vec[String] = Vec::new[String]()
     let mut oc: Vec[i64] = Vec::new[i64]()
+    let mut oa: Vec[Vec[String]] = Vec::new[Vec[String]]()
+    let mut ok: Vec[Vec[i64]] = Vec::new[Vec[i64]]()
     let mut i: i64 = 0
     while i < sc.names.len() {
         out.push(sc.names.get(i))
         ot.push(sc.tname.get(i))
         oc.push(sc.tcls.get(i))
+        oa.push(sc.targs.get(i))
+        ok.push(sc.targcls.get(i))
         i = i + 1
     }
     let s: String = n
     out.push(s)
     ot.push(ty_name(ty))
     oc.push(ty.cls)
-    return Scope { names: out, tname: ot, tcls: oc }
+    oa.push(ty.args)
+    ok.push(ty.argcls)
+    return Scope { names: out, tname: ot, tcls: oc, targs: oa, targcls: ok }
 }
 
 // bind_scope appends every binding of `extra` to `sc`, in order. It is how the
@@ -1411,7 +1532,9 @@ fn bind_scope(sc: Scope, extra: Scope) -> Scope {
     while i < extra.names.len() {
         let n = extra.names.get(i)
         out = bind(out, n[0..byte_len(n)],
-                   Ty { cls: extra.tcls.get(i), name: extra.tname.get(i) })
+                   Ty { cls: extra.tcls.get(i), name: extra.tname.get(i),
+                        args: extra.targs.get(i),
+                        argcls: extra.targcls.get(i) })
         i = i + 1
     }
     return out
@@ -1533,7 +1656,8 @@ fn string_method(rt: Ty, m: &str) -> Ty {
         return ty_make(ty_string, "String")
     }
     if same(m, "split") {
-        return ty_make(ty_other, "Vec<&str>")
+        return ty_args_make(ty_other, "Vec<&str>", one_arg("&str"),
+                            one_cls(ty_str))
     }
     if same(m, "eq") {
         return ty_make(ty_bool, "bool")
@@ -1566,8 +1690,74 @@ fn string_method(rt: Ty, m: &str) -> Ty {
 // method_result is the type a method call's result has, or ty_none when this
 // slice cannot resolve the method exactly. `rt` is the receiver's type.
 fn method_result(rt: Ty, m: &str) -> Ty {
+    // stage-0 dereferences the receiver before looking a method up on it
+    // (derefReceiver), so `m.get()` on a `&mut HashMap[..]` is the map's.
+    rt = ty_deref(rt)
     if is_string_ty(rt) {
         return string_method(rt, m)
+    }
+    // A container now carries its element types, so the methods whose result
+    // is decided by them can be answered: the simple half of stage-0's Vec and
+    // Option switches (pkg/sema/checker_calls.go), the ones with no argument
+    // to coerce and no closure to check.
+    let elem = ty_arg(rt, 0)
+    if is_container(rt, "Vec") {
+        if same(m, "len") {
+            return ty_make(ty_int, "usize")
+        }
+        if same(m, "is_empty") || same(m, "contains") {
+            return ty_make(ty_bool, "bool")
+        }
+        if same(m, "index_of") {
+            return ty_make(ty_int64, "i64")
+        }
+        if same(m, "push") {
+            return ty_make(ty_unit, "()")
+        }
+        if same(m, "get") || same(m, "pop") {
+            // stage-0 answers the element itself for these two.
+            return ty_make(ty_argcls(rt, 0), elem)
+        }
+        if same(m, "first") || same(m, "last") {
+            let mut nm: String = "Option<"
+            nm = nm + elem
+            nm = nm + ">"
+            return ty_args_make(ty_other, nm, one_arg(elem),
+                                one_cls(ty_argcls(rt, 0)))
+        }
+    }
+    if is_container(rt, "Option") {
+        if same(m, "unwrap") || same(m, "unwrap_or") {
+            return ty_make(ty_argcls(rt, 0), elem)
+        }
+        if same(m, "is_some") || same(m, "is_none") {
+            return ty_make(ty_bool, "bool")
+        }
+    }
+    if is_container(rt, "HashMap") {
+        if same(m, "insert") {
+            return ty_make(ty_unit, "()")
+        }
+        if same(m, "len") {
+            return ty_make(ty_int, "usize")
+        }
+        if same(m, "is_empty") || same(m, "contains") || same(m, "remove") {
+            return ty_make(ty_bool, "bool")
+        }
+        if same(m, "get") {
+            return ty_make(ty_argcls(rt, 1), ty_arg(rt, 1))
+        }
+    }
+    if is_container(rt, "Set") {
+        if same(m, "insert") {
+            return ty_make(ty_unit, "()")
+        }
+        if same(m, "len") {
+            return ty_make(ty_int, "usize")
+        }
+        if same(m, "is_empty") || same(m, "contains") || same(m, "remove") {
+            return ty_make(ty_bool, "bool")
+        }
     }
     // The type-independent fallbacks. A declared struct is left out on purpose:
     // stage-0 looks its impl methods up first, and this slice refuses an impl
@@ -1581,6 +1771,25 @@ fn method_result(rt: Ty, m: &str) -> Ty {
         }
     }
     return ty_none()
+}
+
+// is_container reports whether t is the container `head` - "Vec", "HashMap" -
+// whose rendered name is `head<...>`. It decides the head only; the arguments
+// are read from t.args.
+fn is_container(t: Ty, head: &str) -> bool {
+    let nm = ty_name(t)
+    let n = byte_len(nm)
+    let hn = byte_len(head)
+    if hn > n {
+        return false
+    }
+    if !same(nm[0..hn], head) {
+        return false
+    }
+    if hn == n {
+        return true
+    }
+    return (byte_at(nm, hn) as i64) == 60
 }
 
 // method_call_ty is ty_of_expr's MethodCallExpr case: the receiver's type run
@@ -2599,11 +2808,10 @@ fn check_index(n: ast::IndexExpr, sc: Scope, fns: Fns, d: Decls) {
         emit(ast::ECall091, n.base.s, m)
         return
     }
-    let rn = ty_name(rt)
-    let base = ty_deref(rn[0..byte_len(rn)])
+    let base = ty_deref(rt)
     if !ty_indexable(base) {
         let mut m: String = "cannot index type "
-        m = m + base
+        m = m + ty_name(base)
         emit(ast::ECall077, n.base.s, m)
     }
 }
@@ -2806,10 +3014,10 @@ fn resolve_use_member(sc: Scope, prefix: Vec[String],
     let joined = mod_upto(parts, parts.len() as i64)
     if same(module[0..byte_len(module)], joined[0..byte_len(joined)]) {
         return bind(sc, local[0..byte_len(local)],
-                    Ty { cls: ty_module, name: module })
+                    Ty { cls: ty_module, name: module, args: Vec::new[String](), argcls: Vec::new[i64]() })
     }
     return bind(sc, local[0..byte_len(local)],
-                Ty { cls: ty_import, name: module })
+                Ty { cls: ty_import, name: module, args: Vec::new[String](), argcls: Vec::new[i64]() })
 }
 
 // use_full joins a member's written segments onto the prefix it inherits.
