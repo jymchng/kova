@@ -72,10 +72,10 @@ d error E-TYPE-027 14:5-14:9@649-653 "recursive struct `Node` has infinite size 
 ## The diagnostics the analyzer can emit
 
 The slice in `compiler/sema.kova` is a slice, so the honest way to read the
-numbers below is to know exactly which rules it carries. Ten of the twenty-five
-codes the file names, each message copied from the stage-0 rule that produces it
-rather than invented - the other fifteen, the six `match` reports among them, are
-listed in the count section below:
+numbers below is to know exactly which rules it carries. Twelve of the
+twenty-seven codes the file names, each message copied from the stage-0 rule
+that produces it rather than invented - the other fifteen, the six `match`
+reports among them, are listed in the count section below:
 
 | code | stage-0 rule it reproduces | emitted at |
 | --- | --- | --- |
@@ -89,6 +89,8 @@ listed in the count section below:
 | `E-TYPE-001` | `checkIntLitFits` (`pkg/sema/checker_exprs.go`): an integer literal a declared type cannot represent - `integer literal 300 does not fit in u8` | the literal |
 | `E-TYPE-015` | `checkDeclaredReturn` (same file): a value a declared return type cannot accept - `cannot return &str from a function declared to return i32` | the `return` statement, or the trailing expression |
 | `E-CTOR-002` | `checkBuiltinCtor` (`pkg/sema/checker_ctors.go`): a prelude variant constructor called with no payload argument, so there is nothing to infer its generic parameters from - "cannot infer type arguments for `Ok()`: ..." | the call |
+| `E-TYPE-020` | `checkForRange` (`pkg/sema/checker_exprs.go`): a `for` range whose bounds are not both integers - "for loop range bounds must be integers, but they have types i32 and &str" | the range expression |
+| `E-TYPE-004` | the same place: a `for` range whose pattern is not a single loop variable - "a for loop over a range binds a single loop variable, e.g. `for i in 0..n`" | the pattern |
 
 One of the two boundaries is a rule now, and it was a silent accept before: a
 `use` declaration used to be skipped, so a program naming a module that is not
@@ -219,6 +221,32 @@ whole-corpus MODE sema: 73 of 872 fixtures byte-identical to stage-0,
 2m15.805s; every listed name still diverges
 ```
 
+The range `for` loop is the next landing, measured at `96be078` with
+`scripts/sema-corpus.py` before and after:
+
+```
+same=125 diverge=0 refuse-analyzer=730 refuse-parser=17
+same=126 diverge=0 refuse-analyzer=729 refuse-parser=17
+```
+
+`for i in 0..n` is modelled for the part this slice can decide
+(`checkForRange`): both bounds are walked and must have the same integer type,
+which is the loop variable's type inside the body's scope; non-integer bounds are
+stage-0's `E-TYPE-020` naming both types, a pattern that is not one name is
+`E-TYPE-004`, and a step, a non-range iterable or two different integer widths
+refuse by name. The `a `for` loop` arm held 10 fixtures; it is empty now.
+`test_for_range_bad_bound.kova` is the one fixture that became byte-identical -
+it is the `E-TYPE-020` diagnostic, with the same code, span and text - while the
+others refuse on a construct this slice does not model (`continue` in the loop
+body, a range step, an iterable that is not a range, an array literal), and none
+diverged. The whole-corpus test prints:
+
+```
+whole-corpus MODE sema: 126 of 872 fixtures byte-identical to stage-0,
+0 permitted to differ, 729 refused by the analyzer, 17 refused by the parser,
+3m46.908s; every listed name still diverges
+```
+
 (The corpus was 870 files for every measurement before `fbd1f9c`; the two
 fixtures that commit added, `test_rc_element_read_copy.kova` and
 `test_rc_vec_pop_transfer.kova`, are the difference, and both are refused by the
@@ -227,19 +255,16 @@ analyzer.)
 So the analyzer covers name resolution, the literal and builtin shape rules, the
 string-operand operator rules (`E-TYPE-007/009/010/012`), the compound
 assignment rule (`E-TYPE-044`), the constructor's ambiguity rule (`E-CTOR-002`),
-the index subscript's operand rules (`E-CALL-077`, `E-CALL-091`)
+the index subscript's operand rules (`E-CALL-077`, `E-CALL-091`), the range
+`for` loop's bounds and pattern rules (`E-TYPE-020`, `E-TYPE-004`)
 and the declared-return-type boundary
-(`E-TYPE-001`, `E-TYPE-015`) - eighteen of the twenty-five codes catalogued in
+(`E-TYPE-001`, `E-TYPE-015`) - twenty of the twenty-seven codes catalogued in
 the count section below, the other seven arriving with the `match` rules under
-"Measured: `match` arms, guards and patterns" - for the slice those 71
+"Measured: `match` arms, guards and patterns" - for the slice those 126
 non-refused fixtures use, and refuses the
-rest rather than printing an empty `@DIAG` body it did not earn: 778 files hit a
-
-"Measured: `match` arms, guards and patterns" - for the slice those 73
-non-refused fixtures use, and refuses the
-rest rather than printing an empty `@DIAG` body it did not earn: 776 files hit a
+rest rather than printing an empty `@DIAG` body it did not earn: 729 files hit a
 construct `compiler/sema.kova`
-does not model, and 23 are outside the Kova *parser* (`compiler/PARITY.md`) and
+does not model, and 17 are outside the Kova *parser* (`compiler/PARITY.md`) and
 never reach semantic analysis at all. Both refusals are exit 2 with no block on
 stdout, and the test fails if the message stops naming one of the two contract
 documents.
@@ -477,12 +502,12 @@ cannot be checked:
   `pkg/diagnostics/registryEntries`; every one of the 160 is a registered code,
   checked as a set difference rather than by eye, so 190 registered codes are
   never produced by this corpus.
-* **the analyzer: 25 codes**, the `ast::E...`/`ast::W...` constants
+* **the analyzer: 27 codes**, the `ast::E...`/`ast::W...` constants
   `compiler/sema.kova` names: `E-CALL-077/091/092/112/114`,
   `E-CTOR-002`,
   `E-MATCH-001/002/003/004`,
-  `E-TYPE-001/007/009/010/012/014/015/027/035/037/043/044`,
-  `W-LET-EXHAUST`, `W-MATCH-001`, `W-MATCH-002`. Twenty-one are arguments to
+  `E-TYPE-001/004/007/009/010/012/014/015/020/027/035/037/043/044`,
+  `W-LET-EXHAUST`, `W-MATCH-001`, `W-MATCH-002`. Twenty-three are arguments to
   `emit` and three to `emit_warn` (`W-LET-EXHAUST` is the third: a dead arm is
   dead code, and rejecting the program would break a defensive trailing `_`, so
   the severity word is what tells the two apart). The last one, `E-TYPE-001`, is
