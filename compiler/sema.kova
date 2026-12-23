@@ -1299,6 +1299,15 @@ struct Fns {
     pname: Vec[String],
     pcls: Vec[i64],
     ret: Vec[i64],
+    // Each parameter's own name, its span and its default, parallel to pname:
+    // a call site runs stage-0's validateParamDefaults over them (E-CALL-098
+    // for a required parameter after a defaulted one, E-CALL-120 for a default
+    // the parameter type cannot accept). pdefat is -1 when the parameter has no
+    // default, otherwise the index of its expression in pdef.
+    pnm: Vec[String],
+    pspan: Vec[ast::Span],
+    pdefat: Vec[i64],
+    pdef: Vec[ast::Expr],
 }
 
 fn new_fns() -> Fns {
@@ -1309,6 +1318,10 @@ fn new_fns() -> Fns {
         pname: Vec::new[String](),
         pcls: Vec::new[i64](),
         ret: Vec::new[i64](),
+        pnm: Vec::new[String](),
+        pspan: Vec::new[ast::Span](),
+        pdefat: Vec::new[i64](),
+        pdef: Vec::new[ast::Expr](),
     }
 }
 
@@ -3809,6 +3822,63 @@ fn local_call(c: ast::CallExpr, s: &str, names: Scope, fns: Fns, d: Decls, ret: 
     }
 }
 
+// check_call_defaults is stage-0's validateParamDefaults, run at a call site
+// (pkg/sema/args.go; the checker calls it from the call rule, not from
+// resolution, so an uncalled function reports nothing):
+//
+//   - a required parameter after a defaulted one is E-CALL-098 at the
+//     parameter, one per offender;
+//   - a default value whose type the parameter type cannot accept is
+//     E-CALL-120 at the default.
+//
+// The default is typed in the scope of the parameters *before* it, because a
+// default may name an earlier parameter (`fn configure(base: i32, doubled: i32
+// = base * 2)`). A default this slice cannot type refuses: stage-0's probe
+// discards a default's own diagnostics and keeps only the mismatch, so
+// answering nothing there would be a silent accept.
+fn check_call_defaults(fi: i64, fns: Fns, d: Decls) {
+    let start = fns.pstart.get(fi)
+    let n = fns.arity.get(fi)
+    let mut seen: bool = false
+    let mut k: i64 = 0
+    while k < n {
+        if fns.pdefat.get(start + k) >= 0 {
+            seen = true
+        } else if seen {
+            let mut m: String = "parameter `"
+            m = m + fns.pnm.get(start + k)
+            m = m + "` has no default, but follows a parameter with a default; required parameters must precede defaulted parameters"
+            emit(ast::ECall098, fns.pspan.get(start + k), m)
+        }
+        k = k + 1
+    }
+    let mut sc = new_scope()
+    k = 0
+    while k < n {
+        let pt = fn_param(fns, fi, k)
+        let di = fns.pdefat.get(start + k)
+        if di >= 0 {
+            let dv = fns.pdef.get(di)
+            let at = ty_of_expr(dv, sc, fns, d)
+            let v = lenient_arg(at, pt)
+            if v < 0 {
+                refuse("a default parameter value this slice cannot type")
+            }
+            if v == 0 {
+                let mut m: String = "the default value for parameter `"
+                m = m + fns.pnm.get(start + k)
+                m = m + "` has type "
+                m = m + ty_name(at)
+                m = m + ", but the parameter has type "
+                m = m + ty_name(pt)
+                emit(ast::ECall120, span_of_expr(dv), m)
+            }
+        }
+        sc = bind(sc, fns.pnm.get(start + k), pt)
+        k = k + 1
+    }
+}
+
 // walk_call_args walks every value argument of a call. It is the tail shared by
 // the calls this slice accepts without owning their arity rules (a std or
 // imported name, a variant constructor).
@@ -3971,8 +4041,25 @@ fn walk_call(c: ast::CallExpr, names: Scope, fns: Fns, d: Decls, ret: i64) {
                     }
                     unknown_fn(s, c.base.s)
                 }
-            } else if fns.arity.get(fi) != c.args.len() {
-                refuse("a call whose argument count differs from the declaration")
+            } else {
+                let arity = fns.arity.get(fi)
+                if c.args.len() > arity {
+                    refuse("a call whose argument count differs from the declaration")
+                }
+                // An omitted argument is legal only when the parameter it
+                // leaves out has a default; stage-0 reports E-CALL-094 for one
+                // that does not, and this slice refuses instead.
+                let mut k: i64 = 0
+                while k < arity {
+                    if k >= c.args.len() {
+                        if fns.pdefat.get(fns.pstart.get(fi) + k) < 0 {
+                            refuse("a call whose argument count differs from the declaration")
+                        }
+                    }
+                    k = k + 1
+                }
+                // stage-0 validates the parameter defaults at every call site.
+                check_call_defaults(fi, fns, d)
             }
         }
         _ => {
@@ -4724,6 +4811,10 @@ fn walk_fn(f: ast::FnDecl, fns: Fns, d: Decls, uses: Scope, self_ty: Vec[Ty]) {
     if f.body.len() != 1 {
         refuse("a function without a body")
     }
+    // A default parameter is a parameter whose argument a call may omit; the
+    // default itself is checked at the call site, which is where stage-0 checks
+    // it (validateParamDefaults is called from the call rule, not from
+    // resolution), so a function nobody calls reports nothing.
     let mut scope = new_scope()
     let mut i: i64 = 0
     while i < f.params.len() {
@@ -4739,9 +4830,6 @@ fn walk_fn(f: ast::FnDecl, fns: Fns, d: Decls, uses: Scope, self_ty: Vec[Ty]) {
             scope = bind(scope, "self", self_ty.get(0))
             i = i + 1
             continue
-        }
-        if p.default.len() > 0 {
-            refuse("a default parameter")
         }
         if p.type_.len() != 1 {
             refuse("a parameter without a declared type")
@@ -5444,15 +5532,27 @@ fn collect_fns(items: Vec[ast::Item], d: Decls) -> Fns {
                     if p.is_self || p.is_ref_self || p.is_mut_self {
                         refuse("a self parameter")
                     }
-                    if p.default.len() > 0 {
-                        refuse("a default parameter")
-                    }
                     if p.type_.len() != 1 {
                         refuse("a parameter without a declared type")
                     }
                     let pt = resolve_type(p.type_.get(0), new_generics(), d, 1)
                     out.pname.push(ty_name(pt))
                     out.pcls.push(pt.cls)
+                    out.pnm.push(p.name)
+                    out.pspan.push(p.span_)
+                    if p.default.len() > 0 {
+                        if p.default.len() != 1 {
+                            refuse("a default parameter without a value")
+                        }
+                        out.pdefat.push(out.pdef.len())
+                        out.pdef.push(p.default.get(0))
+                    } else {
+                        // `0 - 1` rather than the literal -1: the negative
+                        // literal is typed i32 and stored into an i64 slot,
+                        // which the backend rejects.
+                        let none_at: i64 = 0 - 1
+                        out.pdefat.push(none_at)
+                    }
                     k = k + 1
                 }
                 let mut rid = sn_ret_none
