@@ -83,6 +83,11 @@
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+# The stale-binary decision (see "Build the compiler" below) lives in its own
+# file so it can be exercised without running the suite: a wall-clock comparison
+# cannot tell a freshly built binary from a stale one on a host whose clock
+# steps backwards.
+source "$SCRIPT_DIR/stamp_check.sh"
 # The directory holding the cases to run. Defaults to tests/integration; the
 # acceptance suite (tests/run_acceptance.sh) points it at tests/acceptance and
 # reuses every convention documented above.
@@ -510,9 +515,21 @@ fail_step() {
 #
 #   1. the build's exit status is checked and its output is shown; a failure
 #      aborts the run before a single test is executed;
-#   2. after a successful build, ./kova must exist and be *newer* than a stamp
-#      taken immediately before the build, so a build that silently did
-#      nothing (leaving a stale binary in place) is caught as well.
+#   2. after a successful build, ./kova must be newer than a stamp taken
+#      immediately before the build, so a build that silently did nothing
+#      (leaving a stale binary in place) is caught as well.
+#
+# (2) used to be the bare wall-clock test `[ ./kova -ot "$BUILD_STAMP" ]`, and
+# that test is wrong on this host: its clock steps backwards (measured: 12
+# backward steps in 300 x 3 ms samples, up to ~15 ms), so a binary written a
+# moment after the stamp can still carry an older mtime and the suite aborted
+# with "ERROR: ./kova is a stale binary" for a binary it had just built
+# (reproduced 3/6 isolated runs, 33/300 in a loop). tests/stamp_check.sh keeps
+# the stamp as a fast path - a binary newer than it is fresh, and a clock step
+# can only make that test fail, never wrongly pass - and decides the doubtful
+# case on the sources the binary is built from: a Go source, go.mod or go.sum
+# newer than ./kova is real staleness, a stamp that merely looks newer is not.
+# The self-check below proves both directions on a scratch tree.
 #
 # `-buildvcs=false` is forced because VCS stamping makes `go build` abort with
 # "error obtaining VCS status ... Use -buildvcs=false to disable VCS stamping"
@@ -521,6 +538,10 @@ fail_step() {
 # exists. An extracted copy must build without a usable git repository; the
 # compiler does not embed VCS metadata anyway.
 # ---------------------------------------------------------------------------
+if ! stamp_check_selftest; then
+    echo "ERROR: the stale-binary check does not work on this host -- refusing to run tests." >&2
+    exit 2
+fi
 case "${GOFLAGS:-}" in
     *buildvcs*) ;;                                     # caller already decided
     "")         export GOFLAGS="-buildvcs=false" ;;
@@ -545,7 +566,7 @@ if [ ! -x ./kova ]; then
     rm -f "$BUILD_STAMP"
     exit 2
 fi
-if [ ./kova -ot "$BUILD_STAMP" ]; then
+if is_stale_binary ./kova "$BUILD_STAMP" "$PROJECT_DIR"; then
     echo "ERROR: ./kova is a stale binary ('make build' did not rebuild it) -- refusing to run tests." >&2
     rm -f "$BUILD_STAMP"
     exit 2
