@@ -2131,6 +2131,38 @@ function) is validated by stage-0 against that schema (E-META-001), and is not
 modelled: an attributed item still refuses at its own arm (`an attributed
 function`).
 
+### A `@derive` attribute on a struct: the three builtin derives (measured)
+
+`decl_add_struct` refused every attributed struct, so `@derive(Debug)` on a
+`struct` stopped the file at the declaration - 24 fixtures at `5e41683` carry an
+attribute there, 18 of them a `@derive`.
+
+A `@derive` is not a marker: `pkg/meta` expands it into an `impl` block per
+trait and stage-0's sema checks that block as ordinary code. The generated
+shape is fixed (`pkg/meta/derive.go`):
+
+```
+Debug      fn debug(self) -> String   return f"S { x: {self.x}, .. }";
+Clone      fn clone(self) -> Self     return Self { x: self.x, .. };
+PartialEq  fn eq(self, other: Self)   return self.x == other.x && ..;
+```
+
+so accepting a derive means asserting that code has no diagnostic. Two of the
+three can be decided from the struct's field types: `Debug` interpolates every
+field (a field type with no text form is E-FMT-DISPLAY) and `PartialEq`
+compares every field with `==`. Only the scalar classes with a known text form
+are accepted (`i32`-style integers, `bool`, `char`, `&str`, `String`); a float
+is left out of `PartialEq` because its equality carries a warning this slice
+does not model, and a struct, enum or container field refuses. `Clone` only
+rebuilds the struct field by field at the same types, so nothing beyond the
+declaration is left to decide.
+
+Anything else refuses by name, never silently: an unknown trait or a
+user-defined derive (`a `@derive` of a trait this slice does not model`), a
+`Debug` field with no text form, a `PartialEq` field that cannot be compared,
+named arguments on the attribute, and a decorator on a struct
+(`an attributed `struct` declaration`).
+
 Measured on the corpus, both sides rebuilt from the tree:
 
 ```
@@ -2252,6 +2284,11 @@ value this slice cannot type (1). `diverge` stays 0.
          positives: same=45 diverge=0 refused=499
          negatives: same=29 diverge=0 refused=299
          arm `an attribute `struct`` / `an attributed `struct` declaration`: 24
+
+         classification: refuse-analyzer=781, refuse-parser=17, same=74
+         positives: same=45 diverge=0 refused=499
+         negatives: same=29 diverge=0 refused=299
+         struct-attribute arm: 24 (18 of them `@derive`)
 after    corpus=872 (stage-0 accepts 544, rejects 328)
          classification: refuse-analyzer=781, refuse-parser=17, same=74
          positives: same=45 diverge=0 refused=499
@@ -2271,6 +2308,22 @@ is next), `a `@derive` attribute` (18) and `a struct attribute other than
 declaration whose file stage-0 accepts produces the empty body on both sides,
 and a `@derive` struct and a decorated one each refuse with exit 2, no block on
 stdout, and the arm named in stderr.
+
+         struct-attribute arm: 6 (5 `@annotation` structs, 1 decorator)
+```
+
+Of the 18 derive fixtures, 5 are accepted at the declaration and stop at the
+next unmodelled production (`a struct literal`) and 13 refuse by name. `same`
+does **not** increase, and the reason is measurable: every accepted fixture
+goes on to a struct literal, a field access or a method call, so none can
+become byte-identical from this change alone. `diverge` stays 0 on both
+halves.
+
+`pkg/harness/sema_derive_test.go` pins both halves: a struct deriving
+`Debug, Clone, PartialEq` over scalar fields is stage-0's empty body on both
+sides, and an unknown derive, a `Debug` struct field, a `PartialEq` float field
+and a decorator each refuse with exit 2, no block on stdout, and the arm named
+in stderr.
 
 The sweep:
 
@@ -2461,3 +2514,7 @@ a rise.
 value and a reference receiver, implemented with matching signatures) and four
 refusals whose stage-0 blocks carry the diagnostic behind them: a missing method,
 a wrong return type, a duplicate impl and an undeclared trait.
+
+permitted to differ, 781 refused by the analyzer, 17 refused by the parser
+ok  github.com/kova/kova-compiler/pkg/harness
+```
