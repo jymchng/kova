@@ -2457,6 +2457,97 @@ fn cannot_return(sp: ast::Span, vname: &str, dname: &str) {
     emit(ast::EType015, sp, m)
 }
 
+// ret_arg_is_opaque reports a type argument written as a bare name that this
+// file does not declare - an `impl Pair[T, U]`'s parameter, since a generic
+// function is refused. The return boundary has no generics list of its own, so
+// such an argument is counted but not resolved.
+fn ret_arg_is_opaque(t: ast::Type, d: Decls) -> bool {
+    match t {
+        ast::Type::NamedType(n) => {
+            if n.path.len() != 1 || n.args.len() != 0 {
+                return false
+            }
+            let nm = n.path.get(0)
+            let x = nm[0..byte_len(nm)]
+            if decl_kind(d, x) != 0 {
+                return false
+            }
+            if is_container_name(x) || same(x, "String") {
+                return false
+            }
+            return true
+        }
+        _ => {
+            return false
+        }
+    }
+}
+
+// return_named_ty resolves a declared return type that is an application of a
+// generic type: a declared struct/enum (`Pair[T, U]`, `Vec[i32]`) checked
+// against the declaration's parameter count, or a builtin container. Ordinary
+// arguments are resolved for their own errors; an impl's opaque parameter is
+// skipped. Empty when the written type is not such an application.
+fn return_named_ty(t: ast::Type, d: Decls) -> Vec[Ty] {
+    let mut out: Vec[Ty] = Vec::new[Ty]()
+    match t {
+        ast::Type::NamedType(n) => {
+            if n.path.len() != 1 || n.args.len() == 0 {
+                return out
+            }
+            let hn = n.path.get(0)
+            let h = hn[0..byte_len(hn)]
+            if is_container_name(h) {
+                out.push(resolve_type(t, new_generics(), d, 1))
+                return out
+            }
+            let k = decl_kind(d, h)
+            if k != dk_struct && k != dk_enum {
+                return out
+            }
+            if n.args.len() as i64 != decl_generic_count(d, h) {
+                refuse("a type argument list of the wrong length")
+            }
+            let mut i: i64 = 0
+            while i < n.args.len() {
+                let a = n.args.get(i)
+                if !ret_arg_is_opaque(a, d) {
+                    let _r = resolve_type(a, new_generics(), d, 1)
+                }
+                i = i + 1
+            }
+            out.push(ty_make(ty_named, h))
+        }
+        _ => {
+        }
+    }
+    return out
+}
+
+// check_named_return compares a returned value with a declared type this slice
+// can name. A pair it cannot measure refuses; a mismatch is E-TYPE-015 with the
+// declaration's own rendering, as stage-0 prints it.
+fn check_named_return(sp: ast::Span, dt: Ty, vt: Ty) {
+    if same_ty(vt, dt) {
+        return
+    }
+    // A scalar can never be an instance of a declared type, so the mismatch
+    // is certain and stage-0's message is reproducible - it renders the
+    // declaration by its path, which ty_name already is.
+    if vt.cls == ty_int || vt.cls == ty_int64 || vt.cls == ty_float ||
+       vt.cls == ty_bool || vt.cls == ty_char || is_string_ty(vt) {
+        cannot_return(sp, ty_name(vt), ty_name(dt))
+        return
+    }
+    let v = assign_verdict(vt, dt)
+    if v < 0 {
+        refuse("a return value against a declared type this slice has not measured")
+    }
+    if v == 0 {
+        cannot_return(sp, ty_name(vt), ty_name(dt))
+    }
+}
+
 // check_return_value decides one value at a declared return boundary. The
 // accept list is the measured one; anything else either reports the code
 // stage-0 reports or refuses.
@@ -2479,6 +2570,14 @@ fn check_return_value(e: ast::Expr, sp: ast::Span, names: Scope, fns: Fns, ret: 
                 return
             }
             _ => {
+                // A generic application carries its arguments; when the slice
+                // can name the type it is compared directly instead of
+                // collapsing to an unknown scalar id.
+                let nts = return_named_ty(ret.get(0), d)
+                if nts.len() == 1 {
+                    check_named_return(sp, nts.get(0), vt)
+                    return
+                }
                 rid = ret_id(ret.get(0))
                 if rid == sn_ret_none {
                     rid = sn_ret_unknown
