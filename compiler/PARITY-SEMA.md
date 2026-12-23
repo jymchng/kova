@@ -2993,3 +2993,56 @@ Two fixtures moved from refused to agreeing:
 `tests/integration/test_unpack_slice_no_rest.kova`. `diverge` is 0 before and
 after. The remaining `this pattern` fixtures are struct patterns, or-patterns
 and other pattern forms, not rest patterns.
+
+### The rest of the `this pattern` arm, grouped
+
+After the struct pattern of a `let` binding is bound (this landing), the arm
+holds 8 fixtures: 3 stage-0 accepts and 5 rejects. Every one refuses with the
+same message -
+`kfront: the analyzer does not cover this pattern; see compiler/PARITY-SEMA.md`
+(exit 2) - from one of the two generic arms (`bind_match_pattern` for a `match`
+arm, `bind_pattern` for a `let`), so the grouping is by the pattern shape that
+reaches it, read off the fixture:
+
+| group | fixtures | shape | generic arm |
+| --- | --- | --- | --- |
+| sequence pattern in a `match` arm | `ergonomics_structural_pattern_matching` (accept), `test_match_sequence_patterns` (accept), `test_match_sequence_arity` (reject) | `[a, b, ..rest] => ..` | `bind_match_pattern` (ArrayPattern) |
+| or-pattern in a `match` arm | `test_match_or_patterns` (accept), `test_match_or_divergent_bindings` (reject) | `(0, y) \| (y, 0) => y`, `(a, b) \| (c, d) => ..` | `bind_match_pattern` (OrPattern) |
+| enum pattern in a `match` arm | `test_type_alias_not_enum` (reject) | `Shape::Circle(r) => ..` | `bind_match_pattern` (EnumPattern) |
+| enum pattern from `if let` | `test_if_let_pattern_mismatch` (reject) | `if let Some(v) = 5 {` | `bind_match_pattern` (EnumPattern) |
+| literal pattern in a `let` | `test_unpack_refutable` (reject) | `let 1 = x` | `bind_pattern` (LitPattern) |
+
+Why `same` cannot increase for these, per group: each needs a capability this
+slice does not model, and modelling the shape without its rule would turn a
+clean refusal into a silent accept. Or-patterns need binding unification across
+alternatives (`E-PAT-OR` is what `test_match_or_divergent_bindings` pins);
+sequence patterns in an arm need a run-time length test and element binding
+over an array, a slice or a `Vec` (`E-UNPACK-ARITY` is what
+`test_match_sequence_arity` pins); enum patterns need the scrutinee's payload
+typing (`E-ENUM-012`, and `E-CALL-053` for the `if let` spelling); and a literal
+pattern in a `let` needs the irrefutability rule (`E-TYPE-001`).
+
+Measured on this merged tree (main plus the unpack/rest bindings), both sides
+rebuilt:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=690, refuse-parser=16, same=166
+         positives: same=104 diverge=0 refused=440
+         negatives: same=62 diverge=0 refused=266
+         arm `this pattern`: 5 pos + 7 neg
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=687, refuse-parser=16, same=169
+         positives: same=105 diverge=0 refused=439
+         negatives: same=64 diverge=0 refused=264
+         arm `this pattern`: 3 pos + 5 neg
+```
+
+The implemented group is the struct pattern in a `let` binding
+(`checker_unpack.go`, StructPattern): each named field binds against its
+declared type, an unknown field is `E-UNPACK-FIELD` at the field, and a field
+omitted without `..` is `E-UNPACK-FIELD` at the pattern. Three fixtures moved
+from refused to agreeing - `test_unpack_struct`, `test_unpack_field` and
+`test_unpack_fields_omitted` - and `test_unpack_wildcard` moved one step
+deeper (`an assignment to a place this slice cannot resolve`). `diverge` is 0
+before and after.

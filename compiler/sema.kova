@@ -2049,6 +2049,21 @@ fn field_type(d: Decls, owner: String, field: &str) -> Vec[ast::Type] {
     return out
 }
 
+// struct_field_count is how many fields `owner` declares, the number an
+// omitted-field struct pattern is compared with.
+fn struct_field_count(d: Decls, owner: &str) -> i64 {
+    let mut n: i64 = 0
+    let mut i: i64 = 0
+    while i < d.fowner.len() {
+        let o = d.fowner.get(i)
+        if same(o[0..byte_len(o)], owner) {
+            n = n + 1
+        }
+        i = i + 1
+    }
+    return n
+}
+
 // field_expr_ty resolves `recv.field`: the receiver's type decides the owner,
 // the declaration table answers whether that owner declares the field, and the
 // field's declared type is what the access has. Anything the slice cannot
@@ -6373,6 +6388,64 @@ fn bind_pattern(p: ast::Pattern, names: Scope, ty: Ty, d: Decls,
                 rn = rn + "]"
                 out = bind(out, n.rest_name,
                            ty_from_rendered(rn[0..byte_len(rn)]))
+            }
+            return out
+        }
+        ast::Pattern::StructPattern(n) => {
+            // `let Point { x, .. } = p` (pkg/sema/checker_unpack.go,
+            // StructPattern): each named field binds against its declared
+            // type, an unknown field is E-UNPACK-FIELD at the field, and a
+            // field omitted without `..` is E-UNPACK-FIELD at the pattern.
+            if n.path.len() != 1 {
+                refuse("a struct pattern for a module-qualified type")
+            }
+            let owner = n.path.get(0)
+            if decl_kind(d, owner[0..byte_len(owner)]) != dk_struct {
+                refuse("a struct pattern for a type this slice cannot resolve")
+            }
+            let bare = field_owner(ty)
+            if !same(bare[0..byte_len(bare)], owner[0..byte_len(owner)]) {
+                refuse("a struct pattern whose value is another type")
+            }
+            let mut out = names
+            let mut seen: Vec[String] = Vec::new[String]()
+            let mut i: i64 = 0
+            while i < n.fields.len() {
+                let f = n.fields.get(i)
+                let ft = field_type(d, owner, f.name[0..byte_len(f.name)])
+                if ft.len() != 1 {
+                    let mut m: String = "unknown field `"
+                    m = m + f.name
+                    m = m + "` in pattern for "
+                    m = m + owner
+                    emit(ast::EUnpackField, f.span_, m)
+                } else {
+                    if !str_in(seen, f.name[0..byte_len(f.name)]) {
+                        seen.push(f.name)
+                    }
+                    let fty = resolve_type(ft.get(0), new_generics(), d, 1)
+                    if f.is_shorthand {
+                        out = bind(out, f.name[0..byte_len(f.name)], fty)
+                    } else if f.sub.len() == 1 {
+                        out = bind_pattern(f.sub.get(0), out, fty, d, 0)
+                    } else {
+                        refuse("a struct pattern field without a pattern")
+                    }
+                }
+                i = i + 1
+            }
+            if !n.has_rest {
+                let total = struct_field_count(d, owner)
+                if (seen.len() as i64) != total {
+                    let mut m: String = "struct pattern binds "
+                    m = m + itoa_len(seen.len() as i64)
+                    m = m + " of "
+                    m = m + owner
+                    m = m + "'s "
+                    m = m + itoa_len(total)
+                    m = m + " field(s); write `..` to ignore the rest"
+                    emit(ast::EUnpackField, n.base.s, m)
+                }
             }
             return out
         }
