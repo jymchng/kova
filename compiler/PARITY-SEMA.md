@@ -72,10 +72,15 @@ d error E-TYPE-027 14:5-14:9@649-653 "recursive struct `Node` has infinite size 
 ## The diagnostics the analyzer can emit
 
 The slice in `compiler/sema.kova` is a slice, so the honest way to read the
-numbers below is to know exactly which rules it carries. Ten of the twenty-five
-codes the file names, each message copied from the stage-0 rule that produces it
-rather than invented - the other fifteen, the six `match` reports among them, are
-listed in the count section below:
+numbers below is to know exactly which rules it carries. Eleven of the
+twenty-six codes the file names, each message copied from the stage-0 rule that
+produces it rather than invented - the other fifteen, the six `match` reports
+among them, are listed in the count section below:
+
+numbers below is to know exactly which rules it carries. Twelve of the
+twenty-seven codes the file names, each message copied from the stage-0 rule
+that produces it rather than invented - the other fifteen, the six `match`
+reports among them, are listed in the count section below:
 
 | code | stage-0 rule it reproduces | emitted at |
 | --- | --- | --- |
@@ -89,6 +94,10 @@ listed in the count section below:
 | `E-TYPE-001` | `checkIntLitFits` (`pkg/sema/checker_exprs.go`): an integer literal a declared type cannot represent - `integer literal 300 does not fit in u8` | the literal |
 | `E-TYPE-015` | `checkDeclaredReturn` (same file): a value a declared return type cannot accept - `cannot return &str from a function declared to return i32` | the `return` statement, or the trailing expression |
 | `E-CTOR-002` | `checkBuiltinCtor` (`pkg/sema/checker_ctors.go`): a prelude variant constructor called with no payload argument, so there is nothing to infer its generic parameters from - "cannot infer type arguments for `Ok()`: ..." | the call |
+| `E-GENERIC-ARITY` | monomorphization (`pkg/sema/generics.go`): a turbofish naming a different number of arguments than the declaration has generic parameters - "generic function `id` expects 1 type argument(s), got 2" | the call |
+
+| `E-TYPE-020` | `checkForRange` (`pkg/sema/checker_exprs.go`): a `for` range whose bounds are not both integers - "for loop range bounds must be integers, but they have types i32 and &str" | the range expression |
+| `E-TYPE-004` | the same place: a `for` range whose pattern is not a single loop variable - "a for loop over a range binds a single loop variable, e.g. `for i in 0..n`" | the pattern |
 
 One of the two boundaries is a rule now, and it was a silent accept before: a
 `use` declaration used to be skipped, so a program naming a module that is not
@@ -108,6 +117,10 @@ exists because stopping at the module prefix was this rule's last silent accept.
 `pkg/harness/sema_use_tree_test.go` pins that rule, and
 `tests/integration/test_module_import_unknown_item.kova` pins it against stage-0's
 own `E-USE-UNRESOLVED`.
+
+What stays a refusal is every import the standard library alone cannot settle: a
+path not rooted at `std` (a sibling module, `crate`, `self`, `super`, `nova` need
+the project loader), a bare `use
 
 What stays a refusal is every import this slice cannot settle: a
 path rooted at neither `std` nor `nova` (`crate`, `self`, `super` and a
@@ -207,6 +220,13 @@ tree at `same=64, refuse-analyzer=784`. The 62 here and the 64 there are the
 same kind of number at two trees, not a contradiction: the doc's blocks are
 measurements, and other arms landed between them.
 
+The container-constructor landing ("The container constructor, and the `const`
+it lets report") is measured on `96be078`: `same=125` -> `same=128`,
+`refuse-analyzer` 730 -> 727, `refuse-parser` stays 17, `diverge` stays 0. The
+three that became byte-identical are `test_const_vec_not_constant.kova` (whose
+`E-CONST-007` line is now reproduced) and the two
+`test_const_private_short_name_other_module` fixtures.
+
 The index subscript is the next landing, measured at `8041734` with
 `scripts/sema-corpus.py` before and after:
 
@@ -252,6 +272,122 @@ container one stays refused by name, and two more
 (`test_const_private_short_name_other_module/{m,main}.kova`) agree because a
 `const` now binds its name for the items below it.
 
+The module-path call landing ("A call through a module path") is measured on
+`96be078`: `same=125` -> `same=128`, `refuse-analyzer` 730 -> 727,
+`refuse-parser` stays 17, `diverge` stays 0. The `a call through a qualified
+name or a type-argument list` arm goes from 76 (60 pos, 16 neg) to 54 (40 pos,
+14 neg); the three fixtures that became byte-identical are
+`tests/integration/nova_basic/main.kova`, `nova_nested/main.kova` and
+`user_nested_mod/main.kova`.
+
+The prelude-constructor landing ("A prelude constructor with an explicit
+type-argument list") is measured on `96be078`: the call arm goes 76 -> 61 while
+`same` stays 125, `refuse-analyzer` 730, `refuse-parser` 17 and `diverge` 0. The
+reason `same` does not move is measured in that section: every fixture that left
+the arm meets another named refusal.
+
+The builtin-result landing ("A builtin call's result type") is measured on
+`96be078`: `same` 125 -> 129, `refuse-analyzer` 730 -> 726, `refuse-parser`
+stays 17, `diverge` stays 0. The `a return value whose type the slice cannot
+see` arm goes from 53 (41 pos, 12 neg) to 42 (33 pos, 9 neg). Five fixtures
+become byte-identical and one (`test_gc_stress.kova`) moves from `same` to
+refused, because a mixed-signedness assignment is now refused instead of
+silently accepted -- the section records why.
+
+The turbofish call is the next landing, measured at `96be078` with
+
+The `Self` struct literal is the next landing, measured at `96be078` with
+
+The range `for` loop is the next landing, measured at `96be078` with
+`scripts/sema-corpus.py` before and after:
+
+```
+same=125 diverge=0 refuse-analyzer=730 refuse-parser=17
+same=128 diverge=0 refuse-analyzer=727 refuse-parser=17
+```
+
+A generic function is now analysed with its type parameters in scope (`T`
+resolves to a type name it carries), and a call written `f[T](x)` on one this
+file declares checks the explicit type-argument count against the declaration
+(`E-GENERIC-ARITY`, stage-0's own message) and then compares the arguments
+against the substituted parameters. A comptime/const parameter, a bound or a
+default still refuses at the declaration, and a call that would need type
+*inference* (`identity(42)`) refuses rather than compare an argument with an
+unsubstituted name. Three fixtures became byte-identical
+(`test_turbofish.kova`, `test_generic_arity_too_few.kova`,
+`test_generic_arity_too_many.kova`); the `a generic function` arm went from 9
+fixtures to 0, and the `a call through a qualified name or a type-argument list`
+arm from 76 to 28 (the rest now refuse with a more specific reason, such as `a
+call through a qualified name with a type-argument list` or `a type-argument
+list on a name that is not a function`), with no new divergence. The
+whole-corpus test prints:
+
+```
+whole-corpus MODE sema: 128 of 872 fixtures byte-identical to stage-0,
+0 permitted to differ, 727 refused by the analyzer, 17 refused by the parser,
+3m51.39s; every listed name still diverges
+```
+
+same=125 diverge=0 refuse-analyzer=730 refuse-parser=17
+```
+
+The totals do not move, and that is a measured result rather than a missing
+measurement. `Self` now resolves to the impl's target type, both in type
+position and as the path of a struct literal, so the `a `Self` struct literal`
+arm is empty - but each of its three fixtures refuses on the next construct.
+`test_self_literal_outside_impl.kova` now says `a `Self` struct literal outside
+an `impl``, and the two positive fixtures (`test_self_struct_literal.kova`,
+`test_zero_sized_return.kova`) stop at `a return value whose type the slice
+cannot see`: a method's `-> Self` return is a declared type this slice cannot
+express on its return boundary, and the struct literal it returns has no type
+here either. No fixture became byte-identical and none diverged, which is why
+the classification line is the same on both sides.
+
+The `Self` *return* boundary is the next landing: a declared `-> Self` inside an
+impl now carries the owner type, so the returned value is compared with it (a
+`Self { .. }` literal and a `let t: Self` binding both have that type), and
+`Self` outside an impl refuses by name. Measured at `96be078` with
+`scripts/sema-corpus.py` before and after:
+
+```
+same=125 diverge=0 refuse-analyzer=730 refuse-parser=17
+same=125 diverge=0 refuse-analyzer=730 refuse-parser=17
+```
+
+The totals do not move again, and the reason is the same kind of measurement:
+the three fixtures that used to stop at a `Self` literal now stop at the next
+construct - a generic `impl` block (`test_self_struct_literal.kova`), a call
+through a qualified name, `Self::make()` (`test_self_assoc_path.kova`), and a
+declared struct return type this slice cannot resolve
+(`test_zero_sized_return.kova`) - so no fixture became byte-identical and none
+diverged. The whole-corpus test prints:
+
+```
+whole-corpus MODE sema: 125 of 872 fixtures byte-identical to stage-0,
+0 permitted to differ, 730 refused by the analyzer, 17 refused by the parser,
+3m54.318s; every listed name still diverges
+
+same=126 diverge=0 refuse-analyzer=729 refuse-parser=17
+```
+
+`for i in 0..n` is modelled for the part this slice can decide
+(`checkForRange`): both bounds are walked and must have the same integer type,
+which is the loop variable's type inside the body's scope; non-integer bounds are
+stage-0's `E-TYPE-020` naming both types, a pattern that is not one name is
+`E-TYPE-004`, and a step, a non-range iterable or two different integer widths
+refuse by name. The `a `for` loop` arm held 10 fixtures; it is empty now.
+`test_for_range_bad_bound.kova` is the one fixture that became byte-identical -
+it is the `E-TYPE-020` diagnostic, with the same code, span and text - while the
+others refuse on a construct this slice does not model (`continue` in the loop
+body, a range step, an iterable that is not a range, an array literal), and none
+diverged. The whole-corpus test prints:
+
+```
+whole-corpus MODE sema: 126 of 872 fixtures byte-identical to stage-0,
+0 permitted to differ, 729 refused by the analyzer, 17 refused by the parser,
+3m46.908s; every listed name still diverges
+```
+
 (The corpus was 870 files for every measurement before `fbd1f9c`; the two
 fixtures that commit added, `test_rc_element_read_copy.kova` and
 `test_rc_vec_pop_transfer.kova`, are the difference, and both are refused by the
@@ -278,19 +414,26 @@ reason it does not.
 So the analyzer covers name resolution, the literal and builtin shape rules, the
 string-operand operator rules (`E-TYPE-007/009/010/012`), the compound
 assignment rule (`E-TYPE-044`), the constructor's ambiguity rule (`E-CTOR-002`),
-the index subscript's operand rules (`E-CALL-077`, `E-CALL-091`)
-and the declared-return-type boundary
-(`E-TYPE-001`, `E-TYPE-015`) - eighteen of the twenty-five codes catalogued in
+the index subscript's operand rules (`E-CALL-077`, `E-CALL-091`), the turbofish
+call rule (`E-GENERIC-ARITY`) and the declared-return-type boundary
+(`E-TYPE-001`, `E-TYPE-015`) - nineteen of the twenty-six codes catalogued in
 the count section below, the other seven arriving with the `match` rules under
-"Measured: `match` arms, guards and patterns" - for the slice those 71
-non-refused fixtures use, and refuses the
-rest rather than printing an empty `@DIAG` body it did not earn: 778 files hit a
+"Measured: `match` arms, guards and patterns" - for the slice those 128
+non-refused fixtures use, and refuses the rest rather than printing an empty
+`@DIAG` body it did not earn: 727 files hit a construct
+`compiler/sema.kova` does not model, and 17 are outside the Kova *parser*
+(`compiler/PARITY.md`) and never reach semantic analysis at all. Both refusals are exit 2 with no block on
 
-"Measured: `match` arms, guards and patterns" - for the slice those 73
+the index subscript's operand rules (`E-CALL-077`, `E-CALL-091`), the range
+`for` loop's bounds and pattern rules (`E-TYPE-020`, `E-TYPE-004`)
+and the declared-return-type boundary
+(`E-TYPE-001`, `E-TYPE-015`) - twenty of the twenty-seven codes catalogued in
+the count section below, the other seven arriving with the `match` rules under
+"Measured: `match` arms, guards and patterns" - for the slice those 126
 non-refused fixtures use, and refuses the
-rest rather than printing an empty `@DIAG` body it did not earn: 776 files hit a
+rest rather than printing an empty `@DIAG` body it did not earn: 729 files hit a
 construct `compiler/sema.kova`
-does not model, and 23 are outside the Kova *parser* (`compiler/PARITY.md`) and
+does not model, and 17 are outside the Kova *parser* (`compiler/PARITY.md`) and
 never reach semantic analysis at all. Both refusals are exit 2 with no block on
 stdout, and the test fails if the message stops naming one of the two contract
 documents.
@@ -528,12 +671,17 @@ cannot be checked:
   `pkg/diagnostics/registryEntries`; every one of the 160 is a registered code,
   checked as a set difference rather than by eye, so 190 registered codes are
   never produced by this corpus.
-* **the analyzer: 25 codes**, the `ast::E...`/`ast::W...` constants
+* **the analyzer: 26 codes**, the `ast::E...`/`ast::W...` constants
+
+* **the analyzer: 27 codes**, the `ast::E...`/`ast::W...` constants
   `compiler/sema.kova` names: `E-CALL-077/091/092/112/114`,
-  `E-CTOR-002`,
+  `E-CTOR-002`, `E-GENERIC-ARITY`,
   `E-MATCH-001/002/003/004`,
   `E-TYPE-001/007/009/010/012/014/015/027/035/037/043/044`,
-  `W-LET-EXHAUST`, `W-MATCH-001`, `W-MATCH-002`. Twenty-one are arguments to
+  `W-LET-EXHAUST`, `W-MATCH-001`, `W-MATCH-002`. Twenty-two are arguments to
+
+  `E-TYPE-001/004/007/009/010/012/014/015/020/027/035/037/043/044`,
+  `W-LET-EXHAUST`, `W-MATCH-001`, `W-MATCH-002`. Twenty-three are arguments to
   `emit` and three to `emit_warn` (`W-LET-EXHAUST` is the third: a dead arm is
   dead code, and rejecting the program would break a defensive trailing `_`, so
   the severity word is what tells the two apart). The last one, `E-TYPE-001`, is
@@ -993,6 +1141,229 @@ it, which is what makes the two private-name fixtures agree.
 | `diverge` | 0 | 0 |
 | `refuse-analyzer` | 781 | 777 |
 | `refuse-parser` | 17 | 17 |
+
+### The container constructor, and the `const` it lets report (measured)
+
+A prelude container's constructor -- `Vec::new[i32]()`, and the same shape for
+`Set` and `HashMap` -- was refused as `a call through a qualified name or a
+type-argument list`, because the turbofish made `qualified_member` decline the
+path. `container_new_shape` now recognises it (a two-segment path
+`C::new`, the container's own number of type arguments -- one for `Vec`/`Set`,
+two for `HashMap` -- and no value arguments), `walk_call` walks its (empty)
+argument list, and `call_ty` answers its result type as the resolved container
+spelling (`Vec<i32>`).
+
+That is what lets the `const` rule report rather than refuse: for
+`const V: Vec<i32> = Vec::new[i32]()` the declared type owns heap storage and
+the initializer is a call the slice has now decided, so `check_const` prints
+stage-0's own line:
+
+```
+d error E-CONST-007 8:38-10:1@489-493 "constant V of type `Vec<i32>` cannot be a compile-time constant: the type owns heap storage that is allocated at run time; build it at run time instead"
+```
+
+Any other initializer of a heap-owning container is refused by name
+(`a `const` of a container whose initialiser this slice cannot decide`), and a
+`const` now binds its name for the items below it, so the fixture's `V.len()`
+resolves through the method-call rule.
+
+Measured with both sides rebuilt from the tree, over the 872 fixtures:
+
+| | before | after |
+| --- | --- | --- |
+
+### A call through a module path (measured)
+
+`walk_call` refused every callee that was not a single-segment path once the
+std/builtin `qualified_member` check declined it, so `m::f(x)` for a module of
+the crate was `a call through a qualified name or a type-argument list`.
+`module_of_path` -- the loader's own rule, already used to resolve a
+qualified type -- finds the module's file beside the current one, and
+`walk_module_call` looks the member up in that module's declarations, resolves
+its parameter types in the module's own scope, checks the arity and compares
+each argument with its parameter. It refuses by name when the member does not
+exist, is private, is generic, has a `self` parameter, or when an argument's
+type cannot be compared: each of those is a stage-0 diagnostic this slice does
+not spell exactly. A call into an inline module (items in the AST, no file on
+disk) refuses as `a call into a module with no file of its own`.
+
+| | before | after |
+| --- | --- | --- |
+| the call arm | 76 (60 pos, 16 neg) | 54 (40 pos, 14 neg) |
+| `same` | 125 | 128 |
+| `diverge` | 0 | 0 |
+| `refuse-analyzer` | 730 | 727 |
+| `refuse-parser` | 17 | 17 |
+| `a `const` whose declared type allocates` arm | 3 | 2 |
+
+
+The arm still holds the prelude constructors with an explicit type-argument
+list (`Ok[i32, String](42)`, `Some[i32](7)`), type-qualified calls (`T::f(x)`),
+generic `f[T](x)` and inline-module members -- each a separate rule, and the
+next slice is whichever of them the histogram names.
+
+### A prelude constructor with an explicit type-argument list (measured)
+
+`walk_call` refused `Ok[i32, String](42)`, `Some[i32](7)`, `None[i32]` and
+`Err[i32, String]("bad")` as `a call through a qualified name or a
+type-argument list`, because the turbofish made the callee not a single-segment
+path. It now recognises a prelude constructor with an explicit list: each type
+argument is resolved with `resolve_type`, the count is checked against the
+constructor's own (two for `Ok`/`Err`, one for `Some`/`None`), and the payload
+goes through the existing `ctor_call` checks. The parser records the type
+arguments in `turbofish_args` as well, so that list is accepted when every entry
+is a type. A wrong count refuses (`a constructor with the wrong number of type
+arguments`) -- stage-0's E-CTOR-003 message and span are not spelled yet -- and
+so do a payload-type mismatch (E-CTOR-005) and an unknown type argument
+(E-TYPE-039).
+
+| | before | after |
+| --- | --- | --- |
+| the call arm | 76 (60 pos, 16 neg) | 61 (53 pos, 8 neg) |
+| `same` | 125 | 125 |
+| `diverge` | 0 | 0 |
+| `refuse-analyzer` | 730 | 730 |
+| `refuse-parser` | 17 | 17 |
+
+`same` does not increase, and the reason is measured: all 15 fixtures that left
+the arm meet another named refusal -- a return value whose type the slice cannot
+see (6), a constructor arity it refuses (4), an annotated binding whose
+initialiser type it cannot see (2), a type name it cannot resolve (2), and a
+qualified name (1). Each of those is a separate rule; the prelude constructor is
+no longer what gates them.
+
+### A builtin call's result type (measured)
+
+`cmd/semagen` wrote the name tables but no types, so `let xs = str_split(s,
+',')` or `return arg(i)` bound an unknown and every later rule refused with `a
+return value whose type the slice cannot see`. The generator now also writes
+the result of a call when the answer is static in the source it already reads:
+
+* `std_result`: each std `pub fn`'s declared return type, rendered by
+  `renderType` (primitives, `Vec<T>`-style arguments, `&T`/`*T`, tuples).
+* `builtin_result`: the `Ty:` field of each builtin dispatch arm, when every
+  return in the arm agrees and it is a static `c.prog.Types.X` or
+  `c.prog.Types.makeX(...)` (`I32`, `String`, `makeVec(c.prog.Types.Unit)`).
+
+An arm whose answer depends on its arguments (`recv.Type().Elem`, `spec.RetType`)
+is absent: that is the genuinely generic case, and `Vec::get` keeps refusing by
+name. `call_ty` returns the rendered type through `ty_of_rendered`, which is
+the same classification `resolve_type` makes from the AST.
+
+Two more rules were needed to keep the corpus at zero divergences once those
+types were known: a plain assignment to a typed binding is checked with
+`assign_verdict` (emitting `E-TYPE-014`), and a mixed-width integer pair in a
+binary expression promotes to the wider type. A pair of *different
+signedness* refuses instead of being reported, because stage-0 decides it
+through expected-type checking, which this slice does not model.
+
+| | before | after |
+| --- | --- | --- |
+| the `a return value whose type the slice cannot see` arm | 53 (41 pos, 12 neg) | 42 (33 pos, 9 neg) |
+| `same` | 125 | 129 |
+| `diverge` | 0 | 0 |
+| `refuse-analyzer` | 730 | 726 |
+| `refuse-parser` | 17 | 17 |
+
+### An annotated `let` whose initialiser is a known call (measured)
+
+`let x: T = v` resolves T and applies stage-0's assignment rule to v
+(`check_let_type`), and the rule that was missing was v's type: a call bound an
+unknown unless its callee was a function declared in the same file, so the arm
+`an annotated binding whose initialiser type the slice cannot see` held every
+annotated binding initialised by a std function, a builtin or a constructor.
+With the generated result tables above, `call_ty` answers the first two, and the
+annotation is checked for them exactly as for a declared function:
+`let x: i32 = len("abc")` now reports stage-0's `E-TYPE-014 cannot assign usize
+to i32` at the whole binding instead of refusing. An initialiser whose type is
+still unknown - a constructor call, whose result needs inference - keeps the
+named refusal, so the arm stays honest rather than shrinking to a guess.
+
+Measured with `scripts/sema-corpus.py`, both sides rebuilt, on top of the
+builtin-result landing:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=730, refuse-parser=17, same=125
+         positives: same=80 diverge=0 refused=464
+         negatives: same=45 diverge=0 refused=283
+         arm `an annotated binding whose initialiser type the slice cannot see`: 16 (4 pos, 12 neg)
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=726, refuse-parser=17, same=129
+         positives: same=82 diverge=0 refused=462
+         negatives: same=47 diverge=0 refused=281
+         arm `an annotated binding whose initialiser type the slice cannot see`: 13 (2 pos, 11 neg)
+```
+
+The two `test_annotated_int_expr_literal_operand_mismatch` fixtures are the two
+that become byte-identical: `let v: u8 = 1 + y` with a real `i64` sibling now
+reports the same `E-TYPE-014` stage-0 does, in both operand orders. Three more
+leave the arm for a different refusal (`test_assign_through_deref`,
+`test_compound_assign_deref` at `an assignment to a place other than a name`;
+`test_int_lit_narrow_sibling_order` at `a folded constant whose declared type it
+does not fit`), and two enter it (`test_annotated_int_expr_literal_operand`, at
+its annotated array literal, and `test_indirect_call_arg_mismatch`, at a closure
+initialiser) because the rule in front of them now resolves.
+
+The thirteen left are behind constructs other cards own rather than this arm:
+ten are `match`/`if let` rules (`E-MATCH-*`, `W-MATCH-001`, `W-LET-EXHAUST`,
+`E-TYPE-035` after an `if let`), one is the `f16` float-literal suffix, one an
+annotated array literal, and one a closure initialiser.
+
+`pkg/harness/sema_annotated_let_test.go` pins the outcomes: a declared
+call that agrees, the declared-call mismatch, the builtin-call mismatch
+(`len` -> usize against an `i32` annotation), `Some(v)`'s payload type (accepted
+at `Option<i32>`, reported as `cannot assign Option<i32> to i32` at a scalar
+annotation), the `Option<i64>` case that needs stage-0's expected-type
+inference (refused), and the `Ok` constructor refusal held to exit 2 naming this
+document with no block printed.
+
+### The annotated-binding arm, fixture by fixture (measured)
+
+The arm `an annotated binding whose initialiser type the slice cannot see`
+still held 13 fixtures after the call-result landing (2 accepted by stage-0, 11
+rejected). Each one stops for a reason that was recorded nowhere, so this table
+names them, grouped by the initialiser's shape:
+
+| shape | count | fixtures | why the type is unknown |
+| --- | --- | --- | --- |
+| prelude constructor call | 10 | `program3_missing_option`, `program3_unreachable_arm`, `test_exhaustive_missing_option`, `test_exhaustive_option_result`, `test_exhaustive_unreachable_after_wildcard`, `test_if_let_binding_scope`, `test_if_let_else_unreachable`, `test_if_let_guard_not_bool` (`Some`); `program3_missing_result`, `test_exhaustive_missing_result` (`Ok`) | `call_ty` had no result for `Some`/`Ok`/`Err`/`None`: `Some(v)` is `Option<T>`, while `Ok`/`Err`/`None` leave one parameter to stage-0's expected-type inference |
+| closure literal | 1 | `test_indirect_call_arg_mismatch` | `ty_of_expr` has no `ClosureExpr` arm: a closure's type is built only for an unannotated `let` (`bind_closure`) |
+| array literal | 1 | `test_annotated_int_expr_literal_operand` | `ty_of_expr` has no `ArrayLit` arm |
+| float literal with an unknown suffix | 1 | `test_float_literal_suffix_f16` | `f16` is not a known float suffix, so the literal is untyped (stage-0 types it `f64` and reports `E-TYPE-043` at it) |
+
+The largest group is the constructor call, and `Some(v)` is the half whose
+result the payload alone determines: `call_ty` now takes `Decls` and answers it
+as `Option<T>` when the payload's type is known. `Ok`, `Err` and `None` stay
+unknown on purpose - their missing parameter comes from the annotation, and
+guessing it would be the expected-type inference this slice refuses everywhere
+else - so the two `Ok` fixtures stay in the arm.
+
+Measured with `scripts/sema-corpus.py`, both sides rebuilt:
+
+```
+before   classification: refuse-analyzer=726, refuse-parser=17, same=129
+         arm `an annotated binding whose initialiser type the slice cannot see`: 13 (2 pos, 11 neg)
+after    classification: refuse-analyzer=726, refuse-parser=17, same=129
+         arm `an annotated binding whose initialiser type the slice cannot see`: 5 (1 pos, 4 neg)
+```
+
+`diverge` stays 0 and `same` does not move, and the reason is recorded per
+group rather than rounded up:
+
+* **constructor** (implemented): the eight `Some` fixtures stop at the next
+  construct, not at this arm - five at `a match on an `Option` or `Result`
+  subject` and three at `a `match` statement` - both refusals this slice already
+  owns, so none becomes byte-identical. The arm is what shrank: 13 -> 5.
+* **closure**: one fixture, and it is the only group where `same` could rise by
+  one (the file's remaining diagnostic is an `E-CALL-112` the slice already
+  models), but it is the smallest group and is not implemented here.
+* **array literal**: `same` cannot rise until an array literal has a type, and
+  the fixture also carries discarded `E-TYPE-014`s from the annotated binary
+  expressions before it.
+* **float literal with an unknown suffix**: `same` cannot rise until the `f16`
+  annotation is a type the comparison can resolve; the literal's own
+  `E-TYPE-043` is modelled, but the `let` refuses before the block is printed.
 
 ### The prelude constructors: one rule modelled, the rest refused
 
@@ -1474,6 +1845,101 @@ Two fixtures now agree with stage-0 byte for byte: the accepted
 ```
 
 `same` does not rise, and the measurement says why: the three accepted fixtures go on to a `struct literal` or a `field access` used as a value (`p.x + 1`, `a.x` in an f-string), which are other arms, and the rejected one reaches a tuple target this slice cannot resolve instead of stage-0's E-TYPE-001. `diverge` stays 0. `pkg/harness/sema_assign_place_test.go` pins a field store through `&mut`, an element store through a mutable slice and a raw-pointer store, plus the by-name refusal of a field store on a scalar.
+
+### Measured: type arguments in type position
+
+`T[i32]` on a type this file declares was one refusal. The declaration table now records each declared type's type-parameter count (`gcount`, beside `names`/`kinds`, filled from a generic struct's own parameters), and `resolve_type` resolves every argument of the list - so a bad argument is reported on its own - before checking the count against it. A right count resolves to the declared type's plain name, which is what stage-0 prints: it monomorphizes the type but renders it by its declaration path (`Pair`, not `Pair<i32>`). A wrong count refuses by name (`a type argument list of the wrong length`); stage-0 is silent about too many arguments and reports a missing one as E-TYPE-025 at a zero span, which this slice declines to print.
+
+### Measured: an `impl` target with type arguments
+
+`walk_impl` resolved its target with an empty generics list, so `impl
+Pair[i32, i64]` had nowhere to put its arguments and `impl Pair[T, U]` did not
+even have `T`/`U` in scope - the target refused at the type-argument list. The
+target's bare name arguments are now the impl's generics: they are in scope for
+the target and for every method signature, a written type argument (`i32`) is
+resolved as an ordinary type, and the list length is checked against the
+declaration's parameter count. A wrong count refuses by name
+(`a type argument list of the wrong length`); stage-0 reports a missing one as
+two E-TYPE-025 lines at a zero span, which this slice declines to print.
+
+Measured on the corpus, both sides rebuilt from the tree:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=730, refuse-parser=17, same=125
+         positives: same=80 diverge=0 refused=464
+         negatives: same=45 diverge=0 refused=283
+         arm `a type argument list on a declared type`: 5 (5 accepted)
+
+         arm `a type name that names no declaration in the file`: 31
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=730, refuse-parser=17, same=125
+         positives: same=80 diverge=0 refused=464
+         negatives: same=45 diverge=0 refused=283
+         arm `a type argument list on a declared type`: 1 (1 accepted)
+```
+
+`same` does not rise, and the measurement says why: the five fixtures are generic-heavy programs, and after the type-argument list four of them stop at `a type name that names no declaration in the file` - the `T`/`U` of an `impl Pair[T, U]` target are not in the analyzer's scope, and an imported type is not in the file's declaration table - while the fifth (`test_enum_payload_xmod_match_generic`, whose `Shape[i32]` comes from `use Shape`) still stops at this arm, because an imported type is not a declaration this file carries. Each would go on to a `match`, an f-string or a constructor call. `diverge` stays 0. `pkg/harness/sema_generic_type_args_test.go` pins the accepting shape and the by-name wrong-count refusal.
+
+         arm `a type argument list on a declared type`: 0
+         arm `a type name that names no declaration in the file`: 36
+```
+
+`same` does not rise: all five fixtures move to `a type name that names no
+declaration in the file`, which is the next construct this slice does not carry -
+a struct literal whose field type is the struct's own parameter `T`
+(`walk_struct_lit` resolves a field with an empty generics list), or an imported
+type that is not in this file's declaration table (`use Shape`, then
+`Shape[i32]`). Past that they would reach a `match`, an f-string or a
+constructor call. `diverge` stays 0.
+
+### Measured: a struct literal of a generic struct
+
+The struct-literal rule resolved every field type in the current module's empty parameter scope, so `Pair { first: t }` on `struct Pair[T, U]` read `first: T` as a type name nothing declared. A field's type is now read in the declaration's own parameter scope (`fgenerics`), the one the struct's fields were recorded with.
+
+A field whose declared type is the bare parameter `T` infers that parameter from its value, and a second field of the same `T` must agree: `Pair { first: 1, second: "x" }` is accepted with `T = i32` and `U = &str`, while `Same { a: 1, b: "x" }` refuses by name (`a struct literal field that contradicts an inferred type argument`). stage-0 reports that one as E-CALL-110 with the inferred field type, which this slice does not print. A field of a *composite* type mentioning a parameter (`Vec<T>`) is still compared as text and refuses when the value's type differs, and a missing field whose type mentions a parameter refuses rather than printing the parameter where stage-0 prints the instantiated type. The turbofish spelling `Pair[i32] { .. }` keeps its own refusal.
+
+Measured on the corpus, both sides rebuilt from the tree. The "before" is this branch's parent, which carries the `impl`-target slice of card #208:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=730, refuse-parser=17, same=125
+         positives: same=80 diverge=0 refused=464
+         negatives: same=45 diverge=0 refused=283
+         arm `a type name that names no declaration in the file`: 36
+         arm `a declared return type the slice cannot resolve`: 12
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=730, refuse-parser=17, same=125
+         positives: same=80 diverge=0 refused=464
+         negatives: same=45 diverge=0 refused=283
+         arm `a type name that names no declaration in the file`: 33
+         arm `a declared return type the slice cannot resolve`: 15
+```
+
+`same` does not rise, and the measurement says why: three of the five fixtures move to `a declared return type the slice cannot resolve` - their methods return `Pair[T, U]`, a declared generic type this slice's return boundary does not name - and the other two still stop at a type name outside the file's table (the turbofish struct literal, and the imported `Shape`). `diverge` stays 0. `pkg/harness/sema_generic_struct_lit_test.go` pins the inferred-field accept and the contradiction refusal.
+
+### Measured: a generic type in declared return position
+
+The declared-return boundary carries the written type, but a `NamedType` with arguments still collapsed to one scalar id through `ret_id`, so `fn make(..) -> Pair[T, U]` was `a declared return type the slice cannot resolve`. `return_named_ty` now resolves such an application: a builtin container through `resolve_type`, or a declared struct/enum whose argument count is checked against the declaration and whose ordinary arguments are resolved. An argument written as a bare name the file does not declare is an `impl`'s type parameter (a generic function is refused), so it is counted but skipped - the return boundary has no generics list of its own.
+
+The returned value is then compared with the declaration's type (`check_named_return`): a scalar against a declared type reproduces stage-0's E-TYPE-015 with the declaration's own rendering (`cannot return i32 from a function declared to return Pair`), and a pair the slice has not measured refuses by name. A wrong argument count refuses by name too; stage-0 prints two E-TYPE-025 lines at a zero span.
+
+Measured on the corpus, both sides rebuilt from the tree:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=730, refuse-parser=17, same=125
+         positives: same=80 diverge=0 refused=464
+         negatives: same=45 diverge=0 refused=283
+         arm `a declared return type the slice cannot resolve`: 11 (8 accepted + 3 rejected)
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=730, refuse-parser=17, same=125
+         positives: same=80 diverge=0 refused=464
+         negatives: same=45 diverge=0 refused=283
+         arm `a declared return type the slice cannot resolve`: 8 (5 accepted + 3 rejected)
+```
+
+`same` does not rise: the three fixtures that move (the generic-struct method pair) stop at `a type name that names no declaration in the file`, which is the next construct this slice does not carry - a type argument in a turbofish call and a struct field of the struct's own parameter. The other eight in the arm are qualified types from another module and associated paths, which this slice does not resolve at the boundary either. `diverge` stays 0. `pkg/harness/sema_generic_return_test.go` pins the two accepting shapes, the exact E-TYPE-015 line and the by-name count refusal.
 
 ### The item half of a `use` path
 
@@ -2918,3 +3384,425 @@ move: five of the seven iterate a range (`a range expression`) and two iterate a
 
 `pkg/harness/sema_for_test.go` pins the accepting program and the two refusals
 that replaced the statement arm.
+
+### A call to a generic function: inference from the argument types (measured)
+
+`walk_fn` refused every generic function (`a generic function`, 9 fixtures) and
+`collect_fns` resolved parameters with an empty generic list, so a parameter
+written as `T` refused one step earlier (`a type name that names no declaration
+in the file`, 31 fixtures). Both are modelled now:
+
+- a function's type parameters are checked and recorded (`fn_generic_names`:
+  bounds, defaults, comptime, infer-only and variadic parameters each keep a
+  named refusal), and each is bound in the body's scope as an opaque named type,
+  so `x: T` resolves to `T`;
+- a return type that mentions a parameter is bound as `#ret` - a name no source
+  identifier can spell, the same idiom the closure bindings use - and
+  `check_return_value` accepts only a value of exactly that type, refusing
+  anything else instead of printing a message with an unsubstituted `T`;
+- a call to a generic function infers each parameter written as a bare `T` from
+  the argument's type, refuses when one parameter receives two different types,
+  and refuses when a parameter is not determined at all. It then substitutes
+  into the parameter and return types, so arity, assignability and the call's
+  value type are checked as for a plain function;
+- an explicit turbofish (`id[i32](1)`) still refuses, as `a call through a
+  qualified name or a type-argument list`.
+
+Inference is exact-match on purpose. stage-0's `unifyTypes` binds a
+`TypeTypeParam` only where the parameter *is* that parameter (it descends into
+references, pointers, arrays, slices, tuples, struct fields and function types,
+but not into `Vec`/`Option`/`Result`). A parameter nested in `Vec[T]` therefore
+refuses here (`a generic argument this slice cannot infer`) rather than being
+inferred: stage-0's own inference does not descend into `Vec` either, but it
+would for `&T`, where refusing is the honest answer instead of printing an
+E-CALL-080 stage-0 would not print.
+
+Measured with both sides rebuilt:
+
+### A `use` glob
+
+The goal asked for glob *expansion* - "every public item of the module is
+bound". The tree does not do that: `pkg/sema/use_tree.go`'s `bindUse` reports
+`E-USE-GLOB` and binds nothing (`prds/p2-01`: "glob imports are not enabled in
+this version"), and `tests/integration/use_tree_glob` is a negative fixture.
+Expanding the glob would be a silent accept of a program stage-0 rejects, which
+this contract forbids, so the analyzer reproduces stage-0's line instead - for
+the corpus fixture and for a standalone `use std::io::*;`, byte for byte:
+
+```
+@@FILE tests/integration/use_tree_glob/main.kova
+@DIAG
+d error E-USE-GLOB 3:5-3:10@16-21 "glob import `utils::*` is not enabled; name the imported items explicitly"
+@@END
+```
+
+The message names the member as written (no inherited group prefix) and the
+span is the use path's, both read from `bindUse` rather than invented.
+
+After a glob stage-0 binds nothing, but its checker still resolves some names
+through a nova-wide short-name fallback this slice does not model. A name that
+appears after a rejected glob is therefore refused (`a name after a rejected
+`use` glob`) rather than answered - a wrong answer there would be a divergence
+dressed as a rule.
+
+Measured, both sides rebuilt:
+
+### An `if` expression
+
+`if` in value position was a blanket refusal in `walk_expr`, and `ty_of_expr`
+had no arm for it at all, so a program as ordinary as
+`let x: i32 = if c { 1 } else { 2 }` stopped at its first if.
+
+The slice now models it as the statement form plus a result type:
+
+* the condition is walked, and checked with stage-0's own rule: its type must
+  be `bool`, and a non-bool one is `E-TYPE-021` at the condition's span -
+  `if condition must be bool, got i32`. A condition whose type the slice
+  cannot see refuses rather than being assumed bool.
+* both branches are walked as blocks in their own scope (the `if` statement's
+  rule); `if_expr_ty` joins the branches' trailing values with stage-0's
+  arm-result join when both are one type this slice can render, and refuses
+  (`an `if` expression whose branch types the slice cannot join`) when the
+  join is not decidable - a mismatch is stage-0's `E-TYPE-023`, which this slice
+  does not reproduce.
+* an `else`-less `if` refuses by name (`an `if` expression without an `else``).
+  stage-0 types it as `()` and only rejects it where the value is consumed
+  (`cannot assign () to i32` for an annotated binding), but the slice cannot
+  tell a consumed value from a discarded one at the expression, and `()` is a
+  pair its assignment matrix accepts - so refusing is the only outcome that
+  cannot become a silent accept.
+
+Measured with `scripts/sema-corpus.py`, both sides rebuilt:
+
+### A macro function's signature: the meta types are in scope (measured)
+
+`collect_fns` resolved every parameter type with an empty scope, so a macro
+function's `input: DeriveInput` refused as `a type name that names no
+declaration in the file`.  Inside a macro function stage-0 has the compiler's
+meta types in scope (`pkg/meta/tokentree.go`: `TokenStream`, `Token`,
+`DeriveInput`, `DeriveField`, `DeriveVariant`, `MacroContext`), so they are
+threaded through the generic-name list - "a name in scope that is not a
+declaration of this file" - whenever the function carries a macro marker.
+
+**Which body is checked.** The card calls this "a macro body", but the two
+constructs are different: an `ast::Item::MacroDef`'s body is a token tree, not
+typed expressions (the section above records that stage-0 registers the macro
+and the analyzer never sees it), while the body stage-0 *does* check is the one
+of an attributed `@proc_macro`/`@derive_macro` function.  Walking that body
+needs the attribute rules first - this slice still refuses `an attributed
+function` - so this landing is the signature half: the meta types resolve, and
+the refusal is the attribute rather than a name that declares nothing.
+
+The six fixtures that move are the macro library files:
+`user_derive/macros.kova`, `user_derive_priv/macros.kova`,
+`user_derive_struct_xmod/macros.kova`, `user_derive_xmod/macros.kova`,
+`test_attr_macro.kova` and `test_attr_macro_pass.kova`, all accepted by stage-0
+and all still refused here at the attribute.  The classification is unchanged:
+
+### Container type arguments: `Ty` carries what `Vec[i32]` means
+
+`Ty` was a rendered name plus a class, so `Vec[i32]` was only the string
+`Vec<i32>`: a rule that needed the element type had to slice it back out of the
+name (the array/slice prefix tests) or give up (every container method). It now
+carries `args` (the rendered argument types) and `argcls` (their classes), and
+so does every binding in `Scope` - a `let` that dropped them would put every
+downstream rule back where it was.
+
+What reads them: `ty_deref`/`ty_indexable`/`index_ty` (an array or slice index
+is the element type, and a reference keeps its inner container's arguments),
+`is_container` with `method_result` (the simple Vec, Option, HashMap and Set
+methods stage-0 declares), and `resolve_type`, which fills them for a
+container, array, slice, reference, pointer and tuple.
+
+### The tuple return boundary: the written type, checked member by member
+
+The declared-return boundary carried one scalar id (`sn_ret_*`), so a tuple type
+in return position was `a declared return type the slice cannot resolve`, and
+every body behind it refused. The boundary now carries the written type
+(`Vec[ast::Type]`) instead of only its id: `ret_id` still decides the scalar
+cases exactly as before, and a tuple is compared member by member. A tuple
+literal is checked element-wise against the declared members with the same
+assignability matrix an annotation uses (a pair it has not measured refuses by
+name); any other value is compared as one type. A mismatch prints stage-0's
+`E-TYPE-015` with both whole tuple types rendered, e.g. `cannot return
+(bool, i32) from a function declared to return (i32, bool)`.
+
+Measured on the corpus, both sides rebuilt from this tree:
+
+### Tuple field access: `t.0` resolves to its member
+
+The expression walker refused `ast::Expr::TupleFieldExpr` outright, so a
+program that read a tuple member was never analysed past it - the arm held 5
+fixtures at `96be078` (1 stage-0 accepts, 4 rejects). The rule is stage-0's
+`TupleFieldExpr` case (`pkg/sema/checker_exprs.go`): dereference the receiver,
+answer the member for an index inside the tuple, and report `E-TYPE-028 tuple
+index out of range` or `E-TYPE-030 type X is not a tuple, so it has no field N`
+at the access itself.
+
+The tuple's members are read from its rendered type name - the only structure
+this slice carries for a tuple - by splitting at top-level commas with bracket
+depth, so a comma inside a nested type does not end a member, and
+`ty_from_rendered` gives a member back its class.
+
+Measured on the corpus, both sides rebuilt:
+
+### A struct literal through a `type` alias: not a struct (measured)
+
+The card that prompted this asked for a struct literal written through an alias
+to be checked against the struct's fields, on the assumption that an alias
+"names a type the analyzer already resolves in type position". Measured against
+stage-0, that holds for a `use`-imported name and **not** for a `type` alias:
+at a construction site stage-0's `lookupNamedType` returns the alias's own
+`NamedType`, whose kind is not a struct, so `type T = P; T { x: 1 }` reports
+
+```
+d error E-CALL-002 9:13-9:17@74-78 "T is not a struct"
+```
+
+and returns a unit literal without reading the fields - even though `P` is a
+struct and `T` is accepted everywhere a type is expected. `walk_struct_lit`
+now reproduces that line (at the literal's path span) instead of refusing the
+file, which would have been a smaller answer than the one stage-0 gives.
+
+The spelling the card names - `use m::Thing; let t = Thing { .. }` - is a
+different binding: the import resolves to the struct's own `NamedType`, so the
+literal *is* checked. It is reached only once sibling-module `use` paths
+resolve, which is card #189's rule and not in this branch; this slice still
+refuses at the `use` itself.
+
+Measured on the corpus, both sides rebuilt from the tree (the baseline in a
+detached worktree at the same commit):
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=730, refuse-parser=17, same=125
+         positives: same=80 diverge=0 refused=464
+         negatives: same=45 diverge=0 refused=283
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=728, refuse-parser=17, same=127
+         positives: same=82 diverge=0 refused=462
+         negatives: same=45 diverge=0 refused=283
+```
+
+The two new agreements are `tests/integration/test_generic_fn_basic.kova` and
+`tests/integration/test_generic_two_instances.kova`. The arms move as follows
+(before -> after): `a generic function` 9 -> 0, `a type name that names no
+declaration in the file` 31 -> 12, `a comptime generic parameter` 2 -> 14,
+`a where clause` 0 -> 4, `a generic parameter with a bound` 0 -> 3, `a call
+through a qualified name or a type-argument list` 76 -> 79, `a type argument
+list on a declared type` 5 -> 7, `a return value whose type the slice cannot
+see` 53 -> 54, `an `impl` block for a trait` 25 -> 26, `a call with a named
+argument` 10 -> 11, `a generic parameter with a default` 4 -> 5, and `an array
+length that is not an integer literal` 2 -> 0. `diverge` stays 0.
+
+`pkg/harness/sema_generic_fn_test.go` pins the three outcomes: `id(42)`,
+`id("s")` and `add(10, 20)` agreeing; `id[i32](1)` refused by the turbofish arm;
+and `each(v)` on `Vec[T]` refused by the inference arm.
+
+```
+whole-corpus MODE sema: 127 of 872 fixtures byte-identical to stage-0, 0
+permitted to differ, 728 refused by the analyzer, 17 refused by the parser,
+3m2.403s; every listed name still diverges
+ok  github.com/kova/kova-compiler/pkg/harness 194.398s
+```
+
+         arm `a `use` glob`: 1 neg
+
+         arm `a type name that names no declaration in the file`: 24 pos + 7 neg
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=730, refuse-parser=17, same=125
+         positives: same=80 diverge=0 refused=464
+         negatives: same=45 diverge=0 refused=283
+         arm `a `use` glob`: 0
+         arm `a name after a rejected `use` glob`: 1 neg
+```
+
+No fixture changes class, so `same` does not increase, and that is the reason
+recorded: the corpus's only glob is `use_tree_glob/main.kova`, which stage-0
+rejects, and whose body reads `add` from the globbed module through the
+fallback above - so the honest outcome is a refusal at that name, not an
+agreement. A program that uses a glob and then stays inside the slice does
+agree (the `std::io::*` probe above is exactly that, and
+`pkg/harness/sema_use_tree_test.go` pins it against stage-0).
+
+### A bare type name: resolved against std, refused when it names nothing (measured)
+
+`resolve_type` refused every bare type name the file did not itself declare
+(`a type name that names no declaration in the file`, 12 fixtures on this
+tree). The name now goes through the same kind of tables a function name does:
+
+- the standard library's public type surface, generated by `cmd/semagen` from
+  the std tree (`std_type_exists`: every public `struct`, `enum` and `type`
+  alias), and its traits in a *separate* table (`std_trait_exists`), because a
+  trait is not a type: a bare one refuses as `a trait name as a type`, exactly
+  as a file-declared trait already did;
+- the names a local `use` imports from a module of the file (`use
+  shapes::Shape;` records `Shape` when `shapes.kova` really declares it), which
+  is the module-tree half. The `use` itself is still resolved by the item walk,
+  and a non-std one is still refused there - the type resolves first, which is
+  what moves the refusal from the type to the import.
+
+**What the tree says about an unknown name.** The card asks for stage-0's
+E-TYPE-035, but stage-0 does not report E-TYPE-035 for a type: an unknown type
+is `E-TYPE-039` with the message `unknown type Nope (env depth=0)`, and the
+number of times it is printed depends on where the type is written (measured:
+twice for a parameter, a return type and a struct field, once for a `let`
+annotation; nothing at all inside a generic function that is never
+instantiated). Reproducing that byte for byte would need the duplication and
+the environment depth modelled, so this slice keeps refusing by name (`a type
+name that names nothing`) rather than printing an approximation of a
+diagnostic it does not model - the contract's rule for every other arm. The
+measured shapes are `tests/integration`-style probes recorded here:
+
+```
+fn f(x: Nope) -> i32        -> d error E-TYPE-039 1:9-1:13@8-12 "unknown type Nope (env depth=0)"
+                              (twice; the return type and a struct field are the same, a `let` annotation once)
+fn f[T](x: Nope) -> i32     -> (nothing: the generic function is never instantiated)
+fn conv(x: From)           -> d error E-TYPE-039 ... "unknown type From (env depth=0)"   (From is a trait, not a type)
+```
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=728, refuse-parser=17, same=127
+         positives: same=82 diverge=0 refused=462
+         negatives: same=45 diverge=0 refused=283
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=728, refuse-parser=17, same=127
+         positives: same=82 diverge=0 refused=462
+         negatives: same=45 diverge=0 refused=283
+```
+
+The arm goes 12 -> 10: two fixtures (`tests/acceptance/std_primitives.kova`
+and `tests/integration/test_primitives_roundtrip.kova`, both naming
+`Primitive`) advance past it to `a `match` statement`. The other ten are macro
+library files that name `TokenStream`/`DeriveInput`, the compiler's meta types:
+stage-0 rejects those as unknown outside a macro body (`unknown type
+TokenStream`), and accepts them inside one, where this slice does not check the
+body - so the honest answer stays a refusal, and `same` does not move.
+
+```
+whole-corpus MODE sema: 127 of 872 fixtures byte-identical to stage-0, 0
+permitted to differ, 728 refused by the analyzer, 17 refused by the parser,
+3m31.18s; every listed name still diverges
+ok  github.com/kova/kova-compiler/pkg/harness 224.782s
+```
+
+         arm `an `if` expression`: 3 pos, 2 neg
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=729, refuse-parser=17, same=126
+         positives: same=81 diverge=0 refused=463
+         negatives: same=45 diverge=0 refused=283
+         arm `an `if` expression`: 0
+         arm `an `if` expression whose branch types the slice cannot join`: 2
+         arm `an `if` expression without an `else``: 1
+```
+
+The 5 fixtures are accounted for: 1 becomes `same`
+(`tests/integration/test_if_value_int.kova`), 1 stops at an array literal, 2
+at the branch join (`test_if_value_literal_fit.kova`, where stage-0 reports the
+literal-fit `E-TYPE-001` at a branch literal, and
+`tests/acceptance/ergonomics_expression_control_flow/main.kova`), and 1 at the
+`else`-less rule (`test_if_value_no_else.kova`). Exactly one fixture changes
+class, in the direction the contract wants, and nothing moves to `diverge`.
+
+`pkg/harness/sema_if_expr_test.go` pins all three outcomes against stage-0: a
+plain value if prints the empty body, `if 1 { 2 } else { 3 }` prints stage-0's
+one `E-TYPE-021` line, and the `else`-less value if refuses naming the arm.
+
+         arm `a type name that names no declaration in the file`: 18 pos + 7 neg
+```
+
+`pkg/harness/sema_macro_body_test.go` pins it: a `@derive_macro` function taking
+a `DeriveInput` refuses at the attribute, never at the type name.
+
+### An associated call on a meta type: named, not folded into the qualified-call arm
+
+`TokenStream::new()` has a head that is neither a module nor a type the file
+declares, so it refused as the generic `a call through a qualified name or a
+type-argument list`.  The head is one of the compiler's meta types
+(pkg/meta/tokentree.go), whose associated functions are the macro builder API -
+rules this slice does not model - so the call now refuses as `an associated
+call on a meta type`, the specific arm instead of the generic one.
+
+The corpus does not move on this tree: the meta builder calls are inside macro
+function bodies, and walking those is the macro-function card (not in this
+tree), so no fixture reaches the arm yet.  The classification is unchanged and
+there is no divergence:
+
+```
+corpus=872 (stage-0 accepts 544, rejects 328)
+classification: refuse-analyzer=730, refuse-parser=17, same=125
+positives: same=80 diverge=0 refused=464
+negatives: same=45 diverge=0 refused=283
+arm `a call through a qualified name or a type-argument list`: 60 pos + 16 neg
+arm `an associated call on a meta type`: 0 (unreachable until a macro body is walked)
+```
+
+`pkg/harness/sema_assoc_meta_test.go` pins the refusal: a `TokenStream::new()`
+call is refused by the meta-type arm, with no block on stdout.
+
+### The self-sema ratchet (measured)
+
+The self-hosting milestone - the Kova analyzer checking its own source tree -
+had no measurement: each card advanced past one refusal and the distance lived
+only in a report.  `pkg/harness/sema_self_ratchet_test.go` measures it: the
+driver runs `MODE sema` over every `compiler/*.kova` source, one process per
+file (a refusal ends the process, so a batch could only report the first), and
+counts the files that complete with a block.
+
+Measured 2026-12-23 at `96be078`:
+
+```
+self-sema: 2 of 15 compiler sources complete (13 refused), 25.6s
+the first refusal is compiler/ast_selftest.kova: kfront: the analyzer does
+not cover a struct literal for a module-qualified type; see
+compiler/PARITY-SEMA.md
+```
+
+The floor is 2 (`semaSelfMinCompleted`), and it is a ratchet: raise it when a
+card makes another file complete, never lower it.  A completing file must also
+agree with stage-0 byte for byte - the test fails a file that now diverges, not
+just a count that fell - and the failure message names the first non-completing
+file and its refusal reason, so the next card is obvious.  The sweep is held to
+`semaParityBudget` (four minutes) and takes about half a minute today.
+
+         classification: refuse-analyzer=730, refuse-parser=17, same=125
+         positives: same=80 diverge=0 refused=464
+         negatives: same=45 diverge=0 refused=283
+```
+
+`diverge` stays 0, and the arm this card is about shrinks to nothing: `a method
+call this slice does not model` 3 pos -> 0 (the `a method call on a receiver
+whose type the slice cannot see` arm is unchanged). But **`same` does not
+increase**: every file that got past those calls meets another arm this slice
+does not model - `String::from_utf8`'s associated call
+(`test_runtime_strings_in_kova`), an array literal
+(`test_array_annotated_unsigned`, `test_call_arg_composite_array_mismatch`),
+the tuple return boundary (`ergonomics_unpacking`), and
+`HashMap::new[..]()`/`Set::new[..]()` in the two insert fixtures. Each of those
+is its own card's arm, so this landing is the structural half of the card and
+the `same` criterion waits on them.
+
+`diverge` is 0 before and after, and the `a declared return type the slice
+cannot resolve` arm falls from 9 pos to 5 pos (its 3 neg are unchanged). Four
+fixtures get past it - `test_tuple_nested_field` and `test_unit_in_aggregate`
+(now at `a tuple-field access`), `test_unpack_swap` (at `an assignment to a
+place other than a name`) and `test_unpack_tuple` (at `this pattern`) - and
+**`same` does not increase** because each of the four meets another arm this
+slice does not model. Each of those is its own card's arm, which is the
+recorded reason the count cannot move here.
+
+         positives: same=80 diverge=0 refused=464
+         negatives: same=47 diverge=0 refused=281
+```
+
+The `a tuple-field access` arm goes 5 -> 0. Two fixtures agree -
+`test_tuple_field_non_tuple` and `test_tuple_nested_field_range` - and the
+other three move one step deeper: `test_tuple_ref_field` and
+`test_tuple_ref_field_out_of_range` stop at `a reference expression`, and
+`test_call_arg_composite_tuple_mismatch` at `a call argument this slice has not
+measured`. `diverge` is 0 before and after.
+
+`same` does **not** increase, and the reason is measured: no corpus fixture
+spells a struct literal through a `type` alias, and the `use`-alias fixtures are
+behind the unmerged #189 rule. `diverge` stays 0.

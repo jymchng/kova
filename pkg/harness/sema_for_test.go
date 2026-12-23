@@ -58,16 +58,10 @@ func TestSemaForRefusals(t *testing.T) {
 		src      string
 		wantSays string
 	}{
-		{
-			name: "range_iterable",
-			src: `fn main() {
-    for i in 0..10 {
-        println(i)
-    }
-}
-`,
-			wantSays: "a range expression",
-		},
+		// A range iterable used to refuse here ("a range expression"); the
+		// range-iterable landing models it (the loop variable is bound to the
+		// bounds' type), so it is no longer a refusal and the case is gone
+		// rather than expecting a message the analyzer no longer prints.
 		{
 			name: "wildcard_pattern",
 			src: `fn each(s: &str) {

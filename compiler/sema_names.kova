@@ -31,6 +31,9 @@
 // name alone is not a builtin).
 // 149 std names from 158 public function declarations across 18 files under
 // the std tree.
+// 5 std type names from 5 public `struct`/`enum`/`type` declarations and
+// 2 trait names from 2 public `trait` declarations (a trait is not a type:
+// a bare one refuses, exactly as a file-declared trait does).
 // 18 module paths, from the same file list (one entry per file, so a
 // directory that holds no `mod.kova` is not a module and does not appear).
 //
@@ -667,6 +670,493 @@ pub fn is_std(n: &str) -> bool {
     return false
 }
 
+// builtin_result is the result type of a builtin call, or """ when the arm's
+// answer depends on its arguments (a generic, e.g. Vec::get) or on a type
+// this generator cannot spell. A rule that reads the call's type refuses on
+// "", never guesses.
+pub fn builtin_result(n: &str) -> &str {
+    if same(n, "byte_at") {
+        return "u8"
+    }
+    if same(n, "byte_len") {
+        return "i64"
+    }
+    if same(n, "bytes_copy") {
+        return "()"
+    }
+    if same(n, "bytes_equal") {
+        return "bool"
+    }
+    if same(n, "bytes_fill") {
+        return "()"
+    }
+    if same(n, "count_byte") {
+        return "i64"
+    }
+    if same(n, "eprint") {
+        return "()"
+    }
+    if same(n, "eprintln") {
+        return "()"
+    }
+    if same(n, "find_byte") {
+        return "i64"
+    }
+    if same(n, "fs_append_file") {
+        return "i32"
+    }
+    if same(n, "fs_exists") {
+        return "bool"
+    }
+    if same(n, "fs_file_size") {
+        return "i64"
+    }
+    if same(n, "fs_mkdir") {
+        return "i32"
+    }
+    if same(n, "fs_remove") {
+        return "i32"
+    }
+    if same(n, "fs_rename") {
+        return "i32"
+    }
+    if same(n, "fs_write_file") {
+        return "i32"
+    }
+    if same(n, "gc_alloc_count") {
+        return "i64"
+    }
+    if same(n, "gc_collect") {
+        return "i64"
+    }
+    if same(n, "gc_free_count") {
+        return "i64"
+    }
+    if same(n, "gc_freed_bytes") {
+        return "i64"
+    }
+    if same(n, "gc_live_bytes") {
+        return "i64"
+    }
+    if same(n, "io_eof") {
+        return "bool"
+    }
+    if same(n, "io_read_all") {
+        return "String"
+    }
+    if same(n, "io_read_line") {
+        return "String"
+    }
+    if same(n, "io_write_bytes") {
+        return "i64"
+    }
+    if same(n, "is_valid_utf8") {
+        return "bool"
+    }
+    if same(n, "len") {
+        return "usize"
+    }
+    if same(n, "print") {
+        return "()"
+    }
+    if same(n, "println") {
+        return "()"
+    }
+    if same(n, "spawn") {
+        return "()"
+    }
+    if same(n, "str_contains") {
+        return "bool"
+    }
+    if same(n, "str_ends_with") {
+        return "bool"
+    }
+    if same(n, "str_eq") {
+        return "bool"
+    }
+    if same(n, "str_find") {
+        return "i64"
+    }
+    if same(n, "str_repeat") {
+        return "String"
+    }
+    if same(n, "str_replace") {
+        return "String"
+    }
+    if same(n, "str_split") {
+        return "Vec<&str>"
+    }
+    if same(n, "str_starts_with") {
+        return "bool"
+    }
+    if same(n, "str_to_lower") {
+        return "String"
+    }
+    if same(n, "str_to_upper") {
+        return "String"
+    }
+    if same(n, "str_trim") {
+        return "String"
+    }
+    if same(n, "utf8_char_count") {
+        return "i64"
+    }
+    return ""
+}
+
+// std_result is the declared result type of a public std function, or ""
+// when it has none this generator can spell (a generic result, two
+// declarations with different types, or a type outside the renderer). A
+// rule that reads a call's type refuses on "", never guesses.
+pub fn std_result(n: &str) -> &str {
+    if same(n, "__errno_location") {
+        return "*i32"
+    }
+    if same(n, "__read") {
+        return "i64"
+    }
+    if same(n, "__ready_poll") {
+        return "*u8"
+    }
+    if same(n, "__write") {
+        return "i64"
+    }
+    if same(n, "append_string") {
+        return "Result<i32, i32>"
+    }
+    if same(n, "append_string_legacy") {
+        return "i32"
+    }
+    if same(n, "block_size") {
+        return "i32"
+    }
+    if same(n, "bytes_to_string") {
+        return "String"
+    }
+    if same(n, "calloc") {
+        return "*u8"
+    }
+    if same(n, "default_port") {
+        return "i32"
+    }
+    if same(n, "describe") {
+        return "String"
+    }
+    if same(n, "eof") {
+        return "bool"
+    }
+    if same(n, "exists") {
+        return "bool"
+    }
+    if same(n, "file_size") {
+        return "i64"
+    }
+    if same(n, "gc_alloc") {
+        return "*u8"
+    }
+    if same(n, "gc_alloc_owned") {
+        return "*u8"
+    }
+    if same(n, "is_ascii") {
+        return "bool"
+    }
+    if same(n, "is_valid_utf8") {
+        return "bool"
+    }
+    if same(n, "kova_arg") {
+        return "KovaStrSlice"
+    }
+    if same(n, "kova_arg_count") {
+        return "i64"
+    }
+    if same(n, "kova_bytes_cmp") {
+        return "i32"
+    }
+    if same(n, "kova_bytes_count_byte") {
+        return "i64"
+    }
+    if same(n, "kova_bytes_eq") {
+        return "i32"
+    }
+    if same(n, "kova_bytes_find_byte") {
+        return "i64"
+    }
+    if same(n, "kova_char_to_utf8") {
+        return "i64"
+    }
+    if same(n, "kova_fmt_f64") {
+        return "*u8"
+    }
+    if same(n, "kova_fmt_int") {
+        return "*u8"
+    }
+    if same(n, "kova_fmt_str") {
+        return "*u8"
+    }
+    if same(n, "kova_fmt_uint") {
+        return "*u8"
+    }
+    if same(n, "kova_fs_append_file") {
+        return "i32"
+    }
+    if same(n, "kova_fs_exists") {
+        return "i32"
+    }
+    if same(n, "kova_fs_file_size") {
+        return "i64"
+    }
+    if same(n, "kova_fs_mkdir") {
+        return "i32"
+    }
+    if same(n, "kova_fs_read_file") {
+        return "i32"
+    }
+    if same(n, "kova_fs_remove") {
+        return "i32"
+    }
+    if same(n, "kova_fs_rename") {
+        return "i32"
+    }
+    if same(n, "kova_fs_write_file") {
+        return "i32"
+    }
+    if same(n, "kova_gc_alloc") {
+        return "*u8"
+    }
+    if same(n, "kova_gc_alloc_owned") {
+        return "*u8"
+    }
+    if same(n, "kova_gc_alloc_owned_strided") {
+        return "*u8"
+    }
+    if same(n, "kova_gc_collect") {
+        return "i64"
+    }
+    if same(n, "kova_gc_stride_of") {
+        return "i64"
+    }
+    if same(n, "kova_hashmap_contains") {
+        return "i32"
+    }
+    if same(n, "kova_hashmap_contains_str") {
+        return "i32"
+    }
+    if same(n, "kova_hashmap_get") {
+        return "*u8"
+    }
+    if same(n, "kova_hashmap_get_str") {
+        return "*u8"
+    }
+    if same(n, "kova_hashmap_insert") {
+        return "*u8"
+    }
+    if same(n, "kova_hashmap_insert_str") {
+        return "*u8"
+    }
+    if same(n, "kova_hashmap_remove") {
+        return "i32"
+    }
+    if same(n, "kova_hashmap_remove_str") {
+        return "i32"
+    }
+    if same(n, "kova_io_eof") {
+        return "i32"
+    }
+    if same(n, "kova_io_read_all") {
+        return "KovaStrSlice"
+    }
+    if same(n, "kova_io_read_line") {
+        return "KovaStrSlice"
+    }
+    if same(n, "kova_io_write_bytes") {
+        return "i64"
+    }
+    if same(n, "kova_is_valid_utf8") {
+        return "i32"
+    }
+    if same(n, "kova_retain") {
+        return "*u8"
+    }
+    if same(n, "kova_set_contains") {
+        return "i32"
+    }
+    if same(n, "kova_set_contains_str") {
+        return "i32"
+    }
+    if same(n, "kova_set_insert") {
+        return "*u8"
+    }
+    if same(n, "kova_set_insert_str") {
+        return "*u8"
+    }
+    if same(n, "kova_set_remove") {
+        return "i32"
+    }
+    if same(n, "kova_set_remove_str") {
+        return "i32"
+    }
+    if same(n, "kova_str_cmp") {
+        return "i32"
+    }
+    if same(n, "kova_str_concat") {
+        return "*u8"
+    }
+    if same(n, "kova_str_contains") {
+        return "i32"
+    }
+    if same(n, "kova_str_ends_with") {
+        return "i32"
+    }
+    if same(n, "kova_str_eq") {
+        return "i32"
+    }
+    if same(n, "kova_str_find") {
+        return "i64"
+    }
+    if same(n, "kova_str_is_ascii") {
+        return "i32"
+    }
+    if same(n, "kova_str_len") {
+        return "i64"
+    }
+    if same(n, "kova_str_repeat") {
+        return "*u8"
+    }
+    if same(n, "kova_str_replace") {
+        return "*u8"
+    }
+    if same(n, "kova_str_split") {
+        return "KovaSplitResult"
+    }
+    if same(n, "kova_str_starts_with") {
+        return "i32"
+    }
+    if same(n, "kova_str_to_int") {
+        return "i64"
+    }
+    if same(n, "kova_str_to_lower") {
+        return "*u8"
+    }
+    if same(n, "kova_str_to_upper") {
+        return "*u8"
+    }
+    if same(n, "kova_str_trim_end") {
+        return "i64"
+    }
+    if same(n, "kova_str_trim_start") {
+        return "i64"
+    }
+    if same(n, "kova_string_from_utf8") {
+        return "KovaStrSlice"
+    }
+    if same(n, "kova_utf8_char_count") {
+        return "i64"
+    }
+    if same(n, "kova_utf8_decode_at") {
+        return "i64"
+    }
+    if same(n, "kova_vec_contains") {
+        return "i32"
+    }
+    if same(n, "kova_vec_contains_str") {
+        return "i32"
+    }
+    if same(n, "kova_vec_get") {
+        return "*u8"
+    }
+    if same(n, "kova_vec_index_of") {
+        return "i64"
+    }
+    if same(n, "kova_vec_index_of_str") {
+        return "i64"
+    }
+    if same(n, "kova_vec_pop") {
+        return "i32"
+    }
+    if same(n, "kova_vec_push") {
+        return "*u8"
+    }
+    if same(n, "malloc") {
+        return "*u8"
+    }
+    if same(n, "map_errno_to_io_err") {
+        return "i32"
+    }
+    if same(n, "max") {
+        return "i32"
+    }
+    if same(n, "min") {
+        return "i32"
+    }
+    if same(n, "mkdir") {
+        return "i32"
+    }
+    if same(n, "mkdirat") {
+        return "i32"
+    }
+    if same(n, "output_size") {
+        return "i32"
+    }
+    if same(n, "primitive_is_numeric") {
+        return "bool"
+    }
+    if same(n, "primitive_name") {
+        return "&str"
+    }
+    if same(n, "primitive_size") {
+        return "usize"
+    }
+    if same(n, "read_all") {
+        return "String"
+    }
+    if same(n, "read_line") {
+        return "String"
+    }
+    if same(n, "read_line_result") {
+        return "Result<Option<String>, i32>"
+    }
+    if same(n, "read_to_string") {
+        return "Result<String, i32>"
+    }
+    if same(n, "read_to_string_legacy") {
+        return "String"
+    }
+    if same(n, "realloc") {
+        return "*u8"
+    }
+    if same(n, "remove") {
+        return "i32"
+    }
+    if same(n, "rename") {
+        return "i32"
+    }
+    if same(n, "renameat") {
+        return "i32"
+    }
+    if same(n, "reverse_i32") {
+        return "Vec<i32>"
+    }
+    if same(n, "sum") {
+        return "i32"
+    }
+    if same(n, "unlinkat") {
+        return "i32"
+    }
+    if same(n, "utf8_char_count") {
+        return "i64"
+    }
+    if same(n, "write_bytes") {
+        return "i64"
+    }
+    if same(n, "write_string") {
+        return "Result<i32, i32>"
+    }
+    if same(n, "write_string_legacy") {
+        return "i32"
+    }
+    return ""
+}
+
 // std_module_exists reports whether name - a `/`-separated path below the std
 // tree, e.g. `io` or `net/tcp` - names a standard-library module, so a `use`
 // declaration reaching it can be resolved instead of refused.
@@ -723,6 +1213,41 @@ pub fn std_module_exists(n: &str) -> bool {
         return true
     }
     if same(n, "string") {
+        return true
+    }
+    return false
+}
+
+// std_type_exists reports whether n is a public type the standard library
+// declares (a `struct`, `enum` or `type` alias), so a bare type name is not
+// refused as a name that declares nothing.
+pub fn std_type_exists(n: &str) -> bool {
+    if same(n, "GcObject") {
+        return true
+    }
+    if same(n, "GcSlot") {
+        return true
+    }
+    if same(n, "KovaSplitResult") {
+        return true
+    }
+    if same(n, "KovaStrSlice") {
+        return true
+    }
+    if same(n, "Primitive") {
+        return true
+    }
+    return false
+}
+
+// std_trait_exists reports whether n is a public trait of the standard
+// library. A trait is not a type (only `dyn Trait`, an `impl` or a bound
+// reaches it), so this table is what keeps a bare `From` from resolving.
+pub fn std_trait_exists(n: &str) -> bool {
+    if same(n, "ContextManager") {
+        return true
+    }
+    if same(n, "From") {
         return true
     }
     return false
