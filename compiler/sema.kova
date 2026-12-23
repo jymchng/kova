@@ -52,6 +52,12 @@
 // E-CALL-077/091 and the call's for 092/114), because a code with the wrong
 // span is a divergence too.
 //
+// One thing is modelled without a diagnostic of its own: inside an `impl`,
+// `Self` is the impl's target type - in type position and as the path of a
+// struct literal (`Self { x: 1 }`) - so a method resolves against the type it
+// belongs to. Outside an impl it refuses by name, because there is nothing it
+// could denote.
+//
 // Everything else is outside the slice and refuses: a `use` declaration whose
 // path the standard library alone cannot settle - one not rooted at `std` (a
 // sibling module, `crate`, `self`, `super`, `nova` need the project loader), or
@@ -705,6 +711,11 @@ struct Decls {
     // check_decl_types once the whole file's declarations are known.
     trnames: Vec[String],
     tftype: Vec[ast::Type],
+    // the `impl` block being walked, if any: `Self` names its target type, so
+    // resolve_type answers `Self` from here and refuses outside one. The vector
+    // is replaced (never pushed onto) when an impl is entered, so the copy a
+    // method sees cannot leak back to the caller.
+    selfty: Vec[Ty],
 }
 
 fn new_decls() -> Decls {
@@ -730,6 +741,7 @@ fn new_decls() -> Decls {
         modnames: Vec::new[String](),
         trnames: Vec::new[String](),
         tftype: Vec::new[ast::Type](),
+        selfty: Vec::new[Ty](),
     }
 }
 
@@ -1127,7 +1139,12 @@ fn resolve_type(t: ast::Type, generics: Vec[String], d: Decls, depth: i64) -> Ty
             return ty_make(ty_unit, "()")
         }
         ast::Type::SelfType(n) => {
-            refuse("`Self` in a type position")
+            // Inside an `impl`, `Self` is the impl's target type; everywhere
+            // else there is nothing it could name.
+            if d.selfty.len() == 1 {
+                return d.selfty.get(0)
+            }
+            refuse("`Self` in a type position outside an `impl`")
         }
         ast::Type::ComptimeTypeArg(n) => {
             refuse("a comptime type argument")
@@ -3091,9 +3108,17 @@ fn walk_struct_lit(n: ast::StructLit, names: Scope, fns: Fns, d: Decls, ret: i64
         refuse("a struct literal for a module-qualified type or a variant")
     }
     let nm = n.path.get(0)
-    let sname = nm[0..byte_len(nm)]
+    let mut sname = nm[0..byte_len(nm)]
+    // A `Self { .. }` literal is a literal of the impl's target type, so it is
+    // checked as if that type's own name had been written. Outside an impl there
+    // is nothing for `Self` to name.
+    let mut self_name: String = String::new()
     if same(sname, "Self") {
-        refuse("a `Self` struct literal")
+        if d.selfty.len() != 1 {
+            refuse("a `Self` struct literal outside an `impl`")
+        }
+        self_name = ty_name(d.selfty.get(0))
+        sname = self_name[0..byte_len(self_name)]
     }
     if n.turbofish_type_args.len() > 0 || n.turbofish_args.len() > 0 {
         refuse("a type-argument list on a struct literal")
@@ -4581,9 +4606,15 @@ fn walk_impl(n: ast::ImplDecl, fns: Fns, d: Decls, uses: Scope) {
     let owner = resolve_type(n.type_.get(0), new_generics(), d, 1)
     let mut self_ty: Vec[Ty] = Vec::new[Ty]()
     self_ty.push(owner)
+    // The methods see `Self` as the target type. A fresh vector assigned to the
+    // local copy of Decls keeps that context inside this impl: pushing onto the
+    // caller's would share the handle with every later walk.
+    let mut scoped = d
+    scoped.selfty = Vec::new[Ty]()
+    scoped.selfty.push(owner)
     let mut i: i64 = 0
     while i < n.methods.len() {
-        walk_fn(n.methods.get(i), fns, d, uses, self_ty)
+        walk_fn(n.methods.get(i), fns, scoped, uses, self_ty)
         i = i + 1
     }
 }
