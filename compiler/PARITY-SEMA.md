@@ -2986,3 +2986,46 @@ completes, and none did.
 `pkg/harness/sema_qualified_struct_lit_test.go` pins both directions: a
 qualified literal with the module's field analyzes clean on both sides, and an
 unknown field prints stage-0's `E-CALL-095` line.
+### A declared return type of a module-qualified type
+
+The return boundary knew only the scalar ids `ret_id` maps: a function
+declared `-> ast::Position` was `sn_ret_unknown`, so the first `return` of a
+value refused with `a declared return type the slice cannot resolve` even
+though `resolve_type` had long since resolved the qualified type.
+
+`Fns` now carries the rendered declared type beside the id (`retnm`), and a
+declared type that resolves to a struct or enum - of this file or of a module
+the path names - gets `sn_ret_named`. A returned value of the same named type
+is accepted; `call_ty` also answers a call to such a function with that type,
+which is what a nested literal (`start: pos(line)`) needs. Any other value at
+a named boundary refuses by name: stage-0 renders a cross-module type as
+`module::Type` while this slice knows the short name, so its `E-TYPE-015`
+message is not reproduced where the two spellings could differ.
+
+The bound is checked by nesting rather than `q_fnidx >= 0 && ...`: Kova's
+`&&` does not short-circuit (`spec/04-expressions.md`), and the flat spelling
+indexed a vector at -1 and crashed three `Self` fixtures before the nesting.
+
+Measured with `scripts/sema-corpus.py`, both sides rebuilt:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=693, refuse-parser=16, same=163
+         positives: same=104 diverge=0 refused=440
+         negatives: same=59 diverge=0 refused=269
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=691, refuse-parser=16, same=165
+         positives: same=106 diverge=0 refused=438
+         negatives: same=59 diverge=0 refused=269
+```
+
+Two fixtures change class, both `refuse-analyzer -> same`:
+`tests/integration/private_type_xmod/types.kova` and
+`tests/integration/test_ref_usable_after_return_arg.kova`. `diverge` stays 0.
+
+The self-sema ratchet does **not** rise: `2 of 16 compiler sources complete`,
+the same count as before this change (the two complete ones are `ast.kova` and
+`kinds.kova`). `compiler/ast_selftest.kova` now gets past every return type and
+stops at the next arm, `a call through a qualified name or a type-argument
+list` (`ast::Expr::Ident(n)`, `Vec::new[ast::Type]()`). The floor stays 2,
+because the rule is to raise it only when a file completes.
