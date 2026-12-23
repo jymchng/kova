@@ -4685,8 +4685,23 @@ fn decl_add_struct(d: Decls, n: ast::StructDecl) -> Decls {
 // size walk reads them from there, and so will the constructor/pattern rules
 // that model a variant's payload typing.
 fn decl_add_enum(d: Decls, n: ast::EnumDecl) -> Decls {
-    if n.attrs.len() > 0 {
-        refuse("an attributed `enum` declaration")
+    // The same attribute rule the struct declaration uses (see
+    // decl_add_struct): `@annotation` marks the declaration as an annotation
+    // schema and generates nothing, so accepting it ignores nothing; a
+    // `@derive` generates impls that are checked as code, and any other
+    // attribute is a decorator stage-0 decides with E-DEC-SIG, so both refuse
+    // by name rather than being dropped.
+    let mut ai: i64 = 0
+    while ai < n.attrs.len() {
+        let a = n.attrs.get(ai)
+        let an = a.name[0..byte_len(a.name)]
+        if !same(an, "annotation") {
+            if same(an, "derive") {
+                refuse("a `@derive` attribute")
+            }
+            refuse("an enum attribute other than `@annotation`")
+        }
+        ai = ai + 1
     }
     if n.generics.len() > 0 {
         refuse("a generic `enum` declaration")

@@ -1283,6 +1283,29 @@ moved with it (`65` against `69`). `pkg/harness/sema_match_expr_test.go` pins th
 three outcomes: an accepted match, the two E-MATCH-004 lines byte for byte, and
 the refusal of arms stage-0 rejects with E-MATCH-001.
 
+### Measured: an attributed `enum` declaration
+
+The enum declaration refused every attribute in one arm (`an attributed `enum` declaration`). It now uses the same rule as the struct declaration: `@annotation` marks the declaration as an annotation schema and generates nothing, so it is accepted; `@derive` - which generates impls that are checked as code - refuses as `a `@derive` attribute`, and any other attribute refuses as `an enum attribute other than `@annotation`` (stage-0 decides those with E-DEC-SIG, a diagnostic this slice does not print).
+
+Measured on the corpus, both sides rebuilt from the tree:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=730, refuse-parser=17, same=125
+         positives: same=80 diverge=0 refused=464
+         negatives: same=45 diverge=0 refused=283
+         arm `an attributed `enum` declaration`: 1 (1 accepted)
+         arm `a `@derive` attribute`: 18
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=730, refuse-parser=17, same=125
+         positives: same=80 diverge=0 refused=464
+         negatives: same=45 diverge=0 refused=283
+         arm `an attributed `enum` declaration`: 0
+         arm `a `@derive` attribute`: 19
+```
+
+`same` does not rise: the one fixture is `test_derive_enum_inspection`, a `@derive` on an enum that stage-0 accepts because the generated impls are checked as ordinary code - a slice this front end does not carry, so it refuses by name rather than accepting the attribute unchecked. The `@annotation` shape is not in the corpus; `pkg/harness/sema_attributed_enum_test.go` pins it against stage-0 (both accept) and pins the two named refusals. `diverge` stays 0.
+
 ### The item half of a `use` path
 
 `resolve_use_path` accepted a path as soon as the longest prefix that names a
