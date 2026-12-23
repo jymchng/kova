@@ -269,6 +269,8 @@ refused, because a mixed-signedness assignment is now refused instead of
 silently accepted -- the section records why.
 
 The turbofish call is the next landing, measured at `96be078` with
+
+The `Self` struct literal is the next landing, measured at `96be078` with
 `scripts/sema-corpus.py` before and after:
 
 ```
@@ -297,6 +299,21 @@ whole-corpus MODE sema: 128 of 872 fixtures byte-identical to stage-0,
 0 permitted to differ, 727 refused by the analyzer, 17 refused by the parser,
 3m51.39s; every listed name still diverges
 ```
+
+same=125 diverge=0 refuse-analyzer=730 refuse-parser=17
+```
+
+The totals do not move, and that is a measured result rather than a missing
+measurement. `Self` now resolves to the impl's target type, both in type
+position and as the path of a struct literal, so the `a `Self` struct literal`
+arm is empty - but each of its three fixtures refuses on the next construct.
+`test_self_literal_outside_impl.kova` now says `a `Self` struct literal outside
+an `impl``, and the two positive fixtures (`test_self_struct_literal.kova`,
+`test_zero_sized_return.kova`) stop at `a return value whose type the slice
+cannot see`: a method's `-> Self` return is a declared type this slice cannot
+express on its return boundary, and the struct literal it returns has no type
+here either. No fixture became byte-identical and none diverged, which is why
+the classification line is the same on both sides.
 
 (The corpus was 870 files for every measurement before `fbd1f9c`; the two
 fixtures that commit added, `test_rc_element_read_copy.kova` and
