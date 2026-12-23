@@ -179,6 +179,13 @@ types and enum payloads it prints `73 / 0 / 776 / 23`. The branch's two were
 `tests/integration/test_module_imports_duplicate.kova` (a qualified path
 through an import), with no new divergence.
 
+The const landing ("A `const`'s name, and the container it cannot own") moves
+it: `74 / 0 / 781 / 17` -> `76 / 0 / 779 / 17`. The two
+`test_const_private_short_name_other_module` fixtures agree because a `const`
+now binds its name for the items below it, and the `a `const` whose declared
+type allocates` arm drops from 3 to 2 as the container fixture moves to its own
+named arm.
+
 (The corpus was 870 files for every measurement before `fbd1f9c`; the two
 fixtures that commit added, `test_rc_element_read_copy.kova` and
 `test_rc_vec_pop_transfer.kova`, are the difference, and both are refused by the
@@ -775,6 +782,37 @@ The permit-list is empty for the first time.
 `tests/integration/test_generic_ctor_ambiguous.kova`, its only name, now
 refuses as `a call to a type or variant constructor` instead of printing
 `E-CALL-114 unknown function` where stage-0 prints `E-CTOR-002`.
+
+### A `const`'s name, and the container it cannot own
+
+`check_const` refused every declared type `scalar_static_ty` did not
+recognise, as `a `const` whose declared type allocates`. One part of that is now
+modelled and one is refused under a more specific name.
+
+* **The name is bound.** A `const` is a name in the module scope, so the items
+  below it can read it -- and a module can read its *own* private constant by
+  short name. Not binding it made `return PRIV * 2` a return value the slice
+  could not type, and made a child module's constant look like a diagnostic in
+  the importer. Both fixtures now agree with stage-0.
+* **A heap-owning container is refused by name.** For
+  `const V: Vec<i32> = Vec::new[i32]()`, stage-0 reports `E-CONST-007` ("the
+  type owns heap storage that is allocated at run time"). The slice does not
+  print it: the initializer is a qualified call it refuses, so it cannot know
+  stage-0 reported nothing else in there, and the value is afterwards only
+  used through a method call (`V.len()`). The message would be right for this
+  fixture and unjustified by the slice's own analysis, so
+  `const_heap_container` names `Vec`/`HashMap`/`Set` (the types that always own
+  heap storage) and `check_const` refuses them with
+  `a `const` of a container type that owns heap storage`.
+
+| | before | after |
+| --- | --- | --- |
+| `same` | 74 | 76 |
+| `diverge` | 0 | 0 |
+| `refuse-analyzer` | 781 | 779 |
+| `refuse-parser` | 17 | 17 |
+| `a `const` whose declared type allocates` | 3 | 2 |
+| `a `const` of a container type that owns heap storage` | 0 | 1 |
 
 ### The prelude constructors: one rule modelled, the rest refused
 

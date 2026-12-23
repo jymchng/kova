@@ -3696,6 +3696,26 @@ fn scalar_static_ty(t: Ty) -> bool {
     return false
 }
 
+// const_heap_container reports whether a resolved type is one of the
+// containers that always own heap storage.  `Option`/`Result` are aggregates
+// that may hold only scalars, so they are deliberately not here.
+fn const_heap_container(t: Ty) -> bool {
+    if t.cls != ty_other {
+        return false
+    }
+    let nm = t.name
+    if has_prefix(nm[0..byte_len(nm)], "Vec<") {
+        return true
+    }
+    if has_prefix(nm[0..byte_len(nm)], "HashMap<") {
+        return true
+    }
+    if has_prefix(nm[0..byte_len(nm)], "Set<") {
+        return true
+    }
+    return false
+}
+
 fn check_const(n: ast::ConstDecl, d: Decls) {
     if n.attrs.len() > 0 {
         refuse("an attributed `const` declaration")
@@ -3711,6 +3731,15 @@ fn check_const(n: ast::ConstDecl, d: Decls) {
     }
     let t = resolve_type(n.type_.get(0), new_generics(), d, 1)
     if !scalar_static_ty(t) {
+        if const_heap_container(t) {
+            // stage-0 reports E-CONST-007 here (the type owns heap storage),
+            // but this slice cannot print it and stay honest: the fixture's
+            // initializer is a qualified call it refuses, so it cannot know
+            // stage-0 reported nothing else in there, and the value is then
+            // only used through a method call.  Refusing by name keeps the
+            // histogram pointing at the container instead of pretending.
+            refuse("a `const` of a container type that owns heap storage")
+        }
         refuse("a `const` whose declared type allocates")
     }
     if !is_literal_init(n.value.get(0)) {
@@ -4038,6 +4067,14 @@ fn analyze_items(items: Vec[ast::Item], path: String, ctx: ModCtx) {
             }
             ast::Item::ConstDecl(n) => {
                 check_const(n, d)
+                // A const is a name in the module scope: `println(A)` after
+                // `const A: i32 = 3` resolves to it, and a module can read its
+                // own private const by short name.  It is bound for the items
+                // below it, like a `use`.
+                if n.type_.len() == 1 {
+                    let t = resolve_type(n.type_.get(0), new_generics(), d, 1)
+                    uses = bind(uses, n.name[0..byte_len(n.name)], t)
+                }
             }
             ast::Item::StaticDecl(n) => {
                 check_static(n, d)
