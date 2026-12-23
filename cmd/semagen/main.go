@@ -95,6 +95,12 @@ type builtinSurface struct {
 	// trusting that it collected every shape.
 	Switches    int
 	Comparisons int
+	// Results is the result type each builtin's arm returns, when every
+	// return in the arm agrees on one this generator can spell from the Go
+	// source (`c.prog.Types.I32`, `c.prog.Types.makeVec(c.prog.Types.Unit)`).
+	// An arm whose result depends on its arguments (`recv.Type().Elem`) is
+	// absent: it is generic, and a rule reading it refuses by name.
+	Results map[string]string
 }
 
 // builtinSurfaceFrom extracts the dispatch from one Go source file.
@@ -110,7 +116,7 @@ func builtinSurfaceFrom(path string) (*builtinSurface, error) {
 			"so the table this generator writes would be empty", path, callChecker)
 	}
 
-	out := &builtinSurface{}
+	out := &builtinSurface{Results: map[string]string{}}
 	names := map[string]bool{}
 	guarded := map[string]bool{}
 	var problems []string
@@ -127,6 +133,7 @@ func builtinSurfaceFrom(path string) (*builtinSurface, error) {
 			if !ok {
 				continue
 			}
+			var clauseNames []string
 			for _, e := range cc.List {
 				s, ok := stringLit(e)
 				if !ok {
@@ -136,6 +143,11 @@ func builtinSurfaceFrom(path string) (*builtinSurface, error) {
 					continue
 				}
 				names[s] = true
+				clauseNames = append(clauseNames, s)
+			}
+			rt := returnsType(cc.Body)
+			for _, nm := range clauseNames {
+				recordResult(out.Results, nm, rt)
 			}
 		}
 		return true
@@ -151,8 +163,10 @@ func builtinSurfaceFrom(path string) (*builtinSurface, error) {
 			return true
 		}
 		if got := conditionNames(ifs.Cond); len(got) > 0 {
+			rt := returnsType(ifs.Body.List)
 			for _, s := range got {
 				names[s] = true
+				recordResult(out.Results, s, rt)
 			}
 			collected += len(got)
 			return true
@@ -240,6 +254,168 @@ func stringLit(e goast.Expr) (string, bool) {
 	return s, true
 }
 
+// recordResult merges one arm's result type into the table. A name seen twice
+// with different types has no result the table can trust, so it becomes "".
+func recordResult(m map[string]string, name, ty string) {
+	if prev, ok := m[name]; ok && prev != ty {
+		m[name] = ""
+		return
+	}
+	m[name] = ty
+}
+
+// returnsType is the one result type every return in an arm agrees on, or ""
+// when they disagree or one of them cannot be spelled.
+func returnsType(body []goast.Stmt) string {
+	found := ""
+	first := true
+	goast.Inspect(&goast.BlockStmt{List: body}, func(n goast.Node) bool {
+		ret, ok := n.(*goast.ReturnStmt)
+		if !ok || len(ret.Results) != 1 {
+			return true
+		}
+		ty := returnedTy(ret.Results[0])
+		if first {
+			found, first = ty, false
+		} else if found != ty {
+			found = ""
+		}
+		return true
+	})
+	return found
+}
+
+// returnedTy reads the `Ty:` field of a returned expression, e.g.
+// `&BuiltinExpr{..., Ty: c.prog.Types.I32}`.
+func returnedTy(e goast.Expr) string {
+	if u, ok := e.(*goast.UnaryExpr); ok && u.Op == token.AND {
+		e = u.X
+	}
+	cl, ok := e.(*goast.CompositeLit)
+	if !ok {
+		return ""
+	}
+	for _, el := range cl.Elts {
+		kv, ok := el.(*goast.KeyValueExpr)
+		if !ok {
+			continue
+		}
+		key, ok := kv.Key.(*goast.Ident)
+		if !ok || key.Name != "Ty" {
+			continue
+		}
+		return renderGoType(kv.Value)
+	}
+	return ""
+}
+
+// renderGoType spells a `Ty:` expression this generator can evaluate statically:
+// `c.prog.Types.X` for a named type and `c.prog.Types.makeX(...)` applied to
+// those. Anything reading a variable or an argument is "" (generic).
+func renderGoType(e goast.Expr) string {
+	switch v := e.(type) {
+	case *goast.SelectorExpr:
+		if baseIdent(v.X) != "c" {
+			return ""
+		}
+		return goScalarType(v.Sel.Name)
+	case *goast.CallExpr:
+		sel, ok := v.Fun.(*goast.SelectorExpr)
+		if !ok {
+			return ""
+		}
+		args := make([]string, 0, len(v.Args))
+		for _, a := range v.Args {
+			r := renderGoType(a)
+			if r == "" {
+				return ""
+			}
+			args = append(args, r)
+		}
+		switch sel.Sel.Name {
+		case "makeVec":
+			if len(args) == 1 {
+				return "Vec<" + args[0] + ">"
+			}
+		case "makeSet":
+			if len(args) == 1 {
+				return "Set<" + args[0] + ">"
+			}
+		case "makeOption":
+			if len(args) == 1 {
+				return "Option<" + args[0] + ">"
+			}
+		case "makeResult":
+			if len(args) == 2 {
+				return "Result<" + args[0] + ", " + args[1] + ">"
+			}
+		case "makeHashMap":
+			if len(args) == 2 {
+				return "HashMap<" + args[0] + ", " + args[1] + ">"
+			}
+		}
+	}
+	return ""
+}
+
+// baseIdent is the leftmost identifier of a selector chain.
+func baseIdent(e goast.Expr) string {
+	for {
+		switch v := e.(type) {
+		case *goast.Ident:
+			return v.Name
+		case *goast.SelectorExpr:
+			e = v.X
+		default:
+			return ""
+		}
+	}
+}
+
+// goScalarType maps pkg/sema's type fields to the names stage-0 prints. A field
+// this table does not name is not known, not guessed.
+func goScalarType(field string) string {
+	switch field {
+	case "Unit":
+		return "()"
+	case "String":
+		return "String"
+	case "Str":
+		return "&str"
+	case "Bool":
+		return "bool"
+	case "Char":
+		return "char"
+	case "I8":
+		return "i8"
+	case "I16":
+		return "i16"
+	case "I32":
+		return "i32"
+	case "I64":
+		return "i64"
+	case "U8":
+		return "u8"
+	case "U16":
+		return "u16"
+	case "U32":
+		return "u32"
+	case "U64":
+		return "u64"
+	case "USize":
+		return "usize"
+	case "ISize":
+		return "isize"
+	case "F16":
+		return "f16"
+	case "F32":
+		return "f32"
+	case "F64":
+		return "f64"
+	}
+	return ""
+}
+
 // conditionNames returns the names a whole if-condition recognises: either
 // `name == "x"` or a `||` chain of those. Anything else returns nil, because a
 // comparison that is only part of the condition does not make the name a
@@ -307,6 +483,12 @@ type stdSurface struct {
 	// see the two agree.
 	Files int
 	Fns   int
+	// Results is each public function's rendered return type, when it has
+	// exactly one and that type is one this generator can spell. A name
+	// declared twice with different types, or a return type outside the
+	// renderer, is absent: its result is not known, so a rule reading it
+	// refuses by name instead of guessing.
+	Results map[string]string
 }
 
 // stdSurfaceFrom reads every std/**/*.kova, plus the runtime sources pkg/rtsrc
@@ -351,6 +533,7 @@ func stdSurfaceFrom() (*stdSurface, error) {
 
 	out := &stdSurface{Root: root, Files: len(paths)}
 	names := map[string]bool{}
+	results := map[string]string{}
 	for _, p := range paths {
 		sf, err := source.Read(p)
 		if err != nil {
@@ -375,6 +558,16 @@ func stdSurfaceFrom() (*stdSurface, error) {
 			}
 			out.Fns++
 			names[fn.Name] = true
+			rendered := ""
+			if fn.RetType != nil {
+				rendered = renderType(fn.RetType)
+			}
+			if prev, ok := results[fn.Name]; ok && prev != rendered {
+				// overloaded with different result types: unknown
+				results[fn.Name] = ""
+			} else {
+				results[fn.Name] = rendered
+			}
 		}
 	}
 	if len(names) == 0 {
@@ -386,7 +579,79 @@ func stdSurfaceFrom() (*stdSurface, error) {
 		return nil, err
 	}
 	out.Modules = modules
+	out.Results = results
 	return out, nil
+}
+
+// renderType spells a written type the way stage-0's Type.String() does for
+// the forms the analyzer resolves: primitives by name, `Vec<T>` as
+// `Vec<T>`, `&T`/`&mut T`, `(A, B)` and `()`. Anything else -- an array with
+// a length expression, a function type, `Self`, a projection -- is "" so the
+// name's result stays unknown rather than being approximated.
+func renderType(t ast.Type) string {
+	switch v := t.(type) {
+	case *ast.PrimitiveType:
+		return v.Name
+	case *ast.UnitType:
+		return "()"
+	case *ast.NamedType:
+		if len(v.Path) == 0 {
+			return ""
+		}
+		head := v.Path[len(v.Path)-1]
+		if len(v.Args) == 0 {
+			return head
+		}
+		args := make([]string, 0, len(v.Args))
+		for _, a := range v.Args {
+			r := renderType(a)
+			if r == "" {
+				return ""
+			}
+			args = append(args, r)
+		}
+		return head + "<" + strings.Join(args, ", ") + ">"
+	case *ast.RefType:
+		inner := renderType(v.Inner)
+		if inner == "" {
+			return ""
+		}
+		if v.IsMut {
+			return "&mut " + inner
+		}
+		return "&" + inner
+	case *ast.PtrType:
+		inner := renderType(v.Inner)
+		if inner == "" {
+			return ""
+		}
+		if v.IsMut {
+			return "*mut " + inner
+		}
+		return "*" + inner
+	case *ast.SliceType:
+		inner := renderType(v.Elem)
+		if inner == "" {
+			return ""
+		}
+		return "&[" + inner + "]"
+	case *ast.TupleType:
+		if len(v.Members) == 0 {
+			return "()"
+		}
+		parts := make([]string, 0, len(v.Members))
+		for _, m := range v.Members {
+			r := renderType(m)
+			if r == "" {
+				return ""
+			}
+			parts = append(parts, r)
+		}
+		return "(" + strings.Join(parts, ", ") + ")"
+	case *ast.GenericTypeParam:
+		return v.Name
+	}
+	return ""
 }
 
 // moduleNames maps the std files to the module paths they name.
@@ -499,12 +764,44 @@ func generate(b *builtinSurface, s *stdSurface) string {
 	sb.WriteString("// the runtime prelude, so a program that names it is not making a name up.\n")
 	writeNames(&sb, "is_std", s.Names)
 	sb.WriteString("\n")
+	sb.WriteString("// builtin_result is the result type of a builtin call, or \"\"\" when the arm's\n")
+	sb.WriteString("// answer depends on its arguments (a generic, e.g. Vec::get) or on a type\n")
+	sb.WriteString("// this generator cannot spell. A rule that reads the call's type refuses on\n")
+	sb.WriteString("// \"\", never guesses.\n")
+	writeResults(&sb, "builtin_result", b.Results)
+	sb.WriteString("\n")
+	sb.WriteString("// std_result is the declared result type of a public std function, or \"\"\n")
+	sb.WriteString("// when it has none this generator can spell (a generic result, two\n")
+	sb.WriteString("// declarations with different types, or a type outside the renderer). A\n")
+	sb.WriteString("// rule that reads a call's type refuses on \"\", never guesses.\n")
+	writeResults(&sb, "std_result", s.Results)
+	sb.WriteString("\n")
 	sb.WriteString("// std_module_exists reports whether name - a `/`-separated path below the std\n")
 	sb.WriteString("// tree, e.g. `io` or `net/tcp` - names a standard-library module, so a `use`\n")
 	sb.WriteString("// declaration reaching it can be resolved instead of refused.\n")
 	writeNames(&sb, "std_module_exists", s.Modules)
 
 	return sb.String()
+}
+
+// writeResults writes one result table: an arm per name whose result type is
+// known, sorted by name.
+func writeResults(sb *strings.Builder, fn string, results map[string]string) {
+	fmt.Fprintf(sb, "pub fn %s(n: &str) -> &str {\n", fn)
+	names := make([]string, 0, len(results))
+	for name, ty := range results {
+		if ty != "" {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		fmt.Fprintf(sb, "    if same(n, %q) {\n", name)
+		fmt.Fprintf(sb, "        return %q\n", results[name])
+		sb.WriteString("    }\n")
+	}
+	sb.WriteString("    return \"\"\n")
+	sb.WriteString("}\n")
 }
 
 // writeNames writes one table function.

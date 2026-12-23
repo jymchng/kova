@@ -219,6 +219,14 @@ whole-corpus MODE sema: 73 of 872 fixtures byte-identical to stage-0,
 2m15.805s; every listed name still diverges
 ```
 
+The builtin-result landing ("A builtin call's result type") is measured on
+`96be078`: `same` 125 -> 129, `refuse-analyzer` 730 -> 726, `refuse-parser`
+stays 17, `diverge` stays 0. The `a return value whose type the slice cannot
+see` arm goes from 53 (41 pos, 12 neg) to 42 (33 pos, 9 neg). Five fixtures
+become byte-identical and one (`test_gc_stress.kova`) moves from `same` to
+refused, because a mixed-signedness assignment is now refused instead of
+silently accepted -- the section records why.
+
 (The corpus was 870 files for every measurement before `fbd1f9c`; the two
 fixtures that commit added, `test_rc_element_read_copy.kova` and
 `test_rc_vec_pop_transfer.kova`, are the difference, and both are refused by the
@@ -859,6 +867,139 @@ So the next fixture that can move `same` is behind one of those arms -- the
 tuple-field access, tuple patterns, the tuple return type or the annotated tuple
 assignment -- not behind another tuple-literal rule. This landing removes the
 arm; the refusal histogram now points at the real next slice.
+
+### A builtin call's result type (measured)
+
+`cmd/semagen` wrote the name tables but no types, so `let xs = str_split(s,
+',')` or `return arg(i)` bound an unknown and every later rule refused with `a
+return value whose type the slice cannot see`. The generator now also writes
+the result of a call when the answer is static in the source it already reads:
+
+* `std_result`: each std `pub fn`'s declared return type, rendered by
+  `renderType` (primitives, `Vec<T>`-style arguments, `&T`/`*T`, tuples).
+* `builtin_result`: the `Ty:` field of each builtin dispatch arm, when every
+  return in the arm agrees and it is a static `c.prog.Types.X` or
+  `c.prog.Types.makeX(...)` (`I32`, `String`, `makeVec(c.prog.Types.Unit)`).
+
+An arm whose answer depends on its arguments (`recv.Type().Elem`, `spec.RetType`)
+is absent: that is the genuinely generic case, and `Vec::get` keeps refusing by
+name. `call_ty` returns the rendered type through `ty_of_rendered`, which is
+the same classification `resolve_type` makes from the AST.
+
+Two more rules were needed to keep the corpus at zero divergences once those
+types were known: a plain assignment to a typed binding is checked with
+`assign_verdict` (emitting `E-TYPE-014`), and a mixed-width integer pair in a
+binary expression promotes to the wider type. A pair of *different
+signedness* refuses instead of being reported, because stage-0 decides it
+through expected-type checking, which this slice does not model.
+
+| | before | after |
+| --- | --- | --- |
+| the `a return value whose type the slice cannot see` arm | 53 (41 pos, 12 neg) | 42 (33 pos, 9 neg) |
+| `same` | 125 | 129 |
+| `diverge` | 0 | 0 |
+| `refuse-analyzer` | 730 | 726 |
+| `refuse-parser` | 17 | 17 |
+
+### An annotated `let` whose initialiser is a known call (measured)
+
+`let x: T = v` resolves T and applies stage-0's assignment rule to v
+(`check_let_type`), and the rule that was missing was v's type: a call bound an
+unknown unless its callee was a function declared in the same file, so the arm
+`an annotated binding whose initialiser type the slice cannot see` held every
+annotated binding initialised by a std function, a builtin or a constructor.
+With the generated result tables above, `call_ty` answers the first two, and the
+annotation is checked for them exactly as for a declared function:
+`let x: i32 = len("abc")` now reports stage-0's `E-TYPE-014 cannot assign usize
+to i32` at the whole binding instead of refusing. An initialiser whose type is
+still unknown - a constructor call, whose result needs inference - keeps the
+named refusal, so the arm stays honest rather than shrinking to a guess.
+
+Measured with `scripts/sema-corpus.py`, both sides rebuilt, on top of the
+builtin-result landing:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=730, refuse-parser=17, same=125
+         positives: same=80 diverge=0 refused=464
+         negatives: same=45 diverge=0 refused=283
+         arm `an annotated binding whose initialiser type the slice cannot see`: 16 (4 pos, 12 neg)
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=726, refuse-parser=17, same=129
+         positives: same=82 diverge=0 refused=462
+         negatives: same=47 diverge=0 refused=281
+         arm `an annotated binding whose initialiser type the slice cannot see`: 13 (2 pos, 11 neg)
+```
+
+The two `test_annotated_int_expr_literal_operand_mismatch` fixtures are the two
+that become byte-identical: `let v: u8 = 1 + y` with a real `i64` sibling now
+reports the same `E-TYPE-014` stage-0 does, in both operand orders. Three more
+leave the arm for a different refusal (`test_assign_through_deref`,
+`test_compound_assign_deref` at `an assignment to a place other than a name`;
+`test_int_lit_narrow_sibling_order` at `a folded constant whose declared type it
+does not fit`), and two enter it (`test_annotated_int_expr_literal_operand`, at
+its annotated array literal, and `test_indirect_call_arg_mismatch`, at a closure
+initialiser) because the rule in front of them now resolves.
+
+The thirteen left are behind constructs other cards own rather than this arm:
+ten are `match`/`if let` rules (`E-MATCH-*`, `W-MATCH-001`, `W-LET-EXHAUST`,
+`E-TYPE-035` after an `if let`), one is the `f16` float-literal suffix, one an
+annotated array literal, and one a closure initialiser.
+
+`pkg/harness/sema_annotated_let_test.go` pins the outcomes: a declared
+call that agrees, the declared-call mismatch, the builtin-call mismatch
+(`len` -> usize against an `i32` annotation), `Some(v)`'s payload type (accepted
+at `Option<i32>`, reported as `cannot assign Option<i32> to i32` at a scalar
+annotation), the `Option<i64>` case that needs stage-0's expected-type
+inference (refused), and the `Ok` constructor refusal held to exit 2 naming this
+document with no block printed.
+
+### The annotated-binding arm, fixture by fixture (measured)
+
+The arm `an annotated binding whose initialiser type the slice cannot see`
+still held 13 fixtures after the call-result landing (2 accepted by stage-0, 11
+rejected). Each one stops for a reason that was recorded nowhere, so this table
+names them, grouped by the initialiser's shape:
+
+| shape | count | fixtures | why the type is unknown |
+| --- | --- | --- | --- |
+| prelude constructor call | 10 | `program3_missing_option`, `program3_unreachable_arm`, `test_exhaustive_missing_option`, `test_exhaustive_option_result`, `test_exhaustive_unreachable_after_wildcard`, `test_if_let_binding_scope`, `test_if_let_else_unreachable`, `test_if_let_guard_not_bool` (`Some`); `program3_missing_result`, `test_exhaustive_missing_result` (`Ok`) | `call_ty` had no result for `Some`/`Ok`/`Err`/`None`: `Some(v)` is `Option<T>`, while `Ok`/`Err`/`None` leave one parameter to stage-0's expected-type inference |
+| closure literal | 1 | `test_indirect_call_arg_mismatch` | `ty_of_expr` has no `ClosureExpr` arm: a closure's type is built only for an unannotated `let` (`bind_closure`) |
+| array literal | 1 | `test_annotated_int_expr_literal_operand` | `ty_of_expr` has no `ArrayLit` arm |
+| float literal with an unknown suffix | 1 | `test_float_literal_suffix_f16` | `f16` is not a known float suffix, so the literal is untyped (stage-0 types it `f64` and reports `E-TYPE-043` at it) |
+
+The largest group is the constructor call, and `Some(v)` is the half whose
+result the payload alone determines: `call_ty` now takes `Decls` and answers it
+as `Option<T>` when the payload's type is known. `Ok`, `Err` and `None` stay
+unknown on purpose - their missing parameter comes from the annotation, and
+guessing it would be the expected-type inference this slice refuses everywhere
+else - so the two `Ok` fixtures stay in the arm.
+
+Measured with `scripts/sema-corpus.py`, both sides rebuilt:
+
+```
+before   classification: refuse-analyzer=726, refuse-parser=17, same=129
+         arm `an annotated binding whose initialiser type the slice cannot see`: 13 (2 pos, 11 neg)
+after    classification: refuse-analyzer=726, refuse-parser=17, same=129
+         arm `an annotated binding whose initialiser type the slice cannot see`: 5 (1 pos, 4 neg)
+```
+
+`diverge` stays 0 and `same` does not move, and the reason is recorded per
+group rather than rounded up:
+
+* **constructor** (implemented): the eight `Some` fixtures stop at the next
+  construct, not at this arm - five at `a match on an `Option` or `Result`
+  subject` and three at `a `match` statement` - both refusals this slice already
+  owns, so none becomes byte-identical. The arm is what shrank: 13 -> 5.
+* **closure**: one fixture, and it is the only group where `same` could rise by
+  one (the file's remaining diagnostic is an `E-CALL-112` the slice already
+  models), but it is the smallest group and is not implemented here.
+* **array literal**: `same` cannot rise until an array literal has a type, and
+  the fixture also carries discarded `E-TYPE-014`s from the annotated binary
+  expressions before it.
+* **float literal with an unknown suffix**: `same` cannot rise until the `f16`
+  annotation is a type the comparison can resolve; the literal's own
+  `E-TYPE-043` is modelled, but the `let` refuses before the block is printed.
 
 ### The prelude constructors: one rule modelled, the rest refused
 
