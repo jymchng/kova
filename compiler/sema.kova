@@ -1986,6 +1986,9 @@ fn ty_of_expr(e: ast::Expr, sc: Scope, fns: Fns, d: Decls) -> Ty {
         ast::Expr::FieldExpr(n) => {
             return field_expr_ty(n, sc, fns, d)
         }
+        ast::Expr::IfExpr(n) => {
+            return if_expr_ty(n, sc, fns, d)
+        }
         ast::Expr::StructLit(n) => {
             // A struct literal's type is the struct it names; without this a
             // `let p = Point { .. }` bound an unknown and every rule reading
@@ -4337,7 +4340,7 @@ fn walk_expr(e: ast::Expr, names: Scope, fns: Fns, d: Decls, ret: i64) {
             refuse("a tuple-field access")
         }
         ast::Expr::IfExpr(n) => {
-            refuse("an `if` expression")
+            walk_if_expr(n, names, fns, d, ret)
         }
         ast::Expr::BlockExpr(n) => {
             refuse("a block expression")
@@ -5070,6 +5073,80 @@ fn match_subject_ty(e: ast::Expr, names: Scope, fns: Fns, d: Decls) -> Ty {
         }
     }
     return t
+}
+
+// if_expr_ty is the result type of `if c { a } else { b }`, stage-0's
+// arm-result join: the branches' common type when both yield one this slice can
+// render, the unit type for an `else`-less if (stage-0 discards the then
+// branch's value), and ty_none when the join is not decidable here.
+fn if_expr_ty(n: ast::IfExpr, names: Scope, fns: Fns, d: Decls) -> Ty {
+    if n.then.len() != 1 {
+        return ty_none()
+    }
+    let tt = block_value_ty(n.then.get(0), names, fns, d)
+    if n.else_.len() == 0 {
+        // stage-0 types an else-less if as `()` and only rejects it where the
+        // value is consumed (the annotated binding reports E-TYPE-014). This
+        // slice cannot tell a consumed value from a discarded one here, and
+        // the unit pair is one its assignment matrix accepts, so it refuses
+        // rather than risk a silent accept.
+        refuse("an `if` expression without an `else`")
+    }
+    if n.else_.len() != 1 {
+        return ty_none()
+    }
+    let et = block_value_ty(n.else_.get(0), names, fns, d)
+    if tt.cls == ty_unknown || et.cls == ty_unknown {
+        return ty_none()
+    }
+    let a = ty_name(tt)
+    let b = ty_name(et)
+    if same(a[0..byte_len(a)], b[0..byte_len(b)]) {
+        return tt
+    }
+    return ty_none()
+}
+
+// walk_if_expr models an `if` expression in value position: the condition is
+// walked and checked as stage-0 checks it (a bool, E-TYPE-021 at the condition
+// otherwise), and both branches are walked as blocks in their own scope. A
+// branch join this slice cannot decide refuses rather than being approximated -
+// a wrong result type would make every rule reading the value wrong too.
+//
+// An `else`-less `if` is not refused: stage-0 types it as `()` (the then value
+// is discarded), and the consumer's own rule reports the mismatch exactly where
+// stage-0 does (`cannot assign () to i32` for an annotated binding).
+fn walk_if_expr(n: ast::IfExpr, names: Scope, fns: Fns, d: Decls, ret: i64) {
+    if n.cond.len() != 1 {
+        refuse("an `if` expression without a condition")
+    }
+    walk_expr(n.cond.get(0), names, fns, d, ret)
+    let ct = ty_of_expr(n.cond.get(0), names, fns, d)
+    if ct.cls == ty_unknown {
+        refuse("an `if` condition whose type the slice cannot see")
+    }
+    if ct.cls != ty_bool {
+        let mut m: String = "if condition must be bool, got "
+        m = m + ty_name(ct)
+        emit(ast::EType021, span_of_expr(n.cond.get(0)), m)
+    }
+    if n.then.len() != 1 {
+        refuse("an `if` expression without a branch")
+    }
+    walk_block(n.then.get(0), names, fns, d, ret)
+    if n.else_.len() == 0 {
+        refuse("an `if` expression without an `else`")
+    }
+    if n.else_.len() > 1 {
+        refuse("an `if` expression with more than one `else`")
+    }
+    if n.else_.len() == 1 {
+        walk_block(n.else_.get(0), names, fns, d, ret)
+    }
+    let t = if_expr_ty(n, names, fns, d)
+    if t.cls == ty_unknown {
+        refuse("an `if` expression whose branch types the slice cannot join")
+    }
 }
 
 // block_value_ty is the type of a block used as a value: its trailing
