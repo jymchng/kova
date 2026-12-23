@@ -307,6 +307,15 @@ type stdSurface struct {
 	// see the two agree.
 	Files int
 	Fns   int
+	// Types is every public top-level `struct`, `enum` and `type` alias name
+	// under the std tree, and Traits every public `trait` name. They are the
+	// std half of type-name resolution: a bare type name is either one of
+	// these (a type) or a trait (not a type, only reachable through `dyn`),
+	// and the two must not be one table.
+	Types   []string
+	Traits  []string
+	NTypes  int
+	NTraits int
 }
 
 // stdSurfaceFrom reads every std/**/*.kova, plus the runtime sources pkg/rtsrc
@@ -351,6 +360,8 @@ func stdSurfaceFrom() (*stdSurface, error) {
 
 	out := &stdSurface{Root: root, Files: len(paths)}
 	names := map[string]bool{}
+	types := map[string]bool{}
+	traits := map[string]bool{}
 	for _, p := range paths {
 		sf, err := source.Read(p)
 		if err != nil {
@@ -369,18 +380,42 @@ func stdSurfaceFrom() (*stdSurface, error) {
 			return nil, fmt.Errorf("%s does not parse, so its public surface is unknown: %s", p, first)
 		}
 		for _, item := range file.Items {
-			fn, ok := item.(*ast.FnDecl)
-			if !ok || fn.Visibility != ast.VisPub {
-				continue
+			switch v := item.(type) {
+			case *ast.FnDecl:
+				if v.Visibility != ast.VisPub {
+					continue
+				}
+				out.Fns++
+				names[v.Name] = true
+			case *ast.StructDecl:
+				if v.Visibility == ast.VisPub {
+					out.NTypes++
+					types[v.Name] = true
+				}
+			case *ast.EnumDecl:
+				if v.Visibility == ast.VisPub {
+					out.NTypes++
+					types[v.Name] = true
+				}
+			case *ast.TypeAliasDecl:
+				if v.Visibility == ast.VisPub {
+					out.NTypes++
+					types[v.Name] = true
+				}
+			case *ast.TraitDecl:
+				if v.Visibility == ast.VisPub {
+					out.NTraits++
+					traits[v.Name] = true
+				}
 			}
-			out.Fns++
-			names[fn.Name] = true
 		}
 	}
 	if len(names) == 0 {
 		return nil, fmt.Errorf("no `pub fn` found under %s; the std tree moved", root)
 	}
 	out.Names = sorted(names)
+	out.Types = sorted(types)
+	out.Traits = sorted(traits)
 	modules, err := moduleNames(root, paths)
 	if err != nil {
 		return nil, err
@@ -476,6 +511,9 @@ func generate(b *builtinSurface, s *stdSurface) string {
 	fmt.Fprintf(&sb, "// %d std names from %d public function declarations across %d files under\n",
 		len(s.Names), s.Fns, s.Files)
 	sb.WriteString("// the std tree.\n")
+	fmt.Fprintf(&sb, "// %d std type names from %d public `struct`/`enum`/`type` declarations and\n", len(s.Types), s.NTypes)
+	fmt.Fprintf(&sb, "// %d trait names from %d public `trait` declarations (a trait is not a type:\n", len(s.Traits), s.NTraits)
+	sb.WriteString("// a bare one refuses, exactly as a file-declared trait does).\n")
 	fmt.Fprintf(&sb, "// %d module paths, from the same file list (one entry per file, so a\n", len(s.Modules))
 	sb.WriteString("// directory that holds no `mod.kova` is not a module and does not appear).\n")
 	sb.WriteString("//\n")
@@ -503,6 +541,16 @@ func generate(b *builtinSurface, s *stdSurface) string {
 	sb.WriteString("// tree, e.g. `io` or `net/tcp` - names a standard-library module, so a `use`\n")
 	sb.WriteString("// declaration reaching it can be resolved instead of refused.\n")
 	writeNames(&sb, "std_module_exists", s.Modules)
+	sb.WriteString("\n")
+	sb.WriteString("// std_type_exists reports whether n is a public type the standard library\n")
+	sb.WriteString("// declares (a `struct`, `enum` or `type` alias), so a bare type name is not\n")
+	sb.WriteString("// refused as a name that declares nothing.\n")
+	writeNames(&sb, "std_type_exists", s.Types)
+	sb.WriteString("\n")
+	sb.WriteString("// std_trait_exists reports whether n is a public trait of the standard\n")
+	sb.WriteString("// library. A trait is not a type (only `dyn Trait`, an `impl` or a bound\n")
+	sb.WriteString("// reaches it), so this table is what keeps a bare `From` from resolving.\n")
+	writeNames(&sb, "std_trait_exists", s.Traits)
 
 	return sb.String()
 }

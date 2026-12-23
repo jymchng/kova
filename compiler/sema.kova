@@ -699,6 +699,10 @@ struct Decls {
     // exists.
     path: String,
     modnames: Vec[String],
+    // the item names a `use` of this file brings in from a local module, so a
+    // type written through an import (`use shapes::Shape;` ... `s: Shape`)
+    // resolves instead of being refused as a name the file never declares.
+    usenames: Vec[String],
     // a trait's name (short-name collisions with the types above are
     // stage-0's duplicate-type error), and the types its member signatures
     // name - every non-self parameter and every return - resolved by
@@ -728,6 +732,7 @@ fn new_decls() -> Decls {
         vnames: Vec::new[String](),
         path: "",
         modnames: Vec::new[String](),
+        usenames: Vec::new[String](),
         trnames: Vec::new[String](),
         tftype: Vec::new[ast::Type](),
     }
@@ -814,6 +819,23 @@ fn in_generics(generics: Vec[String], n: &str) -> bool {
     while i < generics.len() {
         let cand = generics.get(i)
         if same(cand[0..byte_len(cand)], n) {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+// mentions_generic reports whether a rendered type name mentions one of the
+// generic parameters as an identifier (`T` in `T` or `Vec<T>`, but not the `T`
+// inside `TokenStream`), which is what decides whether a type is opaque enough
+// for this slice to reason about.
+fn mentions_generic(t: Ty, generics: Vec[String]) -> bool {
+    let tn = t.name
+    let mut i: i64 = 0
+    while i < generics.len() {
+        let g = generics.get(i)
+        if nm_contains(tn[0..byte_len(tn)], g[0..byte_len(g)]) {
             return true
         }
         i = i + 1
@@ -1001,7 +1023,7 @@ fn resolve_type(t: ast::Type, generics: Vec[String], d: Decls, depth: i64) -> Ty
             if k == dk_struct || k == dk_enum {
                 return ty_make(ty_named, hn)
             }
-            if str_in(d.trnames, hn) {
+            if str_in(d.trnames, hn) || sema_names::std_trait_exists(hn) {
                 // A trait is not a type: stage-0 reaches it only through
                 // `dyn Trait`, an `impl` or a bound, none of which this slice
                 // models, so a bare trait name refuses instead of resolving to
@@ -1012,7 +1034,18 @@ fn resolve_type(t: ast::Type, generics: Vec[String], d: Decls, depth: i64) -> Ty
                 let at = alias_target(d, hn)
                 return resolve_type(at, generics, d, depth + 1)
             }
-            refuse("a type name that names no declaration in the file")
+            // The name may come from a `use` of this file, from the compiler's
+            // meta surface, or from the standard library.  Each is a name
+            // stage-0 resolves; a name none of them declares refuses (see
+            // PARITY-SEMA.md for why stage-0's E-TYPE-039 is not reproduced
+            // here).
+            if str_in(d.usenames, hn) {
+                return ty_make(ty_named, hn)
+            }
+            if sema_names::std_type_exists(hn) {
+                return ty_make(ty_named, hn)
+            }
+            refuse("a type name that names nothing")
         }
         ast::Type::RefType(n) => {
             if n.inner.len() != 1 {
@@ -1294,6 +1327,14 @@ struct Fns {
     pname: Vec[String],
     pcls: Vec[i64],
     ret: Vec[i64],
+    // each function's generic parameters (gstart/gname, flattened like the
+    // parameters) and its declared return type as a resolved Ty: a generic
+    // return (`-> T`) is a type the ret id cannot spell, and a call site needs
+    // it to substitute the inferred arguments.
+    gstart: Vec[i64],
+    gname: Vec[String],
+    rtyname: Vec[String],
+    rtycls: Vec[i64],
 }
 
 fn new_fns() -> Fns {
@@ -1304,6 +1345,10 @@ fn new_fns() -> Fns {
         pname: Vec::new[String](),
         pcls: Vec::new[i64](),
         ret: Vec::new[i64](),
+        gstart: Vec::new[i64](),
+        gname: Vec::new[String](),
+        rtyname: Vec::new[String](),
+        rtycls: Vec::new[i64](),
     }
 }
 
@@ -1317,6 +1362,26 @@ fn fn_index(fns: Fns, n: &str) -> i64 {
         i = i + 1
     }
     return -1
+}
+
+// fn_generics is the generic parameter list of one function, in declaration
+// order.
+fn fn_generics(fns: Fns, fi: i64) -> Vec[String] {
+    let mut out: Vec[String] = Vec::new[String]()
+    let start = fns.gstart.get(fi)
+    let end = fns.gstart.get(fi + 1)
+    let mut i: i64 = start
+    while i < end {
+        out.push(fns.gname.get(i))
+        i = i + 1
+    }
+    return out
+}
+
+// fn_ret_ty is one function's declared return type as resolved, or ty_none when
+// it has none.
+fn fn_ret_ty(fns: Fns, fi: i64) -> Ty {
+    return Ty { cls: fns.rtycls.get(fi), name: fns.rtyname.get(fi) }
 }
 
 fn fn_param(fns: Fns, fi: i64, k: i64) -> Ty {
@@ -1465,7 +1530,7 @@ fn binary_ty(n: ast::BinaryExpr, sc: Scope, fns: Fns, d: Decls) -> Ty {
 // call_ty is the type of a call to a function in this file: its declared return
 // type, or `()` when it declares none. A builtin, a std function, a method or a
 // callee this slice cannot name is `ty_none`.
-fn call_ty(c: ast::CallExpr, sc: Scope, fns: Fns) -> Ty {
+fn call_ty(c: ast::CallExpr, sc: Scope, fns: Fns, d: Decls) -> Ty {
     if c.callee.len() != 1 {
         return ty_none()
     }
@@ -1478,6 +1543,13 @@ fn call_ty(c: ast::CallExpr, sc: Scope, fns: Fns) -> Ty {
             let fi = fn_index(fns, nm[0..byte_len(nm)])
             if fi < 0 {
                 return ty_none()
+            }
+            let gens = fn_generics(fns, fi)
+            if gens.len() > 0 {
+                // the call's type is the declared return type with the
+                // inferred arguments substituted, e.g. `T` -> `i32` for `id(1)`
+                let b = infer_bindings(c, fns, fi, sc, d, gens)
+                return subst_ty(fn_ret_ty(fns, fi), gens, b)
             }
             return ret_ty(fns.ret.get(fi))
         }
@@ -1668,7 +1740,7 @@ fn ty_of_expr(e: ast::Expr, sc: Scope, fns: Fns, d: Decls) -> Ty {
             return binary_ty(n, sc, fns, d)
         }
         ast::Expr::CallExpr(n) => {
-            return call_ty(n, sc, fns)
+            return call_ty(n, sc, fns, d)
         }
         ast::Expr::MatchExpr(n) => {
             return match_ty(n, sc, fns, d)
@@ -2391,6 +2463,19 @@ fn check_return_value(e: ast::Expr, sp: ast::Span, names: Scope, fns: Fns, ret: 
         refuse("a return value whose type the slice cannot see")
     }
     if ret == sn_ret_unknown {
+        // A generic function's return type is a *type*, not an id: walk_fn binds
+        // it as `#ret` in the scope, and only an exact match can be decided
+        // here. q_closure keeps a closure's own unresolved return from reading
+        // the enclosing function's binding.
+        if q_closure == 0 {
+            let gr = ty_of_name(names, "#ret")
+            if gr.cls != ty_unknown {
+                if same_ty(vt, gr) {
+                    return
+                }
+                refuse("a return value that does not match the declared generic return type")
+            }
+        }
         refuse("a declared return type the slice cannot resolve")
     }
     if is_int_ty(vt) {
@@ -3556,6 +3641,100 @@ fn lenient_arg(from: Ty, to: Ty) -> i64 {
     return assign_verdict(from, to)
 }
 
+// Binds is the type-argument binding inferred for one generic call, in three
+// parallel vectors like Scope.
+struct Binds {
+    names: Vec[String],
+    tynames: Vec[String],
+    tycls: Vec[i64],
+}
+
+fn new_binds() -> Binds {
+    return Binds {
+        names: Vec::new[String](),
+        tynames: Vec::new[String](),
+        tycls: Vec::new[i64](),
+    }
+}
+
+fn bind_at(b: Binds, g: &str) -> i64 {
+    let mut i: i64 = 0
+    while i < b.names.len() {
+        let cand = b.names.get(i)
+        if same(cand[0..byte_len(cand)], g) {
+            return i
+        }
+        i = i + 1
+    }
+    return -1
+}
+
+fn bind_ty(b: Binds, g: &str) -> Ty {
+    let i = bind_at(b, g)
+    if i < 0 {
+        return ty_none()
+    }
+    return Ty { cls: b.tycls.get(i), name: b.tynames.get(i) }
+}
+
+// infer_bindings infers a generic call's type arguments from its arguments, the
+// way stage-0's monomorphization does for the shapes this slice can see: a
+// parameter written as a bare type parameter takes the argument's type, and one
+// parameter that receives two different types refuses rather than picking one.
+// A parameter that no argument determines (it appears only in the return type,
+// or inside another type) refuses by name - never a guess. An argument whose
+// type the slice cannot see refuses too: that is exactly "inference is
+// ambiguous" here.
+fn infer_bindings(c: ast::CallExpr, fns: Fns, fi: i64, names: Scope,
+                  d: Decls, gens: Vec[String]) -> Binds {
+    let mut b = new_binds()
+    let mut k: i64 = 0
+    while k < c.args.len() {
+        let pn = fns.pname.get(fns.pstart.get(fi) + k)
+        if in_generics(gens, pn[0..byte_len(pn)]) {
+            let at = ty_of_expr(c.args.get(k), names, fns, d)
+            if at.cls == ty_unknown {
+                refuse("a call argument whose type the slice cannot see")
+            }
+            if bind_at(b, pn[0..byte_len(pn)]) >= 0 {
+                let prev = bind_ty(b, pn[0..byte_len(pn)])
+                if !same_ty(prev, at) {
+                    refuse("a call whose arguments give one type parameter two types")
+                }
+            } else {
+                b.names.push(pn)
+                b.tynames.push(ty_name(at))
+                b.tycls.push(at.cls)
+            }
+        }
+        k = k + 1
+    }
+    let mut g: i64 = 0
+    while g < gens.len() {
+        let gn = gens.get(g)
+        if bind_at(b, gn[0..byte_len(gn)]) < 0 {
+            refuse("a generic argument this slice cannot infer")
+        }
+        g = g + 1
+    }
+    return b
+}
+
+// subst_ty substitutes the inferred arguments into one declared type: a bare
+// parameter becomes the inferred type, a type that still mentions a parameter
+// (a container of one, say) refuses because the slice cannot rewrite it, and
+// anything else is itself.
+fn subst_ty(t: Ty, gens: Vec[String], b: Binds) -> Ty {
+    let tn = t.name
+    if in_generics(gens, tn[0..byte_len(tn)]) {
+        return bind_ty(b, tn[0..byte_len(tn)])
+    }
+    if mentions_generic(t, gens) {
+        refuse("a generic argument inside a type this slice cannot substitute")
+    }
+    return t
+}
+
 // local_call checks a call through a local binding of a closure. The binding's
 // parameter list was recorded by bind_closure under `name#n` / `name#i`; a
 // binding without it (a `let` of a non-closure, or a declared `fn(..)` type) is
@@ -3778,6 +3957,18 @@ fn walk_call(c: ast::CallExpr, names: Scope, fns: Fns, d: Decls, ret: i64) {
             refuse("a call whose callee is not a bare name")
         }
     }
+    // A generic function's type arguments are inferred from the arguments
+    // before any of them is compared with a parameter (see infer_bindings): a
+    // parameter written as `T` is then checked as the inferred type, exactly
+    // like a plain function's.
+    let mut binds = new_binds()
+    let mut gens: Vec[String] = Vec::new[String]()
+    if fi >= 0 {
+        gens = fn_generics(fns, fi)
+        if gens.len() > 0 {
+            binds = infer_bindings(c, fns, fi, names, d, gens)
+        }
+    }
     // One argument at a time, walked first and then compared with the declared
     // parameter: stage-0's bindCallArgs checks each argument as it lowers it, so
     // a diagnostic inside an argument precedes that argument's own mismatch.
@@ -3786,7 +3977,7 @@ fn walk_call(c: ast::CallExpr, names: Scope, fns: Fns, d: Decls, ret: i64) {
         walk_expr(c.args.get(i), names, fns, d, ret)
         if fi >= 0 {
             let at = ty_of_expr(c.args.get(i), names, fns, d)
-            let pt = fn_param(fns, fi, i)
+            let pt = subst_ty(fn_param(fns, fi, i), gens, binds)
             let v = lenient_arg(at, pt)
             if v < 0 {
                 refuse("a call argument this slice has not measured")
@@ -4499,9 +4690,11 @@ fn walk_fn(f: ast::FnDecl, fns: Fns, d: Decls, uses: Scope, self_ty: Vec[Ty]) {
         // function refuses instead of being analysed as a plain one.
         refuse("an attributed function")
     }
-    if f.generics.len() > 0 {
-        refuse("a generic function")
-    }
+    // A generic function is modelled as far as its type parameters are opaque
+    // named types: each is bound in the body's scope, so a parameter, a return
+    // or a local of type `T` resolves to `T` and only a rule that needs T's
+    // structure refuses.
+    let gens = fn_generic_names(f)
     if f.where_clauses.len() > 0 {
         refuse("a where clause")
     }
@@ -4509,6 +4702,12 @@ fn walk_fn(f: ast::FnDecl, fns: Fns, d: Decls, uses: Scope, self_ty: Vec[Ty]) {
         refuse("a function without a body")
     }
     let mut scope = new_scope()
+    let mut gi: i64 = 0
+    while gi < gens.len() {
+        let gn = gens.get(gi)
+        scope = bind(scope, gn[0..byte_len(gn)], ty_make(ty_other, gn))
+        gi = gi + 1
+    }
     let mut i: i64 = 0
     while i < f.params.len() {
         let p = f.params.get(i)
@@ -4530,7 +4729,7 @@ fn walk_fn(f: ast::FnDecl, fns: Fns, d: Decls, uses: Scope, self_ty: Vec[Ty]) {
         if p.type_.len() != 1 {
             refuse("a parameter without a declared type")
         }
-        let pt = resolve_type(p.type_.get(0), new_generics(), d, 1)
+        let pt = resolve_type(p.type_.get(0), gens, d, 1)
         scope = bind(scope, p.name[0..byte_len(p.name)], pt)
         i = i + 1
     }
@@ -4546,6 +4745,16 @@ fn walk_fn(f: ast::FnDecl, fns: Fns, d: Decls, uses: Scope, self_ty: Vec[Ty]) {
         ret = ret_id(f.ret_type.get(0))
         if ret == sn_ret_none {
             ret = sn_ret_unknown
+        }
+        if gens.len() > 0 {
+            // A return type that mentions a type parameter is not an id this
+            // slice has: it is bound in the scope under a name no source
+            // identifier can spell (`#ret`) and check_return_value compares
+            // against it.
+            let rty = resolve_type(f.ret_type.get(0), gens, d, 1)
+            if mentions_generic(rty, gens) {
+                scope = bind(scope, "#ret", rty)
+            }
         }
     }
     walk_body(f.body.get(0), scope, fns, d, ret)
@@ -5212,6 +5421,39 @@ fn check_decl_types(d: Decls) {
 // collect_fns resolves every function's parameter types and records its declared
 // return type, so a call can be checked against its declaration and a call's
 // value can be typed.
+// fn_generic_names checks a function's generic parameter list and returns its
+// names. Bounds, defaults, comptime, infer-only and variadic parameters carry
+// rules (trait resolution, const evaluation) this slice does not model, so each
+// refuses by name instead of being treated as a plain type parameter.
+fn fn_generic_names(n: ast::FnDecl) -> Vec[String] {
+    let mut out: Vec[String] = Vec::new[String]()
+    let mut i: i64 = 0
+    while i < n.generics.len() {
+        let gp = n.generics.get(i)
+        if gp.bounds.len() > 0 {
+            refuse("a generic parameter with a bound")
+        }
+        if gp.default.len() > 0 || gp.default_expr.len() > 0 {
+            refuse("a generic parameter with a default")
+        }
+        if gp.is_comptime_value || gp.value_type.len() > 0 {
+            refuse("a comptime generic parameter")
+        }
+        if gp.infer_only {
+            refuse("an infer-only generic parameter")
+        }
+        if gp.is_variadic {
+            refuse("a variadic generic parameter")
+        }
+        if str_in(out, gp.name[0..byte_len(gp.name)]) {
+            refuse("a duplicate generic parameter")
+        }
+        out.push(gp.name)
+        i = i + 1
+    }
+    return out
+}
+
 fn collect_fns(items: Vec[ast::Item], d: Decls) -> Fns {
     let mut out = new_fns()
     let mut i: i64 = 0
@@ -5222,6 +5464,13 @@ fn collect_fns(items: Vec[ast::Item], d: Decls) -> Fns {
                 out.names.push(n.name)
                 out.arity.push(n.params.len() as i64)
                 out.pstart.push(out.pname.len())
+                out.gstart.push(out.gname.len())
+                let gens = fn_generic_names(n)
+                let mut gi: i64 = 0
+                while gi < gens.len() {
+                    out.gname.push(gens.get(gi))
+                    gi = gi + 1
+                }
                 let mut k: i64 = 0
                 while k < n.params.len() {
                     let p = n.params.get(k)
@@ -5234,12 +5483,14 @@ fn collect_fns(items: Vec[ast::Item], d: Decls) -> Fns {
                     if p.type_.len() != 1 {
                         refuse("a parameter without a declared type")
                     }
-                    let pt = resolve_type(p.type_.get(0), new_generics(), d, 1)
+                    let pt = resolve_type(p.type_.get(0), gens, d, 1)
                     out.pname.push(ty_name(pt))
                     out.pcls.push(pt.cls)
                     k = k + 1
                 }
                 let mut rid = sn_ret_none
+                let mut rtn: String = ""
+                let mut rtc: i64 = ty_unknown
                 if n.ret_type.len() > 0 {
                     if n.ret_type.len() != 1 {
                         refuse("a declared return type the slice cannot resolve")
@@ -5248,7 +5499,20 @@ fn collect_fns(items: Vec[ast::Item], d: Decls) -> Fns {
                     if rid == sn_ret_none {
                         rid = sn_ret_unknown
                     }
+                    // only a generic function needs the rendered return type;
+                    // resolving every return eagerly would refuse files whose
+                    // unresolvable return type is never crossed
+                    if gens.len() > 0 {
+                        let rt = resolve_type(n.ret_type.get(0), gens, d, 1)
+                        rtn = ty_name(rt)
+                        rtc = rt.cls
+                    }
+                } else if gens.len() > 0 {
+                    rtn = "()"
+                    rtc = ty_unit
                 }
+                out.rtyname.push(rtn)
+                out.rtycls.push(rtc)
                 out.ret.push(rid)
             }
             _ => {
@@ -5256,6 +5520,8 @@ fn collect_fns(items: Vec[ast::Item], d: Decls) -> Fns {
         }
         i = i + 1
     }
+    // a sentinel so fn_generics can read the end of the last function's range
+    out.gstart.push(out.gname.len())
     return out
 }
 
@@ -5356,6 +5622,47 @@ fn new_modctx() -> ModCtx {
         done: Vec::new[String](),
         modnames: Vec::new[String](),
     }
+}
+
+// seed_usenames collects the names a file's `use` declarations mention: the
+// last segment of every path (`use shapes::Shape;` -> `Shape`, `use std::io;` ->
+// `io`).  It is deliberately the mention and not the binding - the path itself
+// is resolved, and refused when it does not exist, by the item walk - because a
+// type is resolved in collect_fns, before that walk.  A name that is really a
+// module is harmless: no type is declared with it.
+fn seed_usenames(items: Vec[ast::Item], path: String) -> Vec[String] {
+    let mut out: Vec[String] = Vec::new[String]()
+    let mut i: i64 = 0
+    while i < items.len() {
+        let it = items.get(i)
+        match it {
+            ast::Item::UseDecl(n) => {
+                let mut k: i64 = 0
+                while k < n.paths.len() {
+                    let parts = n.paths.get(k).parts
+                    // the module prefix has to resolve in the local tree and
+                    // declare the item: `use shapes::Shape;` binds a type,
+                    // `use std::io;` binds a module (std is not a local
+                    // module file, so nothing is recorded for it)
+                    if parts.len() >= 2 {
+                        let mf = module_of_path(path, parts)
+                        if byte_len(mf) > 0 {
+                            let mm = parse_module(mf)
+                            let last = parts.get(parts.len() - 1)
+                            if mod_item_kind(mm.items, last[0..byte_len(last)]) != 0 {
+                                out.push(last)
+                            }
+                        }
+                    }
+                    k = k + 1
+                }
+            }
+            _ => {
+            }
+        }
+        i = i + 1
+    }
+    return out
 }
 
 // seed_modnames collects the module names a file's items declare, so a type
@@ -5573,6 +5880,7 @@ fn analyze_items(items: Vec[ast::Item], path: String, ctx: ModCtx) {
     let mut d = collect_decls(items)
     d.path = path
     d.modnames = ctx.modnames
+    d.usenames = seed_usenames(items, path)
     check_decl_types(d)
     let fns = collect_fns(items, d)
     // Module names declared by this body, for the E-MOD-DUP case: a name may be
