@@ -72,7 +72,7 @@ d error E-TYPE-027 14:5-14:9@649-653 "recursive struct `Node` has infinite size 
 ## The diagnostics the analyzer can emit
 
 The slice in `compiler/sema.kova` is a slice, so the honest way to read the
-numbers below is to know exactly which rules it carries. Nine of the twenty-four
+numbers below is to know exactly which rules it carries. Ten of the twenty-five
 codes the file names, each message copied from the stage-0 rule that produces it
 rather than invented - the other fifteen, the six `match` reports among them, are
 listed in the count section below:
@@ -84,7 +84,8 @@ listed in the count section below:
 | `E-TYPE-037` | `pkg/sema/checker_helpers.go`'s `intSuffix`/`suffixType`: a literal whose suffix is not an integer (or `f32`/`f64`) type | the literal |
 | `E-TYPE-043` | the same file's `floatSuffix`: a float literal whose suffix is not `f32`/`f64` | the literal |
 | `E-CALL-092` | `pkg/sema/checker_calls.go`: `arg_count()` takes none, `arg(i)` takes exactly one | the call |
-| `E-CALL-091` | the same place: `arg(i)`'s index must be an integer | the call |
+| `E-CALL-091` | the same place: a subscript's index, or `arg(i)`'s, must be an integer | the index expression, or the call |
+| `E-CALL-077` | `checkIndex` (`pkg/sema/checker_calls.go`): a receiver that is not an array, a slice or a string after one dereference per reference level - `cannot index type i32` | the index expression |
 | `E-TYPE-001` | `checkIntLitFits` (`pkg/sema/checker_exprs.go`): an integer literal a declared type cannot represent - `integer literal 300 does not fit in u8` | the literal |
 | `E-TYPE-015` | `checkDeclaredReturn` (same file): a value a declared return type cannot accept - `cannot return &str from a function declared to return i32` | the `return` statement, or the trailing expression |
 | `E-CTOR-002` | `checkBuiltinCtor` (`pkg/sema/checker_ctors.go`): a prelude variant constructor called with no payload argument, so there is nothing to infer its generic parameters from - "cannot infer type arguments for `Ok()`: ..." | the call |
@@ -154,22 +155,27 @@ The Kova side is `compiler/main.kova` in `MODE sema`, and
 the file, the line and the diagnostic.
 
 Measured by that test (`go test ./pkg/harness -run
-TestSemaParityWholeCorpus -v`), over all 872 fixtures, on top of `06f587e` with
-the constructor rule of "The prelude constructors" below:
+TestSemaParityWholeCorpus -v`), over all 872 fixtures, on top of `8041734` with
+the tuple-literal rule of "The tuple literal" below:
 
 ```
-whole-corpus MODE sema: 62 of 872 fixtures byte-identical to stage-0,
-0 permitted to differ, 786 refused by the analyzer, 24 refused by the parser,
-44.507s; every listed name still diverges
+whole-corpus MODE sema: 71 of 872 fixtures byte-identical to stage-0,
+0 permitted to differ, 778 refused by the analyzer, 23 refused by the parser,
+2m20.588s; every listed name still diverges
 ```
 
-At `a791c9d` the same sweep printed `61 / 0 / 787 / 24` (`46.082s`) and at
-`06f587e`, a prose-only change to this document, the same four counts in
-`48.404s`, so the classification is a property of the slice and only the wall
-clock moved. The constructor rule is the first one since `a791c9d` to replace a
-*refusal* with an answer, and it does it on the negative side: one fixture
+The same sweep at `8041734` without the tuple rule prints the same four counts
+(`71 / 0 / 778 / 23`): the rule removes a refusal arm without turning any file
+into an accepted one, and "The tuple literal" below records why.
+
+Earlier measurements of this block quote `62 / 0 / 786 / 24` (`06f587e`) and
+`61 / 0 / 787 / 24` (`a791c9d`). The constructor rule of "The prelude
+constructors" is the first one since `a791c9d` to replace a *refusal* with an
+answer, and it does it on the negative side: one fixture
 (`test_generic_ctor_ambiguous`) stops being refused by the analyzer and starts
-agreeing, which is the `787 -> 786` and the `61 -> 62` in the two blocks.
+agreeing, which is the `787 -> 786` and the `61 -> 62` in the two blocks. The
+`62 -> 71` since then is other cards landing on `main`; the parser's refusal
+count moved from 24 to 23 for the same reason.
 
 The `use`-tree landing (a group and an alias resolved, see "The group and alias
 half of a `use` tree") moves the sweep again: the branch alone measured
@@ -178,6 +184,40 @@ types and enum payloads it prints `73 / 0 / 776 / 23`. The branch's two were
 `tests/integration/use_tree_std/main.kova` (the grouped `std` import) and
 `tests/integration/test_module_imports_duplicate.kova` (a qualified path
 through an import), with no new divergence.
+Later landings move those counts again, and the current one is quoted where it
+was measured rather than carried forward: at the method-call landing below the
+same sweep prints `70 / 0 / 778 / 24` (`3m21.794s` on a shared machine), and
+`scripts/sema-corpus.py` on the tree it landed on reads `same=70,
+refuse-analyzer=778, refuse-parser=24`, with the pre-landing run on the same
+tree at `same=64, refuse-analyzer=784`. The 62 here and the 64 there are the
+same kind of number at two trees, not a contradiction: the doc's blocks are
+measurements, and other arms landed between them.
+
+The index subscript is the next landing, measured at `8041734` with
+`scripts/sema-corpus.py` before and after:
+
+```
+same=71 diverge=0 refuse-analyzer=778 refuse-parser=23
+same=73 diverge=0 refuse-analyzer=776 refuse-parser=23
+```
+
+`checkIndex` is modelled for the part this slice can decide: the index operand
+must be an integer (`E-CALL-091`), and the receiver - after one dereference per
+reference level - must be an array, a slice or a string (`E-CALL-077`). The `an
+index expression` arm held 12 fixtures; it now holds one, whose new reason is
+`an index expression whose operand types the slice cannot see`. The two that
+became byte-identical are `test_string_index_negative.kova` and
+`test_string_index_literal_out_of_range.kova`; the one left refuses because its
+index is `byte_len(s)`, a builtin call whose return type this slice does not
+model. Nine of the twelve now refuse behind another arm (a byte-string literal,
+a slice expression, a field access, a return value the slice cannot see, ...),
+and none diverges. The whole-corpus test prints:
+
+```
+whole-corpus MODE sema: 73 of 872 fixtures byte-identical to stage-0,
+0 permitted to differ, 776 refused by the analyzer, 23 refused by the parser,
+2m15.805s; every listed name still diverges
+```
 
 (The corpus was 870 files for every measurement before `fbd1f9c`; the two
 fixtures that commit added, `test_rc_element_read_copy.kova` and
@@ -186,15 +226,20 @@ analyzer.)
 
 So the analyzer covers name resolution, the literal and builtin shape rules, the
 string-operand operator rules (`E-TYPE-007/009/010/012`), the compound
-assignment rule (`E-TYPE-044`), the constructor's ambiguity rule (`E-CTOR-002`)
+assignment rule (`E-TYPE-044`), the constructor's ambiguity rule (`E-CTOR-002`),
+the index subscript's operand rules (`E-CALL-077`, `E-CALL-091`)
 and the declared-return-type boundary
-(`E-TYPE-001`, `E-TYPE-015`) - seventeen of the twenty-four codes catalogued in
+(`E-TYPE-001`, `E-TYPE-015`) - eighteen of the twenty-five codes catalogued in
 the count section below, the other seven arriving with the `match` rules under
-"Measured: `match` arms, guards and patterns" - for the slice those 62
+"Measured: `match` arms, guards and patterns" - for the slice those 71
 non-refused fixtures use, and refuses the
-rest rather than printing an empty `@DIAG` body it did not earn: 786 files hit a
+rest rather than printing an empty `@DIAG` body it did not earn: 778 files hit a
+
+"Measured: `match` arms, guards and patterns" - for the slice those 73
+non-refused fixtures use, and refuses the
+rest rather than printing an empty `@DIAG` body it did not earn: 776 files hit a
 construct `compiler/sema.kova`
-does not model, and 24 are outside the Kova *parser* (`compiler/PARITY.md`) and
+does not model, and 23 are outside the Kova *parser* (`compiler/PARITY.md`) and
 never reach semantic analysis at all. Both refusals are exit 2 with no block on
 stdout, and the test fails if the message stops naming one of the two contract
 documents.
@@ -432,15 +477,15 @@ cannot be checked:
   `pkg/diagnostics/registryEntries`; every one of the 160 is a registered code,
   checked as a set difference rather than by eye, so 190 registered codes are
   never produced by this corpus.
-* **the analyzer: 24 codes**, the `ast::E...`/`ast::W...` constants
-  `compiler/sema.kova` names: `E-CALL-091/092/112/114`,
+* **the analyzer: 25 codes**, the `ast::E...`/`ast::W...` constants
+  `compiler/sema.kova` names: `E-CALL-077/091/092/112/114`,
   `E-CTOR-002`,
   `E-MATCH-001/002/003/004`,
   `E-TYPE-001/007/009/010/012/014/015/027/035/037/043/044`,
-  `W-LET-EXHAUST`, `W-MATCH-001`, `W-MATCH-002`. Twenty are arguments to `emit`
-  and three to `emit_warn` (`W-LET-EXHAUST` is the third: a dead arm is dead
-  code, and rejecting the program would break a defensive trailing `_`, so the
-  severity word is what tells the two apart). The twenty-fourth, `E-TYPE-001`, is
+  `W-LET-EXHAUST`, `W-MATCH-001`, `W-MATCH-002`. Twenty-one are arguments to
+  `emit` and three to `emit_warn` (`W-LET-EXHAUST` is the third: a dead arm is
+  dead code, and rejecting the program would break a defensive trailing `_`, so
+  the severity word is what tells the two apart). The last one, `E-TYPE-001`, is
   written by the hand-rolled `emit_not_fit` through `dumpio::put`, which is why
   "passes it to `emit`" is one short of the file's real reach and "names" is the
   definition that counts; a pattern that stops at `E` is three short as well,
@@ -724,8 +769,9 @@ $ printf 'MODE sema\n.../dupdecl.kova\n' | semadump   # struct S { a: i32, a: i3
 ```
 
 The duplicate-field rule stage-0 does carry is on a *construction literal*, and
-the slice does not model a struct literal yet, so that program is refused by name
-(`a struct literal`, exit 2 naming this file) instead of being checked:
+the slice now models the literal for a struct this file declares (see the
+struct-literal section at the end), so that program is checked rather than
+refused:
 
 ```
 $ printf 'MODE sema\n.../duplit.kova\n' | semadump    # let s = S { a: 1, a: 2 };
@@ -775,6 +821,44 @@ The permit-list is empty for the first time.
 `tests/integration/test_generic_ctor_ambiguous.kova`, its only name, now
 refuses as `a call to a type or variant constructor` instead of printing
 `E-CALL-114 unknown function` where stage-0 prints `E-CTOR-002`.
+
+### The tuple literal (measured)
+
+`walk_expr` has one arm per AST variant, and `ast::Expr::TupleLit` was refused
+(`a tuple literal`). It is now walked element by element, and `ty_of_expr`
+answers its type as the tuple of its element types (`tuple_ty`), which carries
+both the arity and the spelling stage-0 prints -- `(i32, i64)`. An element whose
+type the slice cannot see makes the whole type unknown, and a one-element
+literal (`(x,)`) is refused by name, because the one-element tuple *type* is
+already refused by `resolve_type`.
+
+Measured with both sides rebuilt from the tree, over the 872 fixtures:
+
+| | before | after |
+| --- | --- | --- |
+| the `a tuple literal` refusal arm | 15 (8 pos, 7 neg) | 0 |
+| `same` | 71 | 71 |
+| `diverge` | 0 | 0 |
+| `refuse-analyzer` | 778 | 778 |
+| `refuse-parser` | 23 | 23 |
+
+`same` does not move, and that is a measurement rather than a regression: each
+of the 15 fixtures meets another named refusal after its first tuple literal, so
+none of them becomes fully accepted. The arm each one lands in next:
+
+| fixture | next refusal |
+| --- | --- |
+| `test_match_or_divergent_bindings`, `test_match_or_patterns` | a `match` expression |
+| `test_tuple_pattern_arity`, `test_tuple_pattern_rest` | a `match` statement |
+| `test_tuple_nested_field`, `test_unit_in_aggregate`, `test_unpack_swap`, `test_unpack_tuple` | a declared return type the slice cannot resolve |
+| `test_unpack_arity`, `test_unpack_dup`, `test_unpack_wildcard` | this pattern |
+| `test_int_literal_tuple_element_range`, `test_tuple_element_type_mismatch`, `test_tuple_literal_annotated` | an assignment this slice has not measured |
+| `test_tuple_nested_field_range` | a tuple-field access |
+
+So the next fixture that can move `same` is behind one of those arms -- the
+tuple-field access, tuple patterns, the tuple return type or the annotated tuple
+assignment -- not behind another tuple-literal rule. This landing removes the
+arm; the refusal histogram now points at the real next slice.
 
 ### The prelude constructors: one rule modelled, the rest refused
 
@@ -828,6 +912,34 @@ d error E-CTOR-002 5:15-6:1@255-258 "cannot infer type arguments for `Ok()`: the
 name the old `E-CALL-114` used. The sweep prints `62 of 872 ... 786 refused by
 the analyzer, 24 refused by the parser` in `44.507s` (`ok ... 50.493s`), which is
 the same run the block above quotes.
+
+### The method-call landing: the String/&str method set (measured)
+
+`checkMethodCall` (`pkg/sema/checker_calls.go`) resolves a method against the receiver's type: a declared type's impl methods, then the builtin sets of String/&str, Option, Result, Vec, HashMap and Set, then the type-independent `to_string`/`len`/`push`/`pop`/`insert`/`remove`, and finally E-CALL-116. The slice refused every method call, which was a 12-fixture arm (all 12 accepted by stage-0).
+
+What it resolves now is the one method set it can answer exactly: the String/&str switch, transcribed case for case (26 methods, with their result types so a chain like `text.as_bytes().len_bytes()` or an annotated `let n: usize = parts.len()` keeps a type), plus the two fallbacks whose result is the same for every receiver (`to_string` is `String`, `len` is `usize`). Everything else refuses by name: `a method call on a receiver type the slice cannot see` when the receiver is `ty_unknown`, `a method call this slice does not model` when the type is known but the method is not in the table, and `a method call with a named argument` / `a method call with a type-argument list` for the two shapes whose rules are elsewhere. Guessing a result type instead would let a later rule print a diagnostic stage-0 never prints, which is the outcome this contract forbids.
+
+Of the 12: six become `same`, four stay refused under the two new arms, and two now refuse a line later at another named construct (an interpolated f-string, a `for` loop) because the method in front of it resolves. Measured with `scripts/sema-corpus.py`, both sides rebuilt from the tree:
+
+| | before | after |
+| --- | --- | --- |
+| `same` | 64 | 70 |
+| positives `same` | 42 | 48 |
+| negatives `same` | 22 | 22 |
+| `diverge` | 0 | 0 |
+| `refuse-analyzer` | 784 | 778 |
+| `refuse-parser` | 24 | 24 |
+
+```
+before  classification: refuse-analyzer=784, refuse-parser=24, same=64
+        positives: same=42 diverge=0 refused=502
+        negatives: same=22 diverge=0 refused=306
+after   classification: refuse-analyzer=778, refuse-parser=24, same=70
+        positives: same=48 diverge=0 refused=496
+        negatives: same=22 diverge=0 refused=306
+```
+
+The six are `test_rc_call_arg_temp`, `test_rc_expr_temp`, `test_runtime_str_order_in_kova`, `test_std_bytes`, `test_std_string_edge` and `test_std_string_methods`. The two still in an arm are `test_hashmap_string_insert_param` and `test_set_string_insert_param` (container methods, beside the `HashMap::new()` associated call they also use), and `test_argv_builtins` / `test_std_app` are the unknown-receiver pair: the first calls a method on `arg(...)` whose builtin result type the slice does not carry, the second on `str_split(...)`'s. Neither is a method-resolution question, so neither is guessed at here.
 
 ### Measured: which half of the contract each arm is gating
 
@@ -1113,6 +1225,64 @@ previous commit's `58` against `62`; the permit list needed no pruning, because
 no fixture that was permitted now agrees - the seventeen new agreements were all
 refusals before, and a refusal is not a permission.
 
+### Measured: `match` expressions
+
+A `match` used as a value was refused at one arm (`a `match` expression`), so the
+subject, every arm's pattern, guard and body, and the arms' result-type join went
+unchecked even when the match itself was ordinary. The slice now walks it: the
+subject once, each arm in a scope of its own (the pattern binds into it, the
+guard and the body are walked there), and it carries pkg/sema's one arm-level
+report it can decide exactly - E-MATCH-004, a guard that is not a bool, at the
+guard's own span with stage-0's message (`checker_match_arms.go:400`). A match
+read as a value (a `return`, a `let` initialiser, an argument) is also typed now
+when its arms agree, by the same join the walk uses, so the return-boundary rule
+can decide it instead of refusing the value.
+
+The patterns the arm walker binds are the wildcard, a plain identifier binding,
+a literal (compared with the subject's type and width, refusing a pair stage-0
+would report), and an or-pattern whose alternatives bind nothing. The arms'
+result types are joined only where stage-0's `joinMatchArmType` is the identity
+for this slice: equal types, two integer widths of one signedness, and `&str`
+beside `String`.
+
+Everything else keeps a named refusal rather than a guessed answer:
+
+* a subject that may be an enum - a declared type, `Option`, `Result` - because
+  the missing-variant error (E-MATCH-003) and the two unreachable-arm warnings
+  (W-MATCH-001/002) are not modelled;
+* payload, struct, tuple, array and range patterns, a `ref` binding, and an
+  or-pattern that binds;
+* a guard whose type the slice cannot see;
+* arms whose result types do not join - which is also where E-MATCH-001 and
+  E-MATCH-002 live, so those fixtures refuse instead of being accepted silently;
+* the `match` *statement* form, which has its own arm.
+
+Measured on the corpus, both sides rebuilt from the tree:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=784, refuse-parser=24, same=64
+         positives: same=42 diverge=0 refused=502
+         negatives: same=22 diverge=0 refused=306
+         arm `a match expression`: 23 (17 accepted + 6 rejected by stage-0)
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=779, refuse-parser=24, same=69
+         positives: same=45 diverge=0 refused=499
+         negatives: same=24 diverge=0 refused=304
+         arm `a match expression`: 0
+```
+
+Five fixtures now agree with stage-0 byte for byte
+(`test_exhaustive_nonenum`, `test_match_arm_widen`, `test_match_guard_not_bool`,
+`test_match_guard_not_bool_string`, `test_match_guards_unmatched`), and
+`diverge` stays 0: the other eighteen stop at a finer arm - 5 at a declared-type
+subject, 5 at an `Option`/`Result` subject, 4 at arms whose result types differ,
+2 at a pattern, 1 at an arm whose result type the slice cannot see, 1 at a
+constructor call - which is the histogram's whole purpose. The non-vacuity floor
+moved with it (`65` against `69`). `pkg/harness/sema_match_expr_test.go` pins the
+three outcomes: an accepted match, the two E-MATCH-004 lines byte for byte, and
+the refusal of arms stage-0 rejects with E-MATCH-001.
+
 ### The item half of a `use` path
 
 `resolve_use_path` accepted a path as soon as the longest prefix that names a
@@ -1233,9 +1403,11 @@ Construction and patterns are still outside the slice, and each refuses at its
 own named arm rather than being guessed at: `E::V(args)` is `a call through a
 qualified name or a type-argument list` (or `a call to a type or variant
 constructor` for the bare `V(args)` form), a variant pattern is reached through
-`a `match` statement` (or `this pattern`), a struct variant literal is `a struct
-literal`. Generic enums, discriminants and variant fields with defaults or
-attributes keep their own refusal arms. On the self-sema run over
+`a `match` statement` (or `this pattern`), and a struct variant literal is
+checked field by field (unknown, repeated and missing fields are E-ENUM-014,
+E-ENUM-015 and E-ENUM-016 - see the struct-literal section at the end). Generic
+enums, discriminants and variant fields with defaults or attributes keep their
+own refusal arms. On the self-sema run over
 `compiler/*.kova`, the first refusal after this construct is `a module-qualified
 type`.
 
@@ -1267,7 +1439,7 @@ and the 84 fixtures are accounted for, one per outcome (the count is what
 | same | 1 | `tests/integration/user_nested_mod/utils/mod.kova`, a clean tree |
 | refuse: module import cycle | 24 | `a module import cycle` |
 | refuse: qualified name | 24 | `a call through a qualified name or a type-argument list` |
-| refuse: other construct | 19 | the next arm the slice does not model (struct literal, field access, trait, f-string, array literal, enum payload, generic struct, extern, static mut, bare `str`, default parameter, macro) |
+| refuse: other construct | 19 | the next arm the slice does not model (field access, trait, f-string, array literal, enum payload, generic struct, extern, static mut, bare `str`, default parameter, macro; a struct literal is modelled now) |
 | refuse: module graph | 10 | 4 `a `mod` declaration whose file is not found`, 4 `a diagnostic in a module this slice loaded`, 1 `a duplicate module name`, 1 `a module file that cannot be read` |
 | refuse: type path or use | 6 | 2 `use` group, 1 `use` alias, 1 `use` path not rooted at `std`, 1 `use` glob, 1 qualified type path |
 
@@ -1338,9 +1510,11 @@ Construction and patterns are still outside the slice, and each refuses at its
 own named arm rather than being guessed at: `E::V(args)` is `a call through a
 qualified name or a type-argument list` (or `a call to a type or variant
 constructor` for the bare `V(args)` form), a variant pattern is reached through
-`a `match` statement` (or `this pattern`), a struct variant literal is `a struct
-literal`. Generic enums, discriminants and variant fields with defaults or
-attributes keep their own refusal arms. On the self-sema run over
+`a `match` statement` (or `this pattern`), and a struct variant literal is
+checked field by field (unknown, repeated and missing fields are E-ENUM-014,
+E-ENUM-015 and E-ENUM-016 - see the struct-literal section at the end). Generic
+enums, discriminants and variant fields with defaults or attributes keep their
+own refusal arms. On the self-sema run over
 `compiler/*.kova`, the first refusal after this construct is `a module-qualified
 type`.
 
@@ -1445,6 +1619,59 @@ ok  github.com/kova/kova-compiler/pkg/harness 53.485s
 
 
 
+### A closure expression (measured)
+
+A closure was a flat refusal (`a closure`), so the arm hid everything about the
+construct behind one line. `walk_closure` now binds the parameters (an annotated
+type through `resolve_type`, an unannotated one as an unknown), walks the body
+with the enclosing scope still visible (a closure captures), and checks a value
+crossing a declared `-> T` against T with stage-0's own "closure" wording -
+`cannot_return` names the construct from `q_closure` instead of always saying
+"function". A `let` binding of a closure records the function type and the
+parameter list beside it (`name#n`, `name#i`, a spelling no source identifier
+can collide with), so a call through the binding gets the declared-function
+treatment: the same lenient matrix, the same `E-CALL-112` message at the
+argument's own span.
+
+Refused by name: `move`/`async`, a `self` parameter, a parameter default, an
+unannotated block body (stage-0 *infers* its return type from every `return`
+value, and this slice does not infer), and a call to a binding whose type it
+cannot see.
+
+Measured with `scripts/sema-corpus.py`, both sides built from the tree:
+
+```
+before  corpus=872 (stage-0 accepts 544, rejects 328)
+        classification: refuse-analyzer=778, refuse-parser=23, same=71
+        the `a closure` arm holds 15 fixtures (10 accepted by stage-0,
+        5 rejected)
+after   classification: refuse-analyzer=774, refuse-parser=23, same=75
+        the `a closure` arm holds 0
+```
+
+Four fixtures became byte-identical - `test_closure_annotation_literal_range`,
+`test_closure_annotation_mismatch`, `test_closure_annotation_string_coercion`
+and `test_closure_return_mismatch` - and no fixture diverges. The other eleven
+now refuse on the next construct instead: seven on an interpolated f-string,
+two on an unannotated block body, and two on a return value the slice cannot
+see. The whole-corpus sweep prints:
+
+```
+whole-corpus MODE sema: 75 of 872 fixtures byte-identical to stage-0,
+0 permitted to differ, 774 refused by the analyzer, 23 refused by the parser,
+2m51.186s; every listed name still diverges
+```
+
+Merged with origin/main (which brought the `use` group-alias slice) the sweep
+reads `same=77, diverge=0, refuse-analyzer=772, refuse-parser=23`; the two extra
+agreements are that landing's, not this one's.
+
+`pkg/harness/sema_closure_test.go` pins the shapes: an expression body with a
+typed parameter and a matching call, an annotated block body returning `&str`
+where `String` is declared, the `E-TYPE-015` mismatch (with "closure" in the
+message and the body block's span), the `E-CALL-112` argument mismatch, and the
+two refusals above held to exit 2 naming this document with no block printed.
+
 ### The group and alias half of a `use` tree
 
 `resolve_use_path` accepted one leaf: a plain path it could walk down to a
@@ -1527,6 +1754,44 @@ implement.
 
 Measured with `scripts/sema-corpus.py`, both sides rebuilt:
 
+### An indirection is not an inline edge: `Vec[Span]` is a field the walk can stop at (measured)
+
+The inline-size walk followed a struct field only when its resolved type was a
+bare declared name, and refused anything else whose rendered type *mentioned* a
+declaration (`a `struct` field whose type stores a declared type inline`). That
+is right for a tuple or an array - `struct A { p: (A, i32) }` really does store
+`A` inline - but wrong for a heap container, a reference, a pointer, a slice or
+`String`: those are one pointer wide, so the declaration is behind the pointer
+and cannot make the layout infinite. `compiler/ast.kova`'s
+`Diagnostic.related: Vec[Span]` is the first field the self-sema run met.
+
+The walk now applies the same `indirect_name` test the enum payload branch
+already used: a rendered type whose head is `Vec<`, `HashMap<`, `Set<`, `String`,
+`&`, `*` or `[` is not an inline edge, while `Option<...>`, `Result<...>`, tuples
+and arrays still refuse rather than being followed blindly. Direct cycles are
+unchanged, which is the property the blunt rule existed for:
+`pkg/harness/sema_inline_field_test.go` pins `Vec[Item]` accepted, `Option[Item]`
+refused by name and `struct Node { next: Node }` reported as the same
+`E-TYPE-027` stage-0 prints.
+
+The corpus has one fixture at this arm and it moves one arm deeper rather than
+becoming an answer - `tests/integration/test_reassigned_vec_conditional.kova`
+now stops at `a call through a qualified name or a type-argument list`
+(`Vec::new[E]()`) - so the classification is unchanged:
+
+### A generic `struct` declaration: type parameters in scope for the fields (measured)
+
+`decl_add_struct` refused every struct with generics (`a generic `struct`
+declaration`), 21 corpus fixtures. It now records the type parameters and stores
+them with each field, so `resolve_type` resolves `struct Pair[T, U] { first: T,
+second: U }` - and `struct Nested[T] { items: Vec[T] }` - against the parameters
+in scope instead of refusing the declaration. The shapes that carry their own
+rules keep refusing by name: a bounded parameter (`[T: Clone]`, the bound's trait
+resolution), a default (`[T = i32]`), a comptime or variadic parameter, an
+infer-only one, and a duplicate parameter name. Applying a generic type
+(`Pair[i32, u32]`), generic functions, `impl` blocks and where clauses are still
+outside the slice, which is why every moved fixture stops at one of them:
+
 ```
 before   corpus=872 (stage-0 accepts 544, rejects 328)
          classification: refuse-analyzer=784, refuse-parser=24, same=64
@@ -1588,6 +1853,23 @@ than being skipped: a trait impl (stage-0 resolves the trait and can report
 `E-NAME-005` for one that is not declared), generic parameters, a where clause,
 an attribute, and an associated type.
 
+### A field access: resolved against the receiver's declared type (measured)
+
+`FieldExpr` was one refusal arm, so no field access in the corpus was ever
+compared and no type rule could see through one. `field_expr_ty` now resolves
+it: the receiver's type comes from `ty_of_expr`, the reference layers stage-0
+auto-derefs are stripped (`&T`, `&mut T`), the owner is looked up in the
+declaration table, and the field's declared type is resolved and returned.
+Anything the slice cannot decide refuses by name: an owner that is not a
+declared struct, a field the struct does not declare (stage-0's E-CALL-096 is
+not reproduced), and a receiver whose type is unknown.
+
+Threading the declaration table through `ty_of_expr` (and the rules that call
+it: `binary_ty`, `check_binary`, `check_return_value`, `check_compound`,
+`check_let_type`, `walk_call`, `walk_expr`) is what makes the resolved type
+useful: without it a `return p.x + p.y` would still be an unknown at the
+return boundary.
+
 Measured on the 872-fixture corpus, both sides rebuilt (`scripts/sema-corpus.py`):
 
 ```
@@ -1611,6 +1893,34 @@ those is a separate landing.
 
 The sweep:
 
+         arm `a `struct` field whose type stores a declared type inline`: 1 pos
+
+         arm `a generic `struct` declaration`: 18 pos + 3 neg = 21
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=784, refuse-parser=24, same=64
+         positives: same=42 diverge=0 refused=502
+         negatives: same=22 diverge=0 refused=306
+         arm `a `struct` field whose type stores a declared type inline`: 0
+```
+
+What moves is the self-sema run: `MODE sema compiler/sema.kova` advanced past
+this arm and now refuses at `an extern declaration` (`extern "C" fn exit(code:
+i32);`). Through the crate root, `MODE sema compiler/main.kova` still stops at `a
+diagnostic in a module this slice loaded`, the quiet-scope guard.
+
+         arm `a generic `struct` declaration`: 0
+```
+
+`diverge` stays 0, and that is the part worth checking for a declaration rule: a
+negative fixture accepted unchecked would print an empty body. The 21 stop at
+these arms instead: 7 at an `impl` block, 4 at a type name that names no
+declaration in the file (a generic *function*'s parameter, the next gap), 4 at a
+generic parameter with a default, 2 at a comptime generic parameter, 2 at a
+`trait` declaration, 1 at a type argument list on a declared type and 1 at a
+variadic generic parameter. `pkg/harness/
+sema_generic_struct_test.go` pins `Pair[T, U]`/`Nested[T]` accepted and a bounded
+parameter refused by name.
+
 ```
 whole-corpus MODE sema: 64 of 872 fixtures byte-identical to stage-0, 0
 permitted to differ, 784 refused by the analyzer, 24 refused by the parser,
@@ -1621,3 +1931,184 @@ ok  github.com/kova/kova-compiler/pkg/harness 179.492s
 `pkg/harness/sema_impl_test.go` pins both directions: an inherent impl whose
 method the slice checks end to end prints stage-0's empty body, and a trait impl
 refuses with the arm named and no block on stdout.
+
+### Constructor calls: a type or variant name resolves to stage-0's answer
+
+The `a call to a type or variant constructor` arm refused every capitalised
+callee - 32 fixtures at `56f13d6`, 14 that stage-0 accepts and 18 that it
+rejects - because one capital letter can mean three different things and the
+analyzer modelled none of them. Each is answered now, with stage-0's own rule
+and message:
+
+| shape | stage-0 | analyzer |
+| --- | --- | --- |
+| `Ok(v)`, `Err(v)`, `Some(v)`, `None()` | accepted | accepted, arguments walked |
+| `Ok()`, `Err()`, `Some()` | `E-CTOR-002` "cannot infer type arguments ..." | same code, span and text |
+| `Ok(1, 2)`, `None(1)` | `E-CTOR-001` "`Ok` takes 1 payload argument(s), got 2" | same |
+| `E::A(1)`, `E::B`, `A(1)`, `B` | accepted | accepted |
+| wrong variant arity | `E-ENUM-008` | same |
+| `E::Nope(1)` | `E-ENUM-006` "enum `E` has no variant `Nope`" | same |
+| `E::A` (payload variant as a value) | `E-ENUM-009` | same |
+| `P(1)`, `P` a declared type | `E-CALL-114 unknown function P` | same |
+
+The span is the call's own - the argument list - for `E-CALL-114`,
+`E-CTOR-001`/`002` and `E-ENUM-006`/`008`, which is where pkg/sema reports them;
+the analyzer's unknown-call report used the callee's span and now uses the
+call's, the same correction. A variant the enum does not declare is named
+(`E-ENUM-006`) rather than reported as an unknown call, and the payload lists
+`decl_add_enum` already flattened are what count a variant's fields (`vowners`/
+`vnames` add the unit variants, which have no payload entry).
+
+### Interpolated f-strings: text plus checked expressions
+
+`ast::Expr::InterpString` was one refusal arm ("an interpolated f-string", 26
+corpus fixtures at `56f13d6`: 24 stage-0 accepts and 2 rejects), so a program
+whose only unmodelled construct was `f"x = {x}"` was never analyzed past that
+line. stage-0's `checkInterp` (pkg/sema/checker_calls.go) checks every
+interpolation's expression with the ordinary expression checker, types the
+whole string as `String`, and validates a format spec against the expression's
+type in `checkInterpFormat`.
+
+The analyzer walks the same shape: each part that is an expression is walked in
+the enclosing scope (so an undefined name inside `{...}` is `E-TYPE-035` at the
+name, exactly where stage-0 reports it), text parts are literals, and the
+f-string's type is `String`. A format spec is the rule the slice does not
+model - it is checked against the expression's type, including
+`E-FMT-SPEC`/`E-FMT-DISPLAY` - so it refuses by name instead of ignoring the
+spec, which would silently contradict the format the reader wrote.
+
+Measured on the corpus with both sides rebuilt:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=776, refuse-parser=23, same=73
+         positives: same=44 diverge=0 refused=500
+         negatives: same=29 diverge=0 refused=299
+         arm `a call to a type or variant constructor`: 14 pos + 18 neg
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=772, refuse-parser=23, same=77
+         positives: same=44 diverge=0 refused=500
+         negatives: same=33 diverge=0 refused=295
+         arm `a call to a type or variant constructor`: 0
+```
+
+Four fixtures moved from refused to agreeing:
+`tests/acceptance/program2_user_enums_arity.kova`,
+`tests/integration/test_enum_payload_arity.kova`,
+`tests/integration/test_generic_ctor_ambiguous.kova` and
+`tests/integration/test_recursive_enum_alias.kova`. No measurement carries a
+divergence. The sweep:
+
+```
+whole-corpus MODE sema: 77 of 872 fixtures byte-identical to stage-0, 0
+permitted to differ, 772 refused by the analyzer, 23 refused by the parser,
+2m46.726s; every listed name still diverges
+ok  github.com/kova/kova-compiler/pkg/harness 174.732s
+```
+
+`pkg/harness/sema_constructor_test.go` pins the table: six programs compared
+byte for byte against stage-0, one per shape, each held to the codes it is the
+evidence for so an agreeing-but-empty pair cannot pass.
+
+### A struct literal: fields against the declaration (measured)
+
+`ast::Expr::StructLit` was refused as `a struct literal`, the arm 39 fixtures
+carried at `8041734` (22 stage-0 accepts, 17 rejects). It is now checked the
+way `pkg/sema/checker_calls.go`'s `checkStructLit` checks it: the type path is
+resolved against this file's declarations, every named field must exist on the
+struct (`E-CALL-095 no field x on S`), may be given once (`E-ARCH-FIELD`), its
+value is walked and compared with the declared field type (the annotated
+literal-fit rule, `E-TYPE-001`, and the assignment verdict, `E-CALL-110`), and
+a field the literal omits is `E-ARCH-MISSING` - this slice refuses a field with
+a default, so every omitted field here is required. A duplicate or unknown
+field suppresses the missing-field filling exactly as stage-0 does (one
+mistake, one diagnostic).
+
+The same `ast.StructLit` node is how the parser spells a struct-variant
+literal (`Shape::Rect { w: 1 }`), so that half is checked too, against the
+payload fields `Decls` already records: `E-ENUM-014` for an unknown field,
+`E-ENUM-015` for a repeated one, `E-ENUM-016` for an omitted one, and the same
+value check per field.
+
+Everything the rule cannot decide refuses by name rather than resolving to a
+plausible type: a module-qualified literal path, `Self`, a variant this slice
+cannot see, a type-argument list, a struct the file does not declare, and a
+field value whose type the slice cannot see.
+
+Measured on the corpus, both sides rebuilt from the tree:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=778, refuse-parser=23, same=71
+         positives: same=42 diverge=0 refused=502
+         negatives: same=29 diverge=0 refused=299
+         arm `a struct literal`: 22 pos + 17 neg = 39
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=775, refuse-parser=23, same=74
+         positives: same=42 diverge=0 refused=502
+         negatives: same=32 diverge=0 refused=296
+         arm `a struct literal`: 0
+```
+
+`diverge` stays 0 on both halves: no fixture that was compared got worse. The
+39 fixtures stop at these arms instead - 8 at a field access, 6 at a return
+value the slice cannot see, 4 at an interpolated f-string, 4 at a reference
+expression, 3 at a `match` statement, 3 at a pattern, 2 at an assignment to a
+place other than a name, 2 at a module-qualified literal, 1 each at a
+byte-string literal, an unmeasured call argument, a closure and a `Self`
+literal - and 3 now agree with stage-0 byte for byte: the three
+`test_enum_struct_variant_{duplicate,missing,unknown}_field.kova` fixtures,
+each of which is a payload declaration plus one variant literal and nothing
+else the slice cannot see.
+
+before   classification: refuse-analyzer=778, refuse-parser=23, same=71
+         positives: same=42 diverge=0 refused=502
+         negatives: same=29 diverge=0 refused=299
+         arm `a field access`: 4 pos + 1 neg = 5
+after    classification: refuse-analyzer=777, refuse-parser=23, same=72
+         positives: same=43 diverge=0 refused=501
+         negatives: same=29 diverge=0 refused=299
+         arm `a field access`: 0
+```
+
+The arm is gone, one fixture agrees (`tests/integration/test_shared_module_diamond/shared.kova`,
+whose `p.x + p.y` now reaches the return boundary as an `i32`), and `diverge`
+stays 0. The other four stop at these arms: 3 at "a `use` path that is not
+rooted at `std`" (the diamond's importers) and 1 at a struct literal.
+
+The sweep:
+
+```
+whole-corpus MODE sema: 74 of 872 fixtures byte-identical to stage-0, 0
+permitted to differ, 775 refused by the analyzer, 23 refused by the parser
+ok  github.com/kova/kova-compiler/pkg/harness
+```
+
+         arm `an interpolated f-string`: 24 pos + 2 neg
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=764, refuse-parser=23, same=85
+         positives: same=56 diverge=0 refused=488
+         negatives: same=29 diverge=0 refused=299
+         arm `an interpolated f-string`: 0
+         arm `an f-string format spec`: 5 pos + 1 neg
+```
+
+Twelve fixtures moved from refused to agreeing:
+`tests/integration/e2e_io_eof.kova`, `e2e_io_read_all.kova`,
+`e2e_io_stdout.kova`, `e2e_nested_std_module.kova`,
+`nova_nested/greeter.kova`, `test_module_import_io.kova`,
+`test_panic_formatted.kova`, `test_ref_assignment_keeps_source.kova`,
+`test_std_fs.kova`, `test_std_negative.kova`, `test_std_string.kova` and
+`test_string_escapes.kova`. No measurement carries a divergence: the two
+negative fixtures of the old arm stay refused, one now at the format-spec arm
+and one at `a call through a qualified name or a type-argument list`.
+
+whole-corpus MODE sema: 72 of 872 fixtures byte-identical to stage-0, 0
+permitted to differ, 777 refused by the analyzer, 23 refused by the parser,
+2m27.72s; every listed name still diverges
+--- PASS: TestSemaParityWholeCorpus (153.92s)
+```
+
+`pkg/harness/sema_field_test.go` pins both directions: a struct field read by
+value and through a reference analyzes clean on both sides, and a field the
+struct does not declare refuses with the arm named and no block on stdout.
