@@ -46,6 +46,9 @@
 //	            to return &str
 //	E-TYPE-045  cannot cast &str to     a cast pair the backend has no
 //	            char                    conversion for, at the `as`
+//	E-CONST-007 constant A of type     a `const` whose declared type owns heap
+//	            `String` cannot be a   storage (`String` is reported exactly;
+//	            compile-time constant  other owners refuse by name)
 //
 // The last eight are not name resolution: they are the first type rules the
 // analyzer carries, and each one is reported exactly where stage-0 reports it
@@ -7368,6 +7371,94 @@ fn scalar_static_ty(t: Ty) -> bool {
     return false
 }
 
+// const_type_base_name is stage-0's constTypeBaseName: strip a rendered type's
+// generic arguments and its module qualifier, leaving the name it is declared
+// under (`Pair<i32>` -> `Pair`, `logic::And` -> `And`).
+fn const_type_base_name(name: &str) -> &str {
+    let mut end = byte_len(name)
+    let mut i: i64 = 0
+    while i < end {
+        if byte_at(name, i) as i64 == 60 {     // '<'
+            end = i
+            i = end
+        } else {
+            i = i + 1
+        }
+    }
+    let mut start: i64 = 0
+    let mut j: i64 = 0
+    while j + 1 < end {
+        if byte_at(name, j) as i64 == 58 && byte_at(name, j + 1) as i64 == 58 {
+            start = j + 2
+            j = j + 2
+        } else {
+            j = j + 1
+        }
+    }
+    return name[start..end]
+}
+
+// const_alloc_kind says what stage-0's staticTypeAllowed decides about a
+// declared type: 0 stores no heap handle, 1 is an owned `String`, 2 is another
+// type that owns heap storage, -1 is a type whose fields this slice cannot walk
+// (a struct, an enum, a tuple, an Option) and so cannot decide.
+fn const_alloc_kind(t: Ty) -> i64 {
+    if scalar_static_ty(t) {
+        return 0
+    }
+    if t.cls == ty_string {
+        return 1
+    }
+    let nm = t.name
+    if t.cls == ty_other {
+        if has_prefix(nm[0..byte_len(nm)], "Vec<") {
+            return 2
+        }
+        if has_prefix(nm[0..byte_len(nm)], "Set<") {
+            return 2
+        }
+        if has_prefix(nm[0..byte_len(nm)], "HashMap<") {
+            return 2
+        }
+    }
+    return -1
+}
+
+// const_type_label is stage-0's constDeclaredTypeLabel for the annotations this
+// slice resolves: the written name, with the resolved spelling beside it when an
+// alias renamed it, and the resolved spelling alone for a type with arguments.
+// "" means the label cannot be spelled exactly (a multi-segment path).
+fn const_type_label(written: ast::Type, resolved: Ty) -> String {
+    let rn = ty_name(resolved)
+    match written {
+        ast::Type::NamedType(nt) => {
+            if nt.path.len() == 1 {
+                let w = nt.path.get(0)
+                let wn = w[0..byte_len(w)]
+                let mut s: String = "`"
+                s = s + wn
+                s = s + "`"
+                if nt.args.len() > 0 {
+                    return s
+                }
+                if !same(wn, const_type_base_name(rn[0..byte_len(rn)])) {
+                    s = s + " (which denotes `"
+                    s = s + rn
+                    s = s + "`)"
+                }
+                return s
+            }
+            return ""
+        }
+        _ => {
+        }
+    }
+    let mut s: String = "`"
+    s = s + rn
+    s = s + "`"
+    return s
+}
+
 fn check_const(n: ast::ConstDecl, d: Decls) {
     if n.attrs.len() > 0 {
         refuse("an attributed `const` declaration")
@@ -7382,11 +7473,34 @@ fn check_const(n: ast::ConstDecl, d: Decls) {
         refuse("a `const` without an initialiser")
     }
     let t = resolve_type(n.type_.get(0), new_generics(), d, 1)
-    if !scalar_static_ty(t) {
-        refuse("a `const` whose declared type allocates")
+    let k = const_alloc_kind(t)
+    if k < 0 {
+        refuse("a `const` whose declared type allocates and whose fields this slice cannot walk")
+    }
+    if k == 2 {
+        // A Vec/Set/HashMap is not a compile-time value whatever its
+        // initialiser is; the message stage-0 prints for it needs the
+        // initialiser to have been lowered, which this slice does not do.
+        refuse("a `const` of a container type that owns heap storage")
     }
     if !is_literal_init(n.value.get(0)) {
         refuse("a `const` whose initialiser is not a literal")
+    }
+    if k == 1 {
+        // An owned String can never be a compile-time constant, and the
+        // initialiser is as constant as it can be: stage-0 explains the
+        // type instead of the expression (pkg/sema/checker_const.go
+        // reportConstNotConstant).
+        let label = const_type_label(n.type_.get(0), t)
+        if byte_len(label) == 0 {
+            refuse("a `const` whose declared type cannot be named")
+        }
+        let mut m: String = "constant "
+        m = m + n.name
+        m = m + " of type "
+        m = m + label
+        m = m + " cannot be a compile-time constant: an owned `String` is allocated at run time, so it is not a value the compiler can know before the program starts; declare it `&str`, a borrowed view of compile-time bytes, or build the `String` at run time"
+        emit(ast::EConst007, span_of_expr(n.value.get(0)), m)
     }
 }
 
@@ -7716,6 +7830,15 @@ fn analyze_items(items: Vec[ast::Item], path: String, ctx: ModCtx) {
             }
             ast::Item::ConstDecl(n) => {
                 check_const(n, d)
+                // A const is a name in the module scope: `println(A)` after
+                // `const A: String = "x"` resolves to it, so it is bound for
+                // the items below it (the check above may have reported the
+                // E-CONST-007 that a heap-owning type earns, but stage-0
+                // still records the declaration and keeps the name).
+                if n.type_.len() == 1 {
+                    let t = resolve_type(n.type_.get(0), new_generics(), d, 1)
+                    uses = bind(uses, n.name[0..byte_len(n.name)], t)
+                }
             }
             ast::Item::StaticDecl(n) => {
                 check_static(n, d)
