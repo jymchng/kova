@@ -256,6 +256,22 @@ struct this file declared` and two at `a `use` path whose item is not found`.
 `same` cannot increase while the next rule is missing, which is the recorded
 reason it does not.
 
+The imported-struct construction site is the next landing, measured the same
+way:
+
+```
+                    same  diverge  refuse-analyzer  refuse-parser
+before               125        0              730             17
+after                125        0              730             17
+```
+
+`a struct literal whose type is not a struct this file declared` held 2
+fixtures and holds 0. Both now stop at `a type name that names no declaration
+in the file`: the `W` annotation beside the literal in
+`tests/integration/use_tree/main.kova` and its acceptance twin, which
+`resolve_type` cannot read through a `use` yet. That is the recorded reason
+`same` does not grow - the literal is settled, the annotation beside it is not.
+
 So the analyzer covers name resolution, the literal and builtin shape rules, the
 string-operand operator rules (`E-TYPE-007/009/010/012`), the compound
 assignment rule (`E-TYPE-044`), the constructor's ambiguity rule (`E-CTOR-002`),

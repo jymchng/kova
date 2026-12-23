@@ -2811,8 +2811,16 @@ fn resolve_use_member(sc: Scope, prefix: Vec[String], p: ast::UsePath,
                         Ty { cls: ty_module, name: mn })
         }
         if ex.kind == mx_item {
+            // The binding carries the item's origin (`file::Item`) so a
+            // construction site can find the declaration, not just the name.
+            let mut origin: String = ""
+            if ex.target.len() == 2 {
+                origin = ex.target.get(0)
+                origin = origin + "::"
+                origin = origin + ex.target.get(1)
+            }
             return bind(sc, local[0..byte_len(local)],
-                        Ty { cls: ty_import, name: local })
+                        Ty { cls: ty_import, name: origin })
         }
         if ex.kind == mx_private {
             refuse("a `use` of a private item")
@@ -3062,8 +3070,17 @@ fn resolve_nova_path(root: String, parts: Vec[String],
             }
             let item = parts.get(upto)
             let mm = parse_module(mf)
-            return mod_export_of(mm.items, item[0..byte_len(item)], root,
-                                 seen)
+            let ex = mod_export_of(mm.items, item[0..byte_len(item)], root,
+                                   seen)
+            if ex.kind == mx_item && ex.target.len() == 0 {
+                // The origin of a direct declaration: the module file and the
+                // declared name.  A re-export already carries its own.
+                let mut target: Vec[String] = Vec::new[String]()
+                target.push(mf)
+                target.push(item)
+                return mk_export(mx_item, target)
+            }
+            return ex
         }
         upto = upto - 1
     }
@@ -3358,7 +3375,39 @@ fn walk_struct_variant_lit(n: ast::StructLit, names: Scope, fns: Fns, d: Decls, 
     }
 }
 
+// import_origin splits an imported item's binding into [module file, item]:
+// resolve_use_member binds a `nova` item as `file::Item` in Ty.name.  Empty
+// when the name is not such a binding.
+fn import_origin(names: Scope, n: &str) -> Vec[String] {
+    let i = name_index(names, n)
+    if i < 0 {
+        return Vec::new[String]()
+    }
+    if names.tcls.get(i) != ty_import {
+        return Vec::new[String]()
+    }
+    let target = names.tname.get(i)
+    let mut k: i64 = byte_len(target) - 3
+    while k >= 0 {
+        if (byte_at(target, k) as i64) == 58 && (byte_at(target, k + 1) as i64) == 58 {
+            let mut out: Vec[String] = Vec::new[String]()
+            out.push(target[0..k])
+            out.push(target[k + 2..byte_len(target)])
+            return out
+        }
+        k = k - 1
+    }
+    return Vec::new[String]()
+}
+
 // walk_struct_lit checks one struct literal and walks its field values.
+//
+// The type may be declared here or in a module a `use` reached: the binding
+// carries the item's origin, so the declaration is read from that module's
+// file and the same field rules (unknown E-ARCH-FIELD, duplicate
+// E-ARCH-FIELD, missing E-ARCH-MISSING) apply to it.  A name that resolves to
+// something that is no struct is stage-0's E-CALL-002 (`<name> is not a
+// struct`); anything the slice cannot name refuses instead.
 fn walk_struct_lit(n: ast::StructLit, names: Scope, fns: Fns, d: Decls, ret: i64) {
     if n.path.len() == 2 {
         walk_struct_variant_lit(n, names, fns, d, ret)
@@ -3375,8 +3424,36 @@ fn walk_struct_lit(n: ast::StructLit, names: Scope, fns: Fns, d: Decls, ret: i64
     if n.turbofish_type_args.len() > 0 || n.turbofish_args.len() > 0 {
         refuse("a type-argument list on a struct literal")
     }
+    let mut sd = d
+    let mut owner: String = sname
     if decl_kind(d, sname) != dk_struct {
-        refuse("a struct literal whose type is not a struct this file declared")
+        let origin = import_origin(names, sname)
+        if origin.len() != 2 {
+            refuse("a struct literal whose type is not a struct this file declared")
+        }
+        let mf = origin.get(0)
+        let item = origin.get(1)
+        let mm = parse_module(mf)
+        let md = collect_decls(mm.items)
+        md.path = mm.path
+        md.modnames = seed_modnames(mm.items)
+        let k = mod_item_kind(mm.items, item[0..byte_len(item)])
+        if k == dk_struct {
+            sd = md
+            owner = item
+        } else if k == dk_enum || k == dk_alias {
+            // stage-0's lookupNamedType finds a named type here and the
+            // literal rule reports it as not a struct; measured as
+            // `E-CALL-002 "<written name> is not a struct"`.
+            let mut m: String = sname
+            m = m + " is not a struct"
+            emit(ast::ECall002, n.base.s, m)
+            return
+        } else {
+            // A function, constant or unknown type: stage-0 reports
+            // E-CALL-118, whose message this slice does not model.
+            refuse("a struct literal through an imported name this slice cannot resolve")
+        }
     }
     let mut seen: Vec[String] = Vec::new[String]()
     let mut malformed: bool = false
@@ -3384,15 +3461,15 @@ fn walk_struct_lit(n: ast::StructLit, names: Scope, fns: Fns, d: Decls, ret: i64
     while i < n.fields.len() {
         let f = n.fields.get(i)
         if str_in(seen, f.name) {
-            emit_dup_field(f.name, sname, f.span_)
+            emit_dup_field(f.name, owner, f.span_)
             malformed = true
             i = i + 1
             continue
         }
         seen.push(f.name)
-        let fi = struct_field_at(d, sname, f.name)
+        let fi = struct_field_at(sd, owner, f.name)
         if fi < 0 {
-            emit_no_field(f.name, sname, f.span_)
+            emit_no_field(f.name, owner, f.span_)
             malformed = true
             i = i + 1
             continue
@@ -3402,8 +3479,8 @@ fn walk_struct_lit(n: ast::StructLit, names: Scope, fns: Fns, d: Decls, ret: i64
         }
         let val = f.value.get(0)
         walk_expr(val, names, fns, d, ret)
-        let fty = resolve_type(d.ftype.get(fi), new_generics(), d, 1)
-        check_struct_field_value(sname, f.span_, f.name, fty, val, names, fns, d)
+        let fty = resolve_type(sd.ftype.get(fi), new_generics(), sd, 1)
+        check_struct_field_value(owner, f.span_, f.name, fty, val, names, fns, d)
         i = i + 1
     }
     if malformed {
@@ -3414,16 +3491,16 @@ fn walk_struct_lit(n: ast::StructLit, names: Scope, fns: Fns, d: Decls, ret: i64
     // Every field the literal left out must have a default. This slice refuses
     // a declaration with a default, so every omitted field here is required.
     i = 0
-    while i < d.flabel.len() {
-        let fo = d.fowner.get(i)
-        if same(fo[0..byte_len(fo)], sname) {
-            let label = d.flabel.get(i)
+    while i < sd.flabel.len() {
+        let fo = sd.fowner.get(i)
+        if same(fo[0..byte_len(fo)], owner) {
+            let label = sd.flabel.get(i)
             let off = byte_len(fo) + 1
             let fname = label[off..byte_len(label)]
             if !str_in(seen, fname) {
-                let fty = resolve_type(d.ftype.get(i), new_generics(), d, 1)
+                let fty = resolve_type(sd.ftype.get(i), new_generics(), sd, 1)
                 let ftn = ty_name(fty)
-                emit_missing_field(sname, fname, ftn[0..byte_len(ftn)], n.base.s)
+                emit_missing_field(owner, fname, ftn[0..byte_len(ftn)], n.base.s)
             }
         }
         i = i + 1

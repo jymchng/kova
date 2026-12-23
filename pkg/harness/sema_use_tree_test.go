@@ -486,3 +486,120 @@ fn main() {
 		}
 	}
 }
+
+// writeSemaProject writes a multi-file project and returns main.kova's path.
+func writeSemaProject(t *testing.T, files map[string]string) string {
+	t.Helper()
+	dir := t.TempDir()
+	if base := os.Getenv("KOVA_TEST_TMPDIR"); base != "" {
+		if err := os.MkdirAll(base, 0o777); err != nil {
+			t.Fatalf("create KOVA_TEST_TMPDIR=%q: %v", base, err)
+		}
+		var err error
+		dir, err = os.MkdirTemp(base, "sema-project-")
+		if err != nil {
+			t.Fatalf("create a scratch directory under KOVA_TEST_TMPDIR=%q: %v", base, err)
+		}
+		t.Cleanup(func() { os.RemoveAll(dir) })
+	}
+	for name, src := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(src), 0o644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+	}
+	return filepath.Join(dir, "main.kova")
+}
+
+// TestSemaUseTreeChecksImportedStructLiterals pins the construction site of an
+// imported struct: the literal's type is reached through a resolved `use`, so
+// the declaration is read from that module's file and the local field rules
+// (unknown, duplicate, missing) apply to it unchanged. A name that resolves to
+// something that is no struct is stage-0's own E-CALL-002, message included.
+func TestSemaUseTreeChecksImportedStructLiterals(t *testing.T) {
+	root := repoRoot(t)
+	driver := frontendDriver(t)
+
+	utils := `pub struct Widget {
+    pub w: i32,
+}
+
+pub enum Color {
+    Red,
+}
+
+pub type Alias = Widget;
+`
+	cases := []struct {
+		name string
+		main string
+	}{
+		{
+			name: "accepted",
+			main: `mod utils;
+
+use nova::utils::Widget;
+
+fn main() {
+    let a = Widget { w: 1 };
+    println(1);
+}
+`,
+		},
+		{
+			name: "fields",
+			main: `mod utils;
+
+use nova::utils::Widget;
+
+fn main() {
+    let a = Widget { nope: 1 };
+    let b = Widget { w: 1, w: 2 };
+    let c = Widget {};
+    println(1);
+}
+`,
+		},
+		{
+			name: "not_a_struct",
+			main: `mod utils;
+
+use nova::utils::{Color, Alias};
+
+fn main() {
+    let a = Color { w: 1 };
+    let b = Alias { w: 2 };
+    println(1);
+}
+`,
+		},
+	}
+
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeSemaProject(t, map[string]string{
+				"utils.kova": utils,
+				"main.kova":  tc.main,
+			})
+			reference, err := semadump.Block(path)
+			if err != nil {
+				t.Fatalf("stage-0 cannot analyze the %s fixture: %v", tc.name, err)
+			}
+			wantBody, ok := semaDiagBody(reference, path)
+			if !ok {
+				t.Fatalf("stage-0's block for %s is not @@FILE/@DIAG/@@END around a body:\n%s", tc.name, reference)
+			}
+			drive := runSemaDriver(root, driver, path)
+			if drive.err != nil {
+				t.Fatalf("%s did not analyze: %v\nstderr:\n%s", tc.name, drive.err, drive.stderr)
+			}
+			gotBody, ok := semaDiagBody(drive.stdout, path)
+			if !ok {
+				t.Fatalf("the driver exited 0 without a well-formed block for %s:\n%s", tc.name, drive.stdout)
+			}
+			if !semaLinesEqual(wantBody, gotBody) {
+				failSemaDivergence(t, tc.name, wantBody, gotBody)
+			}
+		})
+	}
+}
