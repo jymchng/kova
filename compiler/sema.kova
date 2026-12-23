@@ -8,7 +8,7 @@
 // (exit 2, naming the contract) the moment it meets a construct it does not,
 // so a partial analyzer can never diff clean against stage-0.
 //
-// What the slice models, and the fourteen diagnostics it can therefore produce
+// What the slice models, and the fifteen diagnostics it can therefore produce
 // (the first six predate the operator, return-boundary and module rules):
 //
 //	E-TYPE-035  undefined name <n>      a name read in value position that no
@@ -49,6 +49,9 @@
 //	E-CONST-007 constant A of type     a `const` whose declared type owns heap
 //	            `String` cannot be a   storage (`String` is reported exactly;
 //	            compile-time constant  other owners refuse by name)
+//	E-CONST-007 constant V of type     a `const` of a heap-owning container
+//	            `Vec<i32>` cannot be   with a container-constructor initialiser
+//	            a compile-time constant
 //
 // The last eight are not name resolution: they are the first type rules the
 // analyzer carries, and each one is reported exactly where stage-0 reports it
@@ -852,6 +855,102 @@ fn in_generics(generics: Vec[String], n: &str) -> bool {
 // table (resolveNamed): `Vec`, `HashMap`, `Set`, `Option` and `Result` are types
 // even when nothing declares them, and each one's message spelling is its own
 // name with the arguments in angle brackets.
+// container_new_arity is how many type arguments `C::new` takes for a prelude
+// container. Option and Result have no `new`, so 0 means "not this shape".
+fn container_new_arity(n: &str) -> i64 {
+    if same(n, "Vec") || same(n, "Set") {
+        return 1
+    }
+    if same(n, "HashMap") {
+        return 2
+    }
+    return 0
+}
+
+// container_new_shape reports whether a call is `C::new[T, ...]()` for a
+// prelude container C, with the right number of type arguments and no value
+// arguments. stage-0 resolves that shape to the container type and reports
+// nothing, so it is a constructor the slice can answer.
+fn container_new_shape(c: ast::CallExpr) -> bool {
+    if c.callee.len() != 1 {
+        return false
+    }
+    if c.args.len() != 0 {
+        return false
+    }
+    match c.callee.get(0) {
+        ast::Expr::Ident(id) => {
+            if id.path.len() != 2 {
+                return false
+            }
+            // The parser records the type arguments in both lists; a
+            // turbofish entry that is not a type is a value argument, which
+            // this shape does not model.
+            let mut ta: i64 = 0
+            while ta < id.turbofish_args.len() {
+                if !id.turbofish_args.get(ta).is_type {
+                    return false
+                }
+                ta = ta + 1
+            }
+            let h = id.path.get(0)
+            let ar = container_new_arity(h[0..byte_len(h)])
+            if ar == 0 {
+                return false
+            }
+            if id.turbofish_type_args.len() != ar {
+                return false
+            }
+            let m = id.path.get(1)
+            return same(m[0..byte_len(m)], "new")
+        }
+        _ => {
+            return false
+        }
+    }
+}
+
+// container_new_ty is the type `C::new[T, ...]()` denotes ("Vec<i32>"), or ""
+// when the call is not that shape.  It is the resolved spelling, which is what
+// a diagnostic prints.
+fn container_new_ty(c: ast::CallExpr, d: Decls) -> String {
+    if !container_new_shape(c) {
+        return ""
+    }
+    match c.callee.get(0) {
+        ast::Expr::Ident(id) => {
+            let h = id.path.get(0)
+            let mut parts: Vec[String] = Vec::new[String]()
+            let mut i: i64 = 0
+            while i < id.turbofish_type_args.len() {
+                let t = resolve_type(id.turbofish_type_args.get(i),
+                                     new_generics(), d, 1)
+                parts.push(ty_name(t))
+                i = i + 1
+            }
+            let mut nm: String = h
+            nm = nm + "<"
+            nm = nm + join_types(parts)
+            nm = nm + ">"
+            return nm
+        }
+        _ => {
+            return ""
+        }
+    }
+}
+
+fn container_new_ty_of_expr(e: ast::Expr, d: Decls) -> String {
+    match e {
+        ast::Expr::CallExpr(c) => {
+            return container_new_ty(c, d)
+        }
+        _ => {
+            return ""
+        }
+    }
+}
+
 fn is_container_name(n: &str) -> bool {
     if same(n, "Vec") || same(n, "HashMap") || same(n, "Set") {
         return true
@@ -1574,7 +1673,11 @@ fn binary_ty(n: ast::BinaryExpr, sc: Scope, fns: Fns, d: Decls) -> Ty {
 // call_ty is the type of a call to a function in this file: its declared return
 // type, or `()` when it declares none. A builtin, a std function, a method or a
 // callee this slice cannot name is `ty_none`.
-fn call_ty(c: ast::CallExpr, sc: Scope, fns: Fns) -> Ty {
+fn call_ty(c: ast::CallExpr, sc: Scope, fns: Fns, d: Decls) -> Ty {
+    let ct = container_new_ty(c, d)
+    if byte_len(ct[0..byte_len(ct)]) > 0 {
+        return ty_make(ty_other, ct[0..byte_len(ct)])
+    }
     if c.callee.len() != 1 {
         return ty_none()
     }
@@ -1777,7 +1880,7 @@ fn ty_of_expr(e: ast::Expr, sc: Scope, fns: Fns, d: Decls) -> Ty {
             return binary_ty(n, sc, fns, d)
         }
         ast::Expr::CallExpr(n) => {
-            return call_ty(n, sc, fns)
+            return call_ty(n, sc, fns, d)
         }
         ast::Expr::MatchExpr(n) => {
             return match_ty(n, sc, fns, d)
@@ -4421,6 +4524,13 @@ fn walk_call(c: ast::CallExpr, names: Scope, fns: Fns, d: Decls, ret: i64) {
                     walk_call_args(c, names, fns, d, ret)
                     return
                 }
+            }
+            if container_new_shape(c) {
+                // `Vec::new[i32]()`: a prelude container's constructor.  It
+                // has no value arguments, so there is nothing to walk, and
+                // stage-0 resolves it to the container type with no
+                // diagnostic.  call_ty answers its type.
+                return
             }
             if !single_path(id) {
                 refuse("a call through a qualified name or a type-argument list")
@@ -7425,6 +7535,26 @@ fn const_type_label(written: ast::Type, resolved: Ty) -> String {
     return s
 }
 
+// const_heap_container reports whether a resolved type is one of the
+// containers that always own heap storage.  `Option`/`Result` are aggregates
+// that may hold only scalars, so they are deliberately not here.
+fn const_heap_container(t: Ty) -> bool {
+    if t.cls != ty_other {
+        return false
+    }
+    let nm = t.name
+    if has_prefix(nm[0..byte_len(nm)], "Vec<") {
+        return true
+    }
+    if has_prefix(nm[0..byte_len(nm)], "HashMap<") {
+        return true
+    }
+    if has_prefix(nm[0..byte_len(nm)], "Set<") {
+        return true
+    }
+    return false
+}
+
 fn check_const(n: ast::ConstDecl, d: Decls) {
     if n.attrs.len() > 0 {
         refuse("an attributed `const` declaration")
@@ -7448,6 +7578,28 @@ fn check_const(n: ast::ConstDecl, d: Decls) {
         // initialiser is; the message stage-0 prints for it needs the
         // initialiser to have been lowered, which this slice does not do.
         refuse("a `const` of a container type that owns heap storage")
+    }
+    if !scalar_static_ty(t) {
+        if !const_heap_container(t) {
+            refuse("a `const` whose declared type allocates")
+        }
+        // A heap-owning container can never be a compile-time constant.
+        // stage-0 says so about the *type* (E-CONST-007), and the slice can
+        // print the same line only for an initialiser it has decided: the
+        // container constructor `C::new[T, ...]()`, whose type it knows and
+        // which reports nothing.  Any other initialiser refuses by name.
+        let cty = container_new_ty_of_expr(n.value.get(0), d)
+        let tn = ty_name(t)
+        if byte_len(cty[0..byte_len(cty)]) == 0 || !same(cty[0..byte_len(cty)], tn[0..byte_len(tn)]) {
+            refuse("a `const` of a container whose initialiser this slice cannot decide")
+        }
+        let mut m: String = "constant "
+        m = m + n.name
+        m = m + " of type `"
+        m = m + tn
+        m = m + "` cannot be a compile-time constant: the type owns heap storage that is allocated at run time; build it at run time instead"
+        emit(ast::EConst007, span_of_expr(n.value.get(0)), m)
+        return
     }
     if !is_literal_init(n.value.get(0)) {
         refuse("a `const` whose initialiser is not a literal")
@@ -7801,6 +7953,9 @@ fn analyze_items(items: Vec[ast::Item], path: String, ctx: ModCtx) {
                 // the items below it (the check above may have reported the
                 // E-CONST-007 that a heap-owning type earns, but stage-0
                 // still records the declaration and keeps the name).
+                // `const A: i32 = 3` resolves to it, and a module can read its
+                // own private const by short name.  It is bound for the items
+                // below it, like a `use`.
                 if n.type_.len() == 1 {
                     let t = resolve_type(n.type_.get(0), new_generics(), d, 1)
                     uses = bind(uses, n.name[0..byte_len(n.name)], t)
