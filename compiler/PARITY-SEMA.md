@@ -1336,6 +1336,12 @@ What is not modelled is what would need the full checker: an element typed by th
 
 What stays refused is every receiver or bound whose stage-0 answer is not certain: a receiver that is not a sequence (stage-0 prints E-CALL-077 there), a bound or step whose type the slice cannot name, a step other than 1, and a `Vec`/array receiver reached through more than one reference level. A string literal receiver is the one shape whose constant checks are exact here, because its decoded bytes are in the AST.
 
+### Measured: an assignment to a place
+
+An assignment whose target was not a plain name was one refusal, so a field, an element or a dereference store was never checked at all - not the target's type, not the value's. The target is now resolved as a place: the base binding first (the same rules the plain-name target already had), then each link - a struct field through the file's field table (`p.x` on `&mut P` reads through the reference to `P`), an element through the receiver's sequence type with its index walked and required to be an integer (`xs[i]`, `[i32; 3]` and `Vec<i32>` alike), and a dereference through the pointer or reference type (`*p`, `(*c).calls`). The value is then walked and checked against the place's type with the ordinary assignability verdict, and a compound operator is checked against that same type by the rule the plain-name target uses.
+
+There is no immutability rule to reproduce: Kova accepts `let x = 1; x = 2`, a store through `&T` and a store through `*T` - measured against stage-0, all three print an empty `@DIAG` - so a target is not refused for being immutable. What a place chain cannot decide refuses by name instead: an unknown base, a field the table does not hold, a receiver that is not a sequence, an index whose type is unknown or not an integer, a dereference of a non-pointer, a value whose type the slice cannot see, and a pair whose assignability is not measured.
+
 Measured on the corpus, both sides rebuilt from the tree:
 
 ```
@@ -1366,6 +1372,11 @@ the refusal of arms stage-0 rejects with E-MATCH-001.
          positives: same=45 diverge=0 refused=499
          negatives: same=29 diverge=0 refused=299
          arm `an array literal`: 40 (18 accepted + 22 rejected)
+
+         classification: refuse-analyzer=781, refuse-parser=17, same=74
+         positives: same=45 diverge=0 refused=499
+         negatives: same=29 diverge=0 refused=299
+         arm `an assignment to a place other than a name`: 4 (3 accepted + 1 rejected)
 after    corpus=872 (stage-0 accepts 544, rejects 328)
          classification: refuse-analyzer=781, refuse-parser=17, same=74
          positives: same=45 diverge=0 refused=499
@@ -1388,6 +1399,11 @@ after    corpus=872 (stage-0 accepts 544, rejects 328)
 
 Two fixtures now agree with stage-0 byte for byte: the accepted
 `test_slice_runtime_utf8` (its cut is a variable, so no compile-time boundary check applies) and the rejected `test_slice_utf8_boundary` (the E-SLICE-UTF8 line above). The third, `test_slice_non_sequence`, stops at this slice's refusal (`a slice of a type this slice cannot see`) because the rest of that file reads the result through `len`, whose type this slice does not model either. `diverge` stays 0. The non-vacuity floor moved with the count (`72` against `76`), and `pkg/harness/sema_slice_test.go` pins the accepting shape, the exact E-SLICE-UTF8 line, and the by-name refusal.
+
+         arm `an assignment to a place other than a name`: 0
+```
+
+`same` does not rise, and the measurement says why: the three accepted fixtures go on to a `struct literal` or a `field access` used as a value (`p.x + 1`, `a.x` in an f-string), which are other arms, and the rejected one reaches a tuple target this slice cannot resolve instead of stage-0's E-TYPE-001. `diverge` stays 0. `pkg/harness/sema_assign_place_test.go` pins a field store through `&mut`, an element store through a mutable slice and a raw-pointer store, plus the by-name refusal of a field store on a scalar.
 
 ### The item half of a `use` path
 
