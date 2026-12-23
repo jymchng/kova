@@ -76,12 +76,16 @@ func TestSemaGenericFnRefusals(t *testing.T) {
 		stage0Code string
 	}{
 		{
+			// A const generic parameter of integer type is modelled by the
+			// const-generic landing (pkg/harness/sema_const_generic_test.go
+			// pins its acceptance), so the shape that stays undecided here is
+			// the non-integer value type.
 			name: "const_generic_parameter",
-			src: `fn f[comptime N: i32]() -> i32 {
-    return N
+			src: `fn f[comptime N: bool]() -> i32 {
+    return 1
 }
 `,
-			wantSays: "a const generic parameter",
+			wantSays: "a const generic parameter that is not an integer",
 		},
 		{
 			name: "generic_parameter_default",

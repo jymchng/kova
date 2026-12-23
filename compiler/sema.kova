@@ -6139,9 +6139,6 @@ fn walk_generic_params(f: ast::FnDecl, d: Decls) {
     let mut i: i64 = 0
     while i < f.generics.len() {
         let g = f.generics.get(i)
-        if !(g.is_comptime_value || g.value_type.len() > 0) {
-            refuse("a generic function")
-        }
         if g.bounds.len() > 0 {
             refuse("a generic parameter with a bound")
         }
@@ -6154,61 +6151,38 @@ fn walk_generic_params(f: ast::FnDecl, d: Decls) {
         if g.is_variadic {
             refuse("a variadic generic parameter")
         }
-        if g.value_type.len() != 1 {
-            refuse("a const generic parameter without a value type")
-        }
-        let vt = resolve_type(g.value_type.get(0), new_generics(), d, 1)
-        if !is_int_ty(vt) {
-            refuse("a const generic parameter that is not an integer")
+        if g.is_comptime_value || g.value_type.len() > 0 {
+            // A const generic parameter: stage-0 requires an integer value
+            // type, an argument inferable at every call site and evaluates
+            // `where` predicates per instantiation.  Only the first is a
+            // property of the declaration, and even that one is refused rather
+            // than printed, because the message and its interaction with
+            // defaults are a rule of their own.
+            if g.value_type.len() != 1 {
+                refuse("a const generic parameter without a value type")
+            }
+            let vt = resolve_type(g.value_type.get(0), new_generics(), d, 1)
+            if !is_int_ty(vt) {
+                refuse("a const generic parameter that is not an integer")
+            }
         }
         i = i + 1
     }
 }
 
 fn walk_fn(f: ast::FnDecl, fns: Fns, d: Decls, uses: Scope, self_ty: Vec[Ty], items: Vec[ast::Item]) {
-    if f.is_extern {
-        refuse("an extern declaration")
-    }
     // An attribute on a function is decided by stage-0's decorator pass; the
     // one case this slice can decide is an unresolved name (E-DEC-UNKNOWN),
     // and every other case refuses by name (see check_fn_attrs).
     check_fn_attrs(f.attrs, items, fns)
     if f.generics.len() > 0 {
-        // A generic declaration is a template: stage-0 does not check its body
-        // at the declaration (checkFunction returns for IsGeneric; the body is
-        // checked once per instantiation), so the body is not walked here
-        // either - walking it would let a rule print a diagnostic stage-0 never
-        // prints. The parameter shapes whose declaration rules this slice does
-        // not model refuse by name instead.
-        let mut i: i64 = 0
-        while i < f.generics.len() {
-            let g = f.generics.get(i)
-            if g.bounds.len() > 0 {
-                refuse("a generic parameter with a bound")
-            }
-            if g.default.len() > 0 || g.default_expr.len() > 0 {
-                refuse("a generic parameter with a default")
-            }
-            if g.is_comptime_value || g.value_type.len() > 0 {
-                refuse("a const generic parameter")
-            }
-            if g.infer_only {
-                refuse("an infer-only generic parameter")
-            }
-            if g.is_variadic {
-                refuse("a variadic generic parameter")
-            }
-            i = i + 1
-        }
-        if f.where_clauses.len() > 0 {
-            refuse("a where clause")
-        }
-        walk_generic_params(f, d)
         // A declaration carrying a generic parameter is a template: stage-0
         // does not check its body at the declaration (checkFunction returns
-        // for IsGeneric; the body is checked once per instantiation), so it
-        // is not walked here either - walking it would let a rule print a
-        // diagnostic stage-0 never prints.
+        // for IsGeneric; the body is checked once per instantiation), so it is
+        // not walked here either - walking it would let a rule print a
+        // diagnostic stage-0 never prints.  The parameter shapes are decided
+        // by walk_generic_params; a call to the function refuses at the call.
+        walk_generic_params(f, d)
         if f.body.len() != 1 {
             refuse("a function without a body")
         }
@@ -6626,32 +6600,22 @@ fn check_derive(attr: ast::Attribute, n: ast::StructDecl, d: Decls) {
 // decorator wraps the declaration; neither can be decided here, so both refuse
 // by name rather than being dropped.
 fn decl_add_struct(d: Decls, n: ast::StructDecl) -> Decls {
-    if n.is_attribute {
-        refuse("an attribute `struct`")
-    }
-    // `@derive(Trait, ..)` is modelled for the derives whose generated impl
-    // this slice can prove silent (see check_derive); every other attribute
-    // still refuses, by name.
+    // Two struct attributes are modelled: `@annotation` (it only marks the
+    // declaration) and `@derive(Trait, ..)` for the derives whose generated
+    // impl this slice can prove silent (see check_derive). Every other
+    // attribute still refuses, by name.
     let mut ai: i64 = 0
     while ai < n.attrs.len() {
         let a = n.attrs.get(ai)
         let an = a.name[0..byte_len(a.name)]
-        if !same(an, "annotation") {
-            if same(an, "derive") {
-                refuse("a `@derive` attribute")
-            }
-            refuse("a struct attribute other than `@annotation`")
-        }
-        ai = ai + 1
-        if same(an, "derive") {
+        if same(an, "annotation") {
+            // nothing to check: the attribute has no arguments to resolve
+        } else if same(an, "derive") {
             check_derive(a, n, d)
         } else {
             refuse("an attributed `struct` declaration")
         }
         ai = ai + 1
-    }
-    if n.generics.len() > 0 {
-        refuse("a generic `struct` declaration")
     }
     if n.where_clauses.len() > 0 {
         refuse("a `struct` with a where clause")
