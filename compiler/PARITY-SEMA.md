@@ -2922,3 +2922,42 @@ The `this pattern` arm falls 5 pos + 6 neg -> 4 pos + 4 neg. Two fixtures agree
 step deeper (`an array literal`). `diverge` is 0 before and after; the first
 draft of this rule measured 2 (the arity fixture's cascade and the missing
 duplicate check), which is why both recovery rules are part of it.
+
+### Rest patterns in a binding: `let [first, ..rest] = xs` and `let (a, ..) = t`
+
+`bind_pattern` bound tuple members but refused every `..`: a tuple pattern with a
+rest was "an unpack binding with a rest pattern", and an array pattern was
+"this pattern". Both are pkg/sema's `collectUnpackBindings`:
+
+* in a **tuple**, `..` binds no name at all - stage-0 rejects `..name` there
+  with `E-UNPACK-REST` ("the remaining fields may have different types, so bind
+  them by position, or use a sequence pattern") and the parser refuses the name
+  before sema - it only ignores the members the pattern does not name. A sub
+  written after the rest binds one of the trailing members (stage-0's
+  `RestFieldIndex`), and `restArityOK` is its `nSubs-1` formula.
+* in an **array**, a fixed array's length decides the arity, while a slice or a
+  `Vec` has no compile-time length: it needs a rest, the rest must be last, and
+  the rest binds a `&[T]` view. `[a, b]` over a slice is `E-UNPACK-REST`, and
+  `[..tail, last]` too; `[a, b]` over a 3-array is `E-UNPACK-ARITY`.
+
+Measured on the merged tree (main `74fd578` plus the unpack binding of
+`card-265-unpack`), both sides rebuilt, before and after this rule:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=692, refuse-parser=17, same=163
+         positives: same=103 diverge=0 refused=441
+         negatives: same=60 diverge=0 refused=268
+         arm `this pattern`: 6 pos + 8 neg
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=690, refuse-parser=17, same=165
+         positives: same=104 diverge=0 refused=440
+         negatives: same=61 diverge=0 refused=267
+         arm `this pattern`: 5 pos + 7 neg
+```
+
+Two fixtures moved from refused to agreeing:
+`tests/integration/test_unpack_array_rest.kova` and
+`tests/integration/test_unpack_slice_no_rest.kova`. `diverge` is 0 before and
+after. The remaining `this pattern` fixtures are struct patterns, or-patterns
+and other pattern forms, not rest patterns.

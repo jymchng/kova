@@ -3547,7 +3547,7 @@ fn walk_comprehension(n: ast::ComprehensionExpr, names: Scope, fns: Fns, d: Decl
         if ac.pattern.len() != 1 {
             refuse("a comprehension whose binding is not a name")
         }
-        sc = bind_pattern(ac.pattern.get(0), sc, elem, d)
+        sc = bind_pattern(ac.pattern.get(0), sc, elem, d, 1)
         let mut fi: i64 = 0
         while fi < ac.filters.len() {
             let f = ac.filters.get(fi)
@@ -5640,6 +5640,134 @@ fn tuple_members(nm: &str) -> Vec[String] {
     return out
 }
 
+// SeqShape is a sequence type as a binding pattern needs it: kind 1 an array,
+// 2 a slice, 3 a `Vec` (0 is not a sequence), the element type's rendered name,
+// and the length for a fixed array (-1 when only known at run time).
+struct SeqShape {
+    kind: i64,
+    elem: String,
+    len: i64,
+}
+
+// delimited_text is the text between the first `open` and its matching
+// `close`, with nesting counted, or "" when the pair is not there.
+fn delimited_text(nm: &str, open: i64, close: i64) -> String {
+    let n = byte_len(nm)
+    let mut start: i64 = -1
+    let mut depth: i64 = 0
+    let mut end: i64 = -1
+    let mut i: i64 = 0
+    while i < n && end < 0 {
+        let b = byte_at(nm, i) as i64
+        if start < 0 {
+            if b == open {
+                start = i
+                depth = 1
+            }
+        } else if b == open {
+            depth = depth + 1
+        } else if b == close {
+            depth = depth - 1
+            if depth == 0 {
+                end = i
+            }
+        }
+        i = i + 1
+    }
+    if start < 0 || end < 0 {
+        return ""
+    }
+    let out: String = nm[start + 1..end]
+    return out
+}
+
+// small_int parses a decimal written with optional spaces around it, or -1.
+fn small_int(t: &str) -> i64 {
+    let mut v: i64 = 0
+    let mut seen = false
+    let mut i: i64 = 0
+    while i < byte_len(t) {
+        let c = byte_at(t, i) as i64
+        if c == 32 {
+        } else if c >= 48 && c <= 57 {
+            v = v * 10 + (c - 48)
+            seen = true
+        } else {
+            return -1
+        }
+        i = i + 1
+    }
+    if !seen {
+        return -1
+    }
+    return v
+}
+
+// container_head_is reports whether t is the container `head` - "Vec",
+// "HashMap" - whose rendered name is `head<...>`. The arguments are read from
+// the name by delimited_text, since this slice's Ty carries no argument list.
+fn container_head_is(t: Ty, head: &str) -> bool {
+    let nm = ty_name(t)
+    let n = byte_len(nm)
+    let hn = byte_len(head)
+    if hn > n {
+        return false
+    }
+    if !same(nm[0..hn], head) {
+        return false
+    }
+    if hn == n {
+        return true
+    }
+    return (byte_at(nm, hn) as i64) == 60
+}
+
+// seq_shape reads a sequence type: a `Vec<T>`, a slice `&[T]`/`&mut [T]`, or a
+// fixed array `[T; N]`. It is the structural read the pattern rules need, and
+// the element type comes out of the rendered name because that is what a Ty
+// carries here.
+fn seq_shape(ty: Ty) -> SeqShape {
+    let mut out = SeqShape { kind: 0, elem: "", len: -1 }
+    if container_head_is(ty, "Vec") {
+        out.kind = 3
+        let nm = ty_name(ty)
+        out.elem = delimited_text(nm[0..byte_len(nm)], 60, 62)
+        return out
+    }
+    let base = ty_deref(ty_name(ty)[0..byte_len(ty_name(ty))])
+    let text = delimited_text(base, 91, 93)
+    if byte_len(text) == 0 {
+        return out
+    }
+    let mut semi: i64 = -1
+    let mut depth: i64 = 0
+    let mut i: i64 = 0
+    while i < byte_len(text) {
+        let b = byte_at(text, i) as i64
+        if b == 40 || b == 91 || b == 123 || b == 60 {
+            depth = depth + 1
+        } else if b == 41 || b == 93 || b == 125 || b == 62 {
+            if depth > 0 {
+                depth = depth - 1
+            }
+        } else if b == 59 && depth == 0 {
+            semi = i
+        }
+        i = i + 1
+    }
+    if semi >= 0 {
+        out.kind = 1
+        let el: String = text[0..semi]
+        out.elem = el
+        out.len = small_int(text[semi + 1..byte_len(text)])
+    } else {
+        out.kind = 2
+        let el: String = text
+        out.elem = el
+    }
+    return out
+}
+
 // ty_from_rendered gives a rendered type name back its class. It is the price
 // of a member stored as a name: the class decides which rule can read it, and
 // a name alone would make every member `ty_other`.
@@ -5778,6 +5906,36 @@ fn bind_pattern_checked(p: ast::Pattern, names: Scope, ty: Ty,
     return bind_pattern(p, names, ty, d, 1)
 }
 
+// rest_arity_ok is stage-0's restArityOK: with a rest the pattern may name
+// any subset, without one it must name every element.
+fn rest_arity_ok(nsubs: i64, nfields: i64, has_rest: bool) -> bool {
+    if has_rest {
+        return nsubs - 1 <= nfields
+    }
+    return nsubs == nfields
+}
+
+// bind_placeholders_array binds the direct identifier members of a rejected
+// array pattern, the way stage-0's defineUnpackPlaceholders does, so one wrong
+// pattern is one diagnostic instead of a cascade of undefined names.
+fn bind_placeholders_array(subs: Vec[ast::Pattern], names: Scope) -> Scope {
+    let mut out = names
+    let mut i: i64 = 0
+    while i < subs.len() {
+        match subs.get(i) {
+            ast::Pattern::IdentPattern(id) => {
+                if !id.is_wild {
+                    out = bind(out, id.name[0..byte_len(id.name)], ty_make(ty_unit, "()"))
+                }
+            }
+            _ => {
+            }
+        }
+        i = i + 1
+    }
+    return out
+}
+
 fn bind_pattern(p: ast::Pattern, names: Scope, ty: Ty, d: Decls,
                 top: i64) -> Scope {
     match p {
@@ -5792,9 +5950,6 @@ fn bind_pattern(p: ast::Pattern, names: Scope, ty: Ty, d: Decls,
             // position (pkg/sema/checker_unpack.go): a nested tuple pattern is
             // the same rule on a member, and an arity that cannot hold or a
             // value that is not a tuple is E-UNPACK-ARITY at the pattern.
-            if n.has_rest {
-                refuse("an unpack binding with a rest pattern")
-            }
             let tn = ty_name(ty)
             if byte_len(tn) == 0 || (byte_at(tn, 0) as i64) != 40 {
                 let mut m: String = "tuple pattern requires a tuple value, but this is "
@@ -5811,7 +5966,23 @@ fn bind_pattern(p: ast::Pattern, names: Scope, ty: Ty, d: Decls,
                 return names
             }
             let members = tuple_members(tn[0..byte_len(tn)])
-            if n.subs.len() != members.len() {
+            if n.has_rest {
+                // stage-0's restArityOK: with a rest any subset is
+                // representable, and its own `nSubs-1` formula tolerates one
+                // more sub than there are members.
+                if n.subs.len() - 1 > members.len() {
+                    let mut m: String = "tuple pattern binds "
+                    m = m + itoa_len((n.subs.len() as i64) - 1)
+                    m = m + " element(s), but the value is a "
+                    m = m + itoa_len(members.len())
+                    m = m + "-tuple (the `..` stands for the remaining element(s))"
+                    emit(ast::EUnpackArity, n.base.s, m)
+                    if top == 1 {
+                        return bind_placeholders(p, names)
+                    }
+                    return names
+                }
+            } else if n.subs.len() != members.len() {
                 let mut m: String = "tuple pattern binds "
                 m = m + itoa_len(n.subs.len())
                 m = m + " element(s), but the value is a "
@@ -5827,24 +5998,104 @@ fn bind_pattern(p: ast::Pattern, names: Scope, ty: Ty, d: Decls,
             let mut i: i64 = 0
             while i < n.subs.len() {
                 let sub = n.subs.get(i)
-                match sub {
-                    ast::Pattern::IdentPattern(id) => {
-                        if id.is_wild {
-                            // `_` discards the member and binds nothing.
-                        } else {
-                            let mn = members.get(i)
-                            out = bind(out, id.name[0..byte_len(id.name)],
-                                       ty_from_rendered(mn[0..byte_len(mn)]))
-                        }
+                // A sub after the rest binds one of the trailing members, the
+                // last sub the last member (stage-0's RestFieldIndex).
+                let mut fi = i
+                if n.has_rest {
+                    if i >= n.rest_index {
+                        fi = (members.len() as i64) - ((n.subs.len() as i64) - i)
                     }
-                    _ => {
-                        let mn = members.get(i)
-                        out = bind_pattern(sub, out,
-                                           ty_from_rendered(mn[0..byte_len(mn)]),
-                                           d, 0)
+                }
+                if fi >= 0 && fi < members.len() {
+                    let mn = members.get(fi)
+                    let mt = ty_from_rendered(mn[0..byte_len(mn)])
+                    match sub {
+                        ast::Pattern::IdentPattern(id) => {
+                            if !id.is_wild {
+                                // `_` discards the member and binds nothing.
+                                out = bind(out, id.name[0..byte_len(id.name)],
+                                           mt)
+                            }
+                        }
+                        _ => {
+                            out = bind_pattern(sub, out, mt, d, 0)
+                        }
                     }
                 }
                 i = i + 1
+            }
+            return out
+        }
+        ast::Pattern::ArrayPattern(n) => {
+            // `let [first, ..rest] = xs` (pkg/sema/checker_unpack.go,
+            // ArrayPattern): a fixed array's length decides the arity; a
+            // slice or `Vec` length is a run-time fact, so it needs a rest and
+            // the rest must be last. The rest binds a `&[T]` view.
+            let sh = seq_shape(ty)
+            if sh.kind == 0 {
+                let mut m: String = "array pattern requires an array, a slice or a `Vec`, but this is "
+                m = m + ty_name(ty)
+                emit(ast::EUnpackArity, n.base.s, m)
+                return bind_placeholders_array(n.subs, names)
+            }
+            if sh.kind == 1 {
+                if !rest_arity_ok(n.subs.len(), sh.len, n.has_rest) {
+                    let mut m: String = "array pattern binds "
+                    if n.has_rest {
+                        m = m + itoa_len((n.subs.len() as i64) - 1)
+                        m = m + " element(s), but the value has "
+                        m = m + itoa_len(sh.len)
+                        m = m + " (the `..` stands for the remaining element(s))"
+                    } else {
+                        m = m + itoa_len(n.subs.len())
+                        m = m + " element(s), but the value has "
+                        m = m + itoa_len(sh.len)
+                        m = m + " (use `..` to ignore the tail)"
+                    }
+                    emit(ast::EUnpackArity, n.base.s, m)
+                    return bind_placeholders_array(n.subs, names)
+                }
+            } else if !n.has_rest {
+                emit(ast::EUnpackRest, n.base.s,
+                     "a slice or `Vec` pattern needs a `..` rest, because its length is only known at run time; write `[head, ..tail]`")
+                return bind_placeholders_array(n.subs, names)
+            } else if n.rest_index != n.subs.len() {
+                emit(ast::EUnpackRest, n.base.s,
+                     "in a slice or `Vec` pattern the `..` rest must come last, because the length is only known at run time; write `[head, ..tail]`, not `[..tail, last]`")
+                return bind_placeholders_array(n.subs, names)
+            }
+            let elem = ty_from_rendered(sh.elem[0..byte_len(sh.elem)])
+            let mut out = names
+            let mut i: i64 = 0
+            while i < n.subs.len() {
+                let sub = n.subs.get(i)
+                let mut idx = i
+                if n.has_rest {
+                    if i >= n.rest_index {
+                        idx = sh.len - (n.subs.len() - i)
+                    }
+                }
+                if sh.kind != 1 || (idx >= 0 && idx < sh.len) {
+                    match sub {
+                        ast::Pattern::IdentPattern(id) => {
+                            if !id.is_wild {
+                                out = bind(out, id.name[0..byte_len(id.name)],
+                                           elem)
+                            }
+                        }
+                        _ => {
+                            out = bind_pattern(sub, out, elem, d, 0)
+                        }
+                    }
+                }
+                i = i + 1
+            }
+            if n.has_rest && byte_len(n.rest_name) > 0 {
+                let mut rn: String = "&["
+                rn = rn + sh.elem
+                rn = rn + "]"
+                out = bind(out, n.rest_name,
+                           ty_from_rendered(rn[0..byte_len(rn)]))
             }
             return out
         }
@@ -6320,7 +6571,7 @@ fn walk_stmt(s: ast::Stmt, names: Scope, fns: Fns, d: Decls, ret: i64) -> Scope 
             // container yet, so it binds the pattern as an unknown. That is the
             // honest half: every later rule refuses on an unknown instead of
             // inventing a type stage-0 would not print.
-            let body_scope = bind_pattern(n.pattern.get(0), names, ty_none(), d)
+            let body_scope = bind_pattern(n.pattern.get(0), names, ty_none(), d, 1)
             if n.body.len() != 1 {
                 refuse("a `for` loop without a body")
             }
