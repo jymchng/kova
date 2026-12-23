@@ -3072,12 +3072,51 @@ fn builtin_attr(n: &str) -> bool {
     return false
 }
 
+// meta_type names the types the compiler's meta surface puts in scope inside a
+// macro function (pkg/meta/tokentree.go): the `TokenStream` a macro builds, the
+// `DeriveInput` it inspects and their parts. They are not in the std tree, so
+// no generated table holds them; this list is hand-written, and a name it
+// misses refuses rather than being accepted, which is how drift shows up.
+fn meta_type(n: &str) -> bool {
+    if same(n, "TokenStream") || same(n, "Token") {
+        return true
+    }
+    if same(n, "DeriveInput") || same(n, "DeriveField") {
+        return true
+    }
+    if same(n, "DeriveVariant") || same(n, "MacroContext") {
+        return true
+    }
+    return false
+}
+
 fn attr_named(attrs: Vec[ast::Attribute], n: &str) -> bool {
     let mut i: i64 = 0
     while i < attrs.len() {
         let a = attrs.get(i)
         let nm = a.name
         if same(nm[0..byte_len(nm)], n) {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+// is_macro_attr reports whether an attribute marks a compile-time-only macro
+// function (pkg/meta.IsBuiltinAttr's macro markers, which pkg/sema's resolver
+// skips from the runtime symbol table). Inside one, the meta types above are in
+// scope.
+fn is_macro_attr(attrs: Vec[ast::Attribute]) -> bool {
+    let mut i: i64 = 0
+    while i < attrs.len() {
+        let a = attrs.get(i)
+        let nm = a.name
+        let n = nm[0..byte_len(nm)]
+        if same(n, "proc_macro") || same(n, "derive_macro") || same(n, "attr_macro") {
+            return true
+        }
+        if same(n, "func_macro") || same(n, "annotation_processor") {
             return true
         }
         i = i + 1
@@ -7876,6 +7915,20 @@ fn collect_fns(items: Vec[ast::Item], d: Decls) -> Fns {
                     out.gname.push(gens.get(gi))
                     gi = gi + 1
                 }
+                // Inside a macro function the compiler's meta types are in
+                // scope, so `input: DeriveInput` resolves instead of being a
+                // name that declares nothing. They are threaded through the
+                // generic-name list, which is exactly "a name in scope that is
+                // not a declaration of this file".
+                let mut scopenames: Vec[String] = Vec::new[String]()
+                if is_macro_attr(n.attrs) {
+                    scopenames.push("TokenStream")
+                    scopenames.push("Token")
+                    scopenames.push("DeriveInput")
+                    scopenames.push("DeriveField")
+                    scopenames.push("DeriveVariant")
+                    scopenames.push("MacroContext")
+                }
                 let mut k: i64 = 0
                 while k < n.params.len() {
                     let p = n.params.get(k)
@@ -7887,6 +7940,7 @@ fn collect_fns(items: Vec[ast::Item], d: Decls) -> Fns {
                     }
                     let pt = resolve_type(p.type_.get(0), gnames, d, 1)
                     let pt = resolve_type(p.type_.get(0), gens, d, 1)
+                    let pt = resolve_type(p.type_.get(0), scopenames, d, 1)
                     out.pname.push(ty_name(pt))
                     out.pcls.push(pt.cls)
                     out.pnm.push(p.name)
