@@ -16,7 +16,7 @@
 //
 // Why one process per fixture: the driver calls exit(2) at the first construct
 // outside its slice, which is what makes a refusal print no partial block. With
-// 699 of 872 fixtures refusing today (683 analyzer, 16 parser), a batch run
+// 691 of 872 fixtures refusing today (675 analyzer, 16 parser), a batch run
 // would stop at the first one, and the front-end corpus test's "maximal run"
 // loop would degenerate into one round per refusal - the same number of parses
 // with more machinery. One process per fixture also attributes a refusal to its
@@ -27,8 +27,8 @@
 //
 //   - A fixture the driver claims must be byte-identical to stage-0, or named in
 //     testdata/sema_parity_divergences.txt. That list is a permit-list measured
-//     with the sixteen-code slice in compiler/sema.kova (173 agree, 0 differ,
-//     699 refuse - 683 analyzer, 16 parser - and 0 crash), not a wish-list: it
+//     with the sixteen-code slice in compiler/sema.kova (181 agree, 0 differ,
+//     691 refuse - 675 analyzer, 16 parser - and 0 crash), not a wish-list: it
 //     may only shrink, a name on it that starts agreeing is reported as progress
 //     to prune, and a name on it that stops being analyzed fails as a regression
 //     rather than passing as "refused like everything else".
@@ -73,7 +73,7 @@ import (
 
 const (
 	// semaParityMinCompared is the floor on fixtures actually compared
-	// byte-for-byte against stage-0. 173 agree today, so a floor of 169 fails when
+	// byte-for-byte against stage-0. 181 agree today, so a floor of 177 fails when
 	// the analyzer regresses into refusing the corpus it used to check, and
 	// leaves room for four fixtures to move without turning this into a lie.
 	// It is the only guard against that direction: a fixture that was compared
@@ -83,7 +83,7 @@ const (
 	// would shrink the sweep silently. A higher floor would be a stronger
 	// assertion and a worse test: the honest count is a property of the commit,
 	// and the permit-list measures the rest.
-	semaParityMinCompared = 169
+	semaParityMinCompared = 177
 
 	// semaParityMaxParserRefused is the ceiling on fixtures the *Kova parser*
 	// refused: exit 2 naming compiler/PARITY.md, the honest "grammar outside
@@ -107,7 +107,7 @@ const (
 	// tests/integration/test_const_item_local.kova now parses, so its refusal
 	// is gone (compiler/PARITY-SEMA.md records the sweep). On the merged
 	// twenty-six-branch tree the same sweep measures 16 refused by the parser
-	// (173 agree, 0 differ, 683 analyzer refusals), and the ceiling sits at that
+	// (181 agree, 0 differ, 675 analyzer refusals), and the ceiling sits at that
 	// measured count instead of above it.
 	semaParityMaxParserRefused = 16
 

@@ -55,9 +55,11 @@ fn main() {
 	}
 }
 
-// TestSemaGenericCallTurbofishRefuses pins the explicit type-argument form:
-// it is outside the slice and refuses by name rather than being ignored.
-func TestSemaGenericCallTurbofishRefuses(t *testing.T) {
+// TestSemaGenericCallTurbofishAgrees pins the explicit type-argument form:
+// the turbofish rule resolves it against the declaration, so both sides accept
+// `id[i32](1)`. (The earlier slice refused it; the turbofish landing in this
+// train supersedes that expectation.)
+func TestSemaGenericCallTurbofishAgrees(t *testing.T) {
 	root := repoRoot(t)
 	driver := frontendDriver(t)
 
@@ -70,16 +72,14 @@ fn main() {
     println(a)
 }
 `
-	path := writeSemaUseTreeFixture(t, "generic_call_turbofish.kova", src)
-	drive := runSemaDriver(root, driver, path)
-	if drive.err == nil {
-		t.Fatalf("a turbofish call is outside the slice, but the driver exited 0:\n%s", drive.stdout)
+	want, got := runSemaScopeFixture(t, root, driver, "generic_call_turbofish.kova", src)
+	if len(want) != 0 {
+		t.Fatalf("stage-0 reports %d diagnostic(s) for the turbofish call, so it is not the accepting shape this test needs:\n  %s",
+			len(want), strings.Join(want, "\n  "))
 	}
-	if strings.TrimSpace(drive.stdout) != "" {
-		t.Fatalf("a refusal must print no block on stdout, got:\n%s", drive.stdout)
-	}
-	if !strings.Contains(drive.stderr, "a call through a qualified name or a type-argument list") {
-		t.Fatalf("the refusal should name the turbofish arm, got stderr:\n%s", drive.stderr)
+	if len(got) != 0 {
+		t.Fatalf("the analyzer reports %d diagnostic(s) where stage-0 accepts the turbofish call:\n  %s",
+			len(got), strings.Join(got, "\n  "))
 	}
 }
 
