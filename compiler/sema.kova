@@ -44,13 +44,21 @@
 //	E-TYPE-015  cannot return i32 from  a return value whose type is not the
 //	            a function declared     declared return type
 //	            to return &str
+//	E-TYPE-045  cannot cast &str to     a cast pair the backend has no
+//	            char                    conversion for, at the `as`
+//	E-CONST-007 constant A of type     a `const` whose declared type owns heap
+//	            `String` cannot be a   storage (`String` is reported exactly;
+//	            compile-time constant  other owners refuse by name)
 //
-// The last seven are not name resolution: they are the first type rules the
+// The last eight are not name resolution: they are the first type rules the
 // analyzer carries, and each one is reported exactly where stage-0 reports it
 // (the literal itself for E-TYPE-001/037/043, the binary expression's own span
 // for 007/009/010/012, the assignment's for 044, the index expression's for
 // E-CALL-077/091 and the call's for 092/114), because a code with the wrong
 // span is a divergence too.
+// for 007/009/010/012, the assignment's for 044, the call's for the two E-CALL
+// codes and the `as` for 045), because a code with the wrong span is a
+// divergence too.
 //
 // Everything else is outside the slice and refuses: a `use` declaration whose
 // path the standard library alone cannot settle - one not rooted at `std` (a
@@ -68,6 +76,10 @@
 // lists, and any call whose arity or callee shape a later slice will have to
 // check. The boundaries above are refusals rather than rules because an empty
 // `@DIAG` body
+// identifier binding, `match`,
+// `for`, closures, field and index accesses, turbofish lists, and any
+// call whose arity or callee shape a later slice will have to check. The
+// boundaries above are refusals rather than rules because an empty `@DIAG` body
 // for an import the analyzer never resolved, or for a return value it never
 // checked, reads exactly like a program stage-0 accepted.
 //
@@ -663,6 +675,7 @@ fn index_ty(recv: Ty, idx: Ty) -> Ty {
 const dk_struct: i64 = 1
 const dk_enum: i64 = 2
 const dk_alias: i64 = 3
+const dk_trait: i64 = 4
 
 struct Decls {
     names: Vec[String],
@@ -705,6 +718,15 @@ struct Decls {
     // check_decl_types once the whole file's declarations are known.
     trnames: Vec[String],
     tftype: Vec[ast::Type],
+    // one entry per trait method, parallel to the signature types above: the
+    // trait that declares it, its name, where its non-self parameters start in
+    // tftype and how many there are, and where its return type sits (-1 when it
+    // declares none). An `impl Trait for T` is checked against these.
+    tmowner: Vec[String],
+    tmname: Vec[String],
+    tmpstart: Vec[i64],
+    tmpcount: Vec[i64],
+    tmret: Vec[i64],
 }
 
 fn new_decls() -> Decls {
@@ -730,6 +752,11 @@ fn new_decls() -> Decls {
         modnames: Vec::new[String](),
         trnames: Vec::new[String](),
         tftype: Vec::new[ast::Type](),
+        tmowner: Vec::new[String](),
+        tmname: Vec::new[String](),
+        tmpstart: Vec::new[i64](),
+        tmpcount: Vec::new[i64](),
+        tmret: Vec::new[i64](),
     }
 }
 
@@ -878,6 +905,65 @@ fn join_types(parts: Vec[String]) -> String {
     return s
 }
 
+// resolve_dyn_type resolves `dyn Trait` - a trait object - to the type stage-0
+// prints for it, `dyn <Trait>`, or refuses the spellings this slice cannot
+// decide.
+//
+// stage-0 looks the trait up by the LAST path segment, program-wide
+// (pkg/sema/checker_types.go), so `dyn Shape` and `dyn shape::Shape` name the
+// same trait object; a name it does not find is E-TYPE-038 "unknown trait %s
+// for dyn" at the type. This slice knows the traits a file declares
+// (`Decls.trnames`) and the traits a module file declares, but not a trait that
+// reached the file through a `use` - the import bindings are walked after the
+// declaration types are resolved - so it resolves the two spellings it can see
+// and refuses the rest rather than printing E-TYPE-038 for an imported trait
+// stage-0 resolves.
+//
+// Object safety (E-TRAIT-OBJECT) and associated types (E-ASSOC-OBJECT) are not
+// modelled, and both are excluded at the declaration instead: a generic trait
+// method and an associated type in a trait are refused by decl_add_trait, so a
+// trait this slice accepted cannot reach either diagnostic through `dyn`.
+fn resolve_dyn_type(n: ast::NamedType, d: Decls) -> Ty {
+    if n.path.len() < 2 {
+        refuse("a `dyn` type without a trait name")
+    }
+    if n.args.len() > 0 {
+        // `dyn Fn(i32) -> i32` is a function trait, whose call rules are their
+        // own slice.
+        refuse("a `dyn` type with type arguments")
+    }
+    let tn = n.path.get(n.path.len() - 1)
+    let mut nm: String = "dyn "
+    nm = nm + tn
+    if n.path.len() == 2 {
+        if str_in(d.trnames, tn[0..byte_len(tn)]) {
+            return ty_make(ty_named, nm)
+        }
+        refuse("a `dyn` type that names no trait this slice can see")
+    }
+    // `dyn module::Trait`: the module path is everything between `dyn` and the
+    // trait's name, so the tail is handed to module_of_path without the `dyn`.
+    let mut tail: Vec[String] = Vec::new[String]()
+    let mut i: i64 = 1
+    while i < n.path.len() {
+        tail.push(n.path.get(i))
+        i = i + 1
+    }
+    let head = n.path.get(1)
+    if !str_in(d.modnames, head[0..byte_len(head)]) {
+        refuse("a qualified type that names no module")
+    }
+    let mf = module_of_path(d.path, tail)
+    if byte_len(mf) == 0 {
+        refuse("a qualified type that names no module")
+    }
+    let mm = parse_module(mf)
+    if mod_item_kind(mm.items, tn[0..byte_len(tn)]) == dk_trait {
+        return ty_make(ty_named, nm)
+    }
+    refuse("a `dyn` type that names no trait in the module")
+}
+
 // resolve_type turns a written type into the type stage-0 would print, or
 // refuses. The accepted set is deliberately the *whole* slice: every primitive
 // name stage-0's isPrimitiveTypeName lists, the five builtin containers with
@@ -886,10 +972,11 @@ fn join_types(parts: Vec[String]) -> String {
 // file declares.
 //
 // Everything else refuses rather than resolving to something plausible: a
-// module-qualified path (the project loader decides what it names), `dyn`, a
+// module-qualified path (the project loader decides what it names), a
 // function-trait type (`Fn(..) -> ..`), `Self`, an associated-type projection, a
 // bare `str`, `f128` (which stage-0 resolves to `()`), a comptime argument, and
-// a name that declares nothing. A name that resolves to the wrong type is worse
+// a name that declares nothing. `dyn Trait` has its own resolver
+// (resolve_dyn_type). A name that resolves to the wrong type is worse
 // than a refusal: it would produce a diagnostic stage-0 never prints.
 fn resolve_type(t: ast::Type, generics: Vec[String], d: Decls, depth: i64) -> Ty {
     if depth > 16 {
@@ -930,10 +1017,10 @@ fn resolve_type(t: ast::Type, generics: Vec[String], d: Decls, depth: i64) -> Ty
             if n.path.len() == 0 {
                 refuse("a named type with an empty path")
             }
+            if same(n.path.get(0)[0..byte_len(n.path.get(0))], "dyn") {
+                return resolve_dyn_type(n, d);
+            }
             if n.path.len() > 1 {
-                if same(n.path.get(0)[0..byte_len(n.path.get(0))], "dyn") {
-                    refuse("a `dyn` type")
-                }
                 // A module-qualified type (`ast::Expr`) is resolved through the
                 // module tree, not refused. The head segment has to name a
                 // module this crate declares - a path whose first segment is a
@@ -1294,6 +1381,23 @@ struct Fns {
     pname: Vec[String],
     pcls: Vec[i64],
     ret: Vec[i64],
+    // Each parameter's own name, its span and its default, parallel to pname:
+    // a call site runs stage-0's validateParamDefaults over them (E-CALL-098
+    // for a required parameter after a defaulted one, E-CALL-120 for a default
+    // the parameter type cannot accept). pdefat is -1 when the parameter has no
+    // default, otherwise the index of its expression in pdef.
+    pnm: Vec[String],
+    pspan: Vec[ast::Span],
+    pdefat: Vec[i64],
+    pdef: Vec[ast::Expr],
+    // whether the declaration has generic parameters: a call to one is
+    // monomorphized at the call site, which this slice cannot do, so it refuses
+    // rather than compare an argument with an unsubstituted parameter type.
+    // whether the declaration has generic parameters: its call site is
+    // monomorphized (const arguments inferred, type parameters substituted),
+    // which this slice cannot do, so a call to one refuses instead of
+    // comparing an argument with an unsubstituted parameter type.
+    generic: Vec[bool],
 }
 
 fn new_fns() -> Fns {
@@ -1304,6 +1408,11 @@ fn new_fns() -> Fns {
         pname: Vec::new[String](),
         pcls: Vec::new[i64](),
         ret: Vec::new[i64](),
+        pnm: Vec::new[String](),
+        pspan: Vec::new[ast::Span](),
+        pdefat: Vec::new[i64](),
+        pdef: Vec::new[ast::Expr](),
+        generic: Vec::new[bool](),
     }
 }
 
@@ -1678,13 +1787,13 @@ fn ty_of_expr(e: ast::Expr, sc: Scope, fns: Fns, d: Decls) -> Ty {
         }
         ast::Expr::TupleLit(n) => {
             return tuple_ty(n, sc, fns, d)
-}
+        }
         ast::Expr::IndexExpr(n) => {
             if n.recv.len() != 1 || n.idx.len() != 1 {
                 return ty_none()
             }
             return index_ty(ty_of_expr(n.recv.get(0), sc, fns, d), ty_of_expr(n.idx.get(0), sc, fns, d))
-}
+        }
         ast::Expr::FieldExpr(n) => {
             return field_expr_ty(n, sc, fns, d)
         }
@@ -1704,6 +1813,18 @@ fn ty_of_expr(e: ast::Expr, sc: Scope, fns: Fns, d: Decls) -> Ty {
                 return ty_make(ty_named, nm)
             }
             return ty_none()
+        }
+        ast::Expr::CastExpr(n) => {
+            if n.type_.len() != 1 {
+                return ty_none()
+            }
+            return cast_ty(n.type_.get(0))
+        }
+        ast::Expr::ArrayLit(n) => {
+            return array_value_ty(n, sc, fns, d)
+        }
+        ast::Expr::SliceExpr(n) => {
+            return slice_ty(n, sc, fns, false, d)
         }
         _ => {
             return ty_none()
@@ -1971,24 +2092,24 @@ fn field_expr_ty(n: ast::FieldExpr, sc: Scope, fns: Fns, d: Decls) -> Ty {
 // instead of printing an empty body stage-0 would not print, because a refusal
 // is a smaller answer than a silent accept, which is the one outcome
 // compiler/PARITY-SEMA.md forbids.
-const sn_ret_none: i64 = 0
-const sn_ret_i8: i64 = 1
-const sn_ret_i16: i64 = 2
-const sn_ret_i32: i64 = 3
-const sn_ret_i64: i64 = 4
-const sn_ret_u8: i64 = 5
-const sn_ret_u16: i64 = 6
-const sn_ret_u32: i64 = 7
-const sn_ret_u64: i64 = 8
-const sn_ret_usize: i64 = 9
-const sn_ret_isize: i64 = 10
-const sn_ret_f32: i64 = 11
-const sn_ret_f64: i64 = 12
-const sn_ret_bool: i64 = 13
-const sn_ret_char: i64 = 14
-const sn_ret_string: i64 = 15
-const sn_ret_str: i64 = 16
-const sn_ret_unit: i64 = 17
+const sn_ret_none: i64 = 14
+const sn_ret_i8: i64 = 15
+const sn_ret_i16: i64 = 16
+const sn_ret_i32: i64 = 17
+const sn_ret_i64: i64 = 18
+const sn_ret_u8: i64 = 19
+const sn_ret_u16: i64 = 20
+const sn_ret_u32: i64 = 21
+const sn_ret_u64: i64 = 22
+const sn_ret_usize: i64 = 23
+const sn_ret_isize: i64 = 24
+const sn_ret_f32: i64 = 25
+const sn_ret_f64: i64 = 26
+const sn_ret_bool: i64 = 27
+const sn_ret_char: i64 = 28
+const sn_ret_string: i64 = 29
+const sn_ret_str: i64 = 30
+const sn_ret_unit: i64 = 31
 // A declared return type this slice cannot resolve. It is not `sn_ret_none`,
 // which means "no declared type at all": a value crossing a declaration the
 // slice cannot resolve must refuse, and an unresolved declared type used to be
@@ -2626,7 +2747,6 @@ fn check_compound(n: ast::AssignStmt, sc: Scope, fns: Fns, d: Decls) {
     if !same(op[len - 1..len], "=") {
         return
     }
-    let bare = op[0..len - 1]
     if n.target.len() != 1 {
         return
     }
@@ -2634,6 +2754,22 @@ fn check_compound(n: ast::AssignStmt, sc: Scope, fns: Fns, d: Decls) {
     if t.cls == ty_unknown {
         return
     }
+    check_compound_op(op, t, n.base.s)
+}
+
+// check_compound_op applies the compound-assignment rule to one operator and
+// the place's own type. It is separate from check_compound so a target that is
+// a place (a field, an element, a dereference) can be checked with the type the
+// place walker resolved, instead of the type ty_of_expr cannot see for it.
+fn check_compound_op(op: &str, t: Ty, sp: ast::Span) {
+    let len = byte_len(op)
+    if len < 2 {
+        return
+    }
+    if !same(op[len - 1..len], "=") {
+        return
+    }
+    let bare = op[0..len - 1]
     if t.cls == ty_char || is_int_ty(t) {
         return
     }
@@ -2650,7 +2786,7 @@ fn check_compound(n: ast::AssignStmt, sc: Scope, fns: Fns, d: Decls) {
         m = m + "' is defined for integers only, and `"
         m = m + ty_name(t)
         m = m + "` is a float; write the arithmetic form explicitly"
-        emit(ast::EType044, n.base.s, m)
+        emit(ast::EType044, sp, m)
         return
     }
     if t.cls == ty_string {
@@ -2664,7 +2800,7 @@ fn check_compound(n: ast::AssignStmt, sc: Scope, fns: Fns, d: Decls) {
         m = m + ": a String supports '+=' (appending) only, and '"
         m = m + bare
         m = m + "' is defined for numbers"
-        emit(ast::EType044, n.base.s, m)
+        emit(ast::EType044, sp, m)
         return
     }
     if t.cls == ty_str {
@@ -2673,7 +2809,7 @@ fn check_compound(n: ast::AssignStmt, sc: Scope, fns: Fns, d: Decls) {
         m = m + "' to "
         m = m + ty_name(t)
         m = m + ": the concatenation allocates a buffer, and a borrowed `&str` cannot own it; declare the binding as `String` to append"
-        emit(ast::EType044, n.base.s, m)
+        emit(ast::EType044, sp, m)
         return
     }
     // Any other type is one whose compound-assignment message this slice has
@@ -2700,6 +2836,105 @@ fn is_builtin(n: &str) -> bool {
 
 fn is_std(n: &str) -> bool {
     return sema_names::is_std(n)
+}
+
+// ---- attributes on a function (stage-0's decorator pass) ----
+//
+// An attribute on a function is either a marker of the metaprogramming
+// surface, a decorator, or nothing at all. pkg/sema/decorators.go decides
+// which, in this order: a builtin attribute (pkg/meta.IsBuiltinAttr), an
+// `@annotation` type's name and a macro's name are not decorators; a
+// namespaced name is one only when it resolves to an impl method; anything
+// else is a decorator, and one that resolves to no function is E-DEC-UNKNOWN.
+// This slice models none of the rules behind a resolved decorator (E-DEC-ARG,
+// E-DEC-SIG, E-DEC-CYCLE), so every case but the unresolved name refuses by
+// name - an attribute is never silently ignored.
+
+// builtin_attr is pkg/meta.IsBuiltinAttr's set, spelled out.
+fn builtin_attr(n: &str) -> bool {
+    if same(n, "inline") || same(n, "derive") || same(n, "deprecated") {
+        return true
+    }
+    if same(n, "attribute") || same(n, "annotation") {
+        return true
+    }
+    if same(n, "proc_macro") || same(n, "derive_macro") || same(n, "attr_macro") {
+        return true
+    }
+    if same(n, "func_macro") || same(n, "annotation_processor") || same(n, "cfg") {
+        return true
+    }
+    return false
+}
+
+fn attr_named(attrs: Vec[ast::Attribute], n: &str) -> bool {
+    let mut i: i64 = 0
+    while i < attrs.len() {
+        let a = attrs.get(i)
+        let nm = a.name
+        if same(nm[0..byte_len(nm)], n) {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+// has_meta_surface reports whether the file declares a macro or an
+// `@annotation` type: their names are attributes, not decorators, so an
+// attribute of such a name is not E-DEC-UNKNOWN.
+fn has_meta_surface(items: Vec[ast::Item]) -> bool {
+    let mut i: i64 = 0
+    while i < items.len() {
+        let it = items.get(i)
+        match it {
+            ast::Item::MacroDef(n) => {
+                return true
+            }
+            ast::Item::StructDecl(n) => {
+                if attr_named(n.attrs, "annotation") {
+                    return true
+                }
+            }
+            ast::Item::EnumDecl(n) => {
+                if attr_named(n.attrs, "annotation") {
+                    return true
+                }
+            }
+            _ => {
+            }
+        }
+        i = i + 1
+    }
+    return false
+}
+
+fn check_fn_attrs(attrs: Vec[ast::Attribute], items: Vec[ast::Item], fns: Fns) {
+    let mut i: i64 = 0
+    while i < attrs.len() {
+        let a = attrs.get(i)
+        let nm = a.name
+        let n = nm[0..byte_len(nm)]
+        let ns = a.namespace
+        if builtin_attr(n) {
+            refuse("a builtin attribute")
+        }
+        if byte_len(ns) > 0 {
+            refuse("a namespaced attribute")
+        }
+        if fn_index(fns, n) >= 0 {
+            refuse("a decorator application")
+        }
+        if has_meta_surface(items) {
+            refuse("an annotation or macro attribute")
+        }
+        // stage-0's E-DEC-UNKNOWN, byte for byte
+        let mut m: String = "unknown decorator `"
+        m = m + n
+        m = m + "`: no function of that name is declared, and it is not a builtin attribute, an `@annotation` type or a macro"
+        emit(ast::EDecUnknown, a.span_, m)
+        i = i + 1
+    }
 }
 
 // arity_of is the declared parameter count of a function in this file, or -1
@@ -2884,6 +3119,138 @@ fn struct_field_at(d: Decls, owner: &str, name: &str) -> i64 {
                     return i
                 }
             }
+        }
+        i = i + 1
+    }
+    return -1
+}
+
+// ---- a comprehension ----
+//
+// `[e for x in xs if p]` is a `for` loop that collects, so it is checked like
+// one (pkg/sema/checker_calls.go checkComprehension): each clause's iterable is
+// resolved in the scope of the clauses before it, the binding is added for that
+// clause, its filters are checked as conditions (E-TYPE-021 when they are not
+// `bool`), and the element expression - and a map literal's key - is checked in
+// the innermost scope. A non-iterable domain is E-CALL-079 at the iterable.
+//
+// The element type of the iterable is read out of the rendered type name
+// (`Vec<T>`, `[T; N]`, `[T]`, and `char` for a string); a shape this slice
+// cannot read refuses rather than binding a placeholder that a later rule would
+// type wrongly.
+
+fn ty_from_name(n: &str) -> Ty {
+    if same(n, "bool") {
+        return ty_make(ty_bool, "bool")
+    }
+    if same(n, "char") {
+        return ty_make(ty_char, "char")
+    }
+    if same(n, "String") {
+        return ty_make(ty_string, "String")
+    }
+    if same(n, "&str") {
+        return ty_make(ty_str, "&str")
+    }
+    if same(n, "f32") || same(n, "f64") {
+        return ty_make(ty_float, n)
+    }
+    if int_bits(n) > 0 {
+        return ty_make(ty_int, n)
+    }
+    return ty_make(ty_named, n)
+}
+
+// simple_inner is the type name between two offsets, accepted only when it
+// holds no nested bracket: a `Vec<Vec<i32>>` element is a shape this slice does
+// not read.
+fn simple_inner(n: &str, from: i64, to: i64) -> Ty {
+    let mut i: i64 = from
+    while i < to {
+        let c = byte_at(n, i) as i64
+        if c == 60 || c == 91 || c == 44 {
+            refuse("a comprehension over an iterable whose element type this slice cannot read")
+        }
+        i = i + 1
+    }
+    return ty_from_name(n[from..to])
+}
+
+// comp_elem_ty is forElemType over a rendered type name.
+fn comp_elem_ty(t: Ty) -> Ty {
+    if t.cls == ty_str || t.cls == ty_string {
+        return ty_make(ty_char, "char")
+    }
+    let tn = ty_name(t)
+    let n = tn[0..byte_len(tn)]
+    if byte_len(n) > 4 && has_prefix(n, "Vec<") {
+        if byte_at(n, byte_len(n) - 1) as i64 == 62 {
+            return simple_inner(n, 4, byte_len(n) - 1)
+        }
+    }
+    if byte_len(n) > 1 && byte_at(n, 0) as i64 == 91 {
+        let mut i: i64 = 1
+        while i < byte_len(n) {
+            let c = byte_at(n, i) as i64
+            if c == 59 {
+                return simple_inner(n, 1, i)
+            }
+            if c == 93 {
+                return simple_inner(n, 1, i)
+            }
+            i = i + 1
+        }
+    }
+    refuse("a comprehension over an iterable whose element type this slice cannot read")
+    return ty_none()
+}
+
+// is_iterable_ty is isForIterable: a sequence or a string.
+fn is_iterable_ty(t: Ty) -> bool {
+    if t.cls == ty_str || t.cls == ty_string {
+        return true
+    }
+    let tn = ty_name(t)
+    let n = tn[0..byte_len(tn)]
+    if has_prefix(n, "Vec<") {
+        return true
+    }
+    if byte_len(n) > 0 && byte_at(n, 0) as i64 == 91 {
+        return true
+    }
+    return false
+}
+
+// array_len_of is an array type's length, or -1 when the type is not a readable
+// array (`[T; N]` is the only spelling that carries one).
+fn array_len_of(t: Ty) -> i64 {
+    let tn = ty_name(t)
+    let n = tn[0..byte_len(tn)]
+    if byte_len(n) < 2 || byte_at(n, 0) as i64 != 91 {
+        return -1
+    }
+    let mut i: i64 = 1
+    while i < byte_len(n) {
+        if byte_at(n, i) as i64 == 59 {
+            i = i + 1
+            let mut v: i64 = 0
+            let mut digits: i64 = 0
+            while i < byte_len(n) {
+                let c = byte_at(n, i) as i64
+                if c < 48 || c > 57 {
+                    break
+                }
+                v = v * 10 + (c - 48)
+                digits = digits + 1
+                i = i + 1
+            }
+            if digits == 0 {
+                return -1
+            }
+            return v
+        }
+        if byte_at(n, i) as i64 == 93 {
+            return -1
         }
         i = i + 1
     }
@@ -3153,6 +3520,118 @@ fn walk_struct_lit(n: ast::StructLit, names: Scope, fns: Fns, d: Decls, ret: i64
     }
 }
 
+fn walk_comprehension(n: ast::ComprehensionExpr, names: Scope, fns: Fns, d: Decls, ret: i64) {
+    if n.clauses.len() == 0 {
+        refuse("a comprehension without a `for` clause")
+    }
+    let mut sc = names
+    let mut i: i64 = 0
+    while i < n.clauses.len() {
+        let ac = n.clauses.get(i)
+        if ac.iter.len() != 1 {
+            refuse("a comprehension clause without an iterable")
+        }
+        let it = ac.iter.get(0)
+        walk_expr(it, sc, fns, d, ret)
+        let itt = ty_of_expr(it, sc, fns, d)
+        if itt.cls == ty_unknown {
+            refuse("a comprehension over an iterable this slice cannot type")
+        }
+        if !is_iterable_ty(itt) {
+            let mut m: String = "a comprehension needs an iterable type (an array, a slice, a `Vec` or a string), but this is "
+            m = m + ty_name(itt)
+            emit(ast::ECall079, span_of_expr(it), m)
+            return
+        }
+        let elem = comp_elem_ty(itt)
+        if ac.pattern.len() != 1 {
+            refuse("a comprehension whose binding is not a name")
+        }
+        sc = bind_pattern(ac.pattern.get(0), sc, elem, d)
+        let mut fi: i64 = 0
+        while fi < ac.filters.len() {
+            let f = ac.filters.get(fi)
+            walk_expr(f, sc, fns, d, ret)
+            let ft = ty_of_expr(f, sc, fns, d)
+            if ft.cls == ty_unknown {
+                refuse("a comprehension filter this slice cannot type")
+            }
+            if ft.cls != ty_bool {
+                let mut m: String = "comprehension filter must be bool, got "
+                m = m + ty_name(ft)
+                emit(ast::EType021, span_of_expr(f), m)
+            }
+            fi = fi + 1
+        }
+        i = i + 1
+    }
+    if n.kind == ast::CompMap {
+        if n.key.len() != 1 {
+            refuse("a map comprehension without a key")
+        }
+        walk_expr(n.key.get(0), sc, fns, d, ret)
+    }
+    if n.expr.len() != 1 {
+        refuse("a comprehension without a value expression")
+    }
+    walk_expr(n.expr.get(0), sc, fns, d, ret)
+    if n.kind == ast::CompTuple {
+        // A tuple comprehension's arity is part of its type, so stage-0 accepts
+        // it only for one unfiltered clause over a fixed-length array. That
+        // length is in the type name, so the accept case is decidable; the
+        // rejecting cases carry messages this slice has not measured.
+        if n.clauses.len() != 1 {
+            refuse("a tuple comprehension with more than one `for` clause")
+        }
+        if n.clauses.get(0).filters.len() > 0 {
+            refuse("a filtered tuple comprehension")
+        }
+        let src = ty_of_expr(n.clauses.get(0).iter.get(0), names, fns, d)
+        if array_len_of(src) <= 0 {
+            refuse("a tuple comprehension whose source length the slice cannot read")
+        }
+    }
+}
+
+// ---- the `?` operator ----
+//
+// `e?` is a `TryExpr`: stage-0 requires `e` to be a `Result<T, E>`
+// (E-TYPE-002 at the expression, naming the type it got), and the error then
+// either transfers to a matching `catch` clause of an enclosing `try` or makes
+// the enclosing function return it, which needs that function to return a
+// `Result` itself (E-TYPE-003).
+//
+// The slice can decide the first rule when the operand's type is known and is
+// not a `Result`; that is the one diagnostic reproduced here. Everything past
+// it - which catch clause an error type matches, and whether the function's
+// declared `Result<_, E2>` accepts `E` - needs trait-level type comparison the
+// slice does not model, so a `Result` operand refuses by name rather than
+// guessing.
+
+// is_result_ty reports whether a rendered type is the `Result` container.
+fn is_result_ty(t: Ty) -> bool {
+    let tn = ty_name(t)
+    return has_prefix(tn[0..byte_len(tn)], "Result<")
+}
+
+fn walk_try(n: ast::TryExpr, names: Scope, fns: Fns, d: Decls, ret: i64) {
+    if n.inner.len() != 1 {
+        refuse("a `?` without an operand")
+    }
+    walk_expr(n.inner.get(0), names, fns, d, ret)
+    let it = ty_of_expr(n.inner.get(0), names, fns, d)
+    if it.cls == ty_unknown {
+        refuse("a `?` operand this slice cannot type")
+    }
+    if !is_result_ty(it) {
+        let mut m: String = "? operator requires a Result<T, E> value, got "
+        m = m + ty_name(it)
+        emit(ast::EType002, n.base.s, m)
+        return
+    }
+    refuse("a `?` on a Result, whose error transfer this slice cannot decide")
+}
+
 fn single_path(id: ast::Ident) -> bool {
     if id.turbofish_type_args.len() > 0 {
         return false
@@ -3250,6 +3729,178 @@ fn walk_method_call(n: ast::MethodCallExpr, names: Scope, fns: Fns, d: Decls, re
     if res.cls == ty_unknown {
         refuse("a method call this slice does not model")
     }
+}
+
+// ---- casts ----
+//
+// pkg/sema/checker_cast.go states the `as` rule once: a cast is accepted
+// exactly when the backend implements the conversion. This slice reproduces
+// the classes it can name from a resolved type - numbers (every integer width,
+// `char`, f16/f32/f64) and addresses (`&T`/`*T`, recognised by the rendered
+// name stage-0 prints) - and refuses a pair whose message it could not spell
+// byte for byte.
+
+// cast_ty is the type of `x as T` when T is a primitive type or `()`, which is
+// every target this slice's cast matrix decides. Any other target keeps no
+// type here, so a later rule refuses by name instead of reading a placeholder.
+fn cast_ty(t: ast::Type) -> Ty {
+    match t {
+        ast::Type::PrimitiveType(n) => {
+            let nm = n.name[0..byte_len(n.name)]
+            if int_bits(nm) > 0 {
+                return ty_make(ty_int, nm)
+            }
+            if same(nm, "f16") || same(nm, "f32") || same(nm, "f64") {
+                return ty_make(ty_float, nm)
+            }
+            if same(nm, "char") {
+                return ty_make(ty_char, "char")
+            }
+            if same(nm, "bool") {
+                return ty_make(ty_bool, "bool")
+            }
+            if same(nm, "String") {
+                return ty_make(ty_string, "String")
+            }
+            return ty_none()
+        }
+        ast::Type::UnitType(n) => {
+            return ty_make(ty_unit, "()")
+        }
+        _ => {
+            return ty_none()
+        }
+    }
+}
+
+fn cast_is_number(t: Ty) -> bool {
+    if is_numeric_ty(t) {
+        return true
+    }
+    return t.cls == ty_char
+}
+
+fn cast_is_address(t: Ty) -> bool {
+    if t.cls != ty_other {
+        return false
+    }
+    let nm = t.name
+    if byte_len(nm) == 0 {
+        return false
+    }
+    let c0 = byte_at(nm, 0) as i64
+    return c0 == 38 || c0 == 42
+}
+
+// cast_set is castAcceptedSet: what a cast to `to` accepts, or "" when the
+// target itself is the unusable side.
+fn cast_set(to: Ty) -> &str {
+    if to.cls == ty_char {
+        return "an integer of any width, a `char` or a float (f16, f32 or f64)"
+    }
+    if is_numeric_ty(to) {
+        return "a number (an integer of any width, a `char` or f16/f32/f64) or an address (`&T` or `*T`)"
+    }
+    if cast_is_address(to) {
+        return "an integer of any width, a `&T` or a `*T`"
+    }
+    return ""
+}
+
+// cast_kind is castKindPhrase for the classes this slice names. "" means the
+// type is one the phrase cannot describe, and the cast is refused instead of
+// printing an incomplete message.
+fn cast_kind(t: Ty) -> &str {
+    if cast_is_number(t) {
+        return "a number"
+    }
+    if cast_is_address(t) {
+        return "an address"
+    }
+    if t.cls == ty_unit {
+        return "the unit value"
+    }
+    if t.cls == ty_bool {
+        return "a boolean"
+    }
+    if t.cls == ty_str || t.cls == ty_string {
+        return "a string"
+    }
+    if t.cls == ty_named {
+        return "an aggregate value"
+    }
+    return ""
+}
+
+// cast_verdict mirrors castIsDefined: 1 the backend converts the pair, 0
+// stage-0 reports E-TYPE-045, -1 the slice cannot decide and refuses.
+fn cast_verdict(src: Ty, to: Ty) -> i64 {
+    if src.cls == ty_unknown || to.cls == ty_unknown {
+        return -1
+    }
+    if same_ty(src, to) {
+        return 1
+    }
+    let nf = cast_is_number(src)
+    let nt = cast_is_number(to)
+    let af = cast_is_address(src)
+    let at = cast_is_address(to)
+    if nf && nt {
+        return 1
+    }
+    if af && at {
+        return 1
+    }
+    if af && nt {
+        if is_int_ty(to) {
+            return 1
+        }
+        return 0
+    }
+    if nf && at {
+        if is_int_ty(src) {
+            return 1
+        }
+        return 0
+    }
+    // E-TYPE-045 is only reported when its message can be spelled exactly.
+    if nt || at {
+        if byte_len(cast_kind(src)) > 0 {
+            return 0
+        }
+        return -1
+    }
+    if byte_len(cast_kind(to)) > 0 && byte_len(cast_kind(src)) > 0 {
+        return 0
+    }
+    return -1
+}
+
+fn cast_error(src: Ty, to: Ty, sp: ast::Span) {
+    let set = cast_set(to)
+    let mut m: String = ""
+    if byte_len(set) == 0 {
+        m = "cannot cast to "
+        m = m + ty_name(to)
+        m = m + ": a cast target must be a number (an integer of any width, a `char` or f16/f32/f64) or an address (`&T` or `*T`), and "
+        m = m + ty_name(to)
+        m = m + " is "
+        m = m + cast_kind(to)
+    } else {
+        m = "cannot cast "
+        m = m + ty_name(src)
+        m = m + " to "
+        m = m + ty_name(to)
+        m = m + ": `as` to "
+        m = m + ty_name(to)
+        m = m + " takes "
+        m = m + set
+        m = m + ", but "
+        m = m + ty_name(src)
+        m = m + " is "
+        m = m + cast_kind(src)
+    }
+    emit(ast::EType045, sp, m)
 }
 
 fn walk_expr(e: ast::Expr, names: Scope, fns: Fns, d: Decls, ret: i64) {
@@ -3407,7 +4058,7 @@ fn walk_expr(e: ast::Expr, names: Scope, fns: Fns, d: Decls, ret: i64) {
             check_index(n, names, fns, d)
         }
         ast::Expr::SliceExpr(n) => {
-            refuse("a slice expression")
+            walk_slice(n, names, fns, d, ret)
         }
         ast::Expr::StructLit(n) => {
             walk_struct_lit(n, names, fns, d, ret)
@@ -3420,7 +4071,7 @@ fn walk_expr(e: ast::Expr, names: Scope, fns: Fns, d: Decls, ret: i64) {
             }
         }
         ast::Expr::ArrayLit(n) => {
-            refuse("an array literal")
+            walk_array(n, names, fns, d, ret)
         }
         ast::Expr::RefExpr(n) => {
             refuse("a reference expression")
@@ -3429,7 +4080,25 @@ fn walk_expr(e: ast::Expr, names: Scope, fns: Fns, d: Decls, ret: i64) {
             refuse("a dereference")
         }
         ast::Expr::CastExpr(n) => {
-            refuse("a cast")
+            if n.x.len() != 1 {
+                refuse("a cast without an operand")
+            }
+            if n.type_.len() != 1 {
+                refuse("a cast without a target type")
+            }
+            walk_expr(n.x.get(0), names, fns, d, ret)
+            let src = ty_of_expr(n.x.get(0), names, fns, d)
+            if src.cls == ty_unknown {
+                refuse("a cast whose source type the slice cannot see")
+            }
+            let to = resolve_type(n.type_.get(0), new_generics(), d, 1)
+            let v = cast_verdict(src, to)
+            if v < 0 {
+                refuse("a cast between types this slice has not measured")
+            }
+            if v == 0 {
+                cast_error(src, to, n.base.s)
+            }
         }
         ast::Expr::AssignExpr(n) => {
             refuse("an assignment in expression position")
@@ -3450,7 +4119,7 @@ fn walk_expr(e: ast::Expr, names: Scope, fns: Fns, d: Decls, ret: i64) {
             refuse("a comprehension of the lazy form")
         }
         ast::Expr::ComprehensionExpr(n) => {
-            refuse("a comprehension")
+            walk_comprehension(n, names, fns, d, ret)
         }
         ast::Expr::ClosureExpr(n) => {
             walk_closure(n, names, fns, d)
@@ -3459,7 +4128,7 @@ fn walk_expr(e: ast::Expr, names: Scope, fns: Fns, d: Decls, ret: i64) {
             refuse("`await`")
         }
         ast::Expr::TryExpr(n) => {
-            refuse("a `try` expression")
+            walk_try(n, names, fns, d, ret)
         }
         ast::Expr::TryCatch(n) => {
             refuse("a `try`/`catch` block")
@@ -3604,6 +4273,63 @@ fn local_call(c: ast::CallExpr, s: &str, names: Scope, fns: Fns, d: Decls, ret: 
             m = m + ty_name(pt)
             emit(ast::ECall112, span_of_expr(arg), m)
         }
+        k = k + 1
+    }
+}
+
+// check_call_defaults is stage-0's validateParamDefaults, run at a call site
+// (pkg/sema/args.go; the checker calls it from the call rule, not from
+// resolution, so an uncalled function reports nothing):
+//
+//   - a required parameter after a defaulted one is E-CALL-098 at the
+//     parameter, one per offender;
+//   - a default value whose type the parameter type cannot accept is
+//     E-CALL-120 at the default.
+//
+// The default is typed in the scope of the parameters *before* it, because a
+// default may name an earlier parameter (`fn configure(base: i32, doubled: i32
+// = base * 2)`). A default this slice cannot type refuses: stage-0's probe
+// discards a default's own diagnostics and keeps only the mismatch, so
+// answering nothing there would be a silent accept.
+fn check_call_defaults(fi: i64, fns: Fns, d: Decls) {
+    let start = fns.pstart.get(fi)
+    let n = fns.arity.get(fi)
+    let mut seen: bool = false
+    let mut k: i64 = 0
+    while k < n {
+        if fns.pdefat.get(start + k) >= 0 {
+            seen = true
+        } else if seen {
+            let mut m: String = "parameter `"
+            m = m + fns.pnm.get(start + k)
+            m = m + "` has no default, but follows a parameter with a default; required parameters must precede defaulted parameters"
+            emit(ast::ECall098, fns.pspan.get(start + k), m)
+        }
+        k = k + 1
+    }
+    let mut sc = new_scope()
+    k = 0
+    while k < n {
+        let pt = fn_param(fns, fi, k)
+        let di = fns.pdefat.get(start + k)
+        if di >= 0 {
+            let dv = fns.pdef.get(di)
+            let at = ty_of_expr(dv, sc, fns, d)
+            let v = lenient_arg(at, pt)
+            if v < 0 {
+                refuse("a default parameter value this slice cannot type")
+            }
+            if v == 0 {
+                let mut m: String = "the default value for parameter `"
+                m = m + fns.pnm.get(start + k)
+                m = m + "` has type "
+                m = m + ty_name(at)
+                m = m + ", but the parameter has type "
+                m = m + ty_name(pt)
+                emit(ast::ECall120, span_of_expr(dv), m)
+            }
+        }
+        sc = bind(sc, fns.pnm.get(start + k), pt)
         k = k + 1
     }
 }
@@ -3770,8 +4496,34 @@ fn walk_call(c: ast::CallExpr, names: Scope, fns: Fns, d: Decls, ret: i64) {
                     }
                     unknown_fn(s, c.base.s)
                 }
-            } else if fns.arity.get(fi) != c.args.len() {
-                refuse("a call whose argument count differs from the declaration")
+            } else if fns.generic.get(fi) {
+                // A call to a generic function is monomorphized at the call
+                // site: the const arguments are inferred and the type
+                // parameters substituted before the arguments are compared.
+                // This slice does neither, so comparing an argument with the
+                // unsubstituted parameter type would invent diagnostics (an
+                // `i32` against `T`) or miss them (a const parameter that no
+                // argument can supply, E-CONST-EVAL).
+                refuse("a call to a generic function")
+            } else {
+                let arity = fns.arity.get(fi)
+                if c.args.len() > arity {
+                    refuse("a call whose argument count differs from the declaration")
+                }
+                // An omitted argument is legal only when the parameter it
+                // leaves out has a default; stage-0 reports E-CALL-094 for one
+                // that does not, and this slice refuses instead.
+                let mut k: i64 = 0
+                while k < arity {
+                    if k >= c.args.len() {
+                        if fns.pdefat.get(fns.pstart.get(fi) + k) < 0 {
+                            refuse("a call whose argument count differs from the declaration")
+                        }
+                    }
+                    k = k + 1
+                }
+                // stage-0 validates the parameter defaults at every call site.
+                check_call_defaults(fi, fns, d)
             }
         }
         _ => {
@@ -3940,8 +4692,8 @@ fn bind_match_pattern(p: ast::Pattern, names: Scope, ty: Ty, fns: Fns, d: Decls)
             if n.is_wild {
                 return names
             }
-            if n.is_ref {
-                refuse("a `ref` binding")
+            if n.is_ref || n.is_mut {
+                refuse("a `ref`/`mut` binding in a `match` pattern")
             }
             return bind(names, n.name[0..byte_len(n.name)], ty)
         }
@@ -3973,6 +4725,22 @@ fn bind_match_pattern(p: ast::Pattern, names: Scope, ty: Ty, fns: Fns, d: Decls)
         }
     }
 }
+
+// ---- a `match` statement ----
+//
+// The statement form of `match` (pkg/sema/checker_exprs.go's MatchStmt case):
+// the scrutinee is checked, each arm binds its pattern against the scrutinee's
+// type, its guard must be `bool` (E-MATCH-004) and its body block is walked in
+// the arm's scope. The arms are then checked for exhaustiveness
+// (E-MATCH-003) - but only an enumerable scrutinee (an enum) forces it, and
+// this slice cannot enumerate one, so a scrutinee of a named type refuses
+// rather than answer "exhaustive" for a match that is not.
+//
+// The patterns this slice binds are the ones with no destructuring: an
+// identifier (including `_`, which binds nothing) and a literal. Anything else
+// refuses by name. An arm that came from `if let`/`while let` sugar refuses
+// too: the `else` arm of an irrefutable `if let` carries W-LET-EXHAUST, a
+// warning this slice does not model.
 
 // walk_guard walks an arm's guard and reports a non-bool one. stage-0 reports
 // E-MATCH-004 at the guard's own span and then keeps checking the arm, which is
@@ -4012,6 +4780,159 @@ fn join_arm_ty(a: Ty, b: Ty) -> Ty {
     }
     if is_string_ty(a) && is_string_ty(b) {
         if a.cls == ty_string {
+            return a
+        }
+        return b
+    }
+    return ty_none()
+}
+
+// ---- array literals ----
+//
+// stage-0's checkArrayLit (pkg/sema/checker_calls.go) types the elements,
+// widens their common numeric type, reports a mismatched element
+// (E-CALL-111), a jagged nested literal (E-CALL-121) and the repeat form's
+// count rules (E-CALL-070/071/072, plus E-CALL-078 for a non-Copy element).
+// This slice carries the part it can decide exactly: every element's type must
+// be known, the elements must agree (equal, two integer widths, or two float
+// widths), and a repeat count must be a non-negative integer literal of a
+// Copy-ish element. Every pair it cannot decide refuses - so the mismatch
+// diagnostics above are never needed to be right: the file gets no answer
+// instead of a wrong one.
+
+// is_copy_ty decides the copy question for the repeat form on the types this
+// slice can see: scalars, and nested arrays of them. A named type (a struct or
+// enum the file declares) could own heap storage, so it answers false and the
+// caller refuses rather than guessing.
+fn is_copy_ty(t: Ty) -> bool {
+    if t.cls == ty_int || t.cls == ty_int64 || t.cls == ty_float || t.cls == ty_bool {
+        return true
+    }
+    if t.cls == ty_char || t.cls == ty_str || t.cls == ty_unit {
+        return true
+    }
+    if t.cls != ty_other {
+        return false
+    }
+    let nm = t.name
+    if !has_prefix(nm, "[") {
+        return false
+    }
+    let inner = array_elem_text(nm[0..byte_len(nm)])
+    if byte_len(inner) == 0 {
+        return false
+    }
+    return is_copy_name(inner)
+}
+
+// is_copy_name is the same question on a rendered type name, so a nested array
+// recurses through its element text.
+fn is_copy_name(nm: &str) -> bool {
+    if int_bits(nm) > 0 {
+        return true
+    }
+    if same(nm, "f32") || same(nm, "f64") || same(nm, "bool") || same(nm, "char") {
+        return true
+    }
+    if same(nm, "&str") || same(nm, "()") {
+        return true
+    }
+    if has_prefix(nm, "[") {
+        let inner = array_elem_text(nm)
+        if byte_len(inner) == 0 {
+            return false
+        }
+        return is_copy_name(inner)
+    }
+    return false
+}
+
+// array_elem_text is the element type of a rendered array type, "[i32; 3]" ->
+// "i32". Empty when the text is not one.
+fn array_elem_text(nm: &str) -> &str {
+    let n = byte_len(nm)
+    if n < 5 {
+        return ""
+    }
+    if byte_at(nm, 0) as i64 != 91 || byte_at(nm, n - 1) as i64 != 93 {
+        return ""
+    }
+    let mut depth: i64 = 0
+    let mut i: i64 = 1
+    while i < n - 1 {
+        let c = byte_at(nm, i) as i64
+        if c == 91 {
+            depth = depth + 1
+        }
+        if c == 93 {
+            depth = depth - 1
+        }
+        if c == 59 && depth == 0 {
+            return nm[1..i]
+        }
+        i = i + 1
+    }
+    return ""
+}
+
+// ---- slice expressions ----
+//
+// stage-0's checkSlice (pkg/sema/checker_slices.go) types the receiver, requires
+// a sequence, checks each bound is an integer, and judges constant bounds
+// against a known length (negative, out of order, past the end, and a string
+// cut that splits a UTF-8 code point). This slice carries the cases it can
+// decide exactly: a receiver whose sequence type it can name, integer bounds,
+// no step (or the literal step 1), and constant bounds that pass every check.
+// The diagnostics it does not reproduce (E-CALL-077 for a non-sequence,
+// E-SLICE-BOUND/ORDER/STEP for a bad bound) are refused instead.
+
+// seq_elem_text is the element type of a rendered array type, "[i32; 3]" ->
+// "i32". Nested arrays are why it counts brackets instead of taking the first
+// `;`.
+fn seq_elem_text(nm: &str) -> &str {
+    let n = byte_len(nm)
+    if n < 5 {
+        return ""
+    }
+    if byte_at(nm, 0) as i64 != 91 || byte_at(nm, n - 1) as i64 != 93 {
+        return ""
+    }
+    let mut depth: i64 = 0
+    let mut i: i64 = 1
+    while i < n - 1 {
+        let c = byte_at(nm, i) as i64
+        if c == 91 {
+            depth = depth + 1
+        }
+        if c == 93 {
+            depth = depth - 1
+        }
+        if c == 59 && depth == 0 {
+            return nm[1..i]
+        }
+        i = i + 1
+    }
+    return ""
+}
+
+// unify_elem is the common element type of two elements when this slice can
+// name it: the same type, two integer widths, or two float widths. Anything
+// else is unknown and the caller refuses.
+fn unify_elem(a: Ty, b: Ty) -> Ty {
+    if same_ty(a, b) {
+        return a
+    }
+    if is_int_ty(a) && is_int_ty(b) {
+        let an = a.name
+        let bn = b.name
+        if int_bits(an[0..byte_len(an)]) >= int_bits(bn[0..byte_len(bn)]) {
+            return a
+        }
+        return b
+    }
+    if a.cls == ty_float && b.cls == ty_float {
+        let an = a.name
+        if same(an[0..byte_len(an)], "f64") {
             return a
         }
         return b
@@ -4066,6 +4987,619 @@ fn walk_match(scrutinee: Vec[ast::Expr], arms: Vec[ast::MatchArm], names: Scope,
             }
         }
         i = i + 1
+    }
+}
+
+fn walk_match_stmt(n: ast::MatchStmt, names: Scope, fns: Fns, d: Decls, ret: i64) {
+    if n.scrutinee.len() != 1 {
+        refuse("a `match` without a scrutinee")
+    }
+    let sc0 = n.scrutinee.get(0)
+    walk_expr(sc0, names, fns, d, ret)
+    let st = ty_of_expr(sc0, names, fns, d)
+    if st.cls == ty_unknown {
+        refuse("a `match` on a scrutinee this slice cannot type")
+    }
+    if st.cls == ty_named || st.cls == ty_other {
+        refuse("a `match` whose exhaustiveness this slice cannot decide")
+    }
+    let mut i: i64 = 0
+    while i < n.arms.len() {
+        let arm = n.arms.get(i)
+        if arm.origin != ast::ArmWritten {
+            refuse("a `match` arm from `if let`/`while let` sugar")
+        }
+        if arm.pattern.len() != 1 {
+            refuse("a `match` arm without a pattern")
+        }
+        let mut sc = bind_match_pattern(arm.pattern.get(0), names, st, fns, d)
+        if arm.guard.len() > 1 {
+            refuse("a `match` arm with two guards")
+        }
+        if arm.guard.len() == 1 {
+            let g = arm.guard.get(0)
+            walk_expr(g, sc, fns, d, ret)
+            let gt = ty_of_expr(g, sc, fns, d)
+            if gt.cls == ty_unknown {
+                refuse("a `match` guard this slice cannot type")
+            }
+            if gt.cls != ty_bool {
+                let mut m: String = "match guard must be bool, got "
+                m = m + ty_name(gt)
+                emit(ast::EMatch004, span_of_expr(g), m)
+            }
+        }
+        if arm.body.len() != 1 {
+            refuse("a `match` arm without a body")
+        }
+        walk_block(arm.body.get(0), sc, fns, d, ret)
+        i = i + 1
+    }
+}
+
+// array_value_ty is an array literal's type, `[T; N]`, or a refusal when the
+// elements or the repeat count are outside the slice. It walks nothing; the
+// caller that has to check the elements does that first (walk_array).
+fn array_value_ty(n: ast::ArrayLit, sc: Scope, fns: Fns, d: Decls) -> Ty {
+    if n.repeat_val.len() == 1 {
+        if n.repeat_cnt.len() != 1 {
+            refuse("a repeat form without its count")
+        }
+        let elem = ty_of_expr(n.repeat_val.get(0), sc, fns, d)
+        if elem.cls == ty_unknown {
+            refuse("a repeated element whose type the slice cannot see")
+        }
+        let cnt = n.repeat_cnt.get(0)
+        match cnt {
+            ast::Expr::IntLit(k) => {
+                if k.big {
+                    refuse("a repeat count this slice cannot measure")
+                }
+                if k.value > 1048576 {
+                    refuse("a repeat count above the maximum")
+                }
+                if k.value > 1 && !is_copy_ty(elem) {
+                    refuse("a repeated element that may own heap storage")
+                }
+                let en = elem.name
+                let mut s: String = "["
+                s = s + en
+                s = s + "; "
+                s = s + itoa_len(k.value)
+                s = s + "]"
+                return ty_make(ty_other, s)
+            }
+            _ => {
+                refuse("a repeat count that is not an integer literal")
+            }
+        }
+    }
+    let mut elem = ty_none()
+    let mut seen = false
+    let mut i: i64 = 0
+    while i < n.elems.len() {
+        let et = ty_of_expr(n.elems.get(i), sc, fns, d)
+        if et.cls == ty_unknown {
+            refuse("an array element whose type the slice cannot see")
+        }
+        if seen {
+            let u = unify_elem(elem, et)
+            if u.cls == ty_unknown {
+                refuse("array elements of different types")
+            }
+            elem = u
+        } else {
+            elem = et
+            seen = true
+        }
+        i = i + 1
+    }
+    if !seen {
+        elem = ty_make(ty_unit, "()")
+    }
+    // Every element must fit the element type the array settled on; stage-0
+    // reports a literal that does not as E-TYPE-001 at the literal.
+    let mut k: i64 = 0
+    while k < n.elems.len() {
+        let el = n.elems.get(k)
+        if int_lit_like(el) {
+            let mag = lit_mag(el)
+            let en = elem.name
+            if mag < 0 {
+                refuse("an integer element this slice cannot measure")
+            }
+            if !integer_fits_name(mag, lit_neg(el), en[0..byte_len(en)]) {
+                refuse("an integer element the array's type cannot hold")
+            }
+        }
+        k = k + 1
+    }
+    let en = elem.name
+    let mut s: String = "["
+    s = s + en
+    s = s + "; "
+    s = s + itoa_len(n.elems.len() as i64)
+    s = s + "]"
+    return ty_make(ty_other, s)
+}
+
+// int_lit_like reports an integer literal, optionally signed.
+fn int_lit_like(e: ast::Expr) -> bool {
+    match e {
+        ast::Expr::IntLit(n) => {
+            return true
+        }
+        ast::Expr::UnaryExpr(n) => {
+            if n.x.len() != 1 {
+                return false
+            }
+            let op = n.op[0..byte_len(n.op)]
+            if same(op, "-") || same(op, "+") {
+                return int_lit_like(n.x.get(0))
+            }
+            return false
+        }
+        _ => {
+            return false
+        }
+    }
+}
+
+// is_int_lit_expr reports an integer literal, optionally signed.
+fn is_int_lit_expr(e: ast::Expr) -> bool {
+    match e {
+        ast::Expr::IntLit(n) => {
+            return true
+        }
+        ast::Expr::UnaryExpr(n) => {
+            if n.x.len() != 1 {
+                return false
+            }
+            let op = n.op[0..byte_len(n.op)]
+            if same(op, "-") || same(op, "+") {
+                return int_lit_like(n.x.get(0))
+                return is_int_lit_expr(n.x.get(0))
+            }
+            return false
+        }
+        _ => {
+            return false
+        }
+    }
+}
+
+// walk_array checks an array literal's elements (or the repeat form's value and
+// count) and then reads the literal's type.
+fn walk_array(n: ast::ArrayLit, names: Scope, fns: Fns, d: Decls, ret: i64) {
+    if n.repeat_val.len() == 1 {
+        walk_expr(n.repeat_val.get(0), names, fns, d, ret)
+        if n.repeat_cnt.len() == 1 {
+            walk_expr(n.repeat_cnt.get(0), names, fns, d, ret)
+        }
+    } else {
+        let mut i: i64 = 0
+        while i < n.elems.len() {
+            walk_expr(n.elems.get(i), names, fns, d, ret)
+            i = i + 1
+        }
+    }
+    let _ty = array_value_ty(n, names, fns, d)
+}
+
+// vec_elem_text is the element type of a Vec type, "Vec<i32>" -> "i32".
+fn vec_elem_text(nm: &str) -> &str {
+    let n = byte_len(nm)
+    if n < 6 {
+        return ""
+    }
+    return nm[4..n - 1]
+}
+
+// array_len_of_text reads the length of a rendered array type, "[i32; 3]" -> 3.
+// 0 means the length could not be read (and the constant-bound checks that need
+// it are skipped, exactly as stage-0 skips them when the length is unknown).
+fn array_len_of_text(nm: &str) -> i64 {
+    let n = byte_len(nm)
+    let mut depth: i64 = 0
+    let mut i: i64 = 0
+    while i < n {
+        let c = byte_at(nm, i) as i64
+        if c == 91 {
+            depth = depth + 1
+        }
+        if c == 93 {
+            depth = depth - 1
+        }
+        if c == 59 && depth == 1 {
+            let mut v: i64 = 0
+            let mut k: i64 = i + 1
+            while k < n - 1 {
+                let d = byte_at(nm, k) as i64
+                if d >= 48 && d <= 57 {
+                    v = v * 10 + (d - 48)
+                }
+                k = k + 1
+            }
+            return v
+        }
+        i = i + 1
+    }
+    return 0
+}
+
+// slice_result_ty is the view a slice produces: `&[T]` for a sequence,
+// `&str` for a string.
+fn slice_result_ty(is_str: bool, elem: &str) -> Ty {
+    if is_str {
+        return ty_make(ty_str, "&str")
+    }
+    let mut s: String = "&["
+    s = s + elem
+    s = s + "]"
+    return ty_make(ty_other, s)
+}
+
+// slice_bound_const returns a bound's literal value, or -1 when it is not a
+// non-negative literal (an open bound, a variable, or a negative one, which
+// refuses: Kova has no negative-index semantics).
+fn slice_bound_const(bound: Vec[ast::Expr], sc: Scope, fns: Fns, d: Decls) -> i64 {
+    if bound.len() != 1 {
+        return -1
+    }
+    let e = bound.get(0)
+    let bt = ty_of_expr(e, sc, fns, d)
+    if bt.cls == ty_unknown {
+        refuse("a slice bound whose type the slice cannot see")
+    }
+    if !is_int_ty(bt) {
+        refuse("a slice bound that is not an integer")
+    }
+    if !is_int_lit_expr(e) {
+        return -1
+    }
+    if lit_neg(e) {
+        refuse("a negative slice bound")
+    }
+    return lit_mag(e)
+}
+
+// slice_ty is a slice expression's type, or a refusal for every case whose
+// stage-0 answer is not certain. report_utf8 is true only on the walking path:
+// ty_of_expr reads the same type for the value rules and must not print the
+// UTF-8 diagnostic a second time.
+fn slice_ty(n: ast::SliceExpr, sc: Scope, fns: Fns, report_utf8: bool, d: Decls) -> Ty {
+    if n.recv.len() != 1 {
+        refuse("a slice without a receiver")
+    }
+    let rt = ty_of_expr(n.recv.get(0), sc, fns, d)
+    let mut is_str = false
+    let mut elem: &str = ""
+    let mut known_len: i64 = 0
+    if is_string_ty(rt) {
+        is_str = true
+    } else if rt.cls == ty_other {
+        // One reference level is read through, because stage-0 derefs the
+        // receiver once per reference (`r[1..3]` on a `&[i32; 4]` slices the
+        // array). The Kova renderer spells `&[i32]` as "&[i32]" for a slice and
+        // as "&[i32; 3]" for a reference to an array, so the brackets are
+        // classified after the `&` is gone.
+        let mut seq = rt.name
+        while has_prefix(seq, "&") {
+            let sn = byte_len(seq)
+            if has_prefix(seq, "&mut ") {
+                seq = seq[5..sn]
+            } else {
+                seq = seq[1..sn]
+            }
+        }
+        if has_prefix(seq, "[") {
+            let el = seq_elem_text(seq[0..byte_len(seq)])
+            if byte_len(el) > 0 {
+                elem = el
+                known_len = array_len_of_text(seq[0..byte_len(seq)])
+            } else {
+                let sn = byte_len(seq)
+                if sn < 3 {
+                    refuse("a slice whose element type cannot be read")
+                }
+                elem = seq[1..sn - 1]
+            }
+        } else if has_prefix(seq, "Vec<") {
+            elem = vec_elem_text(seq[0..byte_len(seq)])
+        } else {
+            refuse("a slice of a type this slice cannot see")
+        }
+        if byte_len(elem) == 0 {
+            refuse("a slice whose element type cannot be read")
+        }
+    } else {
+        refuse("a slice of a type this slice cannot see")
+    }
+    let mut lit_bytes: &str = ""
+    if is_str {
+        match n.recv.get(0) {
+            ast::Expr::StringLit(sl) => {
+                lit_bytes = sl.value
+                known_len = byte_len(lit_bytes)
+            }
+            _ => {
+            }
+        }
+    }
+    let lo = slice_bound_const(n.lo, sc, fns, d)
+    let hi = slice_bound_const(n.hi, sc, fns, d)
+    let mut end = hi
+    if n.inclusive && hi >= 0 {
+        end = hi + 1
+    }
+    if n.hi.len() == 0 && known_len > 0 {
+        end = known_len
+    }
+    if lo >= 0 && end >= 0 && lo > end {
+        refuse("slice bounds that do not ascend")
+    }
+    if known_len > 0 {
+        if lo > known_len {
+            refuse("a slice bound past the end of the sequence")
+        }
+        if end > known_len {
+            refuse("a slice bound past the end of the sequence")
+        }
+    }
+    // A string cut may only fall on a code-point boundary; stage-0 reports the
+    // continuation byte it found at the slice's own span.
+    if report_utf8 && is_str && byte_len(lit_bytes) > 0 {
+        let mut cuts: i64 = 0
+        while cuts < 2 {
+            let mut cut: i64 = lo
+            let mut which: &str = "start"
+            if cuts == 1 {
+                cut = end
+                which = "end"
+            }
+            if cut >= 0 && cut < known_len {
+                let b = byte_at(lit_bytes, cut) as i64
+                if b & 192 == 128 {
+                    let mut m: String = "string slice cuts through a UTF-8 code point: byte "
+                    m = m + itoa_len(cut)
+                    m = m + " (the slice "
+                    m = m + which
+                    m = m + ") is a continuation byte"
+                    emit(ast::ESliceUTF8, n.base.s, m)
+                }
+            }
+            cuts = cuts + 1
+        }
+    }
+    if n.step.len() == 1 {
+        let st = ty_of_expr(n.step.get(0), sc, fns, d)
+        if st.cls == ty_unknown {
+            refuse("a slice step whose type the slice cannot see")
+        }
+        if !is_int_ty(st) {
+            refuse("a slice step that is not an integer")
+        }
+        if !is_int_lit_expr(n.step.get(0)) || lit_mag(n.step.get(0)) != 1 {
+            refuse("a slice step other than 1")
+        }
+    }
+    return slice_result_ty(is_str, elem)
+}
+
+// walk_slice checks a slice expression's receiver and every operand, then its
+// type.
+fn walk_slice(n: ast::SliceExpr, names: Scope, fns: Fns, d: Decls, ret: i64) {
+    if n.recv.len() == 1 {
+        walk_expr(n.recv.get(0), names, fns, d, ret)
+    }
+    if n.lo.len() == 1 {
+        walk_expr(n.lo.get(0), names, fns, d, ret)
+    }
+    if n.hi.len() == 1 {
+        walk_expr(n.hi.get(0), names, fns, d, ret)
+    }
+    if n.step.len() == 1 {
+        walk_expr(n.step.get(0), names, fns, d, ret)
+    }
+    let _ty = slice_ty(n, names, fns, true, d)
+}
+
+// ---- assignment places ----
+//
+// stage-0 checks an assignment target as an expression (pkg/sema/
+// checker_exprs.go's AssignStmt case), so a field, an element and a
+// dereference are all places a store may write through, and the value is then
+// checked against the target's own type. This slice resolves that chain from
+// the declarations it already carries: a struct field from the file's field
+// table, an element from the receiver's sequence type, and a dereference from
+// the pointer or reference type. A link it cannot name refuses.
+
+// strip_place_refs removes the reference and pointer layers a place is reached
+// through, so a field of `&mut P` is looked up in `P`.
+fn strip_place_refs(nm: &str) -> &str {
+    let mut out = nm
+    while true {
+        let n = byte_len(out)
+        if has_prefix(out, "&mut ") {
+            out = out[5..n]
+        } else if has_prefix(out, "&") {
+            out = out[1..n]
+        } else if has_prefix(out, "*") {
+            out = out[1..n]
+        } else {
+            return out
+        }
+    }
+    return out
+}
+
+// place_elem_name is the element type of a sequence type name, after any
+// reference layers are stripped: "[i32; 3]" and "[i32]" both give "i32",
+// "Vec<i32>" gives "i32". Empty when the name is not a sequence.
+fn place_elem_name(nm: &str) -> &str {
+    let seq = strip_place_refs(nm)
+    if has_prefix(seq, "[") {
+        let sn = byte_len(seq)
+        if sn < 3 {
+            return ""
+        }
+        let mut depth: i64 = 0
+        let mut i: i64 = 1
+        while i < sn - 1 {
+            let c = byte_at(seq, i) as i64
+            if c == 91 {
+                depth = depth + 1
+            }
+            if c == 93 {
+                depth = depth - 1
+            }
+            if c == 59 && depth == 0 {
+                return seq[1..i]
+            }
+            i = i + 1
+        }
+        return seq[1..sn - 1]
+    }
+    if has_prefix(seq, "Vec<") {
+        let sn = byte_len(seq)
+        if sn < 6 {
+            return ""
+        }
+        return seq[4..sn - 1]
+    }
+    return ""
+}
+
+// place_field_type finds a struct field's declared type in the file's
+// declaration table. Empty when the field is not declared there.
+fn place_field_type(d: Decls, owner: &str, field: &str) -> Vec[ast::Type] {
+    // The table stores one label per field, "Owner.field" (decl_add_struct), so
+    // the lookup key is built the same way.
+    let mut want: String = owner
+    want = want + "."
+    want = want + field
+    let mut out: Vec[ast::Type] = Vec::new[ast::Type]()
+    let mut i: i64 = 0
+    while i < d.flabel.len() {
+        let l = d.flabel.get(i)
+        if same(l[0..byte_len(l)], want[0..byte_len(want)]) {
+            out.push(d.ftype.get(i))
+            return out
+        }
+        i = i + 1
+    }
+    return out
+}
+
+// ty_read turns a rendered type name into the Ty the assignment rules use. A
+// name it does not know stays an opaque `ty_other` rather than a placeholder
+// scalar, so a comparison against it answers "not measured" instead of a
+// mismatch.
+fn ty_read(t: &str, d: Decls) -> Ty {
+    if same(t, "()") {
+        return ty_make(ty_unit, "()")
+    }
+    if same(t, "bool") {
+        return ty_make(ty_bool, "bool")
+    }
+    if same(t, "char") {
+        return ty_make(ty_char, "char")
+    }
+    if same(t, "String") {
+        return ty_make(ty_string, "String")
+    }
+    if same(t, "&str") {
+        return ty_make(ty_str, "&str")
+    }
+    if same(t, "f32") || same(t, "f64") {
+        return ty_make(ty_float, t)
+    }
+    if int_bits(t) > 0 {
+        return ty_make(ty_int, t)
+    }
+    if decl_kind(d, t) != 0 {
+        return ty_make(ty_named, t)
+    }
+    return ty_make(ty_other, t)
+}
+
+// place_ty resolves an assignment target that is not a plain name: the base
+// binding (recursively), then each field, element or dereference. The index of
+// an element is walked here because this is the one place that sees it, and a
+// target that is not a place at all refuses.
+fn place_ty(e: ast::Expr, sc: Scope, fns: Fns, d: Decls, ret: i64) -> Ty {
+    match e {
+        ast::Expr::Ident(id) => {
+            if !single_path(id) {
+                refuse("an assignment through a qualified name")
+            }
+            let nm = id.path.get(0)
+            let s = nm[0..byte_len(nm)]
+            if !has(sc, s) {
+                if fn_index(fns, s) >= 0 || is_builtin(s) || is_std(s) {
+                    refuse("an assignment whose target is not a local")
+                }
+                undef(s, id.base.s)
+            }
+            return ty_of_name(sc, s)
+        }
+        ast::Expr::FieldExpr(n) => {
+            if n.recv.len() != 1 {
+                refuse("a field assignment without a receiver")
+            }
+            let rt = place_ty(n.recv.get(0), sc, fns, d, ret)
+            let rn = rt.name
+            let owner = strip_place_refs(rn[0..byte_len(rn)])
+            let fld = n.field[0..byte_len(n.field)]
+            let ft = place_field_type(d, owner, fld)
+            if ft.len() != 1 {
+                refuse("an assignment to a field this slice cannot resolve")
+            }
+            return resolve_type(ft.get(0), new_generics(), d, 1)
+        }
+        ast::Expr::IndexExpr(n) => {
+            if n.recv.len() != 1 || n.idx.len() != 1 {
+                refuse("an element assignment without its receiver or index")
+            }
+            walk_expr(n.idx.get(0), sc, fns, d, ret)
+            let it = ty_of_expr(n.idx.get(0), sc, fns, d)
+            if it.cls == ty_unknown {
+                refuse("an element assignment whose index type the slice cannot see")
+            }
+            if !is_int_ty(it) {
+                refuse("an element assignment whose index is not an integer")
+            }
+            let rt = place_ty(n.recv.get(0), sc, fns, d, ret)
+            let rn = rt.name
+            let el = place_elem_name(rn[0..byte_len(rn)])
+            if byte_len(el) == 0 {
+                refuse("an element assignment on a type this slice cannot index")
+            }
+            return ty_read(el, d)
+        }
+        ast::Expr::DerefExpr(n) => {
+            if n.inner.len() != 1 {
+                refuse("a dereference assignment without its operand")
+            }
+            let it = place_ty(n.inner.get(0), sc, fns, d, ret)
+            let tn = it.name
+            let text = tn[0..byte_len(tn)]
+            if has_prefix(text, "*") {
+                return ty_read(text[1..byte_len(text)], d)
+            }
+            if has_prefix(text, "&mut ") {
+                return ty_read(text[5..byte_len(text)], d)
+            }
+            if has_prefix(text, "&") {
+                return ty_read(text[1..byte_len(text)], d)
+            }
+            refuse("a dereference of a type this slice cannot see")
+            return ty_none()
+        }
+        _ => {
+            refuse("an assignment to a place this slice cannot resolve")
+            return ty_none()
+        }
     }
 }
 
@@ -4319,11 +5853,61 @@ fn walk_body(b: ast::Block, names: Scope, fns: Fns, d: Decls, ret: i64) {
                     check_return_value(n.x.get(0), span_of_expr(n.x.get(0)), names, fns, ret, d)
                 }
             }
+            ast::Stmt::MatchStmt(n) => {
+                // A trailing match statement is the block's value, so each
+                // arm's value crosses the declared return type like a trailing
+                // expression does (checkBlockExpecting promotes it). Only the
+                // literal-fit half is modelled - an arm that is an integer
+                // literal is checked against the declared type exactly as
+                // check_return_value checks one.
+                check_match_trailing_value(n, ret)
+            }
             _ => {
             }
         }
     }
     walk_block(b, names, fns, d, ret)
+}
+
+// check_match_trailing_value is the literal-fit rule for a match statement in
+// trailing position. A non-literal arm value is left to walk_match_stmt: its
+// type unification (E-MATCH-001/002) is not modelled, and a guess would be a
+// diagnostic stage-0 does not print.
+fn check_match_trailing_value(m: ast::MatchStmt, ret: i64) {
+    if !ret_is_int(ret) {
+        return
+    }
+    let mut i: i64 = 0
+    while i < m.arms.len() {
+        let arm = m.arms.get(i)
+        if arm.body.len() == 1 {
+            let blk = arm.body.get(0)
+            if blk.stmts.len() > 0 {
+                match blk.stmts.get(blk.stmts.len() - 1) {
+                    ast::Stmt::ExprStmt(n) => {
+                        if !n.semi && n.x.len() == 1 {
+                            let e = n.x.get(0)
+                            if int_lit_no_suffix(e) {
+                                let mag = lit_mag(e)
+                                if mag >= 0 {
+                                    let neg = lit_neg(e)
+                                    if !int_fits(mag, neg, ret) {
+                                        if neg {
+                                            refuse("a negated match arm literal that does not fit")
+                                        }
+                                        emit_not_fit(span_of_expr(e), mag, false, ret_name(ret))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    _ => {
+                    }
+                }
+            }
+        }
+        i = i + 1
+    }
 }
 
 fn walk_stmt(s: ast::Stmt, names: Scope, fns: Fns, d: Decls, ret: i64) -> Scope {
@@ -4443,7 +6027,27 @@ fn walk_stmt(s: ast::Stmt, names: Scope, fns: Fns, d: Decls, ret: i64) -> Scope 
                     }
                 }
                 _ => {
-                    refuse("an assignment to a place other than a name")
+                    // A field, an element or a dereference is a place too: the
+                    // chain is resolved to the type it denotes, the value is
+                    // checked against that type, and a chain this slice cannot
+                    // follow refuses by name.
+                    let pt = place_ty(t, names, fns, d, ret)
+                    if n.value.len() == 1 {
+                        walk_expr(n.value.get(0), names, fns, d, ret)
+                        let vt = ty_of_expr(n.value.get(0), names, fns, d)
+                        if vt.cls == ty_unknown {
+                            refuse("an assignment whose value type the slice cannot see")
+                        }
+                        let v = assign_verdict(vt, pt)
+                        if v < 0 {
+                            refuse("an assignment this slice has not measured")
+                        }
+                        if v == 0 {
+                            refuse("an assignment of a value the place's type does not accept")
+                        }
+                    }
+                    check_compound_op(n.op[0..byte_len(n.op)], pt, n.base.s)
+                    return names
                 }
             }
             if n.value.len() == 1 {
@@ -4457,13 +6061,42 @@ fn walk_stmt(s: ast::Stmt, names: Scope, fns: Fns, d: Decls, ret: i64) -> Scope 
             return names
         }
         ast::Stmt::MatchStmt(n) => {
-            refuse("a `match` statement")
+            walk_match_stmt(n, names, fns, d, ret)
+            return names
         }
         ast::Stmt::ForStmt(n) => {
-            refuse("a `for` loop")
+            // The iterable is an ordinary expression and is walked first, so a
+            // diagnostic inside it is reported where stage-0 reports it.
+            if n.iter.len() != 1 {
+                refuse("a `for` loop without an iterable")
+            }
+            if byte_len(n.label[0..byte_len(n.label)]) > 0 {
+                refuse("a labelled `for` loop")
+            }
+            walk_expr(n.iter.get(0), names, fns, d, ret)
+            if n.pattern.len() != 1 {
+                refuse("a `for` loop without a pattern")
+            }
+            // The element type is the iterator protocol's answer - an integer
+            // range yields the bound's type, a `Vec[T]` yields `T`, a `String`
+            // yields `char` - and this slice has no structured type for a
+            // container yet, so it binds the pattern as an unknown. That is the
+            // honest half: every later rule refuses on an unknown instead of
+            // inventing a type stage-0 would not print.
+            let body_scope = bind_pattern(n.pattern.get(0), names, ty_none(), d)
+            if n.body.len() != 1 {
+                refuse("a `for` loop without a body")
+            }
+            walk_block(n.body.get(0), body_scope, fns, d, ret)
+            return names
         }
         ast::Stmt::LoopStmt(n) => {
-            refuse("a `loop`")
+            // A `loop`'s body is a block, so it is walked in a nested scope
+            // (bindings do not leak out) with the same rules as any block.
+            if n.body.len() == 1 {
+                walk_block(n.body.get(0), names, fns, d, ret)
+            }
+            return names
         }
         ast::Stmt::BreakStmt(n) => {
             refuse("`break`")
@@ -4486,28 +6119,100 @@ fn walk_stmt(s: ast::Stmt, names: Scope, fns: Fns, d: Decls, ret: i64) -> Scope 
     }
 }
 
-fn walk_fn(f: ast::FnDecl, fns: Fns, d: Decls, uses: Scope, self_ty: Vec[Ty]) {
-    if f.is_extern {
-        refuse("an extern declaration")
+// walk_generic_params decides the generic parameter list of a declaration this
+// slice can model, or refuses by name.
+//
+// A const generic parameter (`const N: i64`, also spelled `comptime N: i32`) is
+// a compile-time *value* parameter, and stage-0 checks three things about it:
+// its declared type must be an integer (E-CONST-TYPE), an argument has to be
+// inferable at every call site (E-CONST-EVAL), and a `where N > 0` predicate is
+// evaluated per instantiation (E-TYPE-042). Only the first is a property of the
+// declaration, and even that one is refused here rather than printed, because
+// the message and its interaction with defaults are a rule of their own.
+//
+// A type parameter makes the declaration a template whose body stage-0 checks
+// per instantiation; that is a separate card, so it stays `a generic function`.
+fn walk_generic_params(f: ast::FnDecl, d: Decls) {
+    if f.where_clauses.len() > 0 {
+        refuse("a where clause")
     }
-    if f.attrs.len() > 0 {
-        // An attribute on a function is a decorator, and stage-0 decides it
-        // with E-DEC-UNKNOWN (no such function, builtin, `@annotation` type or
-        // macro), E-DEC-ARG (arguments the decorator does not take) and
-        // E-DEC-SIG (a last parameter that is not the function type it must
-        // receive). None of the three is modelled here, so an attributed
-        // function refuses instead of being analysed as a plain one.
-        refuse("an attributed function")
+    let mut i: i64 = 0
+    while i < f.generics.len() {
+        let g = f.generics.get(i)
+        if g.bounds.len() > 0 {
+            refuse("a generic parameter with a bound")
+        }
+        if g.default.len() > 0 || g.default_expr.len() > 0 {
+            refuse("a generic parameter with a default")
+        }
+        if g.infer_only {
+            refuse("an infer-only generic parameter")
+        }
+        if g.is_variadic {
+            refuse("a variadic generic parameter")
+        }
+        if g.is_comptime_value || g.value_type.len() > 0 {
+            // A const generic parameter: stage-0 requires an integer value
+            // type, an argument inferable at every call site and evaluates
+            // `where` predicates per instantiation.  Only the first is a
+            // property of the declaration, and even that one is refused rather
+            // than printed, because the message and its interaction with
+            // defaults are a rule of their own.
+            if g.value_type.len() != 1 {
+                refuse("a const generic parameter without a value type")
+            }
+            let vt = resolve_type(g.value_type.get(0), new_generics(), d, 1)
+            if !is_int_ty(vt) {
+                refuse("a const generic parameter that is not an integer")
+            }
+        }
+        i = i + 1
     }
+}
+
+fn walk_fn(f: ast::FnDecl, fns: Fns, d: Decls, uses: Scope, self_ty: Vec[Ty], items: Vec[ast::Item]) {
+    // An attribute on a function is decided by stage-0's decorator pass; the
+    // one case this slice can decide is an unresolved name (E-DEC-UNKNOWN),
+    // and every other case refuses by name (see check_fn_attrs).
+    check_fn_attrs(f.attrs, items, fns)
     if f.generics.len() > 0 {
-        refuse("a generic function")
+        // A declaration carrying a generic parameter is a template: stage-0
+        // does not check its body at the declaration (checkFunction returns
+        // for IsGeneric; the body is checked once per instantiation), so it is
+        // not walked here either - walking it would let a rule print a
+        // diagnostic stage-0 never prints.  The parameter shapes are decided
+        // by walk_generic_params; a call to the function refuses at the call.
+        walk_generic_params(f, d)
+        if f.body.len() != 1 {
+            refuse("a function without a body")
+        }
+        return
     }
     if f.where_clauses.len() > 0 {
         refuse("a where clause")
     }
+    if f.is_extern {
+        // stage-0 registers an extern declaration like any other function and
+        // never checks a body for it: checkFunction returns as soon as
+        // Decl.Body is nil (pkg/sema/checker.go). Its signature - parameter
+        // types and return type - is resolved by the same pass a normal
+        // function's is, and collect_fns already does that here (refusing by
+        // name the parameter shapes and types it cannot resolve), so a
+        // bodyless declaration has nothing left to check. A call to it is an
+        // ordinary call: the name is in Fns and its arguments are compared with
+        // the declared parameters.
+        if f.body.len() != 0 {
+            refuse("an extern declaration with a body")
+        }
+        return
+    }
     if f.body.len() != 1 {
         refuse("a function without a body")
     }
+    // A default parameter is a parameter whose argument a call may omit; the
+    // default itself is checked at the call site, which is where stage-0 checks
+    // it (validateParamDefaults is called from the call rule, not from
+    // resolution), so a function nobody calls reports nothing.
     let mut scope = new_scope()
     let mut i: i64 = 0
     while i < f.params.len() {
@@ -4523,9 +6228,6 @@ fn walk_fn(f: ast::FnDecl, fns: Fns, d: Decls, uses: Scope, self_ty: Vec[Ty]) {
             scope = bind(scope, "self", self_ty.get(0))
             i = i + 1
             continue
-        }
-        if p.default.len() > 0 {
-            refuse("a default parameter")
         }
         if p.type_.len() != 1 {
             refuse("a parameter without a declared type")
@@ -4559,12 +6261,197 @@ fn walk_fn(f: ast::FnDecl, fns: Fns, d: Decls, uses: Scope, self_ty: Vec[Ty]) {
 // that is not declared), generic parameters and where clauses (method
 // signatures would need them in scope), attributes (the decorator rules) and
 // associated types (trait bindings).
-fn walk_impl(n: ast::ImplDecl, fns: Fns, d: Decls, uses: Scope) {
+// ---- trait impls ----
+
+// impl_trait_name resolves the trait an `impl` block names to one this file
+// declares. stage-0 looks a trait up by its last path segment, program-wide, so
+// an imported or standard-library trait is a legitimate impl too - but this
+// slice only knows the traits of the file it is analyzing, and checking an impl
+// against the wrong declaration would be worse than refusing. A trait argument
+// list (`impl From[IoErr] for AppErr`) is refused for the same reason: its
+// methods' types mention a parameter the slice would have to substitute.
+fn impl_trait_name(t: ast::Type, d: Decls) -> String {
+    match t {
+        ast::Type::NamedType(n) => {
+            if n.path.len() == 0 {
+                refuse("an `impl` block for a trait with an empty path")
+            }
+            if n.args.len() > 0 {
+                refuse("an `impl` block for a generic trait")
+            }
+            let last = n.path.get(n.path.len() - 1)
+            if !str_in(d.trnames, last[0..byte_len(last)]) {
+                refuse("an `impl` block for a trait this file does not declare")
+            }
+            return last
+        }
+        _ => {
+            refuse("an `impl` block for a trait that is not a named type")
+        }
+    }
+}
+
+// impl_method_index finds a method of an `impl` block by name, or -1.
+fn impl_method_index(n: ast::ImplDecl, name: &str) -> i64 {
+    let mut i: i64 = 0
+    while i < n.methods.len() {
+        let m = n.methods.get(i)
+        if same(m.name[0..byte_len(m.name)], name) {
+            return i
+        }
+        i = i + 1
+    }
+    return -1
+}
+
+// check_trait_method_sig compares one impl method with the trait's declaration
+// of it: the same non-self parameter count, the same parameter types in order,
+// and the same return type (a missing return type is `()`). stage-0 reports a
+// mismatch as E-TRAIT-IMPL; this slice refuses instead, because the message
+// names the two resolved types and the receiver is resolved through `Self`
+// there, which the slice does not model.
+fn check_trait_method_sig(m: ast::FnDecl, d: Decls, ti: i64) {
+    let pstart = d.tmpstart.get(ti)
+    let pcount = d.tmpcount.get(ti)
+    let mut k: i64 = 0
+    let mut pos: i64 = 0
+    while k < m.params.len() {
+        let p = m.params.get(k)
+        if !(p.is_self || p.is_ref_self || p.is_mut_self) {
+            if pos >= pcount {
+                refuse("an impl method with more parameters than the trait declares")
+            }
+            if p.type_.len() != 1 {
+                refuse("a parameter without a declared type")
+            }
+            let want = resolve_type(d.tftype.get(pstart + pos), new_generics(), d, 1)
+            let have = resolve_type(p.type_.get(0), new_generics(), d, 1)
+            if !same_ty(want, have) {
+                refuse("an impl method whose parameter type differs from the trait's")
+            }
+            pos = pos + 1
+        }
+        k = k + 1
+    }
+    if pos != pcount {
+        refuse("an impl method with fewer parameters than the trait declares")
+    }
+    let mut want_ret: Ty = ty_make(ty_unit, "()")
+    let ri = d.tmret.get(ti)
+    if ri >= 0 {
+        want_ret = resolve_type(d.tftype.get(ri), new_generics(), d, 1)
+    }
+    if m.ret_type.len() > 1 {
+        refuse("a method with more than one return type")
+    }
+    let mut have_ret: Ty = ty_make(ty_unit, "()")
+    if m.ret_type.len() == 1 {
+        have_ret = resolve_type(m.ret_type.get(0), new_generics(), d, 1)
+    }
+    if !same_ty(want_ret, have_ret) {
+        refuse("an impl method whose return type differs from the trait's")
+    }
+}
+
+// check_trait_impl holds an `impl Trait for T` block to the trait's declared
+// methods. Every method the trait declares has to be implemented (stage-0
+// reports E-TRAIT-METHOD for a missing one, which would leave a null vtable
+// slot) and each one has to keep the declared signature (E-TRAIT-IMPL). An
+// extra method is allowed, exactly as stage-0 allows it: it is an
+// inherent-style method of the owner and never a vtable slot.
+fn check_trait_impl(n: ast::ImplDecl, trname: String, d: Decls) {
+    let mut i: i64 = 0
+    while i < d.tmowner.len() {
+        let o = d.tmowner.get(i)
+        if same(o[0..byte_len(o)], trname[0..byte_len(trname)]) {
+            let mn = d.tmname.get(i)
+            let mi = impl_method_index(n, mn[0..byte_len(mn)])
+            if mi < 0 {
+                refuse("an `impl` that does not implement every method the trait declares")
+            }
+            check_trait_method_sig(n.methods.get(mi), d, i)
+        }
+        i = i + 1
+    }
+}
+
+// impl_trait_key and impl_owner_key name the two halves of "this impl is for
+// that trait and that type", using the last path segment for each - the segment
+// stage-0 itself looks a trait up by. A type spelled outside these two forms
+// gives an empty key and is not compared.
+fn impl_trait_key(t: ast::Type) -> String {
+    match t {
+        ast::Type::NamedType(n) => {
+            if n.path.len() == 0 {
+                return ""
+            }
+            return n.path.get(n.path.len() - 1)
+        }
+        _ => {
+            return ""
+        }
+    }
+}
+
+fn impl_owner_key(t: ast::Type) -> String {
+    match t {
+        ast::Type::NamedType(n) => {
+            if n.path.len() == 0 {
+                return ""
+            }
+            return n.path.get(n.path.len() - 1)
+        }
+        ast::Type::PrimitiveType(n) => {
+            return n.name
+        }
+        _ => {
+            return ""
+        }
+    }
+}
+
+// check_impl_dups refuses a second `impl Trait for T` in this module. stage-0
+// rejects it with E-NAME-002 (and a note at the first one) because the second
+// registration overwrites the first; this slice refuses instead of printing
+// the pair. The comparison is by short name on both halves, so two distinct
+// types sharing a name across modules would refuse too - a refusal, never a
+// silent accept. Impls in different module files are not compared here, which
+// is recorded in compiler/PARITY-SEMA.md.
+fn check_impl_dups(items: Vec[ast::Item]) {
+    let mut traits: Vec[String] = Vec::new[String]()
+    let mut owners: Vec[String] = Vec::new[String]()
+    let mut i: i64 = 0
+    while i < items.len() {
+        match items.get(i) {
+            ast::Item::ImplDecl(n) => {
+                if n.trait_.len() > 0 && n.type_.len() == 1 {
+                    let tk = impl_trait_key(n.trait_.get(0))
+                    let ok = impl_owner_key(n.type_.get(0))
+                    if byte_len(tk) > 0 && byte_len(ok) > 0 {
+                        let mut j: i64 = 0
+                        while j < traits.len() {
+                            let pt = traits.get(j)
+                            let po = owners.get(j)
+                            if same(pt[0..byte_len(pt)], tk[0..byte_len(tk)]) && same(po[0..byte_len(po)], ok[0..byte_len(ok)]) {
+                                refuse("a duplicate `impl` block")
+                            }
+                            j = j + 1
+                        }
+                        traits.push(tk)
+                        owners.push(ok)
+                    }
+                }
+            }
+            _ => {
+            }
+        }
+        i = i + 1
+    }
+}
+
+fn walk_impl(n: ast::ImplDecl, fns: Fns, d: Decls, uses: Scope, items: Vec[ast::Item]) {
     if n.attrs.len() > 0 {
         refuse("an attributed `impl` block")
-    }
-    if n.trait_.len() > 0 {
-        refuse("an `impl` block for a trait")
     }
     if n.generics.len() > 0 {
         refuse("a generic `impl` block")
@@ -4579,16 +6466,122 @@ fn walk_impl(n: ast::ImplDecl, fns: Fns, d: Decls, uses: Scope) {
         refuse("an `impl` block without a target type")
     }
     let owner = resolve_type(n.type_.get(0), new_generics(), d, 1)
+    if n.trait_.len() > 0 {
+        let trname = impl_trait_name(n.trait_.get(0), d)
+        check_trait_impl(n, trname, d)
+    }
     let mut self_ty: Vec[Ty] = Vec::new[Ty]()
     self_ty.push(owner)
     let mut i: i64 = 0
     while i < n.methods.len() {
-        walk_fn(n.methods.get(i), fns, d, uses, self_ty)
+        walk_fn(n.methods.get(i), fns, d, uses, self_ty, items)
         i = i + 1
     }
 }
 
 // ---- the declaration passes ----
+
+// ---- a `@derive` attribute ----
+//
+// `@derive(Debug, Clone, PartialEq)` is not a marker: pkg/meta generates an
+// impl block per trait into the same file and stage-0's sema checks it as
+// ordinary code (pkg/meta/derive.go). The generated shape is fixed:
+//
+//   Debug      fn debug(self) -> String     return f"S { x: {self.x}, .. }";
+//   Clone      fn clone(self) -> Self       return Self { x: self.x, .. };
+//   PartialEq  fn eq(self, other: Self)     return self.x == other.x && ..;
+//
+// so accepting a derive means asserting that code has no diagnostic. Two of
+// the three can be decided from the struct's field types: the Debug method
+// interpolates every field (a field type without a text form is E-FMT-DISPLAY)
+// and the PartialEq method compares every field with `==`. Clone only rebuilds
+// the struct field by field at the same types, so it has nothing to decide
+// beyond the declaration itself.
+//
+// A derive this slice cannot see is refused by name, never skipped: a
+// user-defined derive runs a macro to generate arbitrary code (E-META-001/004,
+// E-NAME-003 in the corpus), and an unknown name is E-META-011.
+
+// derive_trait_of classifies one `@derive` argument: 1 Debug, 2 Clone,
+// 3 PartialEq, 0 anything this slice does not model (a user derive, an unknown
+// name, or an argument that is no single-segment identifier).
+fn derive_trait_of(e: ast::Expr) -> i64 {
+    match e {
+        ast::Expr::Ident(n) => {
+            if !single_path(n) {
+                return 0
+            }
+            let nm = n.path.get(0)
+            let s = nm[0..byte_len(nm)]
+            if same(s, "Debug") {
+                return 1
+            }
+            if same(s, "Clone") {
+                return 2
+            }
+            if same(s, "PartialEq") {
+                return 3
+            }
+            return 0
+        }
+        _ => {
+            return 0
+        }
+    }
+}
+
+// field_text_form reports whether the Debug derive's f-string can interpolate a
+// field of this type. Only the scalar classes are known to have a text form; a
+// struct, an enum, a container or anything else refuses.
+fn field_text_form(t: Ty) -> bool {
+    if t.cls == ty_str || t.cls == ty_string {
+        return true
+    }
+    if t.cls == ty_int || t.cls == ty_int64 {
+        return true
+    }
+    if t.cls == ty_bool || t.cls == ty_char {
+        return true
+    }
+    return false
+}
+
+// field_comparable reports whether the PartialEq derive's `==` can compare a
+// field of this type. Floats are left out: their equality carries a warning
+// this slice does not model, and a wrong answer either way is worse than a
+// refusal.
+fn field_comparable(t: Ty) -> bool {
+    return field_text_form(t)
+}
+
+fn check_derive(attr: ast::Attribute, n: ast::StructDecl, d: Decls) {
+    if attr.args.len() > 0 {
+        refuse("a `@derive` with named arguments")
+    }
+    let mut i: i64 = 0
+    while i < attr.pos_args.len() {
+        let k = derive_trait_of(attr.pos_args.get(i))
+        if k == 0 {
+            refuse("a `@derive` of a trait this slice does not model")
+        }
+        let mut fi: i64 = 0
+        while fi < n.fields.len() {
+            let f = n.fields.get(fi)
+            if f.type_.len() != 1 {
+                refuse("a `struct` field without a declared type")
+            }
+            let ft = resolve_type(f.type_.get(0), new_generics(), d, 1)
+            if k == 1 && !field_text_form(ft) {
+                refuse("a `@derive(Debug)` whose field has no text form")
+            }
+            if k == 3 && !field_comparable(ft) {
+                refuse("a `@derive(PartialEq)` whose field is not comparable")
+            }
+            fi = fi + 1
+        }
+        i = i + 1
+    }
+}
 
 // decl_add_struct records one `struct` and its fields. A struct this slice
 // cannot model refuses *here* rather than at a use site, because a declaration
@@ -4596,12 +6589,35 @@ fn walk_impl(n: ast::ImplDecl, fns: Fns, d: Decls, uses: Scope) {
 // rules (E-META-*, E-ARCH-DEFAULT, ...) that the slice does not implement, and
 // accepting such a declaration silently would be the one outcome the contract
 // forbids.
+//
+// One attribute is modelled: `@annotation`, which marks the struct as an
+// annotation schema. It generates no code and has no diagnostic of its own at
+// the declaration - its schema is the struct's own field list, which is
+// recorded below like any struct's - so accepting it ignores nothing. The
+// attribute's *uses* (`@Deprecated(since: 2025)` on a function) are checked by
+// stage-0 against that schema (E-META-001) and are not modelled: an attributed
+// item still refuses at its own arm. A `@derive` generates impls, and a
+// decorator wraps the declaration; neither can be decided here, so both refuse
+// by name rather than being dropped.
 fn decl_add_struct(d: Decls, n: ast::StructDecl) -> Decls {
-    if n.is_attribute {
-        refuse("an attribute `struct`")
-    }
-    if n.attrs.len() > 0 {
-        refuse("an attributed `struct` declaration")
+    // Two struct attributes are modelled: `@annotation` (it only marks the
+    // declaration) and `@derive(Trait, ..)` for the derives whose generated
+    // impl this slice can prove silent (see check_derive). Every other
+    // attribute still refuses, by name.
+    let mut ai: i64 = 0
+    while ai < n.attrs.len() {
+        let a = n.attrs.get(ai)
+        let an = a.name[0..byte_len(a.name)]
+        if same(an, "annotation") {
+            // nothing to check: the attribute has no arguments to resolve
+        } else if same(an, "derive") {
+            check_derive(a, n, d)
+        } else {
+            // Both spellings the two struct-attribute landings named: the
+            // general shape and the reason, so the message says what to write.
+            refuse("an attributed `struct` declaration: a struct attribute other than `@annotation`")
+        }
+        ai = ai + 1
     }
     if n.where_clauses.len() > 0 {
         refuse("a `struct` with a where clause")
@@ -4762,7 +6778,7 @@ fn decl_add_trait(d: Decls, n: ast::TraitDecl) -> Decls {
         }
         match m.node.get(0) {
             ast::Node::FnDecl(f) => {
-                d = trait_add_method(d, f)
+                d = trait_add_method(d, f, n.name)
             }
             ast::Node::ConstDecl(c) => {
                 refuse("a `const` in a trait")
@@ -4781,7 +6797,13 @@ fn decl_add_trait(d: Decls, n: ast::TraitDecl) -> Decls {
 // resolve - but a typed or defaulted self, a variadic or defaulted parameter, a
 // generic method, and a method with a body all carry rules this slice does not
 // model.
-fn trait_add_method(d: Decls, f: ast::FnDecl) -> Decls {
+//
+// Beside the types (tftype) it records the method itself: which trait declares
+// it, its name, where its non-self parameters start, how many there are, and
+// where its return type sits. `impl Trait for T` is checked against those
+// records (check_trait_impl), so the trait's declaration has to keep them
+// per method rather than as one flat list of types.
+fn trait_add_method(d: Decls, f: ast::FnDecl, owner: &str) -> Decls {
     if f.attrs.len() > 0 {
         refuse("an attributed trait method")
     }
@@ -4803,6 +6825,8 @@ fn trait_add_method(d: Decls, f: ast::FnDecl) -> Decls {
     if f.body.len() > 0 {
         refuse("a trait method with a default body")
     }
+    let pstart: i64 = d.tftype.len() as i64
+    let mut pcount: i64 = 0
     let mut k: i64 = 0
     while k < f.params.len() {
         let p = f.params.get(k)
@@ -4818,15 +6842,24 @@ fn trait_add_method(d: Decls, f: ast::FnDecl) -> Decls {
                 refuse("a parameter without a declared type")
             }
             d.tftype.push(p.type_.get(0))
+            pcount = pcount + 1
         }
         k = k + 1
     }
     if f.ret_type.len() > 1 {
         refuse("a trait method with more than one return type")
     }
+    let mut ret: i64 = -1
     if f.ret_type.len() == 1 {
+        ret = d.tftype.len() as i64
         d.tftype.push(f.ret_type.get(0))
     }
+    let tr: String = owner
+    d.tmowner.push(tr)
+    d.tmname.push(f.name)
+    d.tmpstart.push(pstart)
+    d.tmpcount.push(pcount)
+    d.tmret.push(ret)
     return d
 }
 
@@ -5209,6 +7242,22 @@ fn check_decl_types(d: Decls) {
     rectype_check(d)
 }
 
+// generic_type_names is a declaration's type parameters: the generic names that
+// may appear in a type. A const generic parameter (`comptime N: i32`) is a value,
+// not a type, so it is not one of them.
+fn generic_type_names(f: ast::FnDecl) -> Vec[String] {
+    let mut out: Vec[String] = Vec::new[String]()
+    let mut i: i64 = 0
+    while i < f.generics.len() {
+        let g = f.generics.get(i)
+        if !g.is_comptime_value && g.value_type.len() == 0 {
+            out.push(g.name)
+        }
+        i = i + 1
+    }
+    return out
+}
+
 // collect_fns resolves every function's parameter types and records its declared
 // return type, so a call can be checked against its declaration and a call's
 // value can be typed.
@@ -5222,21 +7271,35 @@ fn collect_fns(items: Vec[ast::Item], d: Decls) -> Fns {
                 out.names.push(n.name)
                 out.arity.push(n.params.len() as i64)
                 out.pstart.push(out.pname.len())
+                out.generic.push(n.generics.len() > 0)
+                let gnames = generic_type_names(n)
                 let mut k: i64 = 0
                 while k < n.params.len() {
                     let p = n.params.get(k)
                     if p.is_self || p.is_ref_self || p.is_mut_self {
                         refuse("a self parameter")
                     }
-                    if p.default.len() > 0 {
-                        refuse("a default parameter")
-                    }
                     if p.type_.len() != 1 {
                         refuse("a parameter without a declared type")
                     }
-                    let pt = resolve_type(p.type_.get(0), new_generics(), d, 1)
+                    let pt = resolve_type(p.type_.get(0), gnames, d, 1)
                     out.pname.push(ty_name(pt))
                     out.pcls.push(pt.cls)
+                    out.pnm.push(p.name)
+                    out.pspan.push(p.span_)
+                    if p.default.len() > 0 {
+                        if p.default.len() != 1 {
+                            refuse("a default parameter without a value")
+                        }
+                        out.pdefat.push(out.pdef.len())
+                        out.pdef.push(p.default.get(0))
+                    } else {
+                        // `0 - 1` rather than the literal -1: the negative
+                        // literal is typed i32 and stored into an i64 slot,
+                        // which the backend rejects.
+                        let none_at: i64 = 0 - 1
+                        out.pdefat.push(none_at)
+                    }
                     k = k + 1
                 }
                 let mut rid = sn_ret_none
@@ -5274,6 +7337,94 @@ fn scalar_static_ty(t: Ty) -> bool {
     return false
 }
 
+// const_type_base_name is stage-0's constTypeBaseName: strip a rendered type's
+// generic arguments and its module qualifier, leaving the name it is declared
+// under (`Pair<i32>` -> `Pair`, `logic::And` -> `And`).
+fn const_type_base_name(name: &str) -> &str {
+    let mut end = byte_len(name)
+    let mut i: i64 = 0
+    while i < end {
+        if byte_at(name, i) as i64 == 60 {     // '<'
+            end = i
+            i = end
+        } else {
+            i = i + 1
+        }
+    }
+    let mut start: i64 = 0
+    let mut j: i64 = 0
+    while j + 1 < end {
+        if byte_at(name, j) as i64 == 58 && byte_at(name, j + 1) as i64 == 58 {
+            start = j + 2
+            j = j + 2
+        } else {
+            j = j + 1
+        }
+    }
+    return name[start..end]
+}
+
+// const_alloc_kind says what stage-0's staticTypeAllowed decides about a
+// declared type: 0 stores no heap handle, 1 is an owned `String`, 2 is another
+// type that owns heap storage, -1 is a type whose fields this slice cannot walk
+// (a struct, an enum, a tuple, an Option) and so cannot decide.
+fn const_alloc_kind(t: Ty) -> i64 {
+    if scalar_static_ty(t) {
+        return 0
+    }
+    if t.cls == ty_string {
+        return 1
+    }
+    let nm = t.name
+    if t.cls == ty_other {
+        if has_prefix(nm[0..byte_len(nm)], "Vec<") {
+            return 2
+        }
+        if has_prefix(nm[0..byte_len(nm)], "Set<") {
+            return 2
+        }
+        if has_prefix(nm[0..byte_len(nm)], "HashMap<") {
+            return 2
+        }
+    }
+    return -1
+}
+
+// const_type_label is stage-0's constDeclaredTypeLabel for the annotations this
+// slice resolves: the written name, with the resolved spelling beside it when an
+// alias renamed it, and the resolved spelling alone for a type with arguments.
+// "" means the label cannot be spelled exactly (a multi-segment path).
+fn const_type_label(written: ast::Type, resolved: Ty) -> String {
+    let rn = ty_name(resolved)
+    match written {
+        ast::Type::NamedType(nt) => {
+            if nt.path.len() == 1 {
+                let w = nt.path.get(0)
+                let wn = w[0..byte_len(w)]
+                let mut s: String = "`"
+                s = s + wn
+                s = s + "`"
+                if nt.args.len() > 0 {
+                    return s
+                }
+                if !same(wn, const_type_base_name(rn[0..byte_len(rn)])) {
+                    s = s + " (which denotes `"
+                    s = s + rn
+                    s = s + "`)"
+                }
+                return s
+            }
+            return ""
+        }
+        _ => {
+        }
+    }
+    let mut s: String = "`"
+    s = s + rn
+    s = s + "`"
+    return s
+}
+
 fn check_const(n: ast::ConstDecl, d: Decls) {
     if n.attrs.len() > 0 {
         refuse("an attributed `const` declaration")
@@ -5288,11 +7439,34 @@ fn check_const(n: ast::ConstDecl, d: Decls) {
         refuse("a `const` without an initialiser")
     }
     let t = resolve_type(n.type_.get(0), new_generics(), d, 1)
-    if !scalar_static_ty(t) {
-        refuse("a `const` whose declared type allocates")
+    let k = const_alloc_kind(t)
+    if k < 0 {
+        refuse("a `const` whose declared type allocates and whose fields this slice cannot walk")
+    }
+    if k == 2 {
+        // A Vec/Set/HashMap is not a compile-time value whatever its
+        // initialiser is; the message stage-0 prints for it needs the
+        // initialiser to have been lowered, which this slice does not do.
+        refuse("a `const` of a container type that owns heap storage")
     }
     if !is_literal_init(n.value.get(0)) {
         refuse("a `const` whose initialiser is not a literal")
+    }
+    if k == 1 {
+        // An owned String can never be a compile-time constant, and the
+        // initialiser is as constant as it can be: stage-0 explains the
+        // type instead of the expression (pkg/sema/checker_const.go
+        // reportConstNotConstant).
+        let label = const_type_label(n.type_.get(0), t)
+        if byte_len(label) == 0 {
+            refuse("a `const` whose declared type cannot be named")
+        }
+        let mut m: String = "constant "
+        m = m + n.name
+        m = m + " of type "
+        m = m + label
+        m = m + " cannot be a compile-time constant: an owned `String` is allocated at run time, so it is not a value the compiler can know before the program starts; declare it `&str`, a borrowed view of compile-time bytes, or build the `String` at run time"
+        emit(ast::EConst007, span_of_expr(n.value.get(0)), m)
     }
 }
 
@@ -5482,7 +7656,7 @@ fn qualified_name(parts: Vec[String]) -> String {
 }
 
 // mod_item_kind finds a type item in a module's items: dk_struct, dk_enum,
-// dk_alias, or 0 when the module declares no such type.
+// dk_alias, dk_trait, or 0 when the module declares no such type.
 fn mod_item_kind(items: Vec[ast::Item], name: &str) -> i64 {
     let mut i: i64 = 0
     while i < items.len() {
@@ -5501,6 +7675,11 @@ fn mod_item_kind(items: Vec[ast::Item], name: &str) -> i64 {
             ast::Item::TypeAliasDecl(n) => {
                 if same(n.name[0..byte_len(n.name)], name) {
                     return dk_alias
+                }
+            }
+            ast::Item::TraitDecl(n) => {
+                if same(n.name[0..byte_len(n.name)], name) {
+                    return dk_trait
                 }
             }
             _ => {
@@ -5575,6 +7754,7 @@ fn analyze_items(items: Vec[ast::Item], path: String, ctx: ModCtx) {
     d.modnames = ctx.modnames
     check_decl_types(d)
     let fns = collect_fns(items, d)
+    check_impl_dups(items)
     // Module names declared by this body, for the E-MOD-DUP case: a name may be
     // declared only once per module (inline or file, it is the same dotted
     // path). The diagnostic itself is not printed - its message and span are
@@ -5592,7 +7772,7 @@ fn analyze_items(items: Vec[ast::Item], path: String, ctx: ModCtx) {
         let it = items.get(i)
         match it {
             ast::Item::FnDecl(n) => {
-                walk_fn(n, fns, d, uses, Vec::new[Ty]())
+                walk_fn(n, fns, d, uses, Vec::new[Ty](), items)
             }
             ast::Item::UseDecl(n) => {
                 // An import is checked for existence, never accepted unchecked,
@@ -5616,6 +7796,15 @@ fn analyze_items(items: Vec[ast::Item], path: String, ctx: ModCtx) {
             }
             ast::Item::ConstDecl(n) => {
                 check_const(n, d)
+                // A const is a name in the module scope: `println(A)` after
+                // `const A: String = "x"` resolves to it, so it is bound for
+                // the items below it (the check above may have reported the
+                // E-CONST-007 that a heap-owning type earns, but stage-0
+                // still records the declaration and keeps the name).
+                if n.type_.len() == 1 {
+                    let t = resolve_type(n.type_.get(0), new_generics(), d, 1)
+                    uses = bind(uses, n.name[0..byte_len(n.name)], t)
+                }
             }
             ast::Item::StaticDecl(n) => {
                 check_static(n, d)
@@ -5625,7 +7814,7 @@ fn analyze_items(items: Vec[ast::Item], path: String, ctx: ModCtx) {
                 // check_decl_types, which run before this walk.
             }
             ast::Item::ImplDecl(n) => {
-                walk_impl(n, fns, d, uses)
+                walk_impl(n, fns, d, uses, items)
             }
             ast::Item::ModDecl(n) => {
                 if str_in(modnames, n.name[0..byte_len(n.name)]) {
@@ -5654,7 +7843,13 @@ fn analyze_items(items: Vec[ast::Item], path: String, ctx: ModCtx) {
                 refuse("a top-level `let`")
             }
             ast::Item::MacroDef(n) => {
-                refuse("a macro definition")
+                // A declarative macro definition is registered in pkg/meta's
+                // macro table before sema runs, and stage-0's analyzer never
+                // looks at it: its body is a token tree, not typed expressions,
+                // so there is nothing here for a semantic rule to check. The
+                // *call* is the half this slice still refuses (`a macro call`),
+                // because expansion happens before stage-0's analyzer sees the
+                // program while this driver reads the unexpanded AST.
             }
         }
         i = i + 1
