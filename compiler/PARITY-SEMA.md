@@ -1330,6 +1330,12 @@ Everything else keeps a named refusal rather than a guessed answer:
 
 What is not modelled is what would need the full checker: an element typed by the surrounding declared type (`let a: [String; 2] = ["a", "b"]` coerces both elements), the mismatch diagnostics `E-CALL-111`/`E-CALL-121`, and the repeat form's `E-CALL-070`/`071`/`072`/`078` reports. Those files keep a named refusal instead - `array elements of different types`, `a repeat count that is not an integer literal`, `a repeated element that may own heap storage` - because a refusal is a smaller answer than a wrong diagnostic.
 
+### Measured: a slice expression
+
+`recv[lo..hi]` was one refusal. The slice now types it the way stage-0's `checkSlice` does for the cases this file can decide: the receiver must be a string (`&str`/`String`) or a sequence whose rendered type names its element and, for an array, its length (`&[T]`, `Vec<T>`, `[T; N]`, with one reference level read through); every bound must be an integer; the step must be absent or the literal `1`; constant bounds are judged against a known length (a negative bound, a start after the end, a bound past the end all refuse rather than print E-SLICE-BOUND/ORDER); and a string cut that lands on a UTF-8 continuation byte is reported exactly as stage-0 reports it - E-SLICE-UTF8, at the slice's span, with the byte and which end in the message. The result is `&str` for a string and `&[T]` for a sequence, so a later rule can read it.
+
+What stays refused is every receiver or bound whose stage-0 answer is not certain: a receiver that is not a sequence (stage-0 prints E-CALL-077 there), a bound or step whose type the slice cannot name, a step other than 1, and a `Vec`/array receiver reached through more than one reference level. A string literal receiver is the one shape whose constant checks are exact here, because its decoded bytes are in the AST.
+
 Measured on the corpus, both sides rebuilt from the tree:
 
 ```
@@ -1368,6 +1374,20 @@ after    corpus=872 (stage-0 accepts 544, rejects 328)
 ```
 
 `same` does not rise, and the measurement says why: every one of the 18 accepted fixtures goes on to an arm this slice still refuses - 7 an index expression, 6 a comprehension, 1 a slice expression, 1 an assignment, 1 a repeat count that is not a literal, 1 a declared return type and 1 a pattern. The array literal was the first obstacle, not the last, and an array's ordinary use is `a[i]`, which is a different arm. The 22 rejected fixtures likewise stop later (6 at a slice expression, 4 at an assignment, 2 at a comprehension, 2 at an array length, 1 each at a `match` expression, an index expression and a repeat count) or at this slice's own refusal for the 5 whose elements do not unify. `diverge` stays 0 in both directions. `pkg/harness/sema_array_lit_test.go` pins the accepting shapes (mixed integer elements, the repeat form, a nested literal, all read with `len`) and the two refusals.
+
+         classification: refuse-analyzer=781, refuse-parser=17, same=74
+         positives: same=45 diverge=0 refused=499
+         negatives: same=29 diverge=0 refused=299
+         arm `a slice expression`: 3 (1 accepted + 2 rejected)
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=779, refuse-parser=17, same=76
+         positives: same=46 diverge=0 refused=498
+         negatives: same=30 diverge=0 refused=298
+         arm `a slice expression`: 0
+```
+
+Two fixtures now agree with stage-0 byte for byte: the accepted
+`test_slice_runtime_utf8` (its cut is a variable, so no compile-time boundary check applies) and the rejected `test_slice_utf8_boundary` (the E-SLICE-UTF8 line above). The third, `test_slice_non_sequence`, stops at this slice's refusal (`a slice of a type this slice cannot see`) because the rest of that file reads the result through `len`, whose type this slice does not model either. `diverge` stays 0. The non-vacuity floor moved with the count (`72` against `76`), and `pkg/harness/sema_slice_test.go` pins the accepting shape, the exact E-SLICE-UTF8 line, and the by-name refusal.
 
 ### The item half of a `use` path
 
