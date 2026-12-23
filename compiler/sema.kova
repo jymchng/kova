@@ -59,7 +59,8 @@
 // a refusal
 // rather than `E-MOD-NOTFOUND` for the reason the module-path section records;
 // a return value whose type the slice cannot see or a declared return type it
-// cannot resolve, `use`/`mod`-qualified paths, generics, type annotations (a
+// cannot resolve, `use`-qualified paths, a `mod`-qualified call this slice
+// cannot resolve (an inline module, a generic member), generics, type annotations (a
 // type reference is its own resolution problem), struct/enum/trait/const/
 // static/type items, an `impl` the slice cannot decide (a trait impl, generics,
 // a where clause, attributes, associated types), patterns other than a plain
@@ -3638,6 +3639,81 @@ fn ctor_call(name: &str, c: ast::CallExpr, names: Scope, fns: Fns,
     walk_call_args(c, names, fns, d, ret)
 }
 
+// walk_module_call resolves `m::f(args)` when `m` is a module with a file of
+// its own: the member is looked up in that module's declarations, its
+// signature resolved in the module's own scope, and the arguments checked
+// against it.  A member that does not exist, is private, is generic, or whose
+// signature the slice cannot resolve refuses by name -- stage-0's own answer
+// for those is a diagnostic this slice cannot spell exactly.
+fn walk_module_call(c: ast::CallExpr, id: ast::Ident, mf: String,
+                    names: Scope, fns: Fns, d: Decls, ret: i64) {
+    if id.turbofish_type_args.len() > 0 || id.turbofish_args.len() > 0 {
+        refuse("a call through a type-argument list")
+    }
+    let member = id.path.get(id.path.len() - 1)
+    let mn = member[0..byte_len(member)]
+    let mfile = parse_module(mf)
+    let mut md = collect_decls(mfile.items)
+    md.path = mfile.path
+    md.modnames = d.modnames
+    let mut found: bool = false
+    let mut arity: i64 = 0
+    let mut pts: Vec[Ty] = Vec::new[Ty]()
+    let mut i: i64 = 0
+    while i < mfile.items.len() {
+        match mfile.items.get(i) {
+            ast::Item::FnDecl(n) => {
+                if same(n.name[0..byte_len(n.name)], mn) {
+                    found = true
+                    if n.visibility != ast::VisPub {
+                        refuse("a call to a private module member")
+                    }
+                    if n.generics.len() > 0 {
+                        refuse("a call to a generic module function")
+                    }
+                    arity = n.params.len() as i64
+                    let mut k: i64 = 0
+                    while k < n.params.len() {
+                        let p = n.params.get(k)
+                        if p.is_self || p.is_ref_self || p.is_mut_self {
+                            refuse("a self parameter")
+                        }
+                        if p.type_.len() != 1 {
+                            refuse("a parameter without a declared type")
+                        }
+                        pts.push(resolve_type(p.type_.get(0), new_generics(),
+                                              md, 1))
+                        k = k + 1
+                    }
+                }
+            }
+            _ => {
+            }
+        }
+        i = i + 1
+    }
+    if !found {
+        refuse("a member the module does not declare")
+    }
+    if arity != c.args.len() {
+        refuse("a call whose argument count differs from the declaration")
+    }
+    let mut k: i64 = 0
+    while k < c.args.len() {
+        walk_expr(c.args.get(k), names, fns, d, ret)
+        let at = ty_of_expr(c.args.get(k), names, fns, d)
+        let pt = pts.get(k)
+        let v = lenient_arg(at, pt)
+        if v < 0 {
+            refuse("a call argument this slice has not measured")
+        }
+        if v == 0 {
+            refuse("a call argument whose type does not match the parameter")
+        }
+        k = k + 1
+    }
+}
+
 fn walk_call(c: ast::CallExpr, names: Scope, fns: Fns, d: Decls, ret: i64) {
     if c.callee.len() != 1 {
         refuse("a call without a callee")
@@ -3673,6 +3749,22 @@ fn walk_call(c: ast::CallExpr, names: Scope, fns: Fns, d: Decls, ret: i64) {
                     k = k + 1
                 }
                 return
+            }
+            if id.path.len() >= 2 {
+                // `m::f(..)` where `m` is a module of this crate: its file is
+                // found beside this one (or below it, for a nested module) and
+                // its declarations are the ones the member is looked up in.
+                let mf = module_of_path(d.path, id.path)
+                if byte_len(mf) > 0 {
+                    walk_module_call(c, id, mf, names, fns, d, ret)
+                    return
+                }
+                let h = id.path.get(0)
+                if str_in(d.modnames, h[0..byte_len(h)]) {
+                    // An inline module has items in the AST but no file, and
+                    // Decls does not carry them.
+                    refuse("a call into a module with no file of its own")
+                }
             }
             if id.path.len() == 2 {
                 let h = id.path.get(0)
