@@ -3413,6 +3413,33 @@ depth, so a comma inside a nested type does not end a member, and
 
 Measured on the corpus, both sides rebuilt:
 
+### A struct literal through a `type` alias: not a struct (measured)
+
+The card that prompted this asked for a struct literal written through an alias
+to be checked against the struct's fields, on the assumption that an alias
+"names a type the analyzer already resolves in type position". Measured against
+stage-0, that holds for a `use`-imported name and **not** for a `type` alias:
+at a construction site stage-0's `lookupNamedType` returns the alias's own
+`NamedType`, whose kind is not a struct, so `type T = P; T { x: 1 }` reports
+
+```
+d error E-CALL-002 9:13-9:17@74-78 "T is not a struct"
+```
+
+and returns a unit literal without reading the fields - even though `P` is a
+struct and `T` is accepted everywhere a type is expected. `walk_struct_lit`
+now reproduces that line (at the literal's path span) instead of refusing the
+file, which would have been a smaller answer than the one stage-0 gives.
+
+The spelling the card names - `use m::Thing; let t = Thing { .. }` - is a
+different binding: the import resolves to the struct's own `NamedType`, so the
+literal *is* checked. It is reached only once sibling-module `use` paths
+resolve, which is card #189's rule and not in this branch; this slice still
+refuses at the `use` itself.
+
+Measured on the corpus, both sides rebuilt from the tree (the baseline in a
+detached worktree at the same commit):
+
 ```
 before   corpus=872 (stage-0 accepts 544, rejects 328)
          classification: refuse-analyzer=730, refuse-parser=17, same=125
@@ -3643,3 +3670,6 @@ other three move one step deeper: `test_tuple_ref_field` and
 `test_call_arg_composite_tuple_mismatch` at `a call argument this slice has not
 measured`. `diverge` is 0 before and after.
 
+`same` does **not** increase, and the reason is measured: no corpus fixture
+spells a struct literal through a `type` alias, and the `use`-alias fixtures are
+behind the unmerged #189 rule. `diverge` stays 0.
