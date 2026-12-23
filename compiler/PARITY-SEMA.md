@@ -3156,7 +3156,7 @@ through the module tree, so the identity is available at both ends.
 The three comparisons `pkg/harness/sema_type_identity_test.go` pins:
 
 ```
-Vec[Item]      (field, in ast)  vs  Vec<ast::Item]  (value, in main)  -> equal, accepted
+Vec[Item]      (field, in ast)  vs  Vec<ast::Item>  (value, in main)  -> equal, accepted
 T              (field, in a)    vs  b::T            (value, in main)  -> not equal, refused
 Vec[Item]      (field, in ast)  vs  Vec<i32>        (value, in main)  -> not equal, refused
 ```
