@@ -1283,6 +1283,43 @@ moved with it (`65` against `69`). `pkg/harness/sema_match_expr_test.go` pins th
 three outcomes: an accepted match, the two E-MATCH-004 lines byte for byte, and
 the refusal of arms stage-0 rejects with E-MATCH-001.
 
+### Measured: an `impl` target with type arguments
+
+`walk_impl` resolved its target with an empty generics list, so `impl
+Pair[i32, i64]` had nowhere to put its arguments and `impl Pair[T, U]` did not
+even have `T`/`U` in scope - the target refused at the type-argument list. The
+target's bare name arguments are now the impl's generics: they are in scope for
+the target and for every method signature, a written type argument (`i32`) is
+resolved as an ordinary type, and the list length is checked against the
+declaration's parameter count. A wrong count refuses by name
+(`a type argument list of the wrong length`); stage-0 reports a missing one as
+two E-TYPE-025 lines at a zero span, which this slice declines to print.
+
+Measured on the corpus, both sides rebuilt from the tree:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=730, refuse-parser=17, same=125
+         positives: same=80 diverge=0 refused=464
+         negatives: same=45 diverge=0 refused=283
+         arm `a type argument list on a declared type`: 5 (5 accepted)
+         arm `a type name that names no declaration in the file`: 31
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=730, refuse-parser=17, same=125
+         positives: same=80 diverge=0 refused=464
+         negatives: same=45 diverge=0 refused=283
+         arm `a type argument list on a declared type`: 0
+         arm `a type name that names no declaration in the file`: 36
+```
+
+`same` does not rise: all five fixtures move to `a type name that names no
+declaration in the file`, which is the next construct this slice does not carry -
+a struct literal whose field type is the struct's own parameter `T`
+(`walk_struct_lit` resolves a field with an empty generics list), or an imported
+type that is not in this file's declaration table (`use Shape`, then
+`Shape[i32]`). Past that they would reach a `match`, an f-string or a
+constructor call. `diverge` stays 0.
+
 ### The item half of a `use` path
 
 `resolve_use_path` accepted a path as soon as the longest prefix that names a
