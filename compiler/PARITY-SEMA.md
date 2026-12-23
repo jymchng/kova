@@ -245,6 +245,14 @@ container one stays refused by name, and two more
 (`test_const_private_short_name_other_module/{m,main}.kova`) agree because a
 `const` now binds its name for the items below it.
 
+The module-path call landing ("A call through a module path") is measured on
+`96be078`: `same=125` -> `same=128`, `refuse-analyzer` 730 -> 727,
+`refuse-parser` stays 17, `diverge` stays 0. The `a call through a qualified
+name or a type-argument list` arm goes from 76 (60 pos, 16 neg) to 54 (40 pos,
+14 neg); the three fixtures that became byte-identical are
+`tests/integration/nova_basic/main.kova`, `nova_nested/main.kova` and
+`user_nested_mod/main.kova`.
+
 (The corpus was 870 files for every measurement before `fbd1f9c`; the two
 fixtures that commit added, `test_rc_element_read_copy.kova` and
 `test_rc_vec_pop_transfer.kova`, are the difference, and both are refused by the
@@ -998,11 +1006,36 @@ Measured with both sides rebuilt from the tree, over the 872 fixtures:
 
 | | before | after |
 | --- | --- | --- |
+
+### A call through a module path (measured)
+
+`walk_call` refused every callee that was not a single-segment path once the
+std/builtin `qualified_member` check declined it, so `m::f(x)` for a module of
+the crate was `a call through a qualified name or a type-argument list`.
+`module_of_path` -- the loader's own rule, already used to resolve a
+qualified type -- finds the module's file beside the current one, and
+`walk_module_call` looks the member up in that module's declarations, resolves
+its parameter types in the module's own scope, checks the arity and compares
+each argument with its parameter. It refuses by name when the member does not
+exist, is private, is generic, has a `self` parameter, or when an argument's
+type cannot be compared: each of those is a stage-0 diagnostic this slice does
+not spell exactly. A call into an inline module (items in the AST, no file on
+disk) refuses as `a call into a module with no file of its own`.
+
+| | before | after |
+| --- | --- | --- |
+| the call arm | 76 (60 pos, 16 neg) | 54 (40 pos, 14 neg) |
 | `same` | 125 | 128 |
 | `diverge` | 0 | 0 |
 | `refuse-analyzer` | 730 | 727 |
 | `refuse-parser` | 17 | 17 |
 | `a `const` whose declared type allocates` arm | 3 | 2 |
+
+
+The arm still holds the prelude constructors with an explicit type-argument
+list (`Ok[i32, String](42)`, `Some[i32](7)`), type-qualified calls (`T::f(x)`),
+generic `f[T](x)` and inline-module members -- each a separate rule, and the
+next slice is whichever of them the histogram names.
 
 ### The prelude constructors: one rule modelled, the rest refused
 
