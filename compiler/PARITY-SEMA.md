@@ -2112,3 +2112,78 @@ permitted to differ, 777 refused by the analyzer, 23 refused by the parser,
 `pkg/harness/sema_field_test.go` pins both directions: a struct field read by
 value and through a reference analyzes clean on both sides, and a field the
 struct does not declare refuses with the arm named and no block on stdout.
+### A macro function's signature: the meta types are in scope (measured)
+
+`collect_fns` resolved every parameter type with an empty scope, so a macro
+function's `input: DeriveInput` refused as `a type name that names no
+declaration in the file`.  Inside a macro function stage-0 has the compiler's
+meta types in scope (`pkg/meta/tokentree.go`: `TokenStream`, `Token`,
+`DeriveInput`, `DeriveField`, `DeriveVariant`, `MacroContext`), so they are
+threaded through the generic-name list - "a name in scope that is not a
+declaration of this file" - whenever the function carries a macro marker.
+
+**Which body is checked.** The card calls this "a macro body", but the two
+constructs are different: an `ast::Item::MacroDef`'s body is a token tree, not
+typed expressions (the section above records that stage-0 registers the macro
+and the analyzer never sees it), while the body stage-0 *does* check is the one
+of an attributed `@proc_macro`/`@derive_macro` function.  Walking that body
+needs the attribute rules first - this slice still refuses `an attributed
+function` - so this landing is the signature half: the meta types resolve, and
+the refusal is the attribute rather than a name that declares nothing.
+
+The six fixtures that move are the macro library files:
+`user_derive/macros.kova`, `user_derive_priv/macros.kova`,
+`user_derive_struct_xmod/macros.kova`, `user_derive_xmod/macros.kova`,
+`test_attr_macro.kova` and `test_attr_macro_pass.kova`, all accepted by stage-0
+and all still refused here at the attribute.  The classification is unchanged:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=730, refuse-parser=17, same=125
+         positives: same=80 diverge=0 refused=464
+         negatives: same=45 diverge=0 refused=283
+         arm `a type name that names no declaration in the file`: 24 pos + 7 neg
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=730, refuse-parser=17, same=125
+         positives: same=80 diverge=0 refused=464
+         negatives: same=45 diverge=0 refused=283
+         arm `a type name that names no declaration in the file`: 18 pos + 7 neg
+```
+
+`pkg/harness/sema_macro_body_test.go` pins it: a `@derive_macro` function taking
+a `DeriveInput` refuses at the attribute, never at the type name.
+### A macro function: its body is walked (measured)
+
+A function marked `@proc_macro`, `@derive_macro`, `@attr_macro` or
+`@func_macro` is compile-time-only: stage-0 registers it in the macro table and
+checks its body with the meta types in scope. It used to refuse as `an
+attributed function`; it is now walked as an ordinary function, with
+`TokenStream`, `Token`, `DeriveInput`, `DeriveField`, `DeriveVariant` and
+`MacroContext` bound in the body's scope. Every other attribute is a decorator,
+whose E-DEC rules this slice does not model, and still refuses.
+
+The body walk is the point: the macro-library bodies are ordinary Kova
+statements over the builder API, so they stop at the next construct the slice
+does not model rather than at the attribute - in these six fixtures
+`a call through a qualified name or a type-argument list` (`TokenStream::new()`
+and friends). The classification is unchanged, because the fixtures still have
+those calls:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=730, refuse-parser=17, same=125
+         positives: same=80 diverge=0 refused=464
+         negatives: same=45 diverge=0 refused=283
+         arm `an attributed function`: 11 pos + 5 neg
+         arm `a call through a qualified name or a type-argument list`: 60 pos + 16 neg
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=730, refuse-parser=17, same=125
+         positives: same=80 diverge=0 refused=464
+         negatives: same=45 diverge=0 refused=283
+         arm `an attributed function`: 1 pos + 3 neg
+         arm `a call through a qualified name or a type-argument list`: 66 pos + 16 neg
+```
+
+`diverge` stays 0: nothing was accepted that stage-0 rejects. `same` cannot
+increase until the qualified-call arm is modelled - recorded rather than
+claimed.
