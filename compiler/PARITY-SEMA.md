@@ -1621,3 +1621,39 @@ ok  github.com/kova/kova-compiler/pkg/harness 179.492s
 `pkg/harness/sema_impl_test.go` pins both directions: an inherent impl whose
 method the slice checks end to end prints stage-0's empty body, and a trait impl
 refuses with the arm named and no block on stdout.
+
+### A `for` statement: iterable walked, pattern bound, body walked (measured)
+
+`ast::Stmt::ForStmt` was a blanket refusal - seven fixtures at this tree. The
+statement is now walked the way stage-0 walks it: the iterable as an ordinary
+expression, the loop pattern bound into a body scope, and the body with that
+scope. A `for` over an iterable the slice can name is therefore accepted exactly
+when stage-0 accepts it (the pinned program iterates a `&str` parameter and only
+reads the loop variable).
+
+The **element type is deliberately not invented**. An integer range yields the
+bound's type, a `Vec[T]` yields `T` and a `String` yields `char`, and this slice
+has no structured type for a container, so the pattern binds as an unknown; a
+later rule then refuses on the unknown instead of printing a diagnostic stage-0
+would not. Labeled loops refuse by name, and the iterable and the pattern keep
+their own arms (`a range expression`, `a wildcard binding`, ...), so the next
+missing production is named where it is missing.
+
+Measured with `scripts/sema-corpus.py`, both sides rebuilt from the tree:
+
+```
+before  classification: refuse-analyzer=781, refuse-parser=17, same=74
+        positives: same=45 diverge=0 refused=499
+        negatives: same=29 diverge=0 refused=299
+after   classification: refuse-analyzer=781, refuse-parser=17, same=74
+        positives: same=45 diverge=0 refused=499
+        negatives: same=29 diverge=0 refused=299
+```
+
+The `a `for` loop` row goes from seven fixtures to none, and `same` does **not**
+move: five of the seven iterate a range (`a range expression`) and two iterate a
+`.chars()` method call (`a method call`), both arms of their own. `diverge` stays
+0, and no fixture that agreed before refuses now.
+
+`pkg/harness/sema_for_test.go` pins the accepting program and the two refusals
+that replaced the statement arm.
