@@ -315,6 +315,31 @@ express on its return boundary, and the struct literal it returns has no type
 here either. No fixture became byte-identical and none diverged, which is why
 the classification line is the same on both sides.
 
+The `Self` *return* boundary is the next landing: a declared `-> Self` inside an
+impl now carries the owner type, so the returned value is compared with it (a
+`Self { .. }` literal and a `let t: Self` binding both have that type), and
+`Self` outside an impl refuses by name. Measured at `96be078` with
+`scripts/sema-corpus.py` before and after:
+
+```
+same=125 diverge=0 refuse-analyzer=730 refuse-parser=17
+same=125 diverge=0 refuse-analyzer=730 refuse-parser=17
+```
+
+The totals do not move again, and the reason is the same kind of measurement:
+the three fixtures that used to stop at a `Self` literal now stop at the next
+construct - a generic `impl` block (`test_self_struct_literal.kova`), a call
+through a qualified name, `Self::make()` (`test_self_assoc_path.kova`), and a
+declared struct return type this slice cannot resolve
+(`test_zero_sized_return.kova`) - so no fixture became byte-identical and none
+diverged. The whole-corpus test prints:
+
+```
+whole-corpus MODE sema: 125 of 872 fixtures byte-identical to stage-0,
+0 permitted to differ, 730 refused by the analyzer, 17 refused by the parser,
+3m54.318s; every listed name still diverges
+```
+
 (The corpus was 870 files for every measurement before `fbd1f9c`; the two
 fixtures that commit added, `test_rc_element_read_copy.kova` and
 `test_rc_vec_pop_transfer.kova`, are the difference, and both are refused by the
