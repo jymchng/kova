@@ -52,6 +52,10 @@ func TestSemaParitySelfRatchet(t *testing.T) {
 		t.Fatalf("found %d compiler sources, below the floor of %d",
 			len(sources), selfFrontMinSources)
 	}
+	budget, err := semaParityBudgetFor(len(sources))
+	if err != nil {
+		t.Fatalf("%v", err)
+	}
 	started := time.Now()
 
 	completed := 0
@@ -88,9 +92,9 @@ func TestSemaParitySelfRatchet(t *testing.T) {
 	elapsed := time.Since(started)
 	t.Logf("self-sema: %d of %d compiler sources complete (%d refused), %.1fs",
 		completed, len(sources), refused, elapsed.Seconds())
-	if elapsed > semaParityBudget {
+	if elapsed > budget {
 		t.Fatalf("the self-sema sweep took %s, over the %s budget",
-			elapsed, semaParityBudget)
+			elapsed, budget)
 	}
 	if completed < semaSelfMinCompleted {
 		t.Fatalf("only %d of %d compiler sources complete a MODE sema run, below the floor of %d; the first refusal is %s",

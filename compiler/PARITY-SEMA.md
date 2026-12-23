@@ -2942,3 +2942,47 @@ agree with stage-0 byte for byte - the test fails a file that now diverges, not
 just a count that fell - and the failure message names the first non-completing
 file and its refusal reason, so the next card is obvious.  The sweep is held to
 `semaParityBudget` (four minutes) and takes about half a minute today.
+### A struct literal for a module-qualified type
+
+`ast::Span { start: .., end: .. }` refused with `a struct literal for a
+module-qualified type`: the two-segment literal path was assumed to be an enum
+variant, and anything else stopped there. The path is now read the way
+`resolve_type` reads a qualified type - the head names a module of the crate -
+and the literal is checked against that module's declaration: its `Decls` are
+collected from the module file (or from an inline `mod name { .. }` body in the
+same file), each field is looked up there, its declared type is resolved in
+that module, and the value is walked in the current file's scope. An unknown
+field, a duplicate and a missing one are stage-0's own `E-CALL-095`,
+`E-ARCH-FIELD` and `E-ARCH-MISSING`, at the same spans.
+
+Measured with `scripts/sema-corpus.py`, both sides rebuilt:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=694, refuse-parser=16, same=162
+         positives: same=103 diverge=0 refused=441
+         negatives: same=59 diverge=0 refused=269
+         arm `a struct literal for a module-qualified type`: 2 pos
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=693, refuse-parser=16, same=163
+         positives: same=104 diverge=0 refused=440
+         negatives: same=59 diverge=0 refused=269
+         arm `a struct literal for a module-qualified type`: 1 pos
+```
+
+One fixture changes class: `tests/integration/test_short_name_type_modules/a.kova`
+(`wrap::P { v: 4 }`, an inline module) becomes `same`. The one left at the arm is
+`main.kova` of the same fixture, which names a module it never declares, so the
+refusal is the honest one.
+
+The self-sema ratchet does **not** rise: `2 of 16 compiler sources complete`,
+the same as before this change. `compiler/ast_selftest.kova` gets past the
+qualified literal now and stops at the next arm, `a declared return type the
+slice cannot resolve` (its helpers return `ast::Position`, `ast::Span`,
+`ast::Expr`, and the return boundary only knows the primitive ids `ret_id`
+maps). The floor stays 2, because the rule is to raise it only when a file
+completes, and none did.
+
+`pkg/harness/sema_qualified_struct_lit_test.go` pins both directions: a
+qualified literal with the module's field analyzes clean on both sides, and an
+unknown field prints stage-0's `E-CALL-095` line.
