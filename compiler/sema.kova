@@ -8,7 +8,7 @@
 // (exit 2, naming the contract) the moment it meets a construct it does not,
 // so a partial analyzer can never diff clean against stage-0.
 //
-// What the slice models, and the fourteen diagnostics it can therefore produce
+// What the slice models, and the fifteen diagnostics it can therefore produce
 // (the first six predate the operator, return-boundary and module rules):
 //
 //	E-TYPE-035  undefined name <n>      a name read in value position that no
@@ -28,6 +28,9 @@
 //	E-CALL-077  cannot index type i32  a subscript whose receiver, after one
 //	                                    dereference per reference level, is not
 //	                                    an array, a slice or a string
+//	E-GENERIC-  generic function `id`   a turbofish naming a different number
+//	  ARITY     expects 1 type          of arguments than the declaration has
+//	            argument(s), got 2      generic parameters
 //	E-TYPE-007  cannot apply '-' to     a string operand in a binary expression
 //	            &str and &str           whose operator is not `+`, a comparison
 //	                                    or another string
@@ -49,8 +52,8 @@
 // analyzer carries, and each one is reported exactly where stage-0 reports it
 // (the literal itself for E-TYPE-001/037/043, the binary expression's own span
 // for 007/009/010/012, the assignment's for 044, the index expression's for
-// E-CALL-077/091 and the call's for 092/114), because a code with the wrong
-// span is a divergence too.
+// E-CALL-077/091 and the call's for 092/114/E-GENERIC-ARITY), because a code
+// with the wrong span is a divergence too.
 //
 // Everything else is outside the slice and refuses: a `use` declaration whose
 // path the standard library alone cannot settle - one not rooted at `std` (a
@@ -59,14 +62,15 @@
 // a refusal
 // rather than `E-MOD-NOTFOUND` for the reason the module-path section records;
 // a return value whose type the slice cannot see or a declared return type it
-// cannot resolve, `use`/`mod`-qualified paths, generics, type annotations (a
-// type reference is its own resolution problem), struct/enum/trait/const/
-// static/type items, an `impl` the slice cannot decide (a trait impl, generics,
-// a where clause, attributes, associated types), patterns other than a plain
-// identifier binding, `match`, `for`, `loop`, closures, tuple-field accesses,
-// an index expression whose operand types the slice cannot see, turbofish
-// lists, and any call whose arity or callee shape a later slice will have to
-// check. The boundaries above are refusals rather than rules because an empty
+// cannot resolve, `use`/`mod`-qualified paths, a comptime/const generic
+// parameter or a generic bound, type annotations (a type reference is its own
+// resolution problem), struct/enum/trait/const/static/type items, an `impl` the
+// slice cannot decide (a trait impl, generics, a where clause, attributes,
+// associated types), patterns other than a plain identifier binding, `match`,
+// `for`, `loop`, closures, tuple-field accesses, an index expression whose
+// operand types the slice cannot see, a turbofish this slice cannot resolve
+// (a value argument, a constructor, a qualified name), and any call whose arity
+// or callee shape a later slice will have to check. The boundaries above are refusals rather than rules because an empty
 // `@DIAG` body
 // for an import the analyzer never resolved, or for a return value it never
 // checked, reads exactly like a program stage-0 accepted.
@@ -737,6 +741,54 @@ fn new_generics() -> Vec[String] {
     return Vec::new[String]()
 }
 
+// generic_names is a declaration's generic parameter names, in order, which is
+// the form resolve_type takes: a type written with one of those names resolves
+// to an opaque `Ty` carrying the name instead of refusing.
+fn generic_names(g: Vec[ast::GenericParam]) -> Vec[String] {
+    let mut out = Vec::new[String]()
+    let mut i: i64 = 0
+    while i < g.len() {
+        out.push(g.get(i).name)
+        i = i + 1
+    }
+    return out
+}
+
+// generic_param_is_plain reports whether a generic parameter is one this slice
+// can model: a type parameter with nothing attached. A comptime/const parameter
+// is a *value* in the body (and the walker binds values, not type names), a bound
+// or a default is a rule of its own, and a variadic one changes the arity - each
+// refuses at the declaration instead of being analysed as a plain type.
+fn generic_param_is_plain(p: ast::GenericParam) -> bool {
+    if p.is_comptime_value || p.value_type.len() > 0 || p.default_expr.len() > 0 {
+        return false
+    }
+    if p.bounds.len() > 0 || p.default.len() > 0 {
+        return false
+    }
+    if p.is_variadic || p.infer_only {
+        return false
+    }
+    return true
+}
+
+// type_is_generic reports whether a written type is exactly one of the generic
+// parameter names in scope.
+fn type_is_generic(t: ast::Type, gs: Vec[String]) -> bool {
+    match t {
+        ast::Type::NamedType(n) => {
+            if n.path.len() != 1 || n.args.len() != 0 {
+                return false
+            }
+            let nm = n.path.get(0)
+            return in_generics(gs, nm[0..byte_len(nm)])
+        }
+        _ => {
+            return false
+        }
+    }
+}
+
 fn decl_kind(d: Decls, n: &str) -> i64 {
     let mut i: i64 = 0
     while i < d.names.len() {
@@ -1294,6 +1346,9 @@ struct Fns {
     pname: Vec[String],
     pcls: Vec[i64],
     ret: Vec[i64],
+    // generics[i] is function i's generic parameter names, in declaration
+    // order: a turbofish is checked against it.
+    generics: Vec[Vec[String]],
 }
 
 fn new_fns() -> Fns {
@@ -1304,6 +1359,7 @@ fn new_fns() -> Fns {
         pname: Vec::new[String](),
         pcls: Vec::new[i64](),
         ret: Vec::new[i64](),
+        generics: Vec::new[Vec[String]](),
     }
 }
 
@@ -1989,6 +2045,11 @@ const sn_ret_char: i64 = 14
 const sn_ret_string: i64 = 15
 const sn_ret_str: i64 = 16
 const sn_ret_unit: i64 = 17
+// A declared return type that is one of the function's generic parameters.
+// The type behind it is only known as an opaque name, so the boundary accepts a
+// value of that same opaque kind and refuses anything more specific rather
+// than comparing a concrete type with a name it cannot check.
+const sn_ret_generic: i64 = 98
 // A declared return type this slice cannot resolve. It is not `sn_ret_none`,
 // which means "no declared type at all": a value crossing a declaration the
 // slice cannot resolve must refuse, and an unresolved declared type used to be
@@ -2389,6 +2450,12 @@ fn check_return_value(e: ast::Expr, sp: ast::Span, names: Scope, fns: Fns, ret: 
     }
     if vt.cls == ty_unknown {
         refuse("a return value whose type the slice cannot see")
+    }
+    if ret == sn_ret_generic {
+        if vt.cls == ty_other {
+            return
+        }
+        refuse("a value returned at a generic return type")
     }
     if ret == sn_ret_unknown {
         refuse("a declared return type the slice cannot resolve")
@@ -3638,6 +3705,118 @@ fn ctor_call(name: &str, c: ast::CallExpr, names: Scope, fns: Fns,
     walk_call_args(c, names, fns, d, ret)
 }
 
+// turbofish_call resolves `f[T](x)` (or `f::<T>(x)`) when `f` is a function this
+// file declares. The explicit type-argument count is checked against the
+// declaration's generic parameters (E-GENERIC-ARITY, stage-0's own message) and
+// the arguments are then compared as for a plain call, with a parameter that is
+// exactly one of those parameters substituted by the given type.
+//
+// Only type parameters are modelled: a value argument in the list (a comptime
+// argument) refuses by name, and a parameter type that merely mentions a
+// generic parameter is left to the lenient matrix, which refuses it.
+fn turbofish_call(c: ast::CallExpr, fi: i64, id: ast::Ident,
+                  names: Scope, fns: Fns, d: Decls, ret: i64) {
+    // The arguments are walked first: stage-0 lowers them before it decides the
+    // type-argument list, so a diagnostic inside one precedes E-GENERIC-ARITY.
+    let mut k: i64 = 0
+    while k < c.args.len() {
+        walk_expr(c.args.get(k), names, fns, d, ret)
+        k = k + 1
+    }
+    let gs = fns.generics.get(fi)
+    // `turbofish_args` carries one entry per written argument (type or value)
+    // while `turbofish_type_args` carries only the type ones; the parser may
+    // fill either for a given spelling, so the count is the longer of the two.
+    let given_n = if id.turbofish_type_args.len() > id.turbofish_args.len() {
+        id.turbofish_type_args.len()
+    } else {
+        id.turbofish_args.len()
+    }
+    if given_n != gs.len() {
+        let fname = fns.names.get(fi)
+        let mut m: String = "generic function `"
+        m = m + fname
+        m = m + "` expects "
+        m = m + itoa_len(gs.len())
+        m = m + " type argument(s), got "
+        m = m + itoa_len(given_n)
+        emit(ast::EGenericArity, c.base.s, m)
+        return
+    }
+    let mut given = Vec::new[Ty]()
+    if id.turbofish_args.len() > 0 {
+        let mut i: i64 = 0
+        while i < id.turbofish_args.len() {
+            let ta = id.turbofish_args.get(i)
+            if !ta.is_type {
+                // An entry that is not a type names a comptime value.
+                refuse("a turbofish with a value argument")
+            }
+            if ta.type_.len() != 1 {
+                refuse("a turbofish argument without a type")
+            }
+            given.push(resolve_type(ta.type_.get(0), new_generics(), d, 1))
+            i = i + 1
+        }
+    } else {
+        let mut i: i64 = 0
+        while i < id.turbofish_type_args.len() {
+            given.push(resolve_type(id.turbofish_type_args.get(i), new_generics(), d, 1))
+            i = i + 1
+        }
+    }
+    if fns.arity.get(fi) != c.args.len() {
+        refuse("a call whose argument count differs from the declaration")
+    }
+    let cname = fns.names.get(fi)
+    let mut a: i64 = 0
+    while a < c.args.len() {
+        let at = ty_of_expr(c.args.get(a), names, fns, d)
+        let pt = fn_param(fns, fi, a)
+        let st = subst_generic(pt, gs, given)
+        let v = lenient_arg(at, st)
+        if v < 0 {
+            refuse("a call argument this slice has not measured")
+        }
+        if v == 0 {
+            let mut m: String = "type mismatch in call to `"
+            m = m + cname
+            m = m + "`: argument "
+            m = m + arg_word(a + 1)
+            m = m + " has type "
+            m = m + ty_name(at)
+            m = m + ", but the parameter has type "
+            m = m + ty_name(st)
+            emit(ast::ECall112, span_of_expr(c.args.get(a)), m)
+        }
+        a = a + 1
+    }
+}
+
+// param_is_generic reports whether a parameter type is exactly one of the
+// callee's generic parameter names. A plain call to such a parameter would need
+// type inference from the argument, which this slice does not model, so it
+// refuses instead of comparing the argument with the name.
+fn param_is_generic(fns: Fns, fi: i64, pt: Ty) -> bool {
+    let gs = fns.generics.get(fi)
+    let pn = ty_name(pt)
+    return in_generics(gs, pn[0..byte_len(pn)])
+}
+
+// subst_generic replaces a parameter type that is exactly one of the function's
+// generic parameter names with the type the turbofish supplied.
+fn subst_generic(pt: Ty, gs: Vec[String], given: Vec[Ty]) -> Ty {
+    let pn = ty_name(pt)
+    let mut i: i64 = 0
+    while i < gs.len() {
+        if same(pn[0..byte_len(pn)], gs.get(i)) {
+            return given.get(i)
+        }
+        i = i + 1
+    }
+    return pt
+}
+
 fn walk_call(c: ast::CallExpr, names: Scope, fns: Fns, d: Decls, ret: i64) {
     if c.callee.len() != 1 {
         refuse("a call without a callee")
@@ -3695,6 +3874,25 @@ fn walk_call(c: ast::CallExpr, names: Scope, fns: Fns, d: Decls, ret: i64) {
                     walk_call_args(c, names, fns, d, ret)
                     return
                 }
+            }
+            if id.turbofish_type_args.len() > 0 || id.turbofish_args.len() > 0 {
+                // An explicit type-argument list is only resolved on a plain
+                // name this slice can bind: a qualified callee, a local
+                // binding or a constructor keeps its own rules.
+                if id.path.len() != 1 {
+                    refuse("a call through a qualified name with a type-argument list")
+                }
+                let tnm = id.path.get(0)
+                let ts = tnm[0..byte_len(tnm)]
+                if has(names, ts) {
+                    refuse("a call through a local binding with a type-argument list")
+                }
+                let tfi = fn_index(fns, ts)
+                if tfi < 0 {
+                    refuse("a type-argument list on a name that is not a function")
+                }
+                turbofish_call(c, tfi, id, names, fns, d, ret)
+                return
             }
             if !single_path(id) {
                 refuse("a call through a qualified name or a type-argument list")
@@ -3787,6 +3985,9 @@ fn walk_call(c: ast::CallExpr, names: Scope, fns: Fns, d: Decls, ret: i64) {
         if fi >= 0 {
             let at = ty_of_expr(c.args.get(i), names, fns, d)
             let pt = fn_param(fns, fi, i)
+            if param_is_generic(fns, fi, pt) {
+                refuse("a call argument at a generic parameter without a type-argument list")
+            }
             let v = lenient_arg(at, pt)
             if v < 0 {
                 refuse("a call argument this slice has not measured")
@@ -4499,9 +4700,19 @@ fn walk_fn(f: ast::FnDecl, fns: Fns, d: Decls, uses: Scope, self_ty: Vec[Ty]) {
         // function refuses instead of being analysed as a plain one.
         refuse("an attributed function")
     }
-    if f.generics.len() > 0 {
-        refuse("a generic function")
+    // Generic functions are analysed with their type parameters in scope: a
+    // `T` in a parameter or return type resolves to the opaque type carrying
+    // its name. Only plain type parameters are modelled - a comptime/const
+    // parameter is a value the body reads, and a bound or a default is a rule
+    // of its own - so each of those still refuses by name.
+    let mut gi: i64 = 0
+    while gi < f.generics.len() {
+        if !generic_param_is_plain(f.generics.get(gi)) {
+            refuse("a generic parameter that is not a plain type parameter")
+        }
+        gi = gi + 1
     }
+    let gs = generic_names(f.generics)
     if f.where_clauses.len() > 0 {
         refuse("a where clause")
     }
@@ -4530,7 +4741,7 @@ fn walk_fn(f: ast::FnDecl, fns: Fns, d: Decls, uses: Scope, self_ty: Vec[Ty]) {
         if p.type_.len() != 1 {
             refuse("a parameter without a declared type")
         }
-        let pt = resolve_type(p.type_.get(0), new_generics(), d, 1)
+        let pt = resolve_type(p.type_.get(0), gs, d, 1)
         scope = bind(scope, p.name[0..byte_len(p.name)], pt)
         i = i + 1
     }
@@ -4540,12 +4751,17 @@ fn walk_fn(f: ast::FnDecl, fns: Fns, d: Decls, uses: Scope, self_ty: Vec[Ty]) {
     scope = bind_scope(scope, uses)
     // The declared return type is the value boundary the slice checks; a type it
     // cannot resolve is `sn_ret_unknown`, which refuses the moment a value
-    // crosses it - see check_return_value.
+    // crosses it - see check_return_value. A generic parameter is its own case:
+    // it is knowable only as an opaque type, so the boundary accepts a value of
+    // that same opaque type and refuses anything more specific.
     let mut ret = sn_ret_none
     if f.ret_type.len() > 0 {
         ret = ret_id(f.ret_type.get(0))
         if ret == sn_ret_none {
             ret = sn_ret_unknown
+            if type_is_generic(f.ret_type.get(0), gs) {
+                ret = sn_ret_generic
+            }
         }
     }
     walk_body(f.body.get(0), scope, fns, d, ret)
@@ -5222,6 +5438,8 @@ fn collect_fns(items: Vec[ast::Item], d: Decls) -> Fns {
                 out.names.push(n.name)
                 out.arity.push(n.params.len() as i64)
                 out.pstart.push(out.pname.len())
+                let gs = generic_names(n.generics)
+                out.generics.push(gs)
                 let mut k: i64 = 0
                 while k < n.params.len() {
                     let p = n.params.get(k)
@@ -5234,7 +5452,7 @@ fn collect_fns(items: Vec[ast::Item], d: Decls) -> Fns {
                     if p.type_.len() != 1 {
                         refuse("a parameter without a declared type")
                     }
-                    let pt = resolve_type(p.type_.get(0), new_generics(), d, 1)
+                    let pt = resolve_type(p.type_.get(0), gs, d, 1)
                     out.pname.push(ty_name(pt))
                     out.pcls.push(pt.cls)
                     k = k + 1
