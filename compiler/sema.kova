@@ -2587,6 +2587,100 @@ fn walk_call(c: ast::CallExpr, names: Scope, fns: Fns) {
     }
 }
 
+// ---- a `match` statement ----
+//
+// The statement form of `match` (pkg/sema/checker_exprs.go's MatchStmt case):
+// the scrutinee is checked, each arm binds its pattern against the scrutinee's
+// type, its guard must be `bool` (E-MATCH-004) and its body block is walked in
+// the arm's scope. The arms are then checked for exhaustiveness
+// (E-MATCH-003) - but only an enumerable scrutinee (an enum) forces it, and
+// this slice cannot enumerate one, so a scrutinee of a named type refuses
+// rather than answer "exhaustive" for a match that is not.
+//
+// The patterns this slice binds are the ones with no destructuring: an
+// identifier (including `_`, which binds nothing) and a literal. Anything else
+// refuses by name. An arm that came from `if let`/`while let` sugar refuses
+// too: the `else` arm of an irrefutable `if let` carries W-LET-EXHAUST, a
+// warning this slice does not model.
+
+fn bind_match_pattern(p: ast::Pattern, sc: Scope, st: Ty, fns: Fns) -> Scope {
+    match p {
+        ast::Pattern::IdentPattern(n) => {
+            if n.is_wild {
+                return sc
+            }
+            if n.is_ref || n.is_mut {
+                refuse("a `ref`/`mut` binding in a `match` pattern")
+            }
+            return bind(sc, n.name[0..byte_len(n.name)], st)
+        }
+        ast::Pattern::LitPattern(n) => {
+            if n.value.len() != 1 {
+                refuse("a literal pattern without a value")
+            }
+            let vt = ty_of_expr(n.value.get(0), sc, fns)
+            let v = assign_verdict(vt, st)
+            if v != 1 {
+                // A literal of another type is stage-0's pattern/scrutinee
+                // mismatch, whose wording this slice has not measured.
+                refuse("a literal pattern this slice cannot match against the scrutinee")
+            }
+            return sc
+        }
+        _ => {
+            refuse("this pattern")
+            return sc
+        }
+    }
+}
+
+fn walk_match_stmt(n: ast::MatchStmt, names: Scope, fns: Fns, d: Decls, ret: i64) {
+    if n.scrutinee.len() != 1 {
+        refuse("a `match` without a scrutinee")
+    }
+    let sc0 = n.scrutinee.get(0)
+    walk_expr(sc0, names, fns)
+    let st = ty_of_expr(sc0, names, fns)
+    if st.cls == ty_unknown {
+        refuse("a `match` on a scrutinee this slice cannot type")
+    }
+    if st.cls == ty_named || st.cls == ty_other {
+        refuse("a `match` whose exhaustiveness this slice cannot decide")
+    }
+    let mut i: i64 = 0
+    while i < n.arms.len() {
+        let arm = n.arms.get(i)
+        if arm.origin != ast::ArmWritten {
+            refuse("a `match` arm from `if let`/`while let` sugar")
+        }
+        if arm.pattern.len() != 1 {
+            refuse("a `match` arm without a pattern")
+        }
+        let mut sc = bind_match_pattern(arm.pattern.get(0), names, st, fns)
+        if arm.guard.len() > 1 {
+            refuse("a `match` arm with two guards")
+        }
+        if arm.guard.len() == 1 {
+            let g = arm.guard.get(0)
+            walk_expr(g, sc, fns)
+            let gt = ty_of_expr(g, sc, fns)
+            if gt.cls == ty_unknown {
+                refuse("a `match` guard this slice cannot type")
+            }
+            if gt.cls != ty_bool {
+                let mut m: String = "match guard must be bool, got "
+                m = m + ty_name(gt)
+                emit(ast::EMatch004, span_of_expr(g), m)
+            }
+        }
+        if arm.body.len() != 1 {
+            refuse("a `match` arm without a body")
+        }
+        walk_block(arm.body.get(0), sc, fns, d, ret)
+        i = i + 1
+    }
+}
+
 fn bind_pattern(p: ast::Pattern, names: Scope, ty: Ty) -> Scope {
     match p {
         ast::Pattern::IdentPattern(n) => {
@@ -2782,11 +2876,61 @@ fn walk_body(b: ast::Block, names: Scope, fns: Fns, d: Decls, ret: i64) {
                     check_return_value(n.x.get(0), span_of_expr(n.x.get(0)), names, fns, ret)
                 }
             }
+            ast::Stmt::MatchStmt(n) => {
+                // A trailing match statement is the block's value, so each
+                // arm's value crosses the declared return type like a trailing
+                // expression does (checkBlockExpecting promotes it). Only the
+                // literal-fit half is modelled - an arm that is an integer
+                // literal is checked against the declared type exactly as
+                // check_return_value checks one.
+                check_match_trailing_value(n, ret)
+            }
             _ => {
             }
         }
     }
     walk_block(b, names, fns, d, ret)
+}
+
+// check_match_trailing_value is the literal-fit rule for a match statement in
+// trailing position. A non-literal arm value is left to walk_match_stmt: its
+// type unification (E-MATCH-001/002) is not modelled, and a guess would be a
+// diagnostic stage-0 does not print.
+fn check_match_trailing_value(m: ast::MatchStmt, ret: i64) {
+    if !ret_is_int(ret) {
+        return
+    }
+    let mut i: i64 = 0
+    while i < m.arms.len() {
+        let arm = m.arms.get(i)
+        if arm.body.len() == 1 {
+            let blk = arm.body.get(0)
+            if blk.stmts.len() > 0 {
+                match blk.stmts.get(blk.stmts.len() - 1) {
+                    ast::Stmt::ExprStmt(n) => {
+                        if !n.semi && n.x.len() == 1 {
+                            let e = n.x.get(0)
+                            if int_lit_no_suffix(e) {
+                                let mag = lit_mag(e)
+                                if mag >= 0 {
+                                    let neg = lit_neg(e)
+                                    if !int_fits(mag, neg, ret) {
+                                        if neg {
+                                            refuse("a negated match arm literal that does not fit")
+                                        }
+                                        emit_not_fit(span_of_expr(e), mag, false, ret_name(ret))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    _ => {
+                    }
+                }
+            }
+        }
+        i = i + 1
+    }
 }
 
 fn walk_stmt(s: ast::Stmt, names: Scope, fns: Fns, d: Decls, ret: i64) -> Scope {
@@ -2913,7 +3057,8 @@ fn walk_stmt(s: ast::Stmt, names: Scope, fns: Fns, d: Decls, ret: i64) -> Scope 
             return names
         }
         ast::Stmt::MatchStmt(n) => {
-            refuse("a `match` statement")
+            walk_match_stmt(n, names, fns, d, ret)
+            return names
         }
         ast::Stmt::ForStmt(n) => {
             refuse("a `for` loop")
