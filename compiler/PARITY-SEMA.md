@@ -2112,3 +2112,43 @@ permitted to differ, 777 refused by the analyzer, 23 refused by the parser,
 `pkg/harness/sema_field_test.go` pins both directions: a struct field read by
 value and through a reference analyzes clean on both sides, and a field the
 struct does not declare refuses with the arm named and no block on stdout.
+
+### Container type arguments: `Ty` carries what `Vec[i32]` means
+
+`Ty` was a rendered name plus a class, so `Vec[i32]` was only the string
+`Vec<i32>`: a rule that needed the element type had to slice it back out of the
+name (the array/slice prefix tests) or give up (every container method). It now
+carries `args` (the rendered argument types) and `argcls` (their classes), and
+so does every binding in `Scope` - a `let` that dropped them would put every
+downstream rule back where it was.
+
+What reads them: `ty_deref`/`ty_indexable`/`index_ty` (an array or slice index
+is the element type, and a reference keeps its inner container's arguments),
+`is_container` with `method_result` (the simple Vec, Option, HashMap and Set
+methods stage-0 declares), and `resolve_type`, which fills them for a
+container, array, slice, reference, pointer and tuple.
+
+Measured on the corpus, both sides rebuilt from this tree:
+
+```
+before   corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=730, refuse-parser=17, same=125
+         positives: same=80 diverge=0 refused=464
+         negatives: same=45 diverge=0 refused=283
+after    corpus=872 (stage-0 accepts 544, rejects 328)
+         classification: refuse-analyzer=730, refuse-parser=17, same=125
+         positives: same=80 diverge=0 refused=464
+         negatives: same=45 diverge=0 refused=283
+```
+
+`diverge` stays 0, and the arm this card is about shrinks to nothing: `a method
+call this slice does not model` 3 pos -> 0 (the `a method call on a receiver
+whose type the slice cannot see` arm is unchanged). But **`same` does not
+increase**: every file that got past those calls meets another arm this slice
+does not model - `String::from_utf8`'s associated call
+(`test_runtime_strings_in_kova`), an array literal
+(`test_array_annotated_unsigned`, `test_call_arg_composite_array_mismatch`),
+the tuple return boundary (`ergonomics_unpacking`), and
+`HashMap::new[..]()`/`Set::new[..]()` in the two insert fixtures. Each of those
+is its own card's arm, so this landing is the structural half of the card and
+the `same` criterion waits on them.
