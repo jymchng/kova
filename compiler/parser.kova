@@ -4977,10 +4977,17 @@ fn parse_interp_string(i: i64) -> ast::Expr {
             continue
         }
         if c == 125 {
-            // A lone `}` closes nothing. stage-0 reports E-FMT-BRACE here, and
-            // this parser does not carry the diagnostic half yet, so the file is
-            // refused rather than dumped with the brace silently swallowed.
-            refuse("a `}` outside an interpolation in an f-string")
+            // A lone `}` closes nothing. stage-0 reports E-FMT-BRACE at the
+            // whole token and *drops* the brace from the literal text - it is
+            // not copied, so a typo'd template is not silently printed. The run
+            // is flushed up to the brace and restarted after it, which is what
+            // makes the text of `f"a}b"` the two spaces of "a  b".
+            lit = interp_text(lit, run, k)
+            diag(ast::EFmtBrace, whole,
+                 "`}` does not close an interpolation in this f-string; write `}}` for a literal brace")
+            k = k + 1
+            run = k
+            continue
         }
         if c == 123 {
             // The lexer's own scan recorded this body's opening `{`. If the two

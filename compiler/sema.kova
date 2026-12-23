@@ -4100,8 +4100,8 @@ fn use_written(parts: Vec[String]) -> String {
     return s
 }
 
-fn resolve_use_member(sc: Scope, prefix: Vec[String],
-                      p: ast::UsePath) -> Scope {
+fn resolve_use_member(sc: Scope, prefix: Vec[String], p: ast::UsePath,
+                      root: String) -> Scope {
     if p.glob {
         // `use a::*;` is not an expansion in stage-0: pkg/sema's bindUse reports
         // E-USE-GLOB and binds nothing (prds/p2-01: glob imports are not
@@ -4120,7 +4120,7 @@ fn resolve_use_member(sc: Scope, prefix: Vec[String],
         let mut out = sc
         let mut i: i64 = 0
         while i < p.group.len() {
-            out = resolve_use_member(out, full, p.group.get(i))
+            out = resolve_use_member(out, full, p.group.get(i), root)
             i = i + 1
         }
         return out
@@ -4134,11 +4134,31 @@ fn resolve_use_member(sc: Scope, prefix: Vec[String],
             parts = prefix
         }
     }
-    let module = resolve_std_path(parts)
     let mut local: String = parts.get(parts.len() - 1)
     if byte_len(p.alias) > 0 {
         local = p.alias
     }
+    let head = parts.get(0)
+    if same(head[0..byte_len(head)], "nova") {
+        let ex = resolve_nova_path(root, parts, Vec::new[String]())
+        if ex.kind == mx_module {
+            let mn = parts.get(parts.len() - 1)
+            return bind(sc, local[0..byte_len(local)],
+                        ty_make(ty_module, mn))
+        }
+        if ex.kind == mx_item {
+            return bind(sc, local[0..byte_len(local)],
+                        ty_make(ty_import, local[0..byte_len(local)]))
+        }
+        if ex.kind == mx_private {
+            refuse("a `use` of a private item")
+        }
+        if ex.kind == mx_cycle {
+            refuse("a `use` re-export cycle")
+        }
+        refuse("a `use` path whose item is not found")
+    }
+    let module = resolve_std_path(parts)
     let joined = mod_upto(parts, parts.len() as i64)
     if same(module[0..byte_len(module)], joined[0..byte_len(joined)]) {
         return bind(sc, local[0..byte_len(local)],
@@ -4185,6 +4205,263 @@ fn resolve_std_path(parts: Vec[String]) -> String {
         i = i - 1
     }
     refuse("a `use` of a standard-library module that is not there")
+}
+
+// ---- project modules in a `use` path ----
+//
+// The standard library is settled by generated tables (above).  A path rooted
+// at `nova` names this program's own modules, and the analyzer already reads
+// their files for qualified types (parse_module below), so the same file
+// system search resolves an import: `nova::utils` is `<root dir>/utils.kova`
+// and `nova::utils::plus` is the item `plus` in it.  A module can republish an
+// item with `pub use`, so an item lookup follows that chain to the original
+// declaration, with a seen list as the cycle guard.
+//
+// Only `nova`-rooted paths are followed: a relative path (`use utils::plus`
+// from a submodule) would have to walk the importing module's ancestors, and
+// a re-export whose target is relative needs the same.  Both stay refusals.
+
+const mx_none: i64 = 0
+const mx_item: i64 = 1
+const mx_private: i64 = 2
+const mx_module: i64 = 3
+const mx_cycle: i64 = 4
+
+struct ModExport {
+    kind: i64,
+    target: Vec[String],
+}
+
+struct FlatUse {
+    parts: Vec[String],
+    alias: String,
+    glob: bool,
+}
+
+fn mk_export(kind: i64, target: Vec[String]) -> ModExport {
+    return ModExport { kind: kind, target: target }
+}
+
+// expand_use flattens a use tree the way pkg/sema/use_tree.go's expandUseTree
+// does: a group member inherits the prefix, a nested group the concatenation.
+fn expand_use(prefix: Vec[String], p: ast::UsePath,
+              out: Vec[FlatUse]) -> Vec[FlatUse] {
+    let full = use_full(prefix, p)
+    if p.glob {
+        out.push(FlatUse { parts: full, alias: "", glob: true })
+        return out
+    }
+    if p.group.len() > 0 {
+        let mut i: i64 = 0
+        while i < p.group.len() {
+            out = expand_use(full, p.group.get(i), out)
+            i = i + 1
+        }
+        return out
+    }
+    out.push(FlatUse { parts: full, alias: p.alias, glob: false })
+    return out
+}
+
+fn expand_use_tree(paths: Vec[ast::UsePath]) -> Vec[FlatUse] {
+    let mut out: Vec[FlatUse] = Vec::new[FlatUse]()
+    let mut i: i64 = 0
+    while i < paths.len() {
+        out = expand_use(Vec::new[String](), paths.get(i), out)
+        i = i + 1
+    }
+    return out
+}
+
+// member_local is the name a use member binds: its alias, or the last segment
+// (the segment before a trailing `self`).
+fn member_local(mem: FlatUse) -> String {
+    if byte_len(mem.alias) > 0 {
+        return mem.alias
+    }
+    if mem.parts.len() == 0 {
+        return ""
+    }
+    let last = mem.parts.get(mem.parts.len() - 1)
+    if same(last[0..byte_len(last)], "self") && mem.parts.len() >= 2 {
+        return mem.parts.get(mem.parts.len() - 2)
+    }
+    return last
+}
+
+// item_vis is the visibility of the declaration named `name` in `items`, or -1
+// when the module declares no such item.  A submodule counts as public, as in
+// pkg/sema's lookupExport.
+fn item_vis(items: Vec[ast::Item], name: &str) -> i64 {
+    let mut i: i64 = 0
+    while i < items.len() {
+        let it = items.get(i)
+        match it {
+            ast::Item::FnDecl(n) => {
+                if same(n.name[0..byte_len(n.name)], name) {
+                    return n.visibility
+                }
+            }
+            ast::Item::StructDecl(n) => {
+                if same(n.name[0..byte_len(n.name)], name) {
+                    return n.visibility
+                }
+            }
+            ast::Item::EnumDecl(n) => {
+                if same(n.name[0..byte_len(n.name)], name) {
+                    return n.visibility
+                }
+            }
+            ast::Item::TraitDecl(n) => {
+                if same(n.name[0..byte_len(n.name)], name) {
+                    return n.visibility
+                }
+            }
+            ast::Item::ConstDecl(n) => {
+                if same(n.name[0..byte_len(n.name)], name) {
+                    return n.visibility
+                }
+            }
+            ast::Item::StaticDecl(n) => {
+                if same(n.name[0..byte_len(n.name)], name) {
+                    return n.visibility
+                }
+            }
+            ast::Item::TypeAliasDecl(n) => {
+                if same(n.name[0..byte_len(n.name)], name) {
+                    return n.visibility
+                }
+            }
+            ast::Item::ModDecl(n) => {
+                if same(n.name[0..byte_len(n.name)], name) {
+                    return ast::VisPub
+                }
+            }
+            _ => {
+            }
+        }
+        i = i + 1
+    }
+    return -1
+}
+
+// project_module_file is the file of the module named by parts[1..upto], rooted
+// at the program's root file (`nova::` is the root), or "" when there is no
+// such module.  find_module_file is the loader's own search.
+fn project_module_file(root: String, parts: Vec[String], upto: i64) -> String {
+    if upto <= 1 {
+        return root
+    }
+    // The tree is the one the `mod` declarations describe, not the directory
+    // listing: a file beside another is not its submodule unless it declares
+    // it, which is the distinction stage-0's loader makes.
+    let rf = parse_module(root)
+    let mut declared: Vec[String] = seed_modnames(rf.items)
+    let mut dir: String = dir_of(root)
+    let mut file: String = root
+    let mut i: i64 = 1
+    while i < upto {
+        let name = parts.get(i)
+        if !str_in(declared, name[0..byte_len(name)]) {
+            return ""
+        }
+        file = find_module_file(dir, name)
+        if byte_len(file) == 0 {
+            return ""
+        }
+        dir = dir_of(file)
+        let mf = parse_module(file)
+        declared = seed_modnames(mf.items)
+        i = i + 1
+    }
+    return file
+}
+
+// resolve_nova_path resolves a `nova::...` path to what its last segment names
+// in the module before it, following `pub use` re-exports (`seen` is the cycle
+// guard).
+fn resolve_nova_path(root: String, parts: Vec[String],
+                     seen: Vec[String]) -> ModExport {
+    if parts.len() == 0 {
+        return mk_export(mx_none, Vec::new[String]())
+    }
+    let head = parts.get(0)
+    if !same(head[0..byte_len(head)], "nova") {
+        return mk_export(mx_none, Vec::new[String]())
+    }
+    let mut upto: i64 = parts.len() as i64
+    while upto >= 2 {
+        let mf = project_module_file(root, parts, upto)
+        if byte_len(mf) > 0 {
+            if upto == parts.len() as i64 {
+                return mk_export(mx_module, Vec::new[String]())
+            }
+            let item = parts.get(upto)
+            let mm = parse_module(mf)
+            return mod_export_of(mm.items, item[0..byte_len(item)], root,
+                                 seen)
+        }
+        upto = upto - 1
+    }
+    return mk_export(mx_none, Vec::new[String]())
+}
+
+// mod_export_of finds what a module exports under `name`: a declaration (with
+// its visibility), or the target of a `pub use` re-export.
+fn mod_export_of(items: Vec[ast::Item], name: &str, root: String,
+                 seen: Vec[String]) -> ModExport {
+    let vis = item_vis(items, name)
+    if vis == ast::VisPub {
+        return mk_export(mx_item, Vec::new[String]())
+    }
+    if vis == ast::VisPrivate {
+        return mk_export(mx_private, Vec::new[String]())
+    }
+    let mut i: i64 = 0
+    while i < items.len() {
+        let it = items.get(i)
+        match it {
+            ast::Item::UseDecl(n) => {
+                if n.visibility == ast::VisPub {
+                    let members = expand_use_tree(n.paths)
+                    let mut k: i64 = 0
+                    while k < members.len() {
+                        let mem = members.get(k)
+                        if mem.glob {
+                            // A glob republishes names this slice does not
+                            // track; pkg/sema skips it here too.
+                            k = k + 1
+                            continue
+                        }
+                        let local = member_local(mem)
+                        if same(local[0..byte_len(local)], name) {
+                            let key = qualified_name(mem.parts)
+                            if str_in(seen, key[0..byte_len(key)]) {
+                                return mk_export(mx_cycle,
+                                                 Vec::new[String]())
+                            }
+                            seen.push(key)
+                            let ex = resolve_nova_path(root, mem.parts, seen)
+                            if ex.kind == mx_module {
+                                // A re-exported *module*: stage-0's
+                                // followReexport looks it up as an item and
+                                // reports E-USE-UNRESOLVED (measured), so
+                                // refusing is the honest side of it.
+                                return mk_export(mx_none,
+                                                 Vec::new[String]())
+                            }
+                            return ex
+                        }
+                        k = k + 1
+                    }
+                }
+            }
+            _ => {
+            }
+        }
+        i = i + 1
+    }
+    return mk_export(mx_none, Vec::new[String]())
 }
 
 // ---- the walk ----
@@ -9515,6 +9792,9 @@ struct ModCtx {
     // resolved through a name in here, so a qualified type cannot be accepted
     // for a module the program never declared.
     modnames: Vec[String],
+    // the root file of the program: `nova::` in a `use` path is resolved from
+    // its directory, the way pkg/sema's lookupUseModule reads that prefix.
+    root: String,
 }
 
 fn new_modctx() -> ModCtx {
@@ -9522,6 +9802,7 @@ fn new_modctx() -> ModCtx {
         seen: Vec::new[String](),
         done: Vec::new[String](),
         modnames: Vec::new[String](),
+        root: "",
     }
 }
 
@@ -9818,7 +10099,7 @@ fn analyze_items(items: Vec[ast::Item], path: String, ctx: ModCtx) {
                 let mut k: i64 = 0
                 while k < n.paths.len() {
                     uses = resolve_use_member(uses, Vec::new[String](),
-                                              n.paths.get(k))
+                                              n.paths.get(k), ctx.root)
                     k = k + 1
                 }
             }
@@ -9898,6 +10179,7 @@ fn analyze_items(items: Vec[ast::Item], path: String, ctx: ModCtx) {
 // appends its diagnostics to dumpio's buffer.
 pub fn analyze(f: ast::File) {
     let ctx = new_modctx()
+    ctx.root = f.path
     ctx.modnames = seed_modnames(f.items)
     ctx.seen.push(f.path)
     analyze_items(f.items, f.path, ctx)

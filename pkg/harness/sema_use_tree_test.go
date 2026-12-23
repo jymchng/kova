@@ -428,3 +428,107 @@ func writeSemaUseTreeFixture(t *testing.T, name, src string) string {
 	}
 	return path
 }
+
+// TestSemaUseTreeFollowsProjectReexports pins the `pub use` half of a use
+// path: a module republishes an item, and importing it through the façade
+// resolves to the original declaration. The analyzer reads the module files
+// the loader would read (as it already does for qualified types), so the
+// re-export chain is followed instead of refused.
+func TestSemaUseTreeFollowsProjectReexports(t *testing.T) {
+	root := repoRoot(t)
+	driver := frontendDriver(t)
+
+	dir := t.TempDir()
+	write := func(name, src string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(src), 0o644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+	}
+	write("utils.kova", "pub fn plus(a: i32, b: i32) -> i32 {\n    return a + b;\n}\n")
+	write("facade.kova", "pub use nova::utils::plus as increment;\n")
+	path := filepath.Join(dir, "main.kova")
+	write("main.kova", `mod facade;
+mod utils;
+
+use nova::facade::increment;
+
+fn main() {
+    let t = increment(1, 2);
+    println(t);
+}
+`)
+
+	reference, err := semadump.Block(path)
+	if err != nil {
+		t.Fatalf("stage-0 cannot analyze the re-export fixture: %v", err)
+	}
+	wantBody, ok := semaDiagBody(reference, path)
+	if !ok {
+		t.Fatalf("stage-0's block for the re-export fixture is not @@FILE/@DIAG/@@END around a body:\n%s", reference)
+	}
+
+	drive := runSemaDriver(root, driver, path)
+	if drive.err != nil {
+		t.Fatalf("the re-export fixture did not analyze: %v\nstderr:\n%s", drive.err, drive.stderr)
+	}
+	gotBody, ok := semaDiagBody(drive.stdout, path)
+	if !ok {
+		t.Fatalf("the driver exited 0 without a well-formed @@FILE/@DIAG/@@END block:\n%s", drive.stdout)
+	}
+	if !semaLinesEqual(wantBody, gotBody) {
+		failSemaDivergence(t, "pub use re-export", wantBody, gotBody)
+	}
+}
+
+// TestSemaUseTreeRefusesPrivateReexport pins the measured boundary: stage-0
+// reports E-USE-VIS ("`plus` is private, so importing it into module `facade`
+// is not allowed"), and the analyzer refuses the same shape by name rather
+// than binding a name it is not allowed to bind.
+func TestSemaUseTreeRefusesPrivateReexport(t *testing.T) {
+	root := repoRoot(t)
+	driver := frontendDriver(t)
+
+	dir := t.TempDir()
+	write := func(name, src string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(src), 0o644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+	}
+	write("utils.kova", "fn plus(a: i32, b: i32) -> i32 {\n    return a + b;\n}\n")
+	write("facade.kova", "pub use nova::utils::plus as increment;\n")
+	path := filepath.Join(dir, "main.kova")
+	write("main.kova", `mod facade;
+mod utils;
+
+use nova::facade::increment;
+
+fn main() {
+    let t = increment(1, 2);
+    println(t);
+}
+`)
+
+	reference, err := semadump.Block(path)
+	if err != nil {
+		t.Fatalf("stage-0 cannot analyze the private re-export fixture: %v", err)
+	}
+	if !strings.Contains(reference, "E-USE-VIS") {
+		t.Fatalf("stage-0 was expected to report E-USE-VIS for a private re-export, its block does not:\n%s", reference)
+	}
+
+	drive := runSemaDriver(root, driver, path)
+	var exitErr *exec.ExitError
+	if !errors.As(drive.err, &exitErr) || exitErr.ExitCode() != 2 {
+		t.Fatalf("a private re-export must refuse with exit 2, got %v (stdout: %s)", drive.err, drive.stdout)
+	}
+	if strings.TrimSpace(drive.stdout) != "" {
+		t.Fatalf("a refusal must print no block on stdout, got:\n%s", drive.stdout)
+	}
+	for _, want := range []string{"compiler/PARITY-SEMA.md", "a `use` of a private item"} {
+		if !strings.Contains(drive.stderr, want) {
+			t.Fatalf("the refusal should name %q, got stderr:\n%s", want, drive.stderr)
+		}
+	}
+}
