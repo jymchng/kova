@@ -699,6 +699,10 @@ struct Decls {
     // exists.
     path: String,
     modnames: Vec[String],
+    // the item names a `use` of this file brings in from a local module, so a
+    // type written through an import (`use shapes::Shape;` ... `s: Shape`)
+    // resolves instead of being refused as a name the file never declares.
+    usenames: Vec[String],
     // a trait's name (short-name collisions with the types above are
     // stage-0's duplicate-type error), and the types its member signatures
     // name - every non-self parameter and every return - resolved by
@@ -728,6 +732,7 @@ fn new_decls() -> Decls {
         vnames: Vec::new[String](),
         path: "",
         modnames: Vec::new[String](),
+        usenames: Vec::new[String](),
         trnames: Vec::new[String](),
         tftype: Vec::new[ast::Type](),
     }
@@ -1018,7 +1023,7 @@ fn resolve_type(t: ast::Type, generics: Vec[String], d: Decls, depth: i64) -> Ty
             if k == dk_struct || k == dk_enum {
                 return ty_make(ty_named, hn)
             }
-            if str_in(d.trnames, hn) {
+            if str_in(d.trnames, hn) || sema_names::std_trait_exists(hn) {
                 // A trait is not a type: stage-0 reaches it only through
                 // `dyn Trait`, an `impl` or a bound, none of which this slice
                 // models, so a bare trait name refuses instead of resolving to
@@ -1029,7 +1034,18 @@ fn resolve_type(t: ast::Type, generics: Vec[String], d: Decls, depth: i64) -> Ty
                 let at = alias_target(d, hn)
                 return resolve_type(at, generics, d, depth + 1)
             }
-            refuse("a type name that names no declaration in the file")
+            // The name may come from a `use` of this file, from the compiler's
+            // meta surface, or from the standard library.  Each is a name
+            // stage-0 resolves; a name none of them declares refuses (see
+            // PARITY-SEMA.md for why stage-0's E-TYPE-039 is not reproduced
+            // here).
+            if str_in(d.usenames, hn) {
+                return ty_make(ty_named, hn)
+            }
+            if sema_names::std_type_exists(hn) {
+                return ty_make(ty_named, hn)
+            }
+            refuse("a type name that names nothing")
         }
         ast::Type::RefType(n) => {
             if n.inner.len() != 1 {
@@ -5608,6 +5624,47 @@ fn new_modctx() -> ModCtx {
     }
 }
 
+// seed_usenames collects the names a file's `use` declarations mention: the
+// last segment of every path (`use shapes::Shape;` -> `Shape`, `use std::io;` ->
+// `io`).  It is deliberately the mention and not the binding - the path itself
+// is resolved, and refused when it does not exist, by the item walk - because a
+// type is resolved in collect_fns, before that walk.  A name that is really a
+// module is harmless: no type is declared with it.
+fn seed_usenames(items: Vec[ast::Item], path: String) -> Vec[String] {
+    let mut out: Vec[String] = Vec::new[String]()
+    let mut i: i64 = 0
+    while i < items.len() {
+        let it = items.get(i)
+        match it {
+            ast::Item::UseDecl(n) => {
+                let mut k: i64 = 0
+                while k < n.paths.len() {
+                    let parts = n.paths.get(k).parts
+                    // the module prefix has to resolve in the local tree and
+                    // declare the item: `use shapes::Shape;` binds a type,
+                    // `use std::io;` binds a module (std is not a local
+                    // module file, so nothing is recorded for it)
+                    if parts.len() >= 2 {
+                        let mf = module_of_path(path, parts)
+                        if byte_len(mf) > 0 {
+                            let mm = parse_module(mf)
+                            let last = parts.get(parts.len() - 1)
+                            if mod_item_kind(mm.items, last[0..byte_len(last)]) != 0 {
+                                out.push(last)
+                            }
+                        }
+                    }
+                    k = k + 1
+                }
+            }
+            _ => {
+            }
+        }
+        i = i + 1
+    }
+    return out
+}
+
 // seed_modnames collects the module names a file's items declare, so a type
 // path into one of them can be resolved before the walk reaches it. A Vec is a
 // value, not a shared handle, so the result is returned rather than pushed
@@ -5823,6 +5880,7 @@ fn analyze_items(items: Vec[ast::Item], path: String, ctx: ModCtx) {
     let mut d = collect_decls(items)
     d.path = path
     d.modnames = ctx.modnames
+    d.usenames = seed_usenames(items, path)
     check_decl_types(d)
     let fns = collect_fns(items, d)
     // Module names declared by this body, for the E-MOD-DUP case: a name may be

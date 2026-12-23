@@ -31,6 +31,9 @@
 // name alone is not a builtin).
 // 149 std names from 158 public function declarations across 18 files under
 // the std tree.
+// 5 std type names from 5 public `struct`/`enum`/`type` declarations and
+// 2 trait names from 2 public `trait` declarations (a trait is not a type:
+// a bare one refuses, exactly as a file-declared trait does).
 // 18 module paths, from the same file list (one entry per file, so a
 // directory that holds no `mod.kova` is not a module and does not appear).
 //
@@ -723,6 +726,41 @@ pub fn std_module_exists(n: &str) -> bool {
         return true
     }
     if same(n, "string") {
+        return true
+    }
+    return false
+}
+
+// std_type_exists reports whether n is a public type the standard library
+// declares (a `struct`, `enum` or `type` alias), so a bare type name is not
+// refused as a name that declares nothing.
+pub fn std_type_exists(n: &str) -> bool {
+    if same(n, "GcObject") {
+        return true
+    }
+    if same(n, "GcSlot") {
+        return true
+    }
+    if same(n, "KovaSplitResult") {
+        return true
+    }
+    if same(n, "KovaStrSlice") {
+        return true
+    }
+    if same(n, "Primitive") {
+        return true
+    }
+    return false
+}
+
+// std_trait_exists reports whether n is a public trait of the standard
+// library. A trait is not a type (only `dyn Trait`, an `impl` or a bound
+// reaches it), so this table is what keeps a bare `From` from resolving.
+pub fn std_trait_exists(n: &str) -> bool {
+    if same(n, "ContextManager") {
+        return true
+    }
+    if same(n, "From") {
         return true
     }
     return false
