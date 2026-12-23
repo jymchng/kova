@@ -3300,3 +3300,28 @@ arm `an associated call on a meta type`: 0 (unreachable until a macro body is wa
 
 `pkg/harness/sema_assoc_meta_test.go` pins the refusal: a `TokenStream::new()`
 call is refused by the meta-type arm, with no block on stdout.
+
+### The self-sema ratchet (measured)
+
+The self-hosting milestone - the Kova analyzer checking its own source tree -
+had no measurement: each card advanced past one refusal and the distance lived
+only in a report.  `pkg/harness/sema_self_ratchet_test.go` measures it: the
+driver runs `MODE sema` over every `compiler/*.kova` source, one process per
+file (a refusal ends the process, so a batch could only report the first), and
+counts the files that complete with a block.
+
+Measured 2026-12-23 at `96be078`:
+
+```
+self-sema: 2 of 15 compiler sources complete (13 refused), 25.6s
+the first refusal is compiler/ast_selftest.kova: kfront: the analyzer does
+not cover a struct literal for a module-qualified type; see
+compiler/PARITY-SEMA.md
+```
+
+The floor is 2 (`semaSelfMinCompleted`), and it is a ratchet: raise it when a
+card makes another file complete, never lower it.  A completing file must also
+agree with stage-0 byte for byte - the test fails a file that now diverges, not
+just a count that fell - and the failure message names the first non-completing
+file and its refusal reason, so the next card is obvious.  The sweep is held to
+`semaParityBudget` (four minutes) and takes about half a minute today.
