@@ -3135,3 +3135,42 @@ same type under two spellings, which the slice compares as strings.
 
 `pkg/harness/sema_container_method_test.go` pins the three outcomes: modelled
 methods agree, an unknown method is E-CALL-116, and an ambiguous one refuses.
+### One type, two spellings
+
+The self-sema ratchet stopped at `a struct field value this slice cannot
+type`: a field declared `Vec[Type]` - resolved inside module `ast`, so the name
+is short - received a value of `Vec<ast::Type>`, resolved in the importing file.
+That is one declaration under two spellings, compared as strings.
+
+`ty_same(a, da, b, db)` now compares structurally: the head, then every
+argument recursively (each side through its own `Decls`), and a leaf by the
+declaration it names. A short name against a module-qualified one is equal only
+when that module declares the item and the short name does not mean another
+module's declaration; two qualified names compare the module files they
+resolve to. `assign_verdict` (and the two-context `assign_verdict_ctx` the
+struct-field check uses, passing the declaring module's `Decls` for the field
+side) decide assignability with it. A qualified struct literal now carries its
+qualified spelling as its type, and a field access resolves a qualified owner
+through the module tree, so the identity is available at both ends.
+
+The three comparisons `pkg/harness/sema_type_identity_test.go` pins:
+
+```
+Vec[Item]      (field, in ast)  vs  Vec<ast::Item]  (value, in main)  -> equal, accepted
+T              (field, in a)    vs  b::T            (value, in main)  -> not equal, refused
+Vec[Item]      (field, in ast)  vs  Vec<i32>        (value, in main)  -> not equal, refused
+```
+
+The corpus is unchanged (no fixture was waiting on this pair alone):
+
+```
+classification: refuse-analyzer=678, refuse-parser=16, same=178
+positives: same=118 diverge=0 refused=426
+negatives: same=60 diverge=0 refused=268
+```
+
+The self-sema ratchet does **not** rise: `2 of 16 compiler sources complete`
+(`ast.kova`, `kinds.kova`), so the floor stays 2. The next refusal of
+`compiler/ast_selftest.kova` is `a return value at a declared named type this
+slice cannot compare` - the named-return boundary refuses instead of comparing
+an enum-variant constructor call.

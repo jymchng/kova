@@ -542,6 +542,167 @@ fn same_ty(a: Ty, b: Ty) -> bool {
     return same(an[0..byte_len(an)], bn[0..byte_len(bn)])
 }
 
+// ---- structural type identity ----
+//
+// A rendered name is not an identity: the same declaration is `Type` when it
+// is resolved inside its own module and `ast::Type` when it is named from
+// outside, so comparing strings refuses a pair stage-0 accepts. ty_same
+// compares the *structure* instead - the head, then each argument recursively,
+// then the declaration a leaf names, resolved through each side's own Decls.
+
+// type_head is a rendered name without its argument list.
+fn type_head(nm: &str) -> String {
+    let mut i: i64 = 0
+    while i < byte_len(nm) {
+        if (byte_at(nm, i) as i64) == 60 {
+            return nm[0..i]
+        }
+        i = i + 1
+    }
+    return nm
+}
+
+// type_arg_count is the number of top-level arguments in a rendered name.
+fn type_arg_count(nm: &str) -> i64 {
+    let mut open: i64 = -1
+    let mut i: i64 = 0
+    while i < byte_len(nm) {
+        if (byte_at(nm, i) as i64) == 60 {
+            open = i
+            i = byte_len(nm)
+        } else {
+            i = i + 1
+        }
+    }
+    if open < 0 {
+        return 0
+    }
+    let mut depth: i64 = 0
+    let mut count: i64 = 1
+    i = open
+    while i < byte_len(nm) {
+        let ch = byte_at(nm, i) as i64
+        if ch == 60 {
+            depth = depth + 1
+        } else if ch == 62 {
+            depth = depth - 1
+            if depth == 0 {
+                return count
+            }
+        } else if ch == 44 {
+            if depth == 1 {
+                count = count + 1
+            }
+        }
+        i = i + 1
+    }
+    return count
+}
+
+// path_segments splits a `::`-separated type name.
+fn path_segments(n: &str) -> Vec[String] {
+    let mut out: Vec[String] = Vec::new[String]()
+    let mut start: i64 = 0
+    let mut i: i64 = 0
+    while i < byte_len(n) {
+        if (byte_at(n, i) as i64) == 58 && i + 1 < byte_len(n) {
+            if (byte_at(n, i + 1) as i64) == 58 {
+                out.push(n[start..i])
+                i = i + 1
+                start = i + 1
+            }
+        }
+        i = i + 1
+    }
+    out.push(n[start..byte_len(n)])
+    return out
+}
+
+// short_names_module compares a short type name resolved in `dshort` with a
+// module-qualified one resolved in `dqual`: they name the same declaration
+// only when the module declares that item and the short name does not mean a
+// different module's declaration.
+fn short_names_module(dshort: Decls, short: &str, dqual: Decls,
+                      parts: Vec[String]) -> bool {
+    let md = module_decls(dqual, parts)
+    let item = parts.get(parts.len() - 1)
+    if decl_kind(md, item[0..byte_len(item)]) == 0 {
+        return false
+    }
+    if decl_kind(dshort, short) != 0 {
+        return same(dshort.path, md.path)
+    }
+    return true
+}
+
+// leaf_same is ty_same for two names with no argument list.
+fn leaf_same(an: &str, da: Decls, bn: &str, db: Decls) -> bool {
+    if same(an, bn) {
+        return true
+    }
+    let ap = path_segments(an)
+    let bp = path_segments(bn)
+    if ap.len() == 1 && bp.len() == 2 {
+        return short_names_module(da, an, db, bp)
+    }
+    if ap.len() == 2 && bp.len() == 1 {
+        return short_names_module(db, bn, da, ap)
+    }
+    if ap.len() != bp.len() {
+        return false
+    }
+    if ap.len() != 2 {
+        return false
+    }
+    let ai = ap.get(1)
+    let bi = bp.get(1)
+    if !same(ai[0..byte_len(ai)], bi[0..byte_len(bi)]) {
+        return false
+    }
+    let ma = module_decls(da, ap)
+    let mb = module_decls(db, bp)
+    if decl_kind(ma, ai[0..byte_len(ai)]) == 0 || decl_kind(mb, bi[0..byte_len(bi)]) == 0 {
+        return false
+    }
+    let pa = ma.path
+    let pb = mb.path
+    return same(pa[0..byte_len(pa)], pb[0..byte_len(pb)])
+}
+
+// ty_same compares two types structurally, each name resolved through the
+// Decls it was resolved in.
+fn ty_same(a: Ty, da: Decls, b: Ty, db: Decls) -> bool {
+    let an = ty_name(a)
+    let bn = ty_name(b)
+    if same(an[0..byte_len(an)], bn[0..byte_len(bn)]) {
+        return true
+    }
+    let ac = type_arg_count(an)
+    let bc = type_arg_count(bn)
+    if ac > 0 || bc > 0 {
+        let ah = type_head(an)
+        let bh = type_head(bn)
+        if !same(ah[0..byte_len(ah)], bh[0..byte_len(bh)]) {
+            return false
+        }
+        if ac != bc {
+            return false
+        }
+        let mut i: i64 = 0
+        while i < ac {
+            let aa = container_arg(an, i)
+            let ba = container_arg(bn, i)
+            if !ty_same(ty_of_rendered(aa[0..byte_len(aa)]), da,
+                        ty_of_rendered(ba[0..byte_len(ba)]), db) {
+                return false
+            }
+            i = i + 1
+        }
+        return true
+    }
+    return leaf_same(an[0..byte_len(an)], da, bn[0..byte_len(bn)], db)
+}
+
 fn is_string_ty(t: Ty) -> bool {
     if t.cls == ty_str || t.cls == ty_string {
         return true
@@ -1295,14 +1456,22 @@ fn itoa_len(v: i64) -> String {
 // both directions take (`let s: &str = owned`, `fn take(a: &str)` called with a
 // String). A unit value is the absence of a value, and stage-0 returns before
 // comparing it.
-fn assign_verdict(from: Ty, to: Ty) -> i64 {
+fn assign_verdict(from: Ty, to: Ty, d: Decls) -> i64 {
+    return assign_verdict_ctx(from, d, to, d)
+}
+
+// assign_verdict_ctx is assign_verdict when the two types were resolved in
+// different declaration tables - a struct literal'"'"'s field type comes from the
+// module that declares the struct, its value from the file that writes the
+// literal - so structural identity is allowed to see both.
+fn assign_verdict_ctx(from: Ty, df: Decls, to: Ty, dt: Decls) -> i64 {
     if from.cls == ty_unknown || to.cls == ty_unknown {
         return -1
     }
     if from.cls == ty_unit || to.cls == ty_unit {
         return 1
     }
-    if same_ty(from, to) {
+    if ty_same(from, df, to, dt) {
         return 1
     }
     // A composite pair is where stage-0 has structural and coercing rules this
@@ -2092,7 +2261,9 @@ fn ty_of_expr(e: ast::Expr, sc: Scope, fns: Fns, d: Decls) -> Ty {
                 let md = module_decls(d, n.path)
                 let tn = n.path.get(1)
                 if decl_kind(md, tn[0..byte_len(tn)]) == dk_struct {
-                    return ty_make(ty_named, tn[0..byte_len(tn)])
+                    // the qualified spelling, so a comparison can tell
+                    // `a::T` from `b::T` (ty_same resolves it)
+                    return ty_make(ty_named, qualified_name(n.path))
                 }
                 return ty_none()
             }
@@ -2358,10 +2529,26 @@ fn field_expr_ty(n: ast::FieldExpr, sc: Scope, fns: Fns, d: Decls) -> Ty {
         refuse("a field access on a type this slice cannot resolve")
     }
     let owner = field_owner(rt)
+    let fname = n.field[0..byte_len(n.field)]
     if decl_kind(d, owner[0..byte_len(owner)]) != dk_struct {
-        refuse("a field access on a type this slice does not model")
+        // a module-qualified owner: read its declaration from that module,
+        // the way a qualified struct literal is checked
+        let parts = path_segments(owner[0..byte_len(owner)])
+        if parts.len() != 2 {
+            refuse("a field access on a type this slice does not model")
+        }
+        let md = module_decls(d, parts)
+        let item = parts.get(1)
+        if decl_kind(md, item[0..byte_len(item)]) != dk_struct {
+            refuse("a field access on a type this slice does not model")
+        }
+        let ft = field_type(md, item, fname)
+        if ft.len() != 1 {
+            refuse("a field the type does not declare")
+        }
+        return resolve_type(ft.get(0), new_generics(), md, 1)
     }
-    let ft = field_type(d, owner, n.field[0..byte_len(n.field)])
+    let ft = field_type(d, owner, fname)
     if ft.len() != 1 {
         refuse("a field the type does not declare")
     }
@@ -3780,7 +3967,7 @@ fn check_container_args(cont: &str, m: &str, nm: &str, n: ast::MethodCallExpr,
         if at.cls == ty_unknown {
             refuse("a container method argument whose type the slice cannot see")
         }
-        let v = assign_verdict(at, wt)
+        let v = assign_verdict(at, wt, d)
         if v < 0 {
             refuse("a container method argument this slice has not measured")
         }
@@ -4022,7 +4209,7 @@ fn emit_field_mismatch(sname: &str, fname: &str, ftype: &str, vtype: &str, sp: a
 
 // check_struct_field_value is checkStructFieldValue for one initialiser: the
 // literal-fit rule of the annotated position, then the assignment verdict.
-fn check_struct_field_value(sname: &str, fs: ast::Span, fname: &str, fty: Ty, val: ast::Expr, names: Scope, fns: Fns, d: Decls) {
+fn check_struct_field_value(sname: &str, fs: ast::Span, fname: &str, fty: Ty, val: ast::Expr, names: Scope, fns: Fns, d: Decls, sd: Decls) {
     let fnam = ty_name(fty)
     if is_int_ty(fty) && int_lit_no_suffix(val) {
         let mag = lit_mag(val)
@@ -4046,7 +4233,7 @@ fn check_struct_field_value(sname: &str, fs: ast::Span, fname: &str, fty: Ty, va
         }
     }
     let vt = ty_of_expr(val, names, fns, d)
-    let verdict = assign_verdict(vt, fty)
+    let verdict = assign_verdict_ctx(vt, d, fty, sd)
     if verdict == -1 {
         refuse("a struct field value this slice cannot type")
     }
@@ -4146,7 +4333,7 @@ fn walk_struct_variant_lit(n: ast::StructLit, names: Scope, fns: Fns, d: Decls, 
         let val = f.value.get(0)
         walk_expr(val, names, fns, d, ret)
         let fty = resolve_type(d.vftype.get(fi), new_generics(), d, 1)
-        check_struct_field_value(name[0..byte_len(name)], f.span_, f.name, fty, val, names, fns, d)
+        check_struct_field_value(name[0..byte_len(name)], f.span_, f.name, fty, val, names, fns, d, d)
         i = i + 1
     }
     // Every payload field must be initialised, in declaration order.
@@ -4308,7 +4495,7 @@ fn struct_lit_fields(n: ast::StructLit, sname: &str, sd: Decls,
         let val = f.value.get(0)
         walk_expr(val, names, fns, d, ret)
         let fty = resolve_type(sd.ftype.get(fi), new_generics(), sd, 1)
-        check_struct_field_value(sname, f.span_, f.name, fty, val, names, fns, d)
+        check_struct_field_value(sname, f.span_, f.name, fty, val, names, fns, d, sd)
         i = i + 1
     }
     if malformed {
@@ -5064,11 +5251,11 @@ fn argv_index_type(a: ast::Expr, sp: ast::Span) {
 // binding does not: stage-0's `intLitDoesNotFit`/`bothIntegerLike` accept a
 // literal or an integer-like value at any integer parameter, so a call is
 // checked with the same measured matrix plus that leniency.
-fn lenient_arg(from: Ty, to: Ty) -> i64 {
+fn lenient_arg(from: Ty, to: Ty, d: Decls) -> i64 {
     if is_int_ty(from) && is_int_ty(to) {
         return 1
     }
-    return assign_verdict(from, to)
+    return assign_verdict(from, to, d)
 }
 
 // local_call checks a call through a local binding of a closure. The binding's
@@ -5104,7 +5291,7 @@ fn local_call(c: ast::CallExpr, s: &str, names: Scope, fns: Fns, d: Decls, ret: 
         if at.cls == ty_unknown || pt.cls == ty_unknown {
             refuse("a call argument this slice has not measured")
         }
-        let v = lenient_arg(at, pt)
+        let v = lenient_arg(at, pt, d)
         if v < 0 {
             refuse("a call argument this slice has not measured")
         }
@@ -5161,7 +5348,7 @@ fn check_call_defaults(fi: i64, fns: Fns, d: Decls) {
         if di >= 0 {
             let dv = fns.pdef.get(di)
             let at = ty_of_expr(dv, sc, fns, d)
-            let v = lenient_arg(at, pt)
+            let v = lenient_arg(at, pt, d)
             if v < 0 {
                 refuse("a default parameter value this slice cannot type")
             }
@@ -5397,7 +5584,7 @@ fn walk_call(c: ast::CallExpr, names: Scope, fns: Fns, d: Decls, ret: i64) {
         if fi >= 0 {
             let at = ty_of_expr(c.args.get(i), names, fns, d)
             let pt = fn_param(fns, fi, i)
-            let v = lenient_arg(at, pt)
+            let v = lenient_arg(at, pt, d)
             if v < 0 {
                 refuse("a call argument this slice has not measured")
             }
@@ -6672,7 +6859,7 @@ fn check_let_type(n: ast::LetStmt, names: Scope, fns: Fns, declared: Ty, d: Decl
     if vt.cls == ty_unknown {
         refuse("an annotated binding whose initialiser type the slice cannot see")
     }
-    let v = assign_verdict(vt, declared)
+    let v = assign_verdict(vt, declared, d)
     if v < 0 {
         refuse("an assignment this slice has not measured")
     }
@@ -6896,7 +7083,7 @@ fn walk_stmt(s: ast::Stmt, names: Scope, fns: Fns, d: Decls, ret: i64) -> Scope 
                         if vt.cls == ty_unknown {
                             refuse("an assignment whose value type the slice cannot see")
                         }
-                        let v = assign_verdict(vt, pt)
+                        let v = assign_verdict(vt, pt, d)
                         if v < 0 {
                             refuse("an assignment this slice has not measured")
                         }
